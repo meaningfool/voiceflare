@@ -5,7 +5,7 @@
     "types": ["node"]
   },
   "include": [
-    "worker/interview/host/diagnosticPage.ts",
+    "worker/runtime-core/host/diagnosticPage.ts",
     "worker/shared/contracts/conversationSelection.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/resultWarnings.ts",

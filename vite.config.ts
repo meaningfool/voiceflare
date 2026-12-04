@@ -42,7 +42,7 @@ export default defineConfig(() => {
           extends: true as const,
           test: {
             name: "runtime without diagnostic log",
-            include: ["worker/interview/host/*.platform.test.ts"],
+            include: ["worker/runtime-core/host/*.platform.test.ts"],
             env: { EVENTPULSE_TEST_DIAGNOSTIC_LOG: "off" },
           },
         },

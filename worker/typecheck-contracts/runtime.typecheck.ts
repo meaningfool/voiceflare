@@ -1,4 +1,4 @@
-import type { RunControllerMethods } from "../interview/host/operations.ts";
+import type { RunControllerMethods } from "../runtime-core/host/operations.ts";
 import type { RunControllerMethodName } from "../runtimeController.ts";
 
 // The Run controller's class names its methods alone (worker/runtimeController.ts), so the projects

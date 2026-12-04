@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlClient } from "effect/sql";
-import { applicationStartupBudgetMs as labStartupBudgetMs } from "../../shared/contracts/interviewLifecyclePolicy.ts";
+import { applicationStartupBudgetMs as labStartupBudgetMs } from "../../shared/contracts/runtimeLifecyclePolicy.ts";
 import {
   isRuntimeTranscriptPayload,
   runtimeEndReasons,

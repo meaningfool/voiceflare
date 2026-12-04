@@ -15,7 +15,7 @@ let platform: Platform;
 // Runtime's side: each request names one bounded call to make to the stalling application.
 const callerEntry = `
 import { Effect } from "effect";
-import { deliverSnapshot } from "./worker/interview/host/delivery.ts";
+import { deliverSnapshot } from "./worker/runtime-core/host/delivery.ts";
 import { labStub } from "./worker/runtime/testing/applicationCallbacks.ts";
 import { labCallbacks } from "./worker/runtimeLabDelivery.ts";
 import { createRuntimeHostDelivery } from "./worker/runtimeHostDelivery.ts";

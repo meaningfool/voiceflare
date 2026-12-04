@@ -15,9 +15,9 @@ const checkedRules = new Set([imports, globals, state]);
 type FixtureLine = readonly [code: string, rules: readonly string[]];
 
 /**
- * Fixture modules for the lint policy's fence around the core under `worker/interview/` and its
- * import rules (docs/plans/runtime-target-design.md#code-structure), linted with the repository's
- * `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none passes them all.
+ * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/` and its
+ * import rules (docs/operations/verification.md), linted with the repository's `.oxlintrc.json`.
+ * Each line lists the checked rules it breaks; a line with none passes them all.
  *
  * The import rules are `no-restricted-imports` patterns, one override per piece. They fail open:
  * oxlint keeps only the last matching override's patterns for a file, and a `!` pattern that
@@ -26,12 +26,12 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
-    "worker/interview/lifecycle/lifecycle.ts",
+    "worker/runtime-core/lifecycle/lifecycle.ts",
     [
       ['import { Effect } from "effect";', []],
       ['import { phases } from "./phases.ts";', []],
       ['import type { Callback } from "../../shared/runtimeControllerCallback.ts";', []],
-      ['import { margin } from "../../shared/contracts/interviewLifecyclePolicy.ts";', []],
+      ['import { margin } from "../../shared/contracts/runtimeLifecyclePolicy.ts";', []],
       // lifecycle/ imports nothing from executions/ or designs/.
       ['import { providerLed } from "../designs/providerLed/design.ts";', [imports]],
       // The core does no I/O: not through host/, a driver, a package other than effect or Cloudflare.
@@ -51,14 +51,14 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/record/record.ts",
+    "worker/runtime-core/record/record.ts",
     [
       ['import { carryOut } from "../executions/realtime/carryOut.ts";', [imports]],
       ["export const record = carryOut;", []],
     ],
   ],
   [
-    "worker/interview/run/pass.ts",
+    "worker/runtime-core/run/pass.ts",
     [
       ['import { design } from "../designs/api/design.ts";', []],
       ['import { lifecycle } from "../lifecycle/lifecycle.ts";', []],
@@ -69,7 +69,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/catalog.ts",
+    "worker/runtime-core/catalog.ts",
     [
       ['import { providerLed } from "./designs/providerLed/design.ts";', []],
       ['import type { RuntimeStart } from "../shared/contracts/runtimeStart.ts";', []],
@@ -80,7 +80,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/designs/providerLed/design.ts",
+    "worker/runtime-core/designs/providerLed/design.ts",
     [
       // A design imports only designs/api/.
       ['import { proposal } from "../api/proposal.ts";', []],
@@ -93,17 +93,17 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/designs/api/design.ts",
+    "worker/runtime-core/designs/api/design.ts",
     [
       ['import { Effect } from "effect";', []],
-      ['import { margin } from "../../../shared/contracts/interviewLifecyclePolicy.ts";', []],
+      ['import { margin } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";', []],
       ['import { otherDesign } from "../other/design.ts";', [imports]],
       ['import { providerLed } from "../../designs/providerLed/design.ts";', [imports]],
       ["export const design = [Effect, margin, otherDesign, providerLed];", []],
     ],
   ],
   [
-    "worker/interview/executions/realtime/carryOut.ts",
+    "worker/runtime-core/executions/realtime/carryOut.ts",
     [
       // An execution imports only its contract; only its driver reaches providers.
       ['import type { Events } from "../contract/events.ts";', []],
@@ -119,7 +119,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/executions/realtime/driver.ts",
+    "worker/runtime-core/executions/realtime/driver.ts",
     [
       ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', []],
       ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
@@ -133,7 +133,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/host/store.ts",
+    "worker/runtime-core/host/store.ts",
     [
       ['import { lifecycle } from "../lifecycle/lifecycle.ts";', []],
       ['import { catalog } from "../catalog.ts";', []],
@@ -148,7 +148,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    "worker/interview/run/pass.test.ts",
+    "worker/runtime-core/run/pass.test.ts",
     [
       // Tests may import any piece and keep state.
       ['import { store } from "../host/store.ts";', []],
@@ -160,33 +160,33 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     "worker/runtime.local.ts",
     [
       // Outside, only the Runtime worker's entries import the folder, and only host/.
-      ['import { hostLayer } from "./interview/host/hostLayer.ts";', []],
-      ['import { pass } from "./interview/run/pass.ts";', [imports]],
+      ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', []],
+      ['import { pass } from "./runtime-core/run/pass.ts";', [imports]],
       ["export const entry = [hostLayer, pass];", []],
     ],
   ],
   [
     "worker/runtimeHostDelivery.ts",
     [
-      ['import type { HostRun } from "./interview/host/hostRun.ts";', [imports]],
+      ['import type { HostRun } from "./runtime-core/host/hostRun.ts";', [imports]],
       ["export type Delivery = HostRun;", []],
     ],
   ],
   [
     "worker/lab.ts",
     [
-      ['import { hostLayer } from "./interview/host/hostLayer.ts";', [imports]],
+      ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', [imports]],
       ["export const lab = hostLayer;", []],
     ],
   ],
   [
     "src/lab.ts",
-    [['export const load = () => import("../worker/interview/run/pass.ts");', [imports]]],
+    [['export const load = () => import("../worker/runtime-core/run/pass.ts");', [imports]]],
   ],
   [
     "worker/runtime/testing/platformHost.ts",
     [
-      ['import { pass } from "../../interview/run/pass.ts";', []],
+      ['import { pass } from "../../runtime-core/run/pass.ts";', []],
       ["export const platformHost = pass;", []],
     ],
   ],

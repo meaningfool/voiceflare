@@ -179,10 +179,10 @@ function productionWorkerFiles(root: string): string[] {
     .map((file) => path.join(root, "worker", file));
 }
 
-// Runtime code: the interview runtime, package 7's remaining contracts and the providers.
+// Runtime code: the runtime core, Runtime's own modules and the providers.
 // Browser code is not part of it.
 const runtimeOwner = (relative: string): boolean =>
-  ["worker/runtime/", "worker/interview/", "worker/providers/"].some((prefix) =>
+  ["worker/runtime/", "worker/runtime-core/", "worker/providers/"].some((prefix) =>
     relative.startsWith(prefix),
   );
 
@@ -307,7 +307,7 @@ export function collectRuntimeClockViolations({
 }
 
 /**
- * The three kinds of crossing between Effect and the code around it that Runtime and kit code
+ * The three kinds of crossing between Effect and the code around it that Runtime and provider code
  * keeps to its edge:
  *
  * - `promise`: a promise becomes Effect (`Effect.promise`, `Effect.tryPromise`);
@@ -331,21 +331,21 @@ export type EffectEdge = Readonly<{
 }>;
 
 /**
- * The places in Runtime and kit code where a promise may become Effect, Effect may be launched
- * and an escape hatch may be used. Code anywhere else in Runtime, a kit, a pair or the registry
- * goes through one of them; a new crossing elsewhere is rewritten rather than listed.
+ * The places in Runtime code where a promise may become Effect, Effect may be launched and an
+ * escape hatch may be used. Code anywhere else in Runtime goes through one of them; a new
+ * crossing elsewhere is rewritten rather than listed.
  */
 export const effectEdges: readonly EffectEdge[] = [
   {
-    file: "worker/interview/host/hostLayer.ts",
+    file: "worker/runtime-core/host/hostLayer.ts",
     crossings: ["launch"],
     reason:
-      "The interview host's Durable Object opens it here: the restart of a stored Run runs " +
+      "The host's Durable Object opens it here: the restart of a stored Run runs " +
       "synchronously, so the work it forks goes as far as it can before the first request.",
   },
 
   {
-    file: "worker/interview/host/hostedRun.ts",
+    file: "worker/runtime-core/host/hostedRun.ts",
     crossings: ["promise", "launch"],
     reason:
       "The Run's native edges: the delivery host's authorization, its callbacks and the " +
@@ -353,7 +353,7 @@ export const effectEdges: readonly EffectEdge[] = [
       "stream's bound.",
   },
   {
-    file: "worker/interview/host/diagnosticLog.ts",
+    file: "worker/runtime-core/host/diagnosticLog.ts",
     crossings: ["launch"],
     reason:
       "The Run's diagnostic log: records arrive from synchronous calls, so the 2-second wait " +
@@ -361,14 +361,14 @@ export const effectEdges: readonly EffectEdge[] = [
       "launched on the host's runtime.",
   },
   {
-    file: "worker/interview/host/realtimeHost.ts",
+    file: "worker/runtime-core/host/realtimeHost.ts",
     crossings: ["launch"],
     reason: "Realtime's side connection: its events re-enter the pass loop from native callbacks.",
   },
   {
-    file: "worker/interview/host/alarm.ts",
+    file: "worker/runtime-core/host/alarm.ts",
     crossings: ["promise"],
-    reason: "The interview host's alarm: the Durable Object's alarm storage is a promise API.",
+    reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",
   },
 ];
 
@@ -494,7 +494,7 @@ function effectCrossing(
 }
 
 /**
- * Runtime and kit code turns promises into Effect, launches Effect and uses `…Unsafe` escape
+ * Runtime and provider code turns promises into Effect, launches Effect and uses `…Unsafe` escape
  * hatches only at its listed edges. Each other crossing fails, as does an edge that no longer
  * makes a crossing it lists.
  */
@@ -529,7 +529,7 @@ export function collectEffectEdgeViolations({
   for (const found of crossings)
     if (!edges.some((edge) => allows(edge, found)))
       violations.push(
-        `${found.file}:${found.line} (${found.within}) ${found.match.text}; Runtime and kit ` +
+        `${found.file}:${found.line} (${found.within}) ${found.match.text}; Runtime and provider ` +
           "code crosses between promises and Effect only at a listed edge (effectEdges).",
       );
 

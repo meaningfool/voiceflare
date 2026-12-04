@@ -152,7 +152,7 @@ describe("Runtime clock reads that lint does not see", () => {
     ].join("\n");
 
     await write(root, "worker/providers/openaiRealtime/probe.ts", source);
-    await write(root, "worker/interview/host/probe.ts", source);
+    await write(root, "worker/runtime-core/host/probe.ts", source);
     await write(root, "worker/lab/probe.ts", source);
     await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
     await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
@@ -169,7 +169,7 @@ describe("Runtime clock reads that lint does not see", () => {
 
     expect(collectRuntimeClockViolations({ root }).toSorted()).toEqual(
       [
-        ...reported("worker/interview/host/probe.ts"),
+        ...reported("worker/runtime-core/host/probe.ts"),
         ...reported("worker/providers/openaiRealtime/probe.ts"),
       ].toSorted(),
     );
@@ -221,10 +221,10 @@ function crossingProbe(crossing: string) {
 }
 
 const crossingReport = (file: string, line: number, within: string, text: string) =>
-  `${file}:${line} (${within}) ${text}; Runtime and kit code crosses between promises and ` +
+  `${file}:${line} (${within}) ${text}; Runtime and provider code crosses between promises and ` +
   "Effect only at a listed edge (effectEdges).";
 
-describe("Runtime and kit Effect edge", () => {
+describe("Runtime and provider Effect edge", () => {
   it("reports each crossing in every style of Effect code and outside it, in Runtime code only", async () => {
     for (const { code, text } of crossingForms) {
       const root = await temporaryRoot();

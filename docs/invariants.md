@@ -5,8 +5,10 @@ state corruption, ghost calls or lost results, so a change that would break one 
 a fix. Everything else, from exact timeout values to the list of end reasons, is a
 [changeable default](#changeable-defaults) kept in code and configuration.
 
-The runtime core is `worker/interview/` today; M1 gives it a neutral name (see the
-[plan](plans/m1-m2-provider-led-core.md)). Its I/O edges are `host/` and the execution drivers.
+The runtime core is `worker/runtime-core/`. Its I/O edges are `host/` and the execution drivers.
+Its comments and test names cite identifiers such as `D12`, `R4` or `X3` from the runtime target
+design inherited from EventPulse. M1 retired that design; it stays readable in
+[`docs/plans/` at the `alchemy-cutover-baseline` tag](https://github.com/meaningfool/voiceflare/tree/alchemy-cutover-baseline/docs/plans).
 
 1. **Single ordered pass per event.** Every event enters one ordered inbox and runs one synchronous
    pass (`Translate -> Design -> Lifecycle -> Carry out -> Record`) before the next event begins.
@@ -73,6 +75,6 @@ needed:
 - Exact-sentence closing mechanics and fixed tool-call outputs (until data-returning tools are
   shaped).
 
-Most of the values live in `worker/interview/lifecycle/lifecycle.ts` and
-`worker/shared/contracts/interviewLifecyclePolicy.ts`, and the end reasons in
+Most of the values live in `worker/runtime-core/lifecycle/lifecycle.ts` and
+`worker/shared/contracts/runtimeLifecyclePolicy.ts`, and the end reasons in
 `worker/shared/runtimeControllerCallback.ts`.

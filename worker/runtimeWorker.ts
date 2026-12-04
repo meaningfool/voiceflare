@@ -1,12 +1,12 @@
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect } from "effect";
-import type { RuntimeDeclaration } from "./interview/host/declaration.ts";
-import type { RunControllerMethods } from "./interview/host/operations.ts";
+import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
+import type { RunControllerMethods } from "./runtime-core/host/operations.ts";
 import {
   checkSelectionInput,
   hostCredentialNames,
   selectionCatalog,
-} from "./interview/host/selections.ts";
+} from "./runtime-core/host/selections.ts";
 import { decodeConversationInputCheck } from "./shared/contracts/conversationSelection.ts";
 import {
   RuntimeRefused,

@@ -5,9 +5,9 @@
 // (worker/shared/contracts/runtime.ts).
 //
 // Each method's argument is the delivery itself, typed, as Runtime's delivery makes it
-// (`worker/interview/host/delivery.ts`); Lab decodes it with the callback's contract where it
+// (`worker/runtime-core/host/delivery.ts`); Lab decodes it with the callback's contract where it
 // stores it. A receipt is the method's value. A refusal crosses as `LabRefused`, by its `_tag`,
-// with the status Runtime's delivery reads it by (`worker/interview/host/delivery.ts`): a retryable
+// with the status Runtime's delivery reads it by (`worker/runtime-core/host/delivery.ts`): a retryable
 // status (408, 429, 5xx) is temporary, any other permanent; it carries the receipt Lab stored when
 // it has one. A call Lab did not answer fails Runtime's stub with `RpcCallError`, which its
 // delivery treats as a transport failure.

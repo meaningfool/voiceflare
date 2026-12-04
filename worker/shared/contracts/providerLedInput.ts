@@ -6,7 +6,7 @@ import { serialized } from "../structs.ts";
  * Lab builds and sends it: the model's instructions and its `finish` tool's description, the
  * conversation's duration, an optional farewell, the exact sentence the closing speaks, and an
  * optional cap on the closing, which Runtime reads as 45 s when it is absent. Runtime's
- * provider-led design checks the same contract (`worker/interview/designs/providerLed/design.ts`).
+ * provider-led design checks the same contract (`worker/runtime-core/designs/providerLed/design.ts`).
  * Former formats (`original-interview-input/v1`, `goodbye-interview-input/v1`) are not accepted.
  */
 const text = Schema.String.check(

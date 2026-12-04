@@ -15,8 +15,8 @@ milestone keeps the [runtime invariants](../invariants.md).
   core ports back to EventPulse once. EventPulse stays Realtime-only after that. Any sync after M2
   is optional and not assumed.
 - **Core names drop "interview" in M1**, before the port-back, since voiceflare covers more than
-  interviews: for example `worker/interview/` becomes `worker/runtime-core/`. The lint plugin is
-  already `tools/oxlint/runtime-core/`.
+  interviews: for example the core's folder is `worker/runtime-core/`, like its lint plugin,
+  `tools/oxlint/runtime-core/`.
 - **Local secrets stay in `.dev.vars`**, managed with `pnpm keys`. Varlock was dropped.
 
 ---
@@ -90,17 +90,19 @@ EventPulse once.
      Record marks the reply cut and keeps only what was heard.
    - The known-gap test "4. Interruption not allowed ignores leaked speech (known gap #10)" then
      passes on OpenAI Realtime, loses its `@known-gap` tag and rejoins the default voice run.
-7. **Neutral core naming.**
-   - Rename `worker/interview/` and core internal "interview" references to a neutral runtime name
-     before the port-back. The overrides in `.oxlintrc.json` name the folder and its pieces, so
-     they move with it.
-   - Clean up the comments in `worker/interview/` during the rename, and the same leftovers
-     elsewhere in `worker/` and in `scripts/check-effect-diagnostics.ts`: references to EventPulse's
-     earlier runtime and to its application code, neither of which voiceflare has.
-8. **Retire the runtime target design.**
-   - Delete `docs/plans/runtime-target-design.md` together with the `Plan:` header comments in
-     `worker/interview/` that point to it (106 files today), and update the other files that link
-     to it. Until then it stays, so those links resolve.
+7. **Neutral core naming** (done in [#17](https://github.com/meaningfool/voiceflare/issues/17)).
+   - The core lives in `worker/runtime-core/`, with its overrides in `.oxlintrc.json`; its
+     diagnostics are `run.*`, and its Record's speaker is `agent`.
+   - The comments in the core's modules, elsewhere in `worker/` and in
+     `scripts/check-effect-diagnostics.ts` no longer refer to EventPulse's earlier runtime or to
+     its application code, neither of which voiceflare has. Two traces of that runtime remain: the
+     tests' comparisons with it, which the test suite audit
+     ([#18](https://github.com/meaningfool/voiceflare/issues/18)) reviews, and the code that ends
+     a Run it stored in a Durable Object.
+8. **Retire the runtime target design** (done in
+   [#17](https://github.com/meaningfool/voiceflare/issues/17)).
+   - The design inherited from EventPulse is deleted, together with the header comments in the
+     core that pointed to it. It stays readable at the `alchemy-cutover-baseline` tag.
 9. **One-time port back to EventPulse.**
    - Port M1's clean provider-led Realtime core into EventPulse and verify EventPulse's Realtime
      voice gate passes.

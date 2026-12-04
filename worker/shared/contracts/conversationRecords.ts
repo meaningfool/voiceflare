@@ -3,7 +3,7 @@ import { closedStruct } from "../structs.ts";
 
 /**
  * The records each conversation keeps of itself in its Run's diagnostics, which the Runtime's host
- * keeps (`worker/interview/host/hostedRun.ts`). Where they name where the conversation stands,
+ * keeps (`worker/runtime-core/host/hostedRun.ts`). Where they name where the conversation stands,
  * they use the live events' vocabulary (#1257, as `runtime.conversation_state` since #1230): live,
  * the design's step label; in the closing, whether it speaks a farewell.
  */
