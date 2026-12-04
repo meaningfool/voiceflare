@@ -13,8 +13,7 @@
  * The trace keeps every pass with the stored state before and after it, and every restart, so the
  * invariants the plan states can be checked over it after the fact. The expected values come from
  * the plan, not from the core: Product's lists of outcomes and end reasons (D12), the phase order
- * (D23), 30 s for delivery (D27). X4 is checked on Realtime only: Cascade's requests are stateless
- * text turns, so a call leaves nothing at the provider to answer (Cascade's Carry out, X4).
+ * (D23), 30 s for delivery (D27).
  *
  * The worlds deliver what a provider could: a reply's words only while it is being produced, its
  * audio played only once it has been produced, a call only from a reply still being produced, and
@@ -36,18 +35,11 @@ import type { Design } from "../designs/api/design.ts";
 import { goodbyeDesign } from "../designs/goodbye/design.ts";
 import { originalDesign } from "../designs/original/design.ts";
 import { questionsDesign } from "../designs/questions/design.ts";
-import type { CascadeCommand, CascadeRaw } from "../executions/cascade/messages.ts";
 import type { RealtimeCommand } from "../executions/realtime/messages.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { DeliveredResult } from "../record/result.ts";
-import {
-  feed as feedCascade,
-  onCascade,
-  recorded as cascadeRecorded,
-  requests,
-  sample,
-} from "./cascade.testing.ts";
+import { sample } from "../designs/api/inputSamples.testing.ts";
 import { nextDueAt } from "./clock.ts";
 import type { OutsideEvent } from "./events.ts";
 import type { Stored } from "./pass.ts";
@@ -337,148 +329,7 @@ function realtimeWorld<State, Input, Caps extends readonly AnyCapability[], Time
   };
 }
 
-/** What Cascade's drivers deliver for a command, with or without the Run's session. */
-function cascadeAnswer(command: CascadeCommand, session: boolean): readonly CascadeRaw[] {
-  if (command.driver === "session")
-    return command.op === "release" ? cascadeRecorded.released() : [];
-
-  if (!session) return cascadeRecorded.unavailable(command);
-
-  switch (command.op) {
-    case "finalize":
-      return cascadeRecorded.finalized();
-    case "discard":
-      return cascadeRecorded.discarded();
-    case "listen":
-      return cascadeRecorded.listening(command.opportunityId);
-    case "cancel":
-    case "stop":
-      return command.driver === "output" ? cascadeRecorded.cleared(command.outputId) : [];
-    // A reply and its synthesis are produced and played by the history's own actions.
-    case "respond":
-    case "synthesize":
-    case "finish":
-      return [];
-  }
-}
-
-function cascadeWorld<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
-  input: DesignInput,
-): World<CascadeCommand> {
-  const sim = onCascade(design, input);
-  let connected = false;
-  let restarted = false;
-  let answered = 0;
-  let calls = 0;
-  const completed = new Set<string>();
-  const delivered = new Set<string>();
-  const outputs = () => sim.run().memory.performer?.playback.outputs ?? [];
-
-  const isReply = (outputId: string) =>
-    requests(sim).some(({ responseId }) => responseId === outputId);
-
-  const producing = () =>
-    outputs().find(
-      ({ outputId, stage }) =>
-        isReply(outputId) && !completed.has(outputId) && stage !== "cut" && stage !== "played",
-    );
-
-  const feed = (...messages: readonly CascadeRaw[]) => {
-    if (!restarted) feedCascade(sim, messages);
-  };
-
-  return {
-    host: sim,
-    nextDue: () => nextDueAt(sim.run().memory.clock, sim.run().stored.lifecycle.timers),
-    phase: () => sim.run().stored.lifecycle.phase,
-    connect() {
-      if (connected) return;
-      connected = true;
-      feed(...cascadeRecorded.connected("session-1"));
-    },
-    provider() {
-      const until = sim.commands().length;
-      const sent = sim.commands().slice(answered, until);
-      answered = until;
-
-      for (const command of sent) feedCascade(sim, cascadeAnswer(command, !restarted));
-    },
-    produce() {
-      const reply = producing();
-
-      if (reply !== undefined)
-        feed({ driver: "model", type: "text", responseId: reply.outputId, text: "<words> " });
-    },
-    finish() {
-      const reply = producing();
-
-      if (reply === undefined) return;
-      completed.add(reply.outputId);
-      feed({ driver: "model", type: "completed", responseId: reply.outputId });
-    },
-    play() {
-      // Only an output whose explicit end was sent can be delivered to its end.
-      const finished = new Set(
-        sim
-          .commands()
-          .flatMap((command) =>
-            command.driver === "output" && command.op === "finish" ? [command.outputId] : [],
-          ),
-      );
-
-      const output = outputs().find(
-        ({ outputId, stage }) =>
-          finished.has(outputId) &&
-          !delivered.has(outputId) &&
-          stage !== "cut" &&
-          stage !== "played",
-      );
-
-      if (output === undefined) return;
-      delivered.add(output.outputId);
-      feed(...cascadeRecorded.delivered(output.outputId, sim.now() + 1_000));
-    },
-    speech() {
-      feed(...cascadeRecorded.participantSpeech(["<answer>"]));
-    },
-    turnEnd(transcript) {
-      if (transcript) feed(...cascadeRecorded.participantTurn(["<answer>"]));
-      else feed({ driver: "speech_input", type: "turn_ended" });
-    },
-    call(tool) {
-      const reply = producing();
-
-      if (reply === undefined) return;
-      calls += 1;
-      feed({
-        driver: "model",
-        type: "tool_call",
-        responseId: reply.outputId,
-        callId: `call-${String(calls)}`,
-        name: tool,
-        arguments: "{}",
-      });
-    },
-    failure() {
-      feed({ driver: "speech_input", type: "failed", code: "<failure>" });
-    },
-    connectionLost() {
-      feed({ driver: "session", type: "closed" });
-    },
-    restart(downtimeMs) {
-      answered = sim.commands().length;
-      restarted = true;
-      sim.restart(downtimeMs);
-    },
-    speaks: (command) =>
-      (command.driver === "model" && command.op === "respond") ||
-      (command.driver === "output" && command.op === "synthesize"),
-    toolCalls: null,
-  };
-}
-
-export type ExecutionName = "Realtime" | "Cascade";
+export type ExecutionName = "Realtime";
 
 export type Pairing = Readonly<{
   execution: ExecutionName;
@@ -496,11 +347,6 @@ function pairingsOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
       execution: "Realtime",
       design: name,
       run: (history) => record(realtimeWorld(design, shortened(contract)), history),
-    },
-    {
-      execution: "Cascade",
-      design: name,
-      run: (history) => record(cascadeWorld(design, shortened(contract)), history),
     },
   ];
 }

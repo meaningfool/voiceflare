@@ -16,6 +16,10 @@
  * call through OpenAI's answer, so a separate media attachment is refused, as package 7 refuses
  * it.
  *
+ * A local build may host Realtime on the stand-in at OpenAI's edge
+ * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which needs no key: the Start is
+ * then not refused for OpenAI's missing key, and the driver it reaches is the stand-in.
+ *
  * Piece: host
  * Implements: R12, D19, E6
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
@@ -86,6 +90,8 @@ export type RealtimeHostServices = Readonly<{
   driver: RealtimeDriver["Service"];
   /** The voice Gate's test options this Runtime applies, or none (`gate.ts`). */
   gate: HostGate["Service"];
+  /** Whether the driver is the stand-in at OpenAI's edge, which needs no key. */
+  standIn: boolean;
   /**
    * The host's own services, its clock among them, which the side connection's callbacks run
    * with: the platform calls them outside any Effect.
@@ -452,7 +458,7 @@ export function realtimeHost(
             }),
           });
 
-          if (credentials.openAiKey === null)
+          if (credentials.openAiKey === null && !services.standIn)
             return yield* refuse(
               new Unavailable({ code: missingCredentialsRefusal(realtimeCredentials) }),
             );
@@ -643,7 +649,7 @@ export function realtimeHost(
           callId = readHandle(handle)?.callId ?? call?.callId ?? null;
         }),
       releaseLate: (call) =>
-        credentials.openAiKey === null
+        credentials.openAiKey === null && !services.standIn
           ? Effect.void
           : Effect.asVoid(Effect.forkDetach(hangUp(call.callId))),
     };
@@ -667,20 +673,30 @@ const realtimeSelection: ExecutionSelection = {
   },
 };
 
-/** Realtime, as a Runtime's entry plugs it into the host. */
-export const hostedRealtime: HostedExecution = {
-  selection: realtimeSelection,
-  standIns: false,
-  hosting: Effect.gen(function* () {
-    const hosting = realtimeHost({
-      ctx: (yield* HostPlatform).ctx,
-      store: yield* RunStore,
-      credentials: yield* HostCredentials,
-      driver: yield* RealtimeDriver,
-      gate: yield* HostGate,
-      runtime: yield* Effect.context<never>(),
-    });
+/**
+ * Realtime, as a Runtime's entry plugs it into the host: on OpenAI, or on the stand-in at OpenAI's
+ * edge, which needs no key and which only a local build's entry provides as the host's driver
+ * (`worker/runtime.local.ts`).
+ */
+export function hostedRealtimeOn(options: Readonly<{ standIn: boolean }>): HostedExecution {
+  return {
+    selection: realtimeSelection,
+    standIns: options.standIn,
+    hosting: Effect.gen(function* () {
+      const hosting = realtimeHost({
+        ctx: (yield* HostPlatform).ctx,
+        store: yield* RunStore,
+        credentials: yield* HostCredentials,
+        driver: yield* RealtimeDriver,
+        gate: yield* HostGate,
+        standIn: options.standIn,
+        runtime: yield* Effect.context<never>(),
+      });
 
-    return (on) => on(hosting);
-  }),
-};
+      return (on) => on(hosting);
+    }),
+  };
+}
+
+/** Realtime on OpenAI, as a Runtime's entry plugs it into the host. */
+export const hostedRealtime: HostedExecution = hostedRealtimeOn({ standIn: false });

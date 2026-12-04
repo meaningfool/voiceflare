@@ -65,7 +65,7 @@ export const runtimeProps = (main: string) =>
       compatibility,
       observability,
       workersDev: false,
-      // The Cascade stand-ins and the voice Gate's test options are build constants of a test's
+      // The Realtime stand-in and the voice Gate's test options are build constants of a test's
       // stage, which `pnpm dev` does not define (worker/runtimeLocalConfiguration.ts).
       build: {
         input: {

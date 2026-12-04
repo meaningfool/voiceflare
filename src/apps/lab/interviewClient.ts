@@ -4,9 +4,9 @@ import type { LabRunEndReason } from "./data/labRunStore";
 import type { Transcript, TranscriptCompletionReviewStatus } from "../../shared/browser/transcript";
 
 /**
- * What both Lab clients offer, the Realtime client and the Cascade client: the Lab page starts,
- * follows and ends an interview through this contract alone. Each client adds its own execution
- * settings to `LabInterviewConfig`.
+ * What a Lab client offers, as the Realtime client does: the Lab page starts, follows and ends
+ * an interview through this contract alone. A client adds its own execution settings to
+ * `LabInterviewConfig`.
  */
 export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
@@ -17,8 +17,7 @@ export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" 
 export type LabInterruption = "allowed" | "not_allowed";
 
 /**
- * The participant's language for the run: the Start's `language`, which speech recognition uses
- * on every execution, and speech output too on Cascade.
+ * The participant's language for the run: the Start's `language`, which speech recognition uses.
  */
 export type LabLanguage = "en" | "fr";
 
@@ -140,7 +139,7 @@ export type LabInterviewSession = {
   getTranscriptEvidence: () => LabInterviewTranscriptEvidence;
 };
 
-/** A Lab client: the Realtime client and the Cascade client each start with their own config. */
+/** A Lab client, which starts with its own config, as the Realtime client does. */
 export type LabInterviewClient<Config extends LabInterviewConfig = LabInterviewConfig> = {
   start: (request: LabInterviewStartRequest<Config>) => Promise<LabInterviewSession>;
 };

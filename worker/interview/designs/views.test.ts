@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { sample } from "../run/cascade.testing.ts";
+import { sample } from "./api/inputSamples.testing.ts";
 import type { DesignEvent } from "./api/design.ts";
 import { designHarness } from "./api/harness.testing.ts";
 import { goodbyeDesign } from "./goodbye/design.ts";

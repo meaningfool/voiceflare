@@ -30,8 +30,18 @@ stops at the first failure:
 7. `pnpm test:run`: the unit and platform suites (Vitest), including the live voice suite's
    keyless self-tests of its judgments and report.
 8. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
-   Each starts Runtime and the Lab locally with Alchemy on a stage of its own and runs interviews
-   through them on Runtime's stand-ins for the Cascade providers.
+   Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
+   on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
+   Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
+   recorded as `failed_to_start`, the startup deadline's expiry, and a restart's recovery as
+   `runtime_failed`, delivered to Lab.
+
+   The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
+   it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
+   connection that acknowledges what Runtime sends, and answers the hang-up. Everything above it,
+   from the engine to Lab, runs as in a real Run. Only the harness selects it, through the build
+   constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`, the Lab smoke test
+   and the live voice suite never do.
 
 Besides the TypeScript and Effect rules, the lint policy holds:
 
@@ -53,14 +63,16 @@ staged files. Do not bypass it.
 ## Lab smoke test
 
 `pnpm test:lab-smoke` runs the Lab in Chromium with Playwright. It builds the Lab page, starts
-Runtime and the Lab on a stage of their own with the Cascade stand-ins and no provider key, and
-checks that:
+Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no stand-in and no
+provider key, and checks that:
 
-- the Lab page loads Runtime's combinations and shows Realtime as missing its key;
-- a Cascade interview runs on the stand-ins, with Chromium's fake microphone, to its result in
-  Transcripts.
+- the Lab page boots and reads Runtime's catalog through the Lab;
+- the catalog lists only the three Realtime combinations, each disabled as
+  `(missing OPENAI_API_KEY)`;
+- the page blocks Start.
 
-It reaches no provider and no Cloudflare account. Install the browser once with
+It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
+voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 
 ## Checks on GitHub

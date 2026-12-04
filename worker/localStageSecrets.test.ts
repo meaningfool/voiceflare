@@ -25,4 +25,9 @@ describe("a local stage's Runtime secrets", () => {
 
     expect([...runtimeSecretNames].sort()).toEqual([...declared].sort());
   });
+
+  // Cascade is retired (#14): OpenAI's key is the only one a stage binds and `pnpm dev` asks for.
+  it("are OpenAI's key alone", () => {
+    expect(runtimeSecretNames).toEqual(["OPENAI_API_KEY"]);
+  });
 });

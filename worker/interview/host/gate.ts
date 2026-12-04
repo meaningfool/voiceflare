@@ -5,11 +5,11 @@
  * no interview input or Start names them. A Run under them records `gate.test_options` once, as
  * it starts, and its execution's provider sees:
  *
- * - `noTools`: no tools and no tool choice, on every execution; the instructions are unchanged.
+ * - `noTools`: no tools and no tool choice; the instructions are unchanged.
  * - `suppliedNextQuestion`, in a Questions interview: the reply to the opening step's first
- *   participant turn is `next_question` with no speech, in place of the model's. On Realtime the
- *   call's turn detection starts no reply while it is due, so none competes with it, and OpenAI,
- *   which never saw the supplied call, gets no answer to it. On Cascade the model is not asked.
+ *   participant turn is `next_question` with no speech, in place of the model's. The call's turn
+ *   detection starts no reply while it is due, so none competes with it, and OpenAI, which never
+ *   saw the supplied call, gets no answer to it.
  *
  * The options are applied at the provider's edge, where package 7's sessions applied them: the
  * Run and its execution see a provider that offers no tools and a reply with one tool call, as
@@ -17,15 +17,10 @@
  *
  * Piece: host
  * Implements: none
- * I/O: the Realtime side connection's messages and the Cascade language model's requests.
+ * I/O: the Realtime side connection's messages.
  * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
-import { Context, Effect, Layer, Stream } from "effect";
-import {
-  CascadeLanguageModel,
-  type CascadeProviders,
-  type LanguageModelEvent,
-} from "../../providers/cascade/adapters.ts";
+import { Layer } from "effect";
 import {
   gateTestOptionsRecord,
   type GateSessionOptions,
@@ -56,7 +51,6 @@ export function gateLayer(options: GateTestOptions): Layer.Layer<HostGate> {
     return {
       record: gateTestOptionsRecord(applied),
       realtime: () => realtimeGate(applied),
-      cascade: (providers) => cascadeGate(providers, applied),
     };
   });
 }
@@ -173,61 +167,4 @@ function realtimeGate(options: GateSessionOptions): RealtimeGate {
       };
     },
   };
-}
-
-/**
- * Cascade's providers under a Run's options: the language model gets no tools and no tool
- * choice, and the supplied reply answers the first request that follows a participant turn,
- * with its one tool call and no text, asking no model. It accounts for no tokens, under the
- * model the Run's earlier responses named.
- */
-function cascadeGate(providers: CascadeProviders, options: GateSessionOptions): CascadeProviders {
-  let due = options.suppliedReply;
-  let model: string | null = null;
-
-  const gated = Layer.effectContext(
-    Effect.map(
-      Effect.context<Layer.Success<CascadeProviders>>(),
-      (context): Context.Context<Layer.Success<CascadeProviders>> => {
-        const inner = Context.get(context, CascadeLanguageModel);
-
-        return Context.add(context, CascadeLanguageModel, {
-          usage: inner.usage,
-          respond(request) {
-            const supplied = due;
-
-            if (supplied !== null && request.history.some((turn) => turn.role === "participant")) {
-              due = null;
-
-              const events: LanguageModelEvent[] = [
-                {
-                  kind: "tool_call",
-                  callId: `cascade_supplied_${crypto.randomUUID()}`,
-                  name: supplied.toolName,
-                  arguments: "{}",
-                },
-              ];
-
-              if (model !== null)
-                events.push({ kind: "usage", model, inputTokens: 0, outputTokens: 0 });
-
-              return Stream.fromIterable(events);
-            }
-
-            const sent = options.noTools ? { ...request, tools: [], toolChoice: null } : request;
-
-            return inner.respond(sent).pipe(
-              Stream.tap((event) =>
-                Effect.sync(() => {
-                  if (event.kind === "usage") model = event.model;
-                }),
-              ),
-            );
-          },
-        });
-      },
-    ),
-  );
-
-  return Layer.provide(gated, providers);
 }

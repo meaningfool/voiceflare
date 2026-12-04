@@ -7,7 +7,7 @@ import { originalDesign } from "../../designs/original/design.ts";
 import { questionsDesign } from "../../designs/questions/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
 import type { DeliveredResult } from "../../record/result.ts";
-import { sample } from "../../run/cascade.testing.ts";
+import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,

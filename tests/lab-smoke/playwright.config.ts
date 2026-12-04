@@ -17,10 +17,5 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: origin,
-    // A fake microphone, granted without a prompt: the Cascade interview streams its audio.
-    permissions: ["microphone"],
-    launchOptions: {
-      args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
-    },
   },
 });

@@ -158,7 +158,7 @@ export type RealtimeState = Readonly<{
   expectingAutomatic: boolean;
   /**
    * A move cut what was in flight before the automatic reply OpenAI is starting was reported:
-   * that reply is cut when it arrives, as Cascade cuts the one it started (D17, X2).
+   * that reply is cut when it arrives (D17, X2).
    */
   cutAutomatic: boolean;
   running: Procedure | null;

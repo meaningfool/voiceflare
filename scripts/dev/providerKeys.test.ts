@@ -2,7 +2,14 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { devVarsFile, readDevVars, savedKeys, withKeys, writeDevVars } from "./providerKeys.ts";
+import {
+  devVarsFile,
+  providerKeyNames,
+  readDevVars,
+  savedKeys,
+  withKeys,
+  writeDevVars,
+} from "./providerKeys.ts";
 
 const names = ["OPENAI_API_KEY", "SONIOX_API_KEY", "CEREBRAS_API_KEY"];
 const folders: string[] = [];
@@ -44,6 +51,22 @@ describe("saved provider keys", () => {
         ["OPENAI_API_KEY", "sk-new#1"],
         ["SONIOX_API_KEY", ""],
       ]),
+    );
+  });
+
+  it("asks for OpenAI's key alone and leaves a retired provider's key on disk, unread", () => {
+    const root = project();
+    writeFileSync(join(root, devVarsFile), "SONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY=csk-1\n");
+
+    expect(providerKeyNames).toEqual(["OPENAI_API_KEY"]);
+    expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(new Map());
+    writeDevVars(root, withKeys(readDevVars(root), new Map([["OPENAI_API_KEY", "sk-1"]])));
+
+    expect(readDevVars(root)).toBe(
+      "SONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY=csk-1\nOPENAI_API_KEY='sk-1'\n",
+    );
+    expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(
+      new Map([["OPENAI_API_KEY", "sk-1"]]),
     );
   });
 

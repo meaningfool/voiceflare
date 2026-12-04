@@ -29,9 +29,8 @@ export const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"
 export const defaultRuntimeInterruption = "not_allowed" satisfies RuntimeInterruption;
 
 /**
- * The participant's language for the whole Run, which speech recognition uses and, on Cascade,
- * speech output too. A Start without it gets English; one naming any other language is refused
- * before any provider work.
+ * The participant's language for the whole Run, which speech recognition uses. A Start without it
+ * gets English; one naming any other language is refused before any provider work.
  */
 export const runtimeLanguageValues = Object.freeze(["en", "fr"] as const);
 

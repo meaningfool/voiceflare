@@ -8,7 +8,7 @@
  * already had while live, speaks moves, gives the provider the whole view, builds the closing
  * from the farewell under the step label `closing` without cutting what is in flight, and
  * forwards Ending's operations with the handle it knows. It is a test double, not a model of
- * Cascade or Realtime, and no capability's conformance is claimed for it.
+ * Realtime, and no capability's conformance is claimed for it.
  *
  * Piece: executions/contract (test support)
  * Implements: none

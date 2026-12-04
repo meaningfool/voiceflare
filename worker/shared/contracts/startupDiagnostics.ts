@@ -2,8 +2,8 @@ import { Schema } from "effect";
 
 /**
  * The startup stages every execution shares, Runtime's and the browser's. `sessionConnected` is
- * the execution's session connecting once its provider work exists: Realtime's side connection,
- * or where Cascade's setup fails. An execution's own steps are its own diagnostics. Runtime
+ * the execution's session connecting once its provider work exists: Realtime's side connection.
+ * An execution's own steps are its own diagnostics. Runtime
  * records each stage it reaches in the Run's log as `runtime.startup`.
  */
 export const startupStages = [

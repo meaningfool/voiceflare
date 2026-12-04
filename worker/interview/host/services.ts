@@ -11,7 +11,6 @@
  * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Context, Effect, Layer } from "effect";
-import type { CascadeProviders } from "../../providers/cascade/adapters.ts";
 import type { PreparedModelSession } from "../../providers/openaiRealtime/preparedModelSession.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import { createRuntimeHostDelivery, type ApplicationBindings } from "../../runtimeHostDelivery.ts";
@@ -31,9 +30,6 @@ export type HostEnvironment = ApplicationBindings &
   Readonly<{
     /** OpenAI's key as text, once Runtime's Run controller read it (`worker/runtimeHost.ts`). */
     OPENAI_API_KEY?: string | undefined;
-    SONIOX_API_KEY?: string;
-    GRADIUM_API_KEY?: string;
-    CEREBRAS_API_KEY?: string;
     PROVIDER_HANGUP_TIMEOUT_MS?: string;
     /** The Worker's version, as Runtime's entry reads it from its version metadata binding. */
     VERSION_METADATA?: Readonly<{ id?: string }>;
@@ -135,8 +131,6 @@ export type GateSession = Readonly<{
   record: ReturnType<typeof gateTestOptionsRecord>;
   /** Realtime's edge under the options, made for one call. */
   realtime(): RealtimeGate;
-  /** Cascade's providers under the options, for one session. */
-  cascade(providers: CascadeProviders): CascadeProviders;
 }>;
 
 /**

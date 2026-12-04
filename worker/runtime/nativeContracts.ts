@@ -61,7 +61,7 @@ export function holdsCredential(name: string, credentials: ExecutionCredentials)
 export type ExecutionPartProvider = Readonly<{ provider: string; credential: string }>;
 
 /**
- * One part of an execution, such as Cascade's speech input, and the providers registered for it.
+ * One part of an execution, such as Realtime's model, and the providers registered for it.
  * A Run names one of them; any one whose credential Runtime holds can serve the part.
  */
 export type ExecutionPart = Readonly<{

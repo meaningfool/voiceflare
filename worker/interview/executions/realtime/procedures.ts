@@ -36,7 +36,7 @@ import type { Procedure, ProcedureStep, RealtimeSettings, Turns, ViewSnapshot } 
  */
 export const acknowledgementMs = 5_000;
 
-/** How long a commit of the participant's last words may take: Cascade's settling bound. */
+/** How long a commit of the participant's last words may take. */
 export const inputSettleMs = 10_000;
 
 /** The parameters every tool takes: none (package 7's `finishInterviewTool.parameters`). */

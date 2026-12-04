@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { goodbyeDesign } from "../designs/goodbye/design.ts";
-import {
-  feed as feedCascade,
-  goLive as goLiveOnCascade,
-  onCascade,
-  sample,
-} from "../run/cascade.testing.ts";
+import { sample } from "../designs/api/inputSamples.testing.ts";
 import {
   feed as feedRealtime,
   goLive as goLiveOnRealtime,
@@ -172,20 +167,14 @@ test("D27 · D14 · after a restart a retry already set keeps its time, and deli
   });
 });
 
-test("D12 · S1 · a session the provider closes while live ends the Run as runtime_failed, on both executions", () => {
+test("D12 · S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
   const realtime = onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
   goLiveOnRealtime(realtime);
   feedRealtime(realtime, realtimeDrivers.sessionClosed());
-  const cascade = onCascade(goodbyeDesign, sample("goodbye-interview-input/v1"));
-  goLiveOnCascade(cascade);
-  feedCascade(cascade, [{ driver: "session", type: "closed" }]);
+  const end = realtime.stored().lifecycle.end;
 
   assert.deepEqual(
-    [realtime, cascade].map((sim) => {
-      const end = sim.stored().lifecycle.end;
-
-      return { reason: end?.reason, outcome: end?.outcome };
-    }),
-    [realtime, cascade].map(() => ({ reason: "runtime_failed", outcome: "failed" })),
+    { reason: end?.reason, outcome: end?.outcome },
+    { reason: "runtime_failed", outcome: "failed" },
   );
 });

@@ -8,8 +8,7 @@
  * The catalog lists every kind with its version and what one record says. The payload schemas of
  * the kinds the host records itself are declared here (`hostDiagnostics`), from the interview's
  * own declarations where it has one. An execution declares its own kinds' payloads
- * (`worker/providers/openaiRealtime/diagnostics.ts`, `worker/providers/cascade/diagnostics.ts`),
- * and so does the voice Gate (`worker/shared/contracts/gateTestOptions.ts`); the catalog takes
+ * (`worker/providers/openaiRealtime/diagnostics.ts`), and so does the voice Gate (`worker/shared/contracts/gateTestOptions.ts`); the catalog takes
  * their types alone, so a Runtime build holds no code of an execution it does not offer, nor a
  * local build's options (`scripts/check-runtime-bundle.ts`). A compile-time proof keeps the list
  * and the payloads naming the same kinds.
@@ -27,7 +26,6 @@
  * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Schema } from "effect";
-import type { cascadeDiagnostics } from "../../providers/cascade/diagnostics.ts";
 import type { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
 import {
   closingAssessmentType,
@@ -242,8 +240,7 @@ export const hostDiagnostics = {
  */
 type DiagnosticSchemas = typeof hostDiagnostics &
   typeof gateTestOptionsDiagnostics &
-  Omit<typeof realtimeDiagnostics, "gate.test_options"> &
-  Omit<typeof cascadeDiagnostics, "gate.test_options">;
+  Omit<typeof realtimeDiagnostics, "gate.test_options">;
 
 /** Every kind a Run's diagnostic log holds. */
 export const diagnosticCatalog = {
@@ -297,46 +294,6 @@ export const diagnosticCatalog = {
     "The Gate's supplied reply answered the first participant turn in place of the model's.",
   ),
   "realtime.close_finished": declared("The OpenAI call's hang-up answered."),
-  "cascade.media_attached": declared("The browser's media attached to the Cascade session."),
-  "cascade.media_detached": declared("The browser's media detached, and why."),
-  "cascade.output_started": declared(
-    "An interviewer output opened to the browser, and what it says.",
-  ),
-  "cascade.output_synthesized": declared("Speech output finished synthesizing an output."),
-  "cascade.output_delivered": declared(
-    "The media session delivered an output's end after its last chunk.",
-  ),
-  "cascade.output_cancelled": declared("An output was cancelled."),
-  "cascade.output_cut": declared("A conversing phase cut the output that moved to it."),
-  "cascade.output_failed": declared("An output failed with a provider or media failure."),
-  "cascade.listening_opened": declared("A listening opportunity opened."),
-  "cascade.listening_closed": declared(
-    "A listening opportunity closed, with the chunks it forwarded and discarded.",
-  ),
-  "cascade.turn_ignored": declared("Speech input ended a turn without recognized text."),
-  "cascade.turn_admitted": declared(
-    "One participant turn was admitted; its text is in the transcript, not here.",
-  ),
-  "cascade.input_settled": declared(
-    "Input closed while an opportunity was open, and speech input settled what it heard.",
-  ),
-  "cascade.model_output_item": declared(
-    "One output item the model completed in an output's response.",
-  ),
-  "cascade.model_retry": declared(
-    "The model's provider refused an attempt before any of it streamed, and is asked again.",
-  ),
-  "cascade.model_usage": declared("The model's account of one output's response."),
-  "cascade.speech_output_usage": declared(
-    "The text one output gave speech synthesis, and the audio delivered for it.",
-  ),
-  "cascade.speech_input_usage": declared(
-    "The participant audio one opportunity forwarded to speech input.",
-  ),
-  "cascade.session_lost": declared(
-    "This Runtime instance no longer holds the Run's Cascade session, as after a restart.",
-  ),
-  "cascade.input_failed": declared("Speech input failed."),
 } satisfies Readonly<Record<string, DiagnosticDeclaration>>;
 
 /** A kind the catalog declares. */

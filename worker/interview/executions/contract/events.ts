@@ -25,8 +25,7 @@
  *   words it does not have yet: a restart before the output ends or is cut loses them, and the
  *   result names the gap (decided on #1148).
  * - An output's whole text, once known before the output ends, is reported, so a restart before
- *   the end keeps it (decided on #1148): Cascade's reply, when its model completes it while
- *   synthesis may still stream, as package 7 keeps it then.
+ *   the end keeps it (decided on #1148), as package 7 keeps it then. Realtime reports none.
  *
  * Piece: executions/contract
  * Implements: X7, D22, D29, D9
@@ -91,8 +90,8 @@ export type DriverEvent =
   | Readonly<{ source: "driver"; kind: "output_started"; outputId: string; step: string }>
   /**
    * The output's first words were produced: on Realtime, the first text of the reply's
-   * transcript; on Cascade, the model's first text, or a sentence's start. Reported once, with
-   * OpenAI's reply id on Realtime; Cascade has none (#1273).
+   * transcript. Reported once, with OpenAI's reply id on Realtime, or null for an execution that
+   * has none (#1273).
    */
   | Readonly<{
       source: "driver";
@@ -101,9 +100,9 @@ export type DriverEvent =
       replyId: string | null;
     }>
   /**
-   * The output's whole text is known before the output ends: on Cascade, a reply whose model
-   * completed it. Its end, when it comes, reports the same text. Reported once, never for an
-   * output already cut.
+   * The output's whole text is known before the output ends, as an execution whose model
+   * completes a reply before its speech ends knows it. Its end, when it comes, reports the same
+   * text. Reported once, never for an output already cut.
    */
   | Readonly<{
       source: "driver";

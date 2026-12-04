@@ -13,7 +13,7 @@ import { questionsDesign } from "../designs/questions/design.ts";
 import { closingInstruction } from "../executions/realtime/closing.ts";
 import { defaultRealtime } from "../executions/realtime/performer.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
-import { sample } from "./cascade.testing.ts";
+import { sample } from "../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "./claims.testing.ts";
 import {
   fakeOpenAi,

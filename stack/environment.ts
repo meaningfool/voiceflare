@@ -8,25 +8,10 @@ import { stageVariables } from "./stageVariables.ts";
 export { stageVariables } from "./stageVariables.ts";
 
 /**
- * An utterance the speech-input stand-in recognizes by its length, as Runtime's build constant
- * carries it (`StandInUtterance` in worker/providers/cascade/testing/standIns.ts).
- */
-export type StandInUtterance = Readonly<{
-  text: string;
-  durationSeconds: number;
-  segments?: readonly Readonly<{ text: string; startSeconds: number; endSeconds: number }>[];
-}>;
-
-/**
  * Runtime's provider keys, each optional; worker/localStageSecrets.test.ts keeps this list equal to
  * the keys the full Runtime's providers declare.
  */
-export const runtimeSecretNames = [
-  "OPENAI_API_KEY",
-  "SONIOX_API_KEY",
-  "GRADIUM_API_KEY",
-  "CEREBRAS_API_KEY",
-] as const;
+export const runtimeSecretNames = ["OPENAI_API_KEY"] as const;
 
 export type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
@@ -34,13 +19,12 @@ export type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 export const stackAssets = { directory: "dist/lab/client", build: "build" } as const;
 
 export type LocalStageOptions = Readonly<{
-  /** Build Runtime with the Cascade stand-ins, which call no provider. */
-  cascadeStandIns: boolean;
   /**
-   * The utterances the speech-input stand-in recognizes by their length, such as a test's
-   * recorded answers.
+   * Build Runtime with the Realtime stand-in at OpenAI's edge, which needs no key and calls no
+   * provider (worker/providers/openaiRealtime/testing/standInDriver.ts). Only the stack's harness
+   * tests set it (stack/harness.setup.ts).
    */
-  cascadeStandInUtterances?: readonly StandInUtterance[];
+  realtimeStandIn: boolean;
   /** The voice Gate's test options (#1059), which only a test's Runtime has. */
   gate?: GateTestOptions;
   /** The port Lab must listen on, when its origin is fixed before starting. */
@@ -59,8 +43,7 @@ export interface LocalStageEnvironment {
  * JavaScript expression the bundler substitutes.
  */
 export type RuntimeDefines = Readonly<{
-  LOCAL_CASCADE_STAND_INS?: "true";
-  LOCAL_CASCADE_STAND_IN_UTTERANCES?: string;
+  LOCAL_REALTIME_STAND_IN?: "true";
   LOCAL_GATE_NO_TOOLS?: "true";
   LOCAL_GATE_SUPPLIED_NEXT_QUESTION?: "true";
 }>;
@@ -95,14 +78,7 @@ export function localStageEnvironment(
   local.DO_NOT_TRACK = "1";
   local.XDG_STATE_HOME = join(checkout, ".alchemy/xdg-state");
 
-  if (options.cascadeStandIns) {
-    local[stageVariables.cascadeStandIns] = "true";
-
-    if (options.cascadeStandInUtterances !== undefined)
-      local[stageVariables.cascadeStandInUtterances] = JSON.stringify(
-        options.cascadeStandInUtterances,
-      );
-  }
+  if (options.realtimeStandIn) local[stageVariables.realtimeStandIn] = "true";
 
   if (options.gate?.noTools === true) local[stageVariables.gateNoTools] = "true";
 
@@ -122,22 +98,11 @@ export function localStageEnvironment(
  * each as the JavaScript expression the bundler substitutes. `pnpm dev` defines none.
  */
 export function runtimeDefines(
-  configuration: Readonly<{
-    cascadeStandIns: boolean;
-    cascadeStandInUtterances?: readonly StandInUtterance[] | undefined;
-    gate?: GateTestOptions;
-  }>,
+  configuration: Readonly<{ realtimeStandIn: boolean; gate?: GateTestOptions }>,
 ): RuntimeDefines {
   const defines: Writable<RuntimeDefines> = {};
 
-  if (configuration.cascadeStandIns) {
-    defines.LOCAL_CASCADE_STAND_INS = "true";
-
-    if (configuration.cascadeStandInUtterances !== undefined)
-      defines.LOCAL_CASCADE_STAND_IN_UTTERANCES = JSON.stringify(
-        configuration.cascadeStandInUtterances,
-      );
-  }
+  if (configuration.realtimeStandIn) defines.LOCAL_REALTIME_STAND_IN = "true";
 
   if (configuration.gate?.noTools === true) defines.LOCAL_GATE_NO_TOOLS = "true";
 

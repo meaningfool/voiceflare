@@ -232,7 +232,8 @@ export type RealtimeProviderDriver = Readonly<{
 /**
  * The Realtime driver as a service. A Realtime session reaches OpenAI only through it, so a
  * test substitutes the driver by providing another Layer, the kit's test version
- * (`testing/testDriver.ts`), as Cascade's stand-ins replace its providers.
+ * (`testing/testDriver.ts`), or the stand-in the stack's harness tests build Runtime with
+ * (`testing/standInDriver.ts`).
  */
 export class RealtimeDriver extends Context.Service<RealtimeDriver, RealtimeProviderDriver>()(
   "providers/openaiRealtime/RealtimeDriver",

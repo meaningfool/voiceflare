@@ -7,7 +7,7 @@ import { noTimers, propose, Schema, type Design } from "../../designs/api/design
 import { toolViewsDesign, toolViewsInput } from "../../designs/api/toolViews.testing.ts";
 import { goodbyeDesign } from "../../designs/goodbye/design.ts";
 import { questionsDesign } from "../../designs/questions/design.ts";
-import { sample } from "../../run/cascade.testing.ts";
+import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,

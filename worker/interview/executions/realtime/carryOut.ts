@@ -28,7 +28,7 @@
  * - X5, D13, D17: one procedure at a time, written as data. A `speak` that cuts cuts what is in
  *   flight at once (the move wins) and pre-empts; one that lets the output finish waits for it.
  *   An automatic reply OpenAI started at a turn's end and has not reported yet is in flight too:
- *   the move cuts it when it arrives, as Cascade cuts the one it started in that pass (X1).
+ *   the move cuts it when it arrives (X1).
  *   A session update is built when its step runs, from the view current then.
  * - Output stages: each reply Carry out asks for is an output from then on, requested, with its
  *   procedure's id as its identity (the closing's, the one the Lifecycle names, filed under
@@ -230,7 +230,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
  * automatic step started, or one in an automatic step with no procedure running. A reply of a
  * procedure no longer running, or one already cut, may not play either. Any other is cancelled
  * before it is heard. The automatic reply a move cut before OpenAI reported it is cut now, and
- * the Record marks it cut, as Cascade's (D17).
+ * the Record marks it cut (D17).
  */
 function admitReply(work: Work, outputId: string, live: boolean): Work {
   const output = outputOf(work.state, outputId);

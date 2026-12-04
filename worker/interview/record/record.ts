@@ -12,7 +12,7 @@
  * Design's faults (X10) are kept. So are the usage the execution reports (D29, `usage.ts`) and
  * the final-input evidence: how settling the last answer came out, as the execution answered it,
  * and the commit that holds it. An output's text is filed when it ends, or earlier when the
- * execution knows it whole before the end, as Cascade's reply once its model completed it. That
+ * execution knows it whole before the end (`output_text_final`). That
  * an output produced its first words is kept too, so that a restart can tell which outputs it
  * lost with words and without their text: it lived only in the lost execution's memory, so the
  * Record keeps them as lost, and the result names the gap (D14; decided on #1148). With an

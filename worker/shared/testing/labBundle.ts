@@ -52,7 +52,7 @@ export function buildLabBundle(substitute?: Readonly<{ from: string; to: string 
       ],
       {
         cwd: checkout,
-        env: localStageEnvironment(process.env, checkout, { cascadeStandIns: false }),
+        env: localStageEnvironment(process.env, checkout, { realtimeStandIn: false }),
         encoding: "utf8",
       },
     );

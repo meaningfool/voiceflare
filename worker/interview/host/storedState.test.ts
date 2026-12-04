@@ -169,7 +169,7 @@ describe("D30 · the host's stored shapes", () => {
       exchangeId: "exchange-1",
       selection: {
         conversation: { id: "original-interview", version: 1 },
-        execution: { id: "cascade", version: 1 },
+        execution: { id: "realtime", version: 1 },
       },
       contract: "original-interview-input/v1",
       input: { instructions: "<instructions>" },

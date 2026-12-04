@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { cascadeExecution } from "../executions/cascade/performer.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
+import { defaultRealtime } from "../executions/realtime/performer.ts";
 import { simulate } from "../run/simulation.testing.ts";
 import { startRun } from "../run/start.ts";
 import { markedDesign, markerCapability, unmarkedDesign } from "./marker.testing.ts";
@@ -14,8 +14,8 @@ const offering = {
   capabilities: [...fakeExecution.capabilities, markerCapability],
 };
 
-test("E7 · Cascade · a design requiring a capability Cascade does not offer is refused at Start", () => {
-  const started = startRun({ design: markedDesign, execution: cascadeExecution, input, now: 0 });
+test("E7 · Realtime · a design requiring a capability Realtime does not offer is refused at Start", () => {
+  const started = startRun({ design: markedDesign, execution: defaultRealtime, input, now: 0 });
 
   assert.deepEqual(started, { kind: "refused", cause: "capabilities", missing: ["test_marker"] });
 });

@@ -16,6 +16,7 @@ import {
   postJson,
   request,
   runState,
+  sdpOfferWithheldSideConnection,
   startLabRun,
   until,
 } from "./harness.ts";
@@ -67,34 +68,30 @@ test(
 );
 
 test(
-  "a Run on the Cascade stand-ins started through Lab goes live, stops, and Lab records its result",
-  Effect.scoped(
-    Effect.gen(function* () {
-      const deployedUrls = yield* urls;
-      const run = yield* goLive(deployedUrls);
+  "a Realtime Run on the stand-in started through Lab goes live, stops, and Lab records its result",
+  Effect.gen(function* () {
+    const deployedUrls = yield* urls;
+    const run = yield* goLive(deployedUrls);
 
-      expect(run.started.status).toBe(200);
-      expect(run.mediaOpened).toBe(true);
-      expect(run.phase).toBe("live");
+    expect(run.started.status).toBe(200);
+    expect(run.phase).toBe("live");
 
-      const stopped = yield* postJson(
-        `${deployedUrls.lab}/_api/runtime/runs/${run.runId}/complete`,
-        { endReason: "participant_stopped" },
-      );
+    const stopped = yield* postJson(`${deployedUrls.lab}/_api/runtime/runs/${run.runId}/complete`, {
+      endReason: "participant_stopped",
+    });
 
-      const stored = yield* until(
-        labRun(deployedUrls.lab, run.runId),
-        (labRecord) => labRecord?.terminalResult !== undefined,
-      );
+    const stored = yield* until(
+      labRun(deployedUrls.lab, run.runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+    );
 
-      expect(stopped.status).toBe(202);
-      expect(stored?.endReason).toBe("participant_stopped");
-      expect(stored?.terminalResult).toMatchObject({
-        outcome: "completed",
-        reason: "participant_stopped",
-      });
-    }),
-  ),
+    expect(stopped.status).toBe(202);
+    expect(stored?.endReason).toBe("participant_stopped");
+    expect(stored?.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "participant_stopped",
+    });
+  }),
   60_000,
 );
 
@@ -104,8 +101,8 @@ test(
   "a Lab Start that Runtime refuses after Lab sent it is stopped by its startup deadline, and Lab records it failed_to_start",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
-    // An input Cascade's media connection refuses, which Runtime reads only once Lab sent the Start.
-    const { started, runId } = yield* startLabRun(lab, { unexpected: true });
+    // A malformed offer, which Runtime reads only once Lab sent the Start.
+    const { started, runId } = yield* startLabRun(lab, { sdp: "not a session description" });
 
     // Lab's startup deadline sends the required stop over Runtime's RPC method, from its
     // settlement callback; Runtime never accepted the Run, so Lab records the failed start itself.
@@ -115,9 +112,7 @@ test(
     );
 
     expect(started.status).toBe(400);
-    expect(yield* jsonBody(Refusal)(started.body)).toEqual({
-      error: "invalid_cascade_media_connection",
-    });
+    expect(yield* jsonBody(Refusal)(started.body)).toEqual({ error: "invalid_sdp_offer" });
     expect(stored?.terminalResult).toMatchObject({ outcome: "failed_to_start" });
     expect(yield* runState(runtime, runId)).toBeUndefined();
   }),
@@ -128,8 +123,9 @@ test(
   "a Lab Run that never goes live fails at its startup deadline, whose required stop ends it in Runtime",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
-    // Runtime accepts the Start; with no media attached, the Run never goes live.
-    const { started, runId } = yield* startLabRun(lab);
+    // Runtime accepts the Start; OpenAI never opens the call's side connection, so the Run stays
+    // starting, as it would with no media.
+    const { started, runId } = yield* startLabRun(lab, { sdp: sdpOfferWithheldSideConnection });
 
     expect(started.status).toBe(200);
     expect((yield* runState(runtime, runId))?.phase).not.toBe("live");
