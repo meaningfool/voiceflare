@@ -1,0 +1,62 @@
+name: Voice
+
+# Paid live voice runs on OpenAI Realtime, with the repository secret OPENAI_API_KEY. Started by
+# hand only: there is no pull_request or pull_request_target trigger, so a pull request can neither
+# start a paid run nor read the secret. Start it on a reviewed branch, or name a reviewed commit.
+# `pnpm test:voice` is the live voice suite's runner; the suite itself lands with #5.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character SHA of the reviewed commit to test (empty for the branch it starts on)
+        required: false
+        default: ""
+
+# One paid run at a time; a newer dispatch waits for the running one.
+concurrency:
+  group: voice
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check the commit to test
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [ -n "$SHA" ] && ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # The only step that sees the key.
+      - name: Run the live voice suite
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: pnpm test:voice
