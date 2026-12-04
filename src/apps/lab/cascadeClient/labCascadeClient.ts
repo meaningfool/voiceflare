@@ -1,22 +1,18 @@
+import { Result } from "effect";
 import {
   cascadeMediaConnectionProfile,
-  decodeCascadeMediaStartReply,
   decodeCascadeMediaServerMessage,
   type CascadeMediaConnectionReply,
 } from "../../../../worker/shared/contracts/cascadeMedia.ts";
-import {
-  decodeConversationInputRefusal,
-  isMissingCredentialsRefusal,
-} from "../../../../worker/shared/contracts/conversationSelection.ts";
+import { isMissingCredentialsRefusal } from "../../../../worker/shared/contracts/conversationSelection.ts";
+import { labApiUrls, labRunOf, startLabRun } from "../data/labApiClient";
 import type { LabCascadeExecutionSettings } from "./labCascadeSettings";
-import {
-  findLabInterviewInputBuilder,
-  type LabInterviewInput,
-  type LabInterviewInputBuilder,
-} from "../data/conversationPresets";
+import { findLabInterviewInputBuilder, type LabInterviewInput } from "../data/conversationPresets";
 import { readLabOutcome, type LabRunDetail, type LabRunEndReason } from "../data/labRunStore";
 import {
   createLabInterviewStatusChannel,
+  labConversationLabel,
+  type LabConversationState,
   type LabInterviewClient,
   type LabInterviewConfig,
   type LabInterviewEndResult,
@@ -30,12 +26,10 @@ import {
 import {
   decodeLabConversationState,
   decodeLabEndingEvent,
-  decodeLabStartupDisposition,
+  readLabStartup,
 } from "../realtimeClient/openAiLabRealtimeClient";
 import {
   deriveLabAttemptRunId,
-  LAB_RUN_ID_HEADER,
-  LAB_RUN_STARTED_AT_HEADER,
   requestRuntimeClose,
   sendRuntimeMediaReady,
   sendRuntimePresence,
@@ -58,18 +52,21 @@ export type LabCascadeClientOptions = Readonly<{
 }>;
 
 const startupBoundMs = 35_000;
+
 /**
  * Runtime announces a normal end once the closing has had time to play, plus its two-second
  * margin. Should that announcement be lost, the page leaves Live this long after the closing
  * finished playing locally.
  */
 const endingAnnouncementBoundMs = 5_000;
+
 /** Lab's default maximum Goodbye duration, as the Realtime client applies it. */
 const defaultClosingDurationMs = 45_000;
 
 /** The Cascade client's interview: the shared config and the Cascade settings it sends. */
 export type LabCascadeClientConfig = LabInterviewConfig & {
-  cascadeSettings?: LabCascadeExecutionSettings | undefined;
+  /** Every component's provider and settings: a Cascade Start names all three. */
+  cascadeSettings: LabCascadeExecutionSettings;
 };
 
 export type LabCascadeClient = LabInterviewClient<LabCascadeClientConfig>;
@@ -83,27 +80,17 @@ type CascadeStartBody = {
   agentInput: LabInterviewInput;
   reasoningEffort: LabInterviewConfig["reasoningEffort"];
   promptProvenance?: NonNullable<LabInterviewStartRequest["promptProvenance"]>;
-  executionSettings?: LabCascadeExecutionSettings;
+  executionSettings: LabCascadeExecutionSettings;
+  interruption: LabInterviewConfig["interruption"];
+  language: LabInterviewConfig["language"];
 };
-
-/**
- * A refused Start's code when the page shows it: Runtime lacks the credential of a chosen
- * provider. Lab answers a Start with the refusal of Runtime's input check.
- */
-async function readStartRefusal(response: Response): Promise<string | undefined> {
-  try {
-    const refusal = decodeConversationInputRefusal(await response.json());
-    return isMissingCredentialsRefusal(refusal) ? refusal : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export function createLabCascadeClient(options: LabCascadeClientOptions): LabCascadeClient {
   return {
     async start(request) {
       const participation = new CascadeParticipation(options, request);
       await participation.start();
+
       return participation;
     },
   };
@@ -142,10 +129,12 @@ class CascadePlayback {
     if (this.#closed || this.#cleared.has(outputId)) return;
     const bytes = Uint8Array.from(atob(audio), (character) => character.charCodeAt(0));
     const samples = Math.floor(bytes.length / 2);
+
     if (samples === 0) return;
     const buffer = this.#context.createBuffer(1, samples, this.#context.sampleRate);
     const channel = buffer.getChannelData(0);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
     for (let sample = 0; sample < samples; sample += 1)
       channel[sample] = view.getInt16(sample * 2, true) / 0x8000;
     const source = this.#context.createBufferSource();
@@ -189,12 +178,14 @@ class CascadePlayback {
       return;
     const waiting = this.#played.get(outputId) ?? [];
     this.#played.delete(outputId);
+
     for (const resolve of waiting) resolve();
   }
 
   /** Stops an output's scheduled audio at once; its later chunks are discarded. */
   clear(outputId: string | null): void {
     if (outputId !== null) this.#cleared.add(outputId);
+
     for (const source of this.#sources) {
       try {
         source.stop();
@@ -202,6 +193,7 @@ class CascadePlayback {
         /* An already stopped chunk has nothing left to clear. */
       }
     }
+
     this.#sources.clear();
     this.#playhead = 0;
   }
@@ -243,6 +235,7 @@ class CascadeCapture {
     muted.connect(this.#context.destination);
     this.#processor.addEventListener("audioprocess", (event) => {
       const opportunityId = this.#opportunityId;
+
       if (opportunityId === null) return;
       send(opportunityId, encodePcm(event.inputBuffer.getChannelData(0)));
     });
@@ -264,13 +257,17 @@ class CascadeCapture {
 function encodePcm(samples: Float32Array): string {
   const bytes = new Uint8Array(samples.length * 2);
   const view = new DataView(bytes.buffer);
+
   for (let index = 0; index < samples.length; index += 1) {
     const sample = Math.max(-1, Math.min(1, samples[index] ?? 0));
     view.setInt16(index * 2, Math.round(sample * 0x7fff), true);
   }
+
   let binary = "";
+
   for (let index = 0; index < bytes.length; index += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+
   return btoa(binary);
 }
 
@@ -287,8 +284,6 @@ class CascadeParticipation implements LabInterviewSession {
   });
   readonly #recovery = new AbortController();
   #identity: LabInterviewRunIdentity | null = null;
-  /** The selected Conversation's input builder, found once at start. */
-  #inputBuilder: LabInterviewInputBuilder | null = null;
   #playback: CascadePlayback | null = null;
   #capture: CascadeCapture | null = null;
   /** The listening opportunity the server offered last; the browser listens once it played. */
@@ -310,7 +305,7 @@ class CascadeParticipation implements LabInterviewSession {
   /** Leaves Live should Runtime's announcement after the played closing be lost. */
   #announcementBound: ReturnType<typeof setTimeout> | null = null;
   /** Runtime's accepted Conversation state, once reported. */
-  #conversation: Readonly<{ state: string; deadlineAt: number | null }> | undefined;
+  #conversation: LabConversationState | undefined;
   #requestedEnd: LabRunEndReason | null = null;
   /** The code a refused Start carried, which the page shows: Runtime lacks a provider's key. */
   #startRefusal: string | undefined;
@@ -345,6 +340,7 @@ class CascadeParticipation implements LabInterviewSession {
 
   get handle(): LabInterviewRunIdentity {
     if (this.#identity === null) throw new Error("lab_run_not_allocated");
+
     return this.#identity;
   }
 
@@ -366,6 +362,7 @@ class CascadeParticipation implements LabInterviewSession {
       await this.#start();
     } catch (error) {
       this.#beginEnding();
+
       if (this.#identity === null) throw error;
       void this.#requestEnd("runtime_failed").catch(() => undefined);
       this.#notify({
@@ -378,23 +375,27 @@ class CascadeParticipation implements LabInterviewSession {
 
   async #start(): Promise<void> {
     const config = this.#request.runtimeConfig;
+
     if (!Number.isSafeInteger(config.maxDurationMs) || config.maxDurationMs <= 0)
       throw new Error("invalid_lab_duration");
+
     if (config.selection === undefined) throw new Error("conversation_selection_missing");
-    const fetchImpl = this.#options.fetchImpl ?? fetch;
     const inputBuilder = findLabInterviewInputBuilder(config.selection);
+
     if (inputBuilder === undefined) throw new Error("conversation_selection_unavailable");
-    this.#inputBuilder = inputBuilder;
     // Incomplete input is refused here, before the microphone is requested.
     const agentInput = inputBuilder.build(config);
     // The page contract: the microphone track stays disabled outside listening, and the same
     // live track is re-enabled for each listening opportunity.
     this.#microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
     this.#setMicrophone(false);
+
     if (this.#ended) {
       this.#stopMicrophone();
+
       return;
     }
+
     const body: CascadeStartBody = {
       attemptId: this.#attemptId,
       profile: cascadeMediaConnectionProfile,
@@ -402,32 +403,54 @@ class CascadeParticipation implements LabInterviewSession {
       selection: config.selection,
       agentInput,
       reasoningEffort: config.reasoningEffort,
+      executionSettings: config.cascadeSettings,
+      interruption: config.interruption,
+      language: config.language,
     };
+
     if (this.#request.promptProvenance !== undefined)
       body.promptProvenance = this.#request.promptProvenance;
-    if (config.cascadeSettings !== undefined) body.executionSettings = config.cascadeSettings;
-    const response = await fetchImpl(new URL("/_api/runtime/runs", this.#options.labWorkerUrl), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+
+    const answer = await startLabRun(this.#options.labWorkerUrl, body, {
+      fetchImpl: this.#options.fetchImpl,
       signal: AbortSignal.timeout(startupBoundMs),
     });
-    // Read before the Run is allocated, so its failed outcome can name the refusal.
-    if (!response.ok) this.#startRefusal = await readStartRefusal(response);
-    const runId = response.headers.get(LAB_RUN_ID_HEADER)?.trim() ?? "";
-    const startedAt = Number(response.headers.get(LAB_RUN_STARTED_AT_HEADER));
-    if (runId.length > 0 && Number.isSafeInteger(startedAt)) this.#allocate({ runId, startedAt });
-    if (!response.ok || this.#identity === null)
-      throw new Error(this.#startRefusal ?? `cascade_start_failed:${String(response.status)}`);
+
+    // Read before the Run is allocated, so its failed outcome can name the refusal: Lab answers a
+    // Start with the refusal of Runtime's input check, which the page shows when Runtime lacks the
+    // credential of a chosen provider.
+    const refused = answer.refusal?.code ?? null;
+
+    if (refused !== null && isMissingCredentialsRefusal(refused)) this.#startRefusal = refused;
+    const allocated = labRunOf(answer.headers);
+
+    if (allocated !== null) this.#allocate(allocated);
+
+    if (answer.refusal !== null || this.#identity === null)
+      throw new Error(
+        this.#startRefusal ??
+          `cascade_start_failed:${String(answer.refusal === null ? answer.status : answer.refusal.status)}`,
+      );
+
     if (this.handle.runId !== deriveLabAttemptRunId(this.#attemptId))
       throw new Error("lab_connection_identity_mismatch");
-    const accepted = decodeCascadeMediaStartReply(await response.json());
-    if (accepted.runId !== this.handle.runId || accepted.exchangeId !== this.#exchangeId)
+    const decoded = await answer.reply();
+
+    if (Result.isFailure(decoded)) throw new Error("cascade_connection_reply_invalid");
+    const accepted = decoded.success;
+
+    if (
+      "diagnostics" in accepted ||
+      accepted.runId !== this.handle.runId ||
+      accepted.exchangeId !== this.#exchangeId
+    )
       throw new Error("cascade_connection_reply_mismatch");
     const reply = accepted.reply;
+
     if (this.#ended) return;
     this.#playback = new CascadePlayback(reply.output);
     const microphone = this.#microphone;
+
     if (microphone === null) return;
     this.#capture = new CascadeCapture(microphone, reply.input, (opportunityId, audio) =>
       this.#socket?.send(JSON.stringify({ type: "input.audio", opportunityId, audio })),
@@ -452,19 +475,24 @@ class CascadeParticipation implements LabInterviewSession {
   #notify(status: LabInterviewStatus): void {
     const projected =
       this.#conversation === undefined ? status : { ...status, conversation: this.#conversation };
+
     this.#channel.notify(projected);
     this.#request.onStatus?.(projected);
   }
 
   #attachMedia(): void {
     const url = new URL(
-      `/_api/runtime/runs/${encodeURIComponent(this.handle.runId)}/media`,
-      this.#options.labWorkerUrl,
+      labApiUrls(this.#options.labWorkerUrl).runtime.attachMedia({
+        params: { runId: this.handle.runId },
+      }),
     );
+
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+
     const socket = (this.#options.openMediaSocket ?? ((target) => new WebSocket(target)))(
       url.toString(),
     );
+
     this.#socket = socket;
     socket.addEventListener("open", () => {
       // Readiness: the attachment is open and the output element is in place.
@@ -477,6 +505,7 @@ class CascadeParticipation implements LabInterviewSession {
     socket.addEventListener("message", (event) => this.#receive(event));
     socket.addEventListener("close", () => {
       this.#socket = null;
+
       // The attachment dropped during the closing: nothing more can play there, so the page
       // leaves Live at once instead of waiting for Runtime's announcement.
       if (this.#closing) this.#beginEnding();
@@ -486,11 +515,13 @@ class CascadeParticipation implements LabInterviewSession {
   #receive(event: MessageEvent): void {
     if (this.#leftLive || typeof event.data !== "string") return;
     let message;
+
     try {
       message = decodeCascadeMediaServerMessage(JSON.parse(event.data));
     } catch {
       return;
     }
+
     switch (message.type) {
       case "output.started":
         this.#closeListening();
@@ -522,7 +553,9 @@ class CascadeParticipation implements LabInterviewSession {
    */
   async #openListening(opportunityId: string, afterOutputId: string | null): Promise<void> {
     this.#opportunityId = opportunityId;
+
     if (afterOutputId !== null) await this.#playback?.played(afterOutputId);
+
     if (this.#ended || this.#opportunityId !== opportunityId) return;
     this.#setMicrophone(true);
     this.#capture?.listen(opportunityId);
@@ -541,46 +574,52 @@ class CascadeParticipation implements LabInterviewSession {
 
   #observeEnding(): void {
     const config = this.#request.runtimeConfig;
-    const url = new URL("/_api/runtime/events", this.#options.labWorkerUrl);
+    const url = new URL(labApiUrls(this.#options.labWorkerUrl).runtime.events());
     url.searchParams.set("runId", this.handle.runId);
-    // The stream outlasts interviewing, then Goodbye's own maximum or the finishing allowance.
+    // The stream outlasts interviewing, then the closing's own maximum duration.
     url.searchParams.set(
       "durationMs",
       String(
         config.maxDurationMs +
           25_000 +
-          (this.#inputBuilder?.closingLimit === true
-            ? (config.maximumClosingDurationMs ?? defaultClosingDurationMs)
-            : 10_000),
+          (config.maximumClosingDurationMs ?? defaultClosingDurationMs),
       ),
     );
     const events = new EventSource(url);
     this.#events = events;
-    // The page shows Runtime's accepted Conversation state. Once participation has finished,
-    // as when Goodbye starts, the microphone stops: no participant input follows.
+    // The page shows Runtime's accepted Conversation state. Once the closing starts, the
+    // microphone stops: no participant input follows.
     events.addEventListener("runtime.conversation_state", (event) => {
       if (this.#ended || !(event instanceof MessageEvent) || typeof event.data !== "string") return;
       let accepted;
+
       try {
-        accepted = decodeLabConversationState(JSON.parse(event.data));
+        accepted = decodeLabConversationState(event.data);
       } catch {
         return;
       }
+
       this.#conversation = accepted;
-      if (accepted.state === "goodbye" || accepted.state === "finishing") {
+
+      if (accepted.phase === "closing") {
         this.#closing = true;
         this.#stopMicrophone();
       }
+
       const status = this.#channel.getStatus();
-      if (status.phase === "live") this.#notify({ ...status, label: accepted.state });
+
+      if (status.phase === "live")
+        this.#notify({ ...status, label: labConversationLabel(accepted) });
     });
     events.addEventListener("runtime.ending", (event) => {
       if (!(event instanceof MessageEvent) || typeof event.data !== "string") return;
+
       try {
-        decodeLabEndingEvent(JSON.parse(event.data));
+        decodeLabEndingEvent(event.data);
       } catch {
         return;
       }
+
       this.#endAnnounced = true;
       // Runtime announces a normal end once the closing has had time to play, and every other
       // end at once: either way the page leaves Live now, and a page that already left, as at
@@ -595,27 +634,28 @@ class CascadeParticipation implements LabInterviewSession {
   async #awaitStartup(deadlineAt: number): Promise<void> {
     while (!this.#ended && this.#now() < deadlineAt) {
       try {
-        const response = await (this.#options.fetchImpl ?? fetch)(
-          new URL(
-            `/_api/runtime/runs/${encodeURIComponent(this.handle.runId)}/startup`,
-            this.#options.labWorkerUrl,
-          ),
-          { signal: AbortSignal.any([this.#recovery.signal, AbortSignal.timeout(2_000)]) },
-        );
-        if (response.ok) {
-          const startup = decodeLabStartupDisposition(await response.json());
-          if (startup.disposition === "succeeded") {
-            if (!this.#ended)
-              this.#notify({ phase: "live", label: "Live", detail: "The Interview is live." });
-            return;
-          }
-          if (startup.disposition === "failed") break;
+        const startup = await readLabStartup({
+          endpointBaseUrl: this.#options.labWorkerUrl,
+          runId: this.handle.runId,
+          signal: AbortSignal.any([this.#recovery.signal, AbortSignal.timeout(2_000)]),
+          fetchImpl: this.#options.fetchImpl,
+        });
+
+        if (startup.disposition === "succeeded") {
+          if (!this.#ended)
+            this.#notify({ phase: "live", label: "Live", detail: "The Interview is live." });
+
+          return;
         }
+
+        if (startup.disposition === "failed") break;
       } catch {
         /* A lost read retries within the original startup bound. */
       }
+
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
+
     if (this.#ended) return;
     this.#beginEnding();
     void this.#requestEnd("runtime_failed");
@@ -630,19 +670,23 @@ class CascadeParticipation implements LabInterviewSession {
           timeoutMs: 2_000,
           signal: this.#recovery.signal,
         });
+
         if (detail?.terminalResult !== undefined) {
           this.#finish(detail);
+
           return;
         }
       } catch {
         /* Reads may be lost; the Run is never replaced. */
       }
+
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
   }
 
   #finish(detail: LabRunDetail): void {
     const terminal = detail.terminalResult;
+
     if (terminal === undefined || terminal.runId !== this.handle.runId) return;
     this.#recovery.abort();
     this.#release();
@@ -659,6 +703,7 @@ class CascadeParticipation implements LabInterviewSession {
       transcriptEvidence: this.#transcriptEvidence,
       terminalResult: terminal,
     };
+
     if (!failed) {
       this.#notify({
         phase: "ended",
@@ -673,9 +718,11 @@ class CascadeParticipation implements LabInterviewSession {
         label: "Interview Failed",
         detail: "The experiment records contain the authoritative Runtime outcome.",
       };
+
       if (this.#startRefusal !== undefined) status.startRefusal = this.#startRefusal;
       this.#notify(status);
     }
+
     this.#resolveOutcome?.(this.#result);
   }
 
@@ -687,6 +734,7 @@ class CascadeParticipation implements LabInterviewSession {
    */
   async #awaitAnnouncement(outputId: string): Promise<void> {
     await this.#playback?.played(outputId);
+
     if (
       this.#leftLive ||
       !this.#closing ||
@@ -707,9 +755,11 @@ class CascadeParticipation implements LabInterviewSession {
     if (this.#leftLive) return;
     this.#ended = true;
     this.#leftLive = true;
+
     if (this.#announcementBound !== null) clearTimeout(this.#announcementBound);
     this.#stopMicrophone();
     this.#playback?.close();
+
     if (this.#endAnnounced) this.#closeMedia();
     this.#notify({
       phase: "ending",
@@ -721,11 +771,13 @@ class CascadeParticipation implements LabInterviewSession {
   #release(): void {
     this.#ended = true;
     this.#leftLive = true;
+
     if (this.#announcementBound !== null) clearTimeout(this.#announcementBound);
     this.#stopMicrophone();
     this.#playback?.close();
     this.#closeMedia();
     this.#events?.close();
+
     if (this.#presence !== null) clearInterval(this.#presence);
   }
 
@@ -737,6 +789,7 @@ class CascadeParticipation implements LabInterviewSession {
     this.#opportunityId = null;
     this.#capture?.close();
     this.#capture = null;
+
     for (const track of this.#microphone?.getTracks() ?? []) track.stop();
     this.#microphone = null;
   }
@@ -755,12 +808,14 @@ class CascadeParticipation implements LabInterviewSession {
     // A Run this page has seen end needs no Stop, as when the page leaves it for the next Run.
     if (this.#identity === null || this.#requestedEnd !== null || this.#result !== null) return;
     this.#requestedEnd = endReason;
+
     const stopped = await requestRuntimeClose({
       endpointBaseUrl: this.#options.labWorkerUrl,
       runId: this.#identity.runId,
       timeoutMs: 4_000,
       endReason,
     });
+
     // A Stop that failed or was refused within its bound announces nothing: the attachment
     // closes now, and Runtime ends a Run still Live on the lost connection.
     if (!stopped.ok) this.#closeMedia();
@@ -770,7 +825,9 @@ class CascadeParticipation implements LabInterviewSession {
     if (this.#result !== null) return this.#result;
     this.#beginEnding();
     void this.#requestEnd(endReason).catch(() => undefined);
+
     if (this.#outcome === null) throw new Error("lab_run_not_allocated");
+
     return this.#outcome;
   }
 

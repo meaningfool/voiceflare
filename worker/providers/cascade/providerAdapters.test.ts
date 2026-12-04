@@ -84,6 +84,7 @@ describe("OpenAI Responses request", () => {
       { role: "interviewer", text: "What could improve?" },
       { role: "participant", text: "The lunch queue." },
     ] as const;
+
     expect(openAiResponsesRequestBody(model, { ...literal, history }).input).toEqual([
       { role: "developer", content: "Say Welcome." },
       { role: "assistant", content: "Welcome. What worked well?" },
@@ -151,6 +152,7 @@ describe("OpenAI Responses stream events", () => {
         usage: { model: "gpt-5.4-mini-2026-03-17", inputTokens: 120, outputTokens: 14 },
       },
     });
+
     // A completion whose usage account is missing or unusable still completes the response.
     for (const response of [
       { id: "r" },
@@ -226,6 +228,7 @@ describe("OpenAI Responses stream events", () => {
         }),
       ),
     ).toEqual({ ok: true, value: { kind: "output_item", itemType: "message", characters: 28 } });
+
     // An item whose content the adapter cannot measure still reports its type.
     for (const item of [
       { type: "reasoning", id: "rs_1", summary: [] },
@@ -294,6 +297,7 @@ describe("Cerebras Chat Completions request", () => {
       maxOutputTokens: 200,
       reasoning: { effort: "medium" },
     });
+
     expect(body).toMatchObject({
       messages: [
         { role: "system", content: "Say Welcome." },
@@ -393,6 +397,7 @@ describe("Cerebras Chat Completions stream data", () => {
 
   it("rejects data the adapter cannot use", () => {
     const empty = [{ index: 0, delta: {} }];
+
     for (const invalid of [
       { ...chunk, model: "", choices: [{ delta: { content: "Hi" } }] },
       { choices: [{ delta: { content: "Hi" } }] },
@@ -418,6 +423,7 @@ describe("Cerebras Chat Completions stream data", () => {
         ok: false,
         error: { code: "cerebras_stream_event_undecodable" },
       });
+
     for (const invalid of ["[done]", "{"])
       expect(decodeCerebrasStreamData(invalid)).toEqual({
         ok: false,
@@ -583,10 +589,12 @@ describe("Gradium STT messages", () => {
       ok: true,
       value: { kind: "text", text: "The talks" },
     });
+
     const inactivity = [
       { horizonS: 0.5, probability: 0.9 },
       { horizonS: 2, probability: 0.25 },
     ];
+
     // Older servers send `vad` where newer ones send `step`.
     for (const type of ["step", "vad"])
       expect(

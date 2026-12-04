@@ -1,184 +1,185 @@
-import { Clock, Data, Effect } from "effect";
-import { z } from "zod";
-import { boundary } from "../tools/boundary-contracts/boundary-contracts.mjs";
+import { Clock, Data, Effect, Schema } from "effect";
 import type { RuntimeDeliveryTarget } from "./shared/contracts/runtimeDelivery.ts";
-import type { RuntimeDelivery } from "./runtime/runtimeDelivery.ts";
-import type { RuntimeEnvironmentCapabilities } from "./runtime/types.ts";
-import { callUntilDeadline, remainingUntil } from "./shared/deadline.ts";
+import { AuthorizationFailure, type RuntimeDelivery } from "./runtime/runtimeDelivery.ts";
+import { remainingUntil, sleepUntil, untilDeadline } from "./shared/deadline.ts";
 import {
-  applicationCallbackUrl,
-  deliverBoundedCallback,
+  ApplicationUnanswered,
+  type ApplicationAnswer,
+  type ApplicationCallback,
   type ApplicationCallbacks,
+  type ApplicationDelivery,
+  type ApplicationRefused,
 } from "./runtime/applicationCallbacks.ts";
 
-class AdmissionRefused extends Data.TaggedError("AdmissionRefused")<{ readonly cause: unknown }> {}
 class AdmissionTimedOut extends Data.TaggedError("AdmissionTimedOut") {}
 
-/** Every application's delivery context is the Run it allocated. */
-const deliveryContext = boundary({
-  schema: z
-    .unknown()
-    .superRefine((value, context) => {
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        "runId" in value &&
-        !Object.hasOwn(value, "runId")
-      )
-        context.addIssue({ code: "custom", path: ["runId"], message: "must be an own property" });
-    })
-    .pipe(z.strictObject({ runId: z.string().min(1) })),
-  convert: (value) => value,
-});
-const admissionReceipt = boundary({
-  schema: z.strictObject({ runId: z.string().min(1), authorized: z.literal(true) }),
-  convert: (value) => value,
-});
-const ownIdentity = z.unknown().superRefine((value, context) => {
-  if (value === null || typeof value !== "object") return;
-  for (const key of ["runId", "completion"])
-    if (key in value && !Object.hasOwn(value, key))
-      context.addIssue({ code: "custom", path: [key], message: "must be an own property" });
-  if (
-    "completion" in value &&
-    value.completion !== null &&
-    typeof value.completion === "object" &&
-    "runId" in value.completion &&
-    !Object.hasOwn(value.completion, "runId")
-  )
-    context.addIssue({
-      code: "custom",
-      path: ["completion", "runId"],
-      message: "must be an own property",
-    });
-});
-export const decodeDeliveryIdentity = boundary({
-  schema: ownIdentity.pipe(
-    z.union([
-      z.object({ runId: z.string().min(1) }),
-      z.object({ completion: z.object({ runId: z.string().min(1) }) }),
-    ]),
-  ),
-  convert: (value) => ("runId" in value ? value.runId : value.completion.runId),
-});
+/** The admission's bound: the Run's startup expiry, and at most this long. */
+const admissionBoundMs = 4_000;
 
 /**
- * The Runtime Worker's configuration names each application it delivers to with a service binding
- * `<APPLICATION>_CALLBACK_WORKER`, and a Start names that application in lower case as its
- * delivery target's integration.
+ * The pause before the one retry of an unanswered admission, within the same bound (#1243): long
+ * enough to outlast the application binding's brief gap while a local Lab restarts its worker.
  */
-type ApplicationBindingName = Extract<keyof RuntimeEnv, `${string}_CALLBACK_WORKER`>;
-const applicationBindingName = /^([A-Z][A-Z0-9]*)_CALLBACK_WORKER$/;
+const admissionRetryPauseMs = 250;
 
-function isApplicationBindingName(name: string): name is ApplicationBindingName {
-  return applicationBindingName.test(name);
-}
+/**
+ * An object's own fields, copied: an inherited field is not part of the copy, so it never
+ * satisfies the contract the copy is then decoded with.
+ */
+const OwnFields = Schema.Record(Schema.String, Schema.Unknown);
+
+/** Every application's delivery context is the Run it allocated: its own run id, and nothing else. */
+const decodeDeliveryContext = Schema.decodeUnknownEffect(
+  OwnFields.pipe(Schema.decodeTo(Schema.Struct({ runId: Schema.NonEmptyString }))),
+  { onExcessProperty: "error" },
+);
+
+/** The application's admission of the Run: the run id it holds, authorized, and nothing else. */
+const decodeAdmissionReceipt = Schema.decodeUnknownEffect(
+  Schema.Struct({ runId: Schema.NonEmptyString, authorized: Schema.Literal(true) }),
+  { onExcessProperty: "error" },
+);
+
+/**
+ * The Run controller's environment names each application it delivers to as
+ * `<APPLICATION>_CALLBACK_WORKER`: the application's callbacks over its RPC methods, which
+ * Runtime's entry gives its Run controller (worker/runtimeHost.ts). A Start names that
+ * application in lower case as its delivery target's integration.
+ */
+export type ApplicationBindings = Readonly<{
+  [Name in `${string}_CALLBACK_WORKER`]?: ApplicationCallbacks;
+}>;
+
+const applicationBindingName = /^([A-Z][A-Z0-9]*)_CALLBACK_WORKER$/;
 
 /** The applications the configuration binds, by the integration a Start names. */
 function configuredApplications(
-  env: RuntimeEnvironmentCapabilities,
+  env: ApplicationBindings,
 ): ReadonlyMap<string, ApplicationCallbacks> {
   const applications = new Map<string, ApplicationCallbacks>();
-  for (const name of Object.keys(env)) {
-    if (!isApplicationBindingName(name)) continue;
-    const callbacks = env[name];
-    if (callbacks !== undefined)
-      applications.set(name.slice(0, -"_CALLBACK_WORKER".length).toLowerCase(), callbacks);
+
+  for (const [name, callbacks] of Object.entries(env)) {
+    if (!applicationBindingName.test(name) || callbacks === undefined) continue;
+    applications.set(name.slice(0, -"_CALLBACK_WORKER".length).toLowerCase(), callbacks);
   }
+
   return applications;
 }
 
-export function createRuntimeHostDelivery(env: RuntimeEnvironmentCapabilities): RuntimeDelivery {
+/** A delivery that reached no application, for the reason `code` names. */
+const unaddressed = (code: string) =>
+  Effect.fail(new ApplicationUnanswered({ cause: new Error(code) }));
+
+/** The host's refusal, by its code. */
+const refused = (code: string) => Effect.fail(new AuthorizationFailure({ message: code }));
+
+/** A value that broke its contract, as the defect it is: its own message, and itself as cause. */
+const broken = (error: Schema.SchemaError) =>
+  new AuthorizationFailure({ message: error.message, cause: error });
+
+export function createRuntimeHostDelivery(env: ApplicationBindings): RuntimeDelivery {
   const applications = configuredApplications(env);
-  function select(target: RuntimeDeliveryTarget) {
-    const callbacks = applications.get(target.integration);
-    if (callbacks === undefined) throw new Error("runtime_delivery_unconfigured");
-    return { runId: deliveryContext(target.context).runId, callbacks };
-  }
-  const delivery: RuntimeDelivery = {
-    async authorize(target, runId, expiresAt) {
-      const selected = select(target);
-      if (selected.runId !== runId) throw new Error("runtime_delivery_run_mismatch");
-      const controller = new AbortController();
-      const admit = async () => {
-        const url = new URL("https://application-delivery.internal/authorize");
-        url.searchParams.set("runId", runId);
-        const response = await deliverBoundedCallback(
-          (request) => selected.callbacks.authorizeDelivery(request),
-          new Request(url, { signal: controller.signal }),
-          controller.signal,
-        );
-        if (!response.ok) throw new Error("runtime_delivery_unauthorized");
-        const receipt = admissionReceipt(await response.json());
-        if (receipt.runId !== runId) throw new Error("runtime_delivery_run_mismatch");
-      };
-      try {
-        const refusal = await Effect.runPromise(
-          Effect.gen(function* () {
-            // One admission attempt, bounded by the Run's startup expiry and its own bound.
-            const deadlineAt = Math.min(expiresAt, (yield* Clock.currentTimeMillis) + 4_000);
-            if ((yield* remainingUntil(deadlineAt)) === 0)
-              return { cause: new Error("runtime_delivery_admission_expired") };
-            yield* callUntilDeadline({
-              deadlineAt,
-              operation: (signal) => {
-                signal.addEventListener("abort", () => controller.abort(), { once: true });
-                return admit();
-              },
-              onTransportFailure: (cause) => new AdmissionRefused({ cause }),
-              onTimeout: () => new AdmissionTimedOut(),
-            });
-            return null;
-          }).pipe(
-            Effect.catchTags({
-              AdmissionRefused: ({ cause }) => Effect.succeed({ cause }),
-              // The abort's own reason, as the delivery's aborted request rejects with it.
-              AdmissionTimedOut: () =>
-                Effect.sync(() => {
-                  controller.abort();
-                  const reason: unknown = controller.signal.reason;
-                  return { cause: reason };
-                }),
-            }),
-          ),
-        );
-        if (refusal !== null) throw refusal.cause;
-      } finally {
-        controller.abort();
-      }
-    },
-    async diagnostic(target, request) {
-      try {
-        const signal = AbortSignal.timeout(4_000);
-        await delivery.deliver(
-          target,
-          "startupDiagnostic",
-          new Request(request, { signal }),
-          signal,
-        );
-      } catch {
-        /* Best-effort observation never determines a Run or receipt outcome. */
-      }
-    },
-    async deliver(target, callback, request, signal = request.signal) {
-      if (target === null) throw new Error("runtime_delivery_unconfigured");
-      const selected = select(target);
-      const body = await request.text();
-      if (decodeDeliveryIdentity(JSON.parse(body)) !== selected.runId)
-        throw new Error("runtime_delivery_run_mismatch");
-      signal.throwIfAborted();
-      return deliverBoundedCallback(
-        (input) => selected.callbacks[callback](input),
-        // The application learns the callback from the method; the address carries nothing more.
-        new Request(applicationCallbackUrl(callback), {
-          method: request.method,
-          headers: request.headers,
-          body,
-          signal: request.signal,
-        }),
-        signal,
+
+  /** The target's application and the Run its context names; a defect for a malformed context. */
+  const select = (target: RuntimeDeliveryTarget) =>
+    Effect.suspend(() => {
+      const callbacks = applications.get(target.integration);
+
+      if (callbacks === undefined) return refused("runtime_delivery_unconfigured");
+
+      return decodeDeliveryContext(target.context).pipe(
+        Effect.map(({ runId }) => ({ runId, callbacks })),
+        Effect.mapError(broken),
       );
-    },
+    });
+
+  return {
+    /**
+     * Asks the application whether it holds the Run, read-only, bounded by the Run's startup
+     * expiry and by 4 s. A refusal names its code; an answer that breaks the receipt's contract
+     * fails with its decode error, which the host treats as a defect. A call the application did
+     * not answer is tried once more after a short pause within the same bound; answered by
+     * neither, or not within the bound, the application is unavailable
+     * (`runtime_delivery_unavailable`, #1243), with the last failure as the error's cause.
+     */
+    authorize: (target, runId, expiresAt) =>
+      Effect.gen(function* () {
+        const selected = yield* select(target);
+
+        if (selected.runId !== runId) return yield* refused("runtime_delivery_run_mismatch");
+
+        const deadlineAt = Math.min(expiresAt, (yield* Clock.currentTimeMillis) + admissionBoundMs);
+
+        if ((yield* remainingUntil(deadlineAt)) === 0)
+          return yield* refused("runtime_delivery_admission_expired");
+
+        // Each attempt is a call of its own: a retry calls the application again.
+        const attempt = Effect.suspend(() => selected.callbacks.confirmRun(runId)).pipe(
+          Effect.catchTag("ApplicationRefused", () => refused("runtime_delivery_unauthorized")),
+          Effect.flatMap((admission) => Effect.mapError(decodeAdmissionReceipt(admission), broken)),
+          Effect.flatMap((receipt) =>
+            receipt.runId === runId ? Effect.void : refused("runtime_delivery_run_mismatch"),
+          ),
+          untilDeadline(deadlineAt, () => Effect.fail(new AdmissionTimedOut())),
+        );
+
+        // One retry of the unanswered call, after its pause, within the same deadline. A pause
+        // that reaches the deadline starts no retry, and the first call's failure stands at
+        // once. The choice is made before the pause: a timer can wake before the Clock reaches
+        // its time, so a reading taken after waking cannot decide it.
+        const retry = (first: ApplicationUnanswered) =>
+          Effect.gen(function* () {
+            const retryAt = (yield* Clock.currentTimeMillis) + admissionRetryPauseMs;
+
+            if (retryAt >= deadlineAt) return yield* first;
+            yield* sleepUntil(retryAt);
+
+            return yield* attempt;
+          });
+
+        yield* attempt.pipe(
+          Effect.catchTag("ApplicationUnanswered", retry),
+          Effect.catchTags({
+            // The application is unavailable, with the last failure as the error's cause.
+            ApplicationUnanswered: (unanswered) =>
+              Effect.fail(
+                new AuthorizationFailure({
+                  message: "runtime_delivery_unavailable",
+                  cause: unanswered.cause,
+                }),
+              ),
+            AdmissionTimedOut: () =>
+              Effect.fail(
+                new AuthorizationFailure({
+                  message: "runtime_delivery_unavailable",
+                  cause: new Error("runtime_delivery_admission_timeout"),
+                }),
+              ),
+          }),
+        );
+      }),
+    deliver: <Callback extends ApplicationCallback>(
+      target: RuntimeDeliveryTarget | null,
+      callback: Callback,
+      delivery: ApplicationDelivery<Callback>,
+    ): Effect.Effect<ApplicationAnswer<Callback>, ApplicationRefused | ApplicationUnanswered> =>
+      Effect.gen(function* () {
+        if (target === null) return yield* unaddressed("runtime_delivery_unconfigured");
+
+        const selected = yield* select(target).pipe(
+          Effect.mapError((cause) => new ApplicationUnanswered({ cause })),
+        );
+
+        // Each delivery names its own Run, which must be the one the target's context names.
+        if (delivery.runId !== selected.runId)
+          return yield* unaddressed("runtime_delivery_run_mismatch");
+
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: `callback` names the method `delivery` was typed for, and that method answers `ApplicationAnswer<Callback>`; TypeScript does not correlate the two through the index.
+        const call = selected.callbacks[callback] as (
+          delivered: ApplicationDelivery<Callback>,
+        ) => Effect.Effect<ApplicationAnswer<Callback>, ApplicationRefused | ApplicationUnanswered>;
+
+        return yield* call(delivery);
+      }),
   };
-  return delivery;
 }

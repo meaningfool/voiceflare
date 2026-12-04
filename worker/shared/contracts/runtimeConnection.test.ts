@@ -30,6 +30,7 @@ describe("opaque Runtime connection wire", () => {
     expect(
       decodeRuntimeConnectionValidationResponse({ profile: "probe", fingerprint: "owned" }),
     ).toEqual({ profile: "probe", fingerprint: "owned" });
+
     for (const input of [
       { connection: { exchangeId: "first" } },
       { profile: 42, connection: { exchangeId: "first" } },
@@ -37,6 +38,7 @@ describe("opaque Runtime connection wire", () => {
       { profile: "probe", connection: { exchangeId: "first", extra: true } },
     ])
       expect(() => decodeRuntimeConnectionValidationRequest(input)).toThrow();
+
     for (const input of [
       { profile: "probe" },
       { profile: "probe", fingerprint: 42 },

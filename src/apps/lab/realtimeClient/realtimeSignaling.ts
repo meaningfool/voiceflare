@@ -1,13 +1,26 @@
+import { Effect, Match, Option, Result, Schema } from "effect";
 import {
   originalRealtimeSelection,
   type ConversationSelection,
 } from "../../../../worker/shared/contracts/conversationSelection.ts";
+import type { LabRunStop } from "../../../../worker/shared/contracts/labApi.ts";
 import type { LabInterviewInput } from "../data/conversationPresets";
 import type { InterviewPromptProvenance } from "../data/interviewPrompt";
+import {
+  callLab,
+  labApiUrls,
+  labRunOf,
+  runLab,
+  startLabRun,
+  type LabCallError,
+} from "../data/labApiClient";
 import type { LabRealtimeSettings } from "./labRealtimeSettings";
-import type { LabReasoningEffort, LabInterviewRunIdentity } from "../interviewClient";
-import { z } from "zod";
-import { boundary } from "../../../../tools/boundary-contracts/boundary-contracts.mjs";
+import type {
+  LabInterruption,
+  LabLanguage,
+  LabReasoningEffort,
+  LabInterviewRunIdentity,
+} from "../interviewClient";
 
 export type RealtimeCallSignal = {
   runIdentity: LabInterviewRunIdentity;
@@ -38,71 +51,34 @@ export type RuntimePresenceResult = {
   code?: string | null;
 };
 
-// This browser owns the current native negotiation format; the Lab Worker relays it.
-const realtimeBrowserAnswerSchema = z.object({ sdp: z.string().min(1) });
-const realtimeBrowserDiagnosticsSchema = z.object({
-  sessionId: z.string().min(1),
-  sessionLocation: z.string().nullable().optional(),
-  upstreamRequestId: z.string().nullable().optional(),
-});
-const realtimeConnectionReplySchema = z.object({
-  runId: z.string().min(1),
-  exchangeId: z.string().min(1),
-  acceptance: z.literal("accepted"),
-  reply: realtimeBrowserAnswerSchema,
-  diagnostics: realtimeBrowserDiagnosticsSchema,
-});
-const realtimeConnectionOwnFieldsSchema = z.unknown().superRefine((value, context) => {
-  if (!isConnectionReplyRecord(value)) return;
-  for (const [source, fields, path] of [
-    [value, realtimeConnectionReplySchema.keyof().options, []],
-    [value.reply, realtimeBrowserAnswerSchema.keyof().options, ["reply"]],
-    [value.diagnostics, realtimeBrowserDiagnosticsSchema.keyof().options, ["diagnostics"]],
-  ] as const) {
-    if (!isConnectionReplyRecord(source)) continue;
-    for (const field of fields) {
-      if (field in source && !Object.hasOwn(source, field)) {
-        context.addIssue({
-          code: "custom",
-          path: [...path, field],
-          message: "must be an own property",
-        });
-      }
-    }
-  }
-});
-export const decodeRealtimeConnectionReply = boundary({
-  schema: realtimeConnectionOwnFieldsSchema.pipe(realtimeConnectionReplySchema),
-  convert: (value) => value,
+/** An optional field Runtime's completion may carry; one that does not match is left out. */
+const lenient = <S extends Schema.Top>(schema: S) =>
+  Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
+
+/**
+ * Runtime's completion in its answer to a Stop, which the page reads tolerantly: Runtime reports
+ * it as it stands (worker/shared/contracts/runStop.ts), and the page keeps each field it can use.
+ */
+const RuntimeCompletion = Schema.Struct({
+  endedAt: lenient(Schema.Finite),
+  endReason: lenient(Schema.String),
+  completionReviewStatus: lenient(Schema.Literals(["clean", "warning"])),
+  completionStatus: lenient(Schema.String),
+  completionDebugText: lenient(Schema.String),
+  transcriptTurnCount: lenient(Schema.Finite),
+  warnings: lenient(
+    Schema.Array(
+      Schema.NullOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
+    ),
+  ),
+  transcriptSnapshot: lenient(Schema.Struct({ turnCount: lenient(Schema.Finite) })),
 });
 
-function isConnectionReplyRecord<Value>(value: Value): value is Value & Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+const decodeRuntimeCompletion = Schema.decodeUnknownOption(RuntimeCompletion);
 
-const runtimeCompletionSchema = z.object({
-  endedAt: z.number().optional().catch(undefined),
-  endReason: z.string().optional().catch(undefined),
-  completionReviewStatus: z
-    .union([z.literal("clean"), z.literal("warning")])
-    .optional()
-    .catch(undefined),
-  completionStatus: z.string().optional().catch(undefined),
-  completionDebugText: z.string().optional().catch(undefined),
-  transcriptTurnCount: z.number().optional().catch(undefined),
-  warnings: z.array(z.string().nullable().catch(null)).optional().catch(undefined),
-  transcriptSnapshot: z
-    .object({ turnCount: z.number().optional().catch(undefined) })
-    .optional()
-    .catch(undefined),
-});
-const runtimeCompletionEnvelopeSchema = z.object({
-  completion: runtimeCompletionSchema.nullable().optional().catch(null),
-});
-const labRunIdentitySchema = z.object({
-  runId: z.string().min(1),
-  startedAt: z.number().int().finite(),
-});
+const LabRunIdentity = Schema.Struct({ runId: Schema.NonEmptyString, startedAt: Schema.Int });
+
+const decodeLabRunIdentity = Schema.decodeUnknownOption(LabRunIdentity);
 
 export const RUNTIME_WORKER_UNAVAILABLE_MESSAGE =
   "Runtime Worker is not connected through RUNTIME_WORKER. Start the Runtime Worker first, restart the Lab Worker, then verify /_api/runtime/health returns ok.";
@@ -124,8 +100,7 @@ export class RealtimeCallError extends Error {
     this.name = "RealtimeCallError";
     this.code = options.code ?? null;
     this.reason = options.reason ?? null;
-    const runIdentity = labRunIdentitySchema.safeParse(options.runIdentity);
-    this.runIdentity = runIdentity.success ? runIdentity.data : null;
+    this.runIdentity = Option.getOrNull(decodeLabRunIdentity(options.runIdentity));
   }
 }
 
@@ -143,6 +118,8 @@ export type SignalRealtimeCallOptions = {
   reasoningEffort?: LabReasoningEffort | null;
   promptProvenance?: InterviewPromptProvenance | null;
   executionSettings?: LabRealtimeSettings | undefined;
+  interruption?: LabInterruption | undefined;
+  language?: LabLanguage | undefined;
   fetchImpl?: typeof fetch;
 };
 
@@ -155,20 +132,14 @@ type RealtimeCallJsonPayload = {
   reasoningEffort?: LabReasoningEffort;
   promptProvenance?: InterviewPromptProvenance;
   executionSettings?: LabRealtimeSettings;
+  interruption?: LabInterruption;
+  language?: LabLanguage;
 };
 
 export const LAB_RUN_ID_HEADER = "X-Lab-Run-Id";
 export const LAB_RUN_STARTED_AT_HEADER = "X-Lab-Run-Started-At";
 
-export function buildRealtimeCallUrl(endpointBaseUrl: string): string {
-  if (endpointBaseUrl.length === 0) {
-    throw new Error("Set VITE_LAB_WORKER_URL before starting a live Interview.");
-  }
-
-  const url = new URL("/_api/runtime/runs", endpointBaseUrl);
-  return url.toString();
-}
-
+/** The URL of a Run's live events, which the page opens as an `EventSource`. */
 export function buildRuntimeEventsUrl(
   endpointBaseUrl: string,
   runId: string,
@@ -183,29 +154,11 @@ export function buildRuntimeEventsUrl(
     throw new Error("Realtime sideband duration must be a positive finite integer.");
   }
 
-  const url = new URL("/_api/runtime/events", endpointBaseUrl);
+  const url = new URL(labApiUrls(endpointBaseUrl).runtime.events());
   url.searchParams.set("runId", runId);
   url.searchParams.set("sessionId", sessionId);
   url.searchParams.set("durationMs", String(durationMs));
-  return url.toString();
-}
 
-export function buildRuntimeCloseUrl(endpointBaseUrl: string, runId: string): string {
-  if (endpointBaseUrl.length === 0) {
-    throw new Error("Set VITE_LAB_WORKER_URL before ending a live Interview.");
-  }
-
-  const url = new URL(`/_api/runtime/runs/${encodeURIComponent(runId)}/complete`, endpointBaseUrl);
-  return url.toString();
-}
-
-export function buildRuntimePresenceUrl(endpointBaseUrl: string, runId: string): string {
-  if (endpointBaseUrl.length === 0) {
-    throw new Error("Set VITE_LAB_WORKER_URL before sending runtime presence.");
-  }
-
-  const url = new URL("/_api/runtime/presence", endpointBaseUrl);
-  url.searchParams.set("runId", runId);
   return url.toString();
 }
 
@@ -216,6 +169,7 @@ export function getProviderCallId(sessionLocation: string | null): string | null
 
   const locationPath = sessionLocation.split("?")[0] ?? "";
   const candidate = locationPath.split("/").filter(Boolean).at(-1) ?? "";
+
   return /^rtc_[A-Za-z0-9_-]+$/.test(candidate) ? candidate : null;
 }
 
@@ -232,36 +186,50 @@ export async function signalRealtimeCall({
   reasoningEffort = null,
   promptProvenance = null,
   executionSettings,
-  fetchImpl = fetch,
+  interruption,
+  language,
+  fetchImpl,
 }: SignalRealtimeCallOptions): Promise<RealtimeCallSignal> {
   signal?.throwIfAborted();
+
   if (deadlineAt !== undefined && deadlineAt <= Date.now()) {
     throw new DOMException("Lab startup deadline expired.", "TimeoutError");
   }
-  const jsonPayload: RealtimeCallJsonPayload = {
+
+  if (endpointBaseUrl.length === 0) {
+    throw new Error("Set VITE_LAB_WORKER_URL before starting a live Interview.");
+  }
+
+  const payload: RealtimeCallJsonPayload = {
     selection,
     agentInput,
     profile: "realtime-v1",
     connection: { exchangeId, input: { sdp: offerSdp } },
   };
-  if (attemptId !== undefined) jsonPayload.attemptId = attemptId;
-  if (reasoningEffort !== null) jsonPayload.reasoningEffort = reasoningEffort;
-  if (promptProvenance !== null) jsonPayload.promptProvenance = promptProvenance;
-  if (executionSettings !== undefined) jsonPayload.executionSettings = executionSettings;
-  const response = await fetchImpl(buildRealtimeCallUrl(endpointBaseUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(jsonPayload),
-    credentials: "same-origin",
-    signal:
-      deadlineAt === undefined
-        ? (signal ?? null)
-        : AbortSignal.any([
-            ...(signal === undefined ? [] : [signal]),
-            AbortSignal.timeout(Math.max(0, deadlineAt - Date.now())),
-          ]),
-  });
-  const runIdentity = readLabRunIdentity(response.headers);
+
+  if (attemptId !== undefined) payload.attemptId = attemptId;
+
+  if (reasoningEffort !== null) payload.reasoningEffort = reasoningEffort;
+
+  if (promptProvenance !== null) payload.promptProvenance = promptProvenance;
+
+  if (executionSettings !== undefined) payload.executionSettings = executionSettings;
+
+  if (interruption !== undefined) payload.interruption = interruption;
+
+  if (language !== undefined) payload.language = language;
+
+  const callSignal =
+    deadlineAt === undefined
+      ? signal
+      : AbortSignal.any([
+          ...(signal === undefined ? [] : [signal]),
+          AbortSignal.timeout(Math.max(0, deadlineAt - Date.now())),
+        ]);
+
+  const answer = await startLabRun(endpointBaseUrl, payload, { fetchImpl, signal: callSignal });
+  const runIdentity = labRunOf(answer.headers);
+
   if (
     attemptId !== undefined &&
     runIdentity !== null &&
@@ -271,30 +239,23 @@ export async function signalRealtimeCall({
       code: "lab_connection_identity_mismatch",
     });
   }
-  if (runIdentity !== null) onRunAllocated?.(runIdentity);
-  let responseText: string;
-  try {
-    responseText = await response.text();
-  } catch {
-    throw new RealtimeCallError("Realtime connection reply could not be read.", { runIdentity });
-  }
-  if (!response.ok) {
-    const errorPayload = parseWorkerErrorPayload(responseText);
 
-    if (errorPayload?.error === "runtime_worker_unavailable") {
+  if (runIdentity !== null) onRunAllocated?.(runIdentity);
+
+  if (answer.refusal !== null) {
+    const refusal = answer.refusal;
+
+    if (refusal.code === "runtime_worker_unavailable") {
       throw new RealtimeCallError(RUNTIME_WORKER_UNAVAILABLE_MESSAGE, {
-        code: errorPayload.error,
-        reason: errorPayload.reason ?? null,
+        code: refusal.code,
+        reason: refusal.reason,
         runIdentity,
       });
     }
 
     throw new RealtimeCallError(
-      responseText.length > 0 ? responseText : "Realtime call creation failed.",
-      {
-        code: errorPayload?.error ?? null,
-        runIdentity,
-      },
+      refusal.text.length > 0 ? refusal.text : "Realtime call creation failed.",
+      { code: refusal.code, runIdentity },
     );
   }
 
@@ -302,16 +263,19 @@ export async function signalRealtimeCall({
     throw new Error("Realtime call creation did not return a Lab Run ID.");
   }
 
-  let nativeReply;
-  try {
-    nativeReply = decodeRealtimeConnectionReply(JSON.parse(responseText));
-    if (
-      nativeReply.runId !== runIdentity.runId ||
-      nativeReply.exchangeId !== jsonPayload.connection.exchangeId
-    ) {
-      throw new Error("connection_reply_mismatch");
-    }
-  } catch {
+  const decoded = await answer.reply();
+
+  if (Result.isFailure(decoded) && decoded.failure === "unreadable")
+    throw new RealtimeCallError("Realtime connection reply could not be read.", { runIdentity });
+
+  const reply = Result.isSuccess(decoded) ? decoded.success : null;
+
+  if (
+    reply === null ||
+    !("diagnostics" in reply) ||
+    reply.runId !== runIdentity.runId ||
+    reply.exchangeId !== exchangeId
+  ) {
     throw new RealtimeCallError("Realtime connection returned an invalid browser reply.", {
       runIdentity,
     });
@@ -319,10 +283,10 @@ export async function signalRealtimeCall({
 
   return {
     runIdentity,
-    answerSdp: nativeReply.reply.sdp,
-    sessionId: nativeReply.diagnostics.sessionId,
-    sessionLocation: nativeReply.diagnostics.sessionLocation ?? null,
-    upstreamRequestId: nativeReply.diagnostics.upstreamRequestId ?? null,
+    answerSdp: reply.reply.sdp,
+    sessionId: reply.diagnostics.sessionId,
+    sessionLocation: reply.diagnostics.sessionLocation ?? null,
+    upstreamRequestId: reply.diagnostics.upstreamRequestId ?? null,
   };
 }
 
@@ -341,11 +305,7 @@ type RequestRuntimeCloseOptions = {
   fetchImpl?: typeof fetch;
 };
 
-type RuntimeCloseJsonPayload = {
-  endReason?: string;
-  microphoneStoppedAt?: number;
-  finalTurnFlush?: NonNullable<RequestRuntimeCloseOptions["finalTurnFlush"]>;
-};
+type Mutable<Value> = { -readonly [Field in keyof Value]: Value[Field] };
 
 export async function requestRuntimeClose({
   endpointBaseUrl,
@@ -354,100 +314,86 @@ export async function requestRuntimeClose({
   endReason = null,
   microphoneStoppedAt = null,
   finalTurnFlush = null,
-  fetchImpl = fetch,
+  fetchImpl,
 }: RequestRuntimeCloseOptions): Promise<RealtimeHangupResult> {
-  const abortController = new AbortController();
-  const timeout = setTimeout(() => {
-    abortController.abort();
-  }, timeoutMs);
-
-  try {
-    const init: RequestInit = {
-      method: "POST",
-      signal: abortController.signal,
-    };
-
-    if (endReason !== null || microphoneStoppedAt !== null || finalTurnFlush !== null) {
-      init.headers = {
-        "Content-Type": "application/json",
-      };
-      const body: RuntimeCloseJsonPayload = {};
-      if (endReason !== null) body.endReason = endReason;
-      if (microphoneStoppedAt !== null) body.microphoneStoppedAt = microphoneStoppedAt;
-      if (finalTurnFlush !== null) body.finalTurnFlush = finalTurnFlush;
-      init.body = JSON.stringify(body);
-    }
-
-    const response = await fetchImpl(buildRuntimeCloseUrl(endpointBaseUrl, runId), init);
-
-    if (response.ok) {
-      const payload: unknown = await response
-        .clone()
-        .json()
-        .catch(() => null);
-
-      return {
-        ok: true,
-        status: response.status,
-        debugText: `Requested controller close for ${runId}.`,
-        completion:
-          payload !== null && typeof payload === "object" && !Array.isArray(payload)
-            ? readRuntimeCompletionPayload(payload)
-            : null,
-      };
-    }
-
-    const responseText = await response.text().catch(() => "");
-    const errorPayload = parseWorkerErrorPayload(responseText);
-    const code = errorPayload?.error ?? null;
-    const detail = code ?? responseText.trim();
-
-    return {
-      ok: false,
-      status: response.status,
-      code,
-      debugText:
-        detail.length > 0
-          ? `Runtime close returned ${response.status} (${detail}).`
-          : `Runtime close returned ${response.status}.`,
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      return {
-        ok: false,
-        status: null,
-        code: "runtime_close_timeout",
-        debugText: `Runtime close timed out after ${timeoutMs}ms.`,
-      };
-    }
-
+  if (endpointBaseUrl.length === 0) {
     return {
       ok: false,
       status: null,
       code: "runtime_close_failed",
-      debugText: `Runtime close request failed: ${describeError(
-        error instanceof Error || typeof error === "string" ? error : undefined,
-      )}.`,
+      debugText:
+        "Runtime close request failed: Set VITE_LAB_WORKER_URL before ending a live Interview.",
     };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-function readLabRunIdentity(headers: Headers): LabInterviewRunIdentity | null {
-  const runId = headers.get(LAB_RUN_ID_HEADER)?.trim() ?? "";
-  const startedAtText = headers.get(LAB_RUN_STARTED_AT_HEADER)?.trim() ?? "";
-  const startedAt = Number(startedAtText);
-
-  if (runId.length === 0 || !Number.isFinite(startedAt) || !Number.isInteger(startedAt)) {
-    return null;
   }
 
-  return {
-    runId,
-    startedAt,
-  };
+  const payload: Mutable<typeof LabRunStop.Type> = {};
+
+  if (endReason !== null) payload.endReason = endReason;
+
+  if (microphoneStoppedAt !== null) payload.microphoneStoppedAt = microphoneStoppedAt;
+
+  if (finalTurnFlush !== null) payload.finalTurnFlush = finalTurnFlush;
+
+  const close = callLab(endpointBaseUrl, (lab) =>
+    lab.runtime.stopRun({
+      params: { runId },
+      payload,
+      responseMode: "decoded-and-response",
+    }),
+  ).pipe(
+    Effect.map(([answer, response]): RealtimeHangupResult => ({
+      ok: true,
+      status: response.status,
+      debugText: `Requested controller close for ${runId}.`,
+      completion: answer.completion === undefined ? null : readRuntimeCompletion(answer.completion),
+    })),
+    Effect.timeoutOption(timeoutMs),
+    Effect.map(
+      Option.getOrElse((): RealtimeHangupResult => ({
+        ok: false,
+        status: null,
+        code: "runtime_close_timeout",
+        debugText: `Runtime close timed out after ${timeoutMs}ms.`,
+      })),
+    ),
+    Effect.catch((error) => Effect.succeed(closeFailure(error))),
+  );
+
+  return await runLab(close, { fetchImpl });
 }
+
+const closeFailure = (error: LabCallError): RealtimeHangupResult =>
+  Match.value(error).pipe(
+    Match.tagsExhaustive({
+      LabRefusal: (refused): RealtimeHangupResult => {
+        const detail = refused.code ?? refused.text.trim();
+
+        return {
+          ok: false,
+          status: refused.status,
+          code: refused.code,
+          debugText:
+            detail.length > 0
+              ? `Runtime close returned ${refused.status} (${detail}).`
+              : `Runtime close returned ${refused.status}.`,
+        };
+      },
+      LabInvalidAnswer: (): RealtimeHangupResult => ({
+        ok: false,
+        status: null,
+        code: "runtime_close_invalid_answer",
+        debugText: "Runtime close returned an answer Lab's API does not declare.",
+      }),
+      LabUnreachable: ({ cause }): RealtimeHangupResult => ({
+        ok: false,
+        status: null,
+        code: "runtime_close_failed",
+        debugText: `Runtime close request failed: ${describeError(
+          cause instanceof Error || typeof cause === "string" ? cause : undefined,
+        )}.`,
+      }),
+    }),
+  );
 
 type SendRuntimePresenceOptions = {
   endpointBaseUrl: string;
@@ -462,124 +408,90 @@ export async function sendRuntimePresence({
   runId,
   mediaPresent,
   timeoutMs,
-  fetchImpl = fetch,
+  fetchImpl,
 }: SendRuntimePresenceOptions): Promise<RuntimePresenceResult> {
-  const abortController = new AbortController();
-  const timeout = setTimeout(() => {
-    abortController.abort();
-  }, timeoutMs);
+  if (endpointBaseUrl.length === 0)
+    return { ok: false, status: null, code: "runtime_presence_failed" };
 
-  try {
-    const response = await fetchImpl(buildRuntimePresenceUrl(endpointBaseUrl, runId), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        mediaPresent,
+  const presence = callLab(endpointBaseUrl, (lab) =>
+    lab.runtime.reportPresence({
+      query: { runId },
+      payload: { mediaPresent },
+      responseMode: "decoded-and-response",
+    }),
+  ).pipe(
+    Effect.map(([, response]): RuntimePresenceResult => ({ ok: true, status: response.status })),
+    Effect.timeoutOption(timeoutMs),
+    Effect.map(
+      Option.getOrElse((): RuntimePresenceResult => ({
+        ok: false,
+        status: null,
+        code: "runtime_presence_timeout",
+      })),
+    ),
+    Effect.catchTag("LabRefusal", (refused) =>
+      Effect.succeed<RuntimePresenceResult>({
+        ok: false,
+        status: refused.status,
+        code: refused.code,
       }),
-      signal: abortController.signal,
-    });
-
-    if (response.ok) {
-      return {
-        ok: true,
-        status: response.status,
-      };
-    }
-
-    const responseText = await response.text().catch(() => "");
-    const errorPayload = parseWorkerErrorPayload(responseText);
-
-    return {
-      ok: false,
-      status: response.status,
-      code: errorPayload?.error ?? null,
-    };
-  } catch (error) {
-    return {
+    ),
+    Effect.orElseSucceed((): RuntimePresenceResult => ({
       ok: false,
       status: null,
-      code:
-        error instanceof DOMException && error.name === "AbortError"
-          ? "runtime_presence_timeout"
-          : "runtime_presence_failed",
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+      code: "runtime_presence_failed",
+    })),
+  );
+
+  return await runLab(presence, { fetchImpl });
 }
 
-export const readRuntimeCompletionPayload = boundary({
-  schema: runtimeCompletionEnvelopeSchema,
-  convert: (value): NonNullable<RealtimeHangupResult["completion"]> | null => {
-    const completion = value.completion;
-    if (completion === null || completion === undefined) {
-      return null;
-    }
+/**
+ * Runtime's completion as the page keeps it, from Runtime's answer to a Stop: each field the page
+ * can use, a warning status when Runtime reported warnings, and none when it is not a completion.
+ */
+export function readRuntimeCompletion(
+  value: unknown,
+): NonNullable<RealtimeHangupResult["completion"]> | null {
+  const completion = Option.getOrNull(decodeRuntimeCompletion(value));
 
-    const warnings =
-      completion.warnings?.filter((warning): warning is string => warning !== null) ?? [];
-    const result: NonNullable<RealtimeHangupResult["completion"]> = {
-      completionReviewStatus:
-        completion.completionReviewStatus === "warning" || warnings.length > 0
-          ? "warning"
-          : "clean",
-    };
+  if (completion === null) return null;
 
-    if (completion.endedAt !== undefined) {
-      result.endedAt = completion.endedAt;
-    }
+  const warnings =
+    completion.warnings?.filter((warning): warning is string => warning !== null) ?? [];
 
-    if (completion.endReason !== undefined) {
-      result.endReason = completion.endReason;
-    }
+  const result: NonNullable<RealtimeHangupResult["completion"]> = {
+    completionReviewStatus:
+      completion.completionReviewStatus === "warning" || warnings.length > 0 ? "warning" : "clean",
+  };
 
-    if (completion.completionStatus !== undefined) {
-      result.completionStatus = completion.completionStatus;
-    }
-
-    if (completion.completionDebugText !== undefined) {
-      result.completionDebugText = completion.completionDebugText;
-    }
-
-    if (completion.transcriptTurnCount !== undefined) {
-      result.transcriptTurnCount = completion.transcriptTurnCount;
-    } else if (completion.transcriptSnapshot?.turnCount !== undefined) {
-      result.transcriptTurnCount = completion.transcriptSnapshot.turnCount;
-    }
-
-    if (result.completionDebugText === undefined && warnings.length > 0) {
-      result.completionDebugText = `Runtime Controller completed with warning(s): ${warnings.join(", ")}.`;
-    }
-
-    return result;
-  },
-});
-
-function parseWorkerErrorPayload(
-  value: string,
-): { error: string | undefined; reason: string | undefined } | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null;
-    }
-
-    const error = "error" in parsed && typeof parsed.error === "string" ? parsed.error : undefined;
-    const reason =
-      "reason" in parsed && typeof parsed.reason === "string" ? parsed.reason : undefined;
-
-    return error === undefined && reason === undefined
-      ? null
-      : {
-          error,
-          reason,
-        };
-  } catch {
-    return null;
+  if (completion.endedAt !== undefined) {
+    result.endedAt = completion.endedAt;
   }
+
+  if (completion.endReason !== undefined) {
+    result.endReason = completion.endReason;
+  }
+
+  if (completion.completionStatus !== undefined) {
+    result.completionStatus = completion.completionStatus;
+  }
+
+  if (completion.completionDebugText !== undefined) {
+    result.completionDebugText = completion.completionDebugText;
+  }
+
+  if (completion.transcriptTurnCount !== undefined) {
+    result.transcriptTurnCount = completion.transcriptTurnCount;
+  } else if (completion.transcriptSnapshot?.turnCount !== undefined) {
+    result.transcriptTurnCount = completion.transcriptSnapshot.turnCount;
+  }
+
+  if (result.completionDebugText === undefined && warnings.length > 0) {
+    result.completionDebugText = `Runtime Controller completed with warning(s): ${warnings.join(", ")}.`;
+  }
+
+  return result;
 }
 
 function describeError(error: Error | string | undefined): string {
@@ -594,30 +506,34 @@ function describeError(error: Error | string | undefined): string {
   return "request failed";
 }
 
+/** Reports that the page's media is ready: true only when Lab acknowledged it. */
 export async function sendRuntimeMediaReady({
   endpointBaseUrl,
   runId,
   signal,
-  fetchImpl = fetch,
+  fetchImpl,
 }: {
   endpointBaseUrl: string;
   runId: string;
   signal: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
-  const url = new URL(
-    `/_api/runtime/runs/${encodeURIComponent(runId)}/media-ready`,
-    endpointBaseUrl,
+  const ready = callLab(endpointBaseUrl, (lab) =>
+    lab.runtime.reportMediaReady({ params: { runId }, payload: {} }),
+  ).pipe(
+    Effect.as(true),
+    Effect.timeoutOption(2_000),
+    Effect.map(Option.getOrElse(() => false)),
+    Effect.orElseSucceed(() => false),
   );
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)]),
-  });
-  return response.ok && z.object({ ok: z.literal(true) }).safeParse(await response.json()).success;
+
+  return await runLab(ready, { fetchImpl, signal });
 }
 
+const AttemptId = Schema.String.check(Schema.isUUID());
+
+const decodeAttemptId = Schema.decodeUnknownSync(AttemptId);
+
 export function deriveLabAttemptRunId(attemptId: string): string {
-  return `lab_${z.string().uuid().parse(attemptId)}`;
+  return `lab_${decodeAttemptId(attemptId)}`;
 }

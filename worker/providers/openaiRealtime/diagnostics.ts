@@ -1,134 +1,100 @@
-import { z } from "zod";
-import { gateTestOptionsDiagnostics } from "../../runtime/gateTestOptions.ts";
+import { Schema } from "effect";
+import { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
 
-const statusDetails = z.object({ type: z.string().optional(), reason: z.string().optional() });
-const item = z.object({
-  id: z.string().optional(),
-  type: z.string().optional(),
-  role: z.string().optional(),
-  status: z.string().optional(),
+const text = Schema.optional(Schema.String);
+const finite = Schema.optional(Schema.Finite);
+
+const statusDetails = Schema.Struct({ type: text, reason: text });
+
+const item = Schema.Struct({ id: text, type: text, role: text, status: text });
+
+const turnDetection = Schema.Struct({
+  type: text,
+  createResponse: Schema.optional(Schema.Boolean),
+  interruptResponse: Schema.optional(Schema.Boolean),
+  eagerness: text,
+  threshold: finite,
 });
-const turnDetection = z.object({
-  type: z.string().optional(),
-  createResponse: z.boolean().optional(),
-  interruptResponse: z.boolean().optional(),
-  eagerness: z.string().optional(),
-  threshold: z.number().finite().optional(),
+
+/** The settings an OpenAI session event reports, without the instructions. */
+export const observedSession = Schema.Struct({
+  model: text,
+  voice: text,
+  reasoningEffort: text,
+  inputNoiseReduction: Schema.optional(Schema.Struct({ type: text })),
+  turnDetection: Schema.optional(turnDetection),
+  /** How OpenAI transcribes the participant: its model and the language it was given. */
+  transcription: Schema.optional(Schema.Struct({ model: text, language: text })),
 });
-const requestedSession = z.object({
-  model: z.string(),
-  voice: z.string(),
-  maxOutputTokens: z.union([z.number().int().nonnegative(), z.literal("inf")]),
-  reasoningEffort: z.string().optional(),
-  inputNoiseReduction: z.object({ type: z.string() }),
-  turnDetection: turnDetection.required({
-    type: true,
-    createResponse: true,
-    interruptResponse: true,
-  }),
+
+/** The settings an OpenAI session event reports, as its record keeps them. */
+export type ObservedSession = typeof observedSession.Type;
+
+/**
+ * One OpenAI server event as the Runtime observed it, without its content: its type and ids, the
+ * audio offsets it names, its status, the items and settings it reports, and an error's code and
+ * message. Word-by-word fragments get no record of their own: the record that closes the message
+ * they belong to carries the time of the first and how many there were.
+ */
+const providerEventObserved = Schema.Struct({
+  providerEventType: Schema.String,
+  eventId: text,
+  itemId: text,
+  responseId: text,
+  previousItemId: text,
+  outputIndex: finite,
+  contentIndex: finite,
+  /** Where in the input audio OpenAI heard speech start, in milliseconds. */
+  audioStartMs: finite,
+  /** Where in the input audio OpenAI heard speech stop, in milliseconds. */
+  audioEndMs: finite,
+  status: text,
+  statusDetails: Schema.optional(statusDetails),
+  item: Schema.optional(item),
+  response: Schema.optional(
+    Schema.Struct({
+      id: text,
+      status: text,
+      statusDetails: Schema.optional(statusDetails),
+      output: Schema.optional(Schema.Array(item).check(Schema.isMaxLength(8))),
+      outputTokens: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ),
+  session: Schema.optional(observedSession),
+  error: Schema.optional(
+    Schema.Struct({ type: text, code: text, message: text, param: text, eventId: text }),
+  ),
+  /** When the first fragment of a message this event closes arrived, in Unix milliseconds. */
+  firstFragmentAt: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** How many fragments of the messages this event closes arrived. */
+  fragmentCount: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
 });
-const observedSession = z.object({
-  model: z.string().optional(),
-  voice: z.string().optional(),
-  reasoningEffort: z.string().optional(),
-  inputNoiseReduction: z.object({ type: z.string().optional() }).optional(),
-  turnDetection: turnDetection.optional(),
-});
-const call = z.object({
-  source: z.literal("realtime_execution"),
-  phase: z.literal("setup"),
-  provider: z.literal("openai_realtime"),
-  sessionId: z.string(),
-  upstreamRequestId: z.string().nullable(),
-});
+
+/** One OpenAI server event's record, as the Realtime host records it. */
+export type ProviderEventPayload = typeof providerEventObserved.Type;
+
+/** The fields of a provider event's record that the event itself gives. */
+export type ProviderEventFields = Omit<ProviderEventPayload, "firstFragmentAt" | "fragmentCount">;
+
 /** Pair-local provider interpretation and payload ownership. Extra raw fields are excluded. */
 export const executionDiagnostics = Object.freeze({
-  "realtime.call_identified": call,
-  "realtime.call_recorded": call.extend({ settingsSummary: requestedSession }),
-  "realtime.close_finished": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    result: z.enum(["succeeded", "timed_out", "uncertain", "failed"]),
-    status: z.number().int().optional(),
-    code: z.string().optional(),
-  }),
-  "realtime.closure_confidence": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    confidence: z.enum(["confirmed", "teardown_initiated_unconfirmed", "unconfirmed"]),
-    basis: z.string(),
-  }),
-  "realtime.close_only_reconnect_suppressed": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    observedAt: z.number().int().nonnegative(),
-    generation: z.number().int().nonnegative(),
-  }),
-  /** Startup asked for the side connection; Runtime's `sessionConnected` stage records it open. */
-  "realtime.side_connection_requested": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    at: z.number().int().nonnegative(),
-  }),
-  /**
-   * The conversing phase cut the speech of the reply that moved to the node it entered: it
-   * cleared that reply's output, and OpenAI truncates the cut item to what was heard.
-   */
-  "realtime.reply_cut": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    responseId: z.string(),
+  "realtime.close_finished": Schema.Struct({
+    source: Schema.Literal("realtime_execution"),
+    provider: Schema.Literal("openai_realtime"),
+    result: Schema.Literals(["succeeded", "timed_out", "uncertain", "failed"]),
+    status: Schema.optional(Schema.Int),
+    code: text,
   }),
   /**
    * The Gate's supplied reply answered the opening phase's first participant turn in place of
    * the model's: a reply with the named tool call and no speech, which OpenAI never created.
    */
-  "realtime.reply_supplied": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    responseId: z.string(),
-    toolName: z.string(),
+  "realtime.reply_supplied": Schema.Struct({
+    source: Schema.Literal("realtime_execution"),
+    provider: Schema.Literal("openai_realtime"),
+    responseId: Schema.String,
+    toolName: Schema.String,
   }),
   ...gateTestOptionsDiagnostics,
-  "realtime.sideband_closed": z.object({
-    source: z.literal("realtime_execution"),
-    provider: z.literal("openai_realtime"),
-    reason: z.string(),
-    eventCount: z.number().int().nonnegative(),
-    eventTypeCounts: z.record(z.string(), z.number().int().nonnegative()),
-  }),
-  "realtime.provider_event_observed": z.object({
-    providerEventType: z.string(),
-    source: z.literal("provider"),
-    provider: z.literal("openai_realtime"),
-    eventId: z.string().optional(),
-    itemId: z.string().optional(),
-    responseId: z.string().optional(),
-    previousItemId: z.string().optional(),
-    outputIndex: z.number().finite().optional(),
-    contentIndex: z.number().finite().optional(),
-    audioEndMs: z.number().finite().optional(),
-    status: z.string().optional(),
-    statusDetails: statusDetails.optional(),
-    item: item.optional(),
-    response: z
-      .object({
-        id: z.string().optional(),
-        status: z.string().optional(),
-        statusDetails: statusDetails.optional(),
-        output: z.array(item).max(8).optional(),
-        outputTokens: z.number().int().safe().nonnegative().optional(),
-      })
-      .optional(),
-    session: observedSession.optional(),
-    error: z
-      .object({
-        type: z.string().optional(),
-        code: z.string().optional(),
-        message: z.string().optional(),
-        param: z.string().optional(),
-        eventId: z.string().optional(),
-      })
-      .optional(),
-  }),
+  "realtime.provider_event_observed": providerEventObserved,
 });

@@ -1,30 +1,23 @@
-import { z } from "zod";
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Option, Schema } from "effect";
 import {
   realtimeConnectionProfile,
   type ConnectionPayload,
   type ConnectionSetup,
 } from "../../shared/contracts/runtimeConnection.ts";
 
-const decodeRealtimeOffer = boundary({
-  schema: z.preprocess(
-    (value) => {
-      const parsed: unknown = JSON.parse(JSON.stringify(value));
-      return parsed;
-    },
-    z.strictObject({
-      sdp: z.string().refine((value) => value.includes("v=0"), { message: "invalid_sdp_offer" }),
-    }),
-  ),
-  convert: (value) => value,
-});
+/** The browser's SDP offer: its text, which must hold a session description, and nothing else. */
+const decodeRealtimeOffer = Schema.decodeUnknownOption(
+  Schema.Struct({ sdp: Schema.String.check(Schema.makeFilter((value) => value.includes("v=0"))) }),
+  { onExcessProperty: "error" },
+);
 
 export function decodeConversationOffer(input: ConnectionPayload | undefined): { sdp: string } {
-  try {
-    return decodeRealtimeOffer(input);
-  } catch {
-    throw new Error("invalid_sdp_offer");
-  }
+  return Option.match(decodeRealtimeOffer(input), {
+    onNone: () => {
+      throw new Error("invalid_sdp_offer");
+    },
+    onSome: ({ sdp }) => ({ sdp }),
+  });
 }
 
 /** Realtime's browser connection: an SDP offer, which the OpenAI call answers. */
@@ -33,6 +26,7 @@ export const realtimeConnectionSetup: ConnectionSetup = Object.freeze({
   async validate(input: ConnectionPayload | undefined) {
     const native = decodeConversationOffer(input);
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(native.sdp));
+
     return {
       fingerprint: Array.from(new Uint8Array(digest), (byte) =>
         byte.toString(16).padStart(2, "0"),

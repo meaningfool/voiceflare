@@ -1,6 +1,6 @@
-import { Context } from "effect";
-import { z } from "zod";
+import { Context, Effect, Schema } from "effect";
 import type { ReasoningEffort } from "../../runtime/nativeContracts.ts";
+import type { RuntimeLanguage } from "../../shared/contracts/runtimeStart.ts";
 import {
   cerebrasChatCompletionsGivenSettings,
   cerebrasChatCompletionsProvider,
@@ -35,14 +35,14 @@ import {
 /**
  * The settings Cascade accepts at Start: one group per component, each naming its provider in
  * `provider`, with that provider's own settings beside it, as each provider declares them next
- * to its adapter. Languages, endpoint detection and the audio formats stay fixed: the media
- * profile owns the formats.
+ * to its adapter. Endpoint detection and the audio formats stay fixed: the media profile owns
+ * the formats. The language is the Run's, the Start's top-level `language`, never a group's:
+ * both speech groups take it.
  */
 
 /**
- * Each component's registered providers, each declared in its own module. The first is today's
- * provider, which a group left out, or given without `provider`, uses: Soniox, Cerebras and
- * Soniox (#1131).
+ * Each component's registered providers, each declared in its own module, in the order Lab lists
+ * them. A Start names one provider per component; none is a default (#1198).
  */
 export const cascadeProviderDeclarations = Object.freeze({
   speechInput: Object.freeze([sonioxSpeechInputProvider, gradiumSpeechInputProvider] as const),
@@ -50,79 +50,57 @@ export const cascadeProviderDeclarations = Object.freeze({
   speechOutput: Object.freeze([sonioxSpeechOutputProvider, gradiumSpeechOutputProvider] as const),
 });
 
-/**
- * One group's settings, one variant per provider, told apart by `provider`: a field that is not
- * the chosen provider's is refused. A group that names no provider is `unnamed`'s.
- */
-function providerGroup<const Options extends readonly [z.ZodObject, ...z.ZodObject[]]>(
-  unnamed: string,
-  options: Options,
-) {
-  return z.preprocess(
-    (group) =>
-      typeof group === "object" && group !== null && !Array.isArray(group) && !("provider" in group)
-        ? { ...group, provider: unnamed }
-        : group,
-    z.discriminatedUnion("provider", options),
-  );
-}
-
 const { speechInput, languageModel, speechOutput } = cascadeProviderDeclarations;
 
 /**
- * The providers #1020 stored a Run's groups for, before groups named their provider: Soniox,
- * OpenAI Responses and Soniox. A stored group without `provider` is theirs, whichever provider
- * is today's.
+ * The provider a group stored before groups named their provider (#1020) was stored for: such a
+ * group, without `provider`, reads as this provider's.
  */
-const storedUnnamed = Object.freeze({
-  speechInput: sonioxSpeechInputProvider.provider,
-  languageModel: openAiResponsesProvider.provider,
-  speechOutput: sonioxSpeechOutputProvider.provider,
-});
+const storedUnnamed = <const Provider extends string>(provider: Provider) =>
+  Schema.Literal(provider).pipe(Schema.withDecodingDefaultKey(Effect.succeed(provider)));
 
 /**
- * Cascade's execution settings, which a start request carries as opaque data. Every group and
- * every setting beside `provider` may be left out; an unknown provider, a value outside its list
- * or range, or any other field, is refused before provider work.
+ * Cascade's execution settings, which a start request carries as opaque data. Every group is
+ * required and names its provider; each other setting may be left out and takes that provider's
+ * default. A missing group or `provider`, an unknown provider, a value outside its list or range,
+ * or any other field, is refused before provider work: its decoder refuses any field it does
+ * not declare.
  */
-export const cascadeExecutionSettingsSchema = z.strictObject({
-  languageModel: providerGroup(languageModel[0].provider, [
-    cerebrasChatCompletionsGivenSettings,
-    openAiResponsesGivenSettings,
-  ]).optional(),
-  speechInput: providerGroup(speechInput[0].provider, [
-    sonioxSpeechInputGivenSettings,
-    gradiumSpeechInputGivenSettings,
-  ]).optional(),
-  speechOutput: providerGroup(speechOutput[0].provider, [
-    sonioxSpeechOutputGivenSettings,
-    gradiumSpeechOutputGivenSettings,
-  ]).optional(),
+export const cascadeExecutionSettingsSchema = Schema.Struct({
+  languageModel: Schema.Union([cerebrasChatCompletionsGivenSettings, openAiResponsesGivenSettings]),
+  speechInput: Schema.Union([sonioxSpeechInputGivenSettings, gradiumSpeechInputGivenSettings]),
+  speechOutput: Schema.Union([sonioxSpeechOutputGivenSettings, gradiumSpeechOutputGivenSettings]),
 });
 
-export type CascadeExecutionSettings = z.output<typeof cascadeExecutionSettingsSchema>;
+export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type;
 
 /**
  * The settings a Cascade session's providers use: each component's provider and every one of
  * its settings decided. Runtime stores them with the Run; a group stored before groups named
- * their provider (#1020) reads as the provider #1020 stored it for.
+ * their provider (#1020) reads as the provider #1020 stored it for: Soniox, OpenAI Responses and
+ * Soniox. A Start must name every group's provider. Its decoder refuses any field a group's
+ * provider does not declare.
  */
-export const cascadeProviderSettingsSchema = z.strictObject({
-  languageModel: providerGroup(storedUnnamed.languageModel, [
+export const cascadeProviderSettingsSchema = Schema.Struct({
+  languageModel: Schema.Union([
     cerebrasChatCompletionsSettings,
-    openAiResponsesSettings,
+    Schema.Struct({ ...openAiResponsesSettings.fields, provider: storedUnnamed("openai") }),
   ]),
-  speechInput: providerGroup(storedUnnamed.speechInput, [
-    sonioxSpeechInputSettings,
+  speechInput: Schema.Union([
+    Schema.Struct({ ...sonioxSpeechInputSettings.fields, provider: storedUnnamed("soniox") }),
     gradiumSpeechInputSettings,
   ]),
-  speechOutput: providerGroup(storedUnnamed.speechOutput, [
-    sonioxSpeechOutputSettings,
+  speechOutput: Schema.Union([
+    Schema.Struct({ ...sonioxSpeechOutputSettings.fields, provider: storedUnnamed("soniox") }),
     gradiumSpeechOutputSettings,
   ]),
 });
 
-export type CascadeProviderSettingsValue = z.output<typeof cascadeProviderSettingsSchema>;
+export type CascadeProviderSettingsValue = typeof cascadeProviderSettingsSchema.Type;
+
+const decodeProviderSettings = Schema.decodeUnknownSync(cascadeProviderSettingsSchema, {
+  onExcessProperty: "error",
+});
 
 /** The declaration of the provider a group names; a decoded group names a registered one. */
 function declarationOf<Declaration extends Readonly<{ provider: string }>>(
@@ -130,38 +108,95 @@ function declarationOf<Declaration extends Readonly<{ provider: string }>>(
   provider: string,
 ): Declaration {
   const declaration = declarations.find((candidate) => candidate.provider === provider);
+
   if (declaration === undefined) throw new Error(`cascade_provider_unregistered:${provider}`);
+
   return declaration;
 }
 
+/** A speech output's voices, by the language each speaks, where its voices each speak one. */
+type VoicesByLanguage = Readonly<{
+  provider: string;
+  voiceLanguages?: Readonly<Record<string, RuntimeLanguage>>;
+}>;
+
 /**
- * Decides every provider setting: each group's provider, today's when the start names none,
- * then each setting the start gave and that provider's default for every other.
+ * The voice a speech output speaks a language with when the Start names none: the first of its
+ * voices in that language, or null for a provider whose voices name no language, which keeps its
+ * default voice.
+ */
+export function cascadeLanguageVoice(
+  declaration: VoicesByLanguage,
+  language: RuntimeLanguage,
+): string | null {
+  const voices = Object.entries(declaration.voiceLanguages ?? {});
+
+  return voices.find(([, spoken]) => spoken === language)?.[0] ?? null;
+}
+
+/**
+ * Decides every provider setting: each group's provider, as the start names it, then each
+ * setting the start gave and that provider's default for every other, and for both speech
+ * groups the Run's language. A speech output whose voices each speak one language defaults to
+ * the Run's language's voice.
  */
 export function resolveCascadeProviderSettings(
-  given: CascadeExecutionSettings | undefined,
+  given: CascadeExecutionSettings,
+  language: RuntimeLanguage,
 ): CascadeProviderSettingsValue {
   const decide = (
-    declarations: readonly [
-      Readonly<{ provider: string; defaults: object }>,
-      ...Readonly<{ provider: string; defaults: object }>[],
-    ],
-    group: Readonly<{ provider: string }> | undefined,
-  ) => ({
-    ...declarationOf(declarations, group?.provider ?? declarations[0].provider).defaults,
-    ...group,
-  });
-  return cascadeProviderSettingsSchema.parse({
-    languageModel: decide(languageModel, given?.languageModel),
-    speechInput: decide(speechInput, given?.speechInput),
-    speechOutput: decide(speechOutput, given?.speechOutput),
+    declarations: readonly Readonly<{ provider: string; defaults: object }>[],
+    group: Readonly<{ provider: string }>,
+  ) => ({ ...declarationOf(declarations, group.provider).defaults, ...group });
+
+  const output: VoicesByLanguage = declarationOf(speechOutput, given.speechOutput.provider);
+  const voice = cascadeLanguageVoice(output, language);
+
+  return decodeProviderSettings({
+    languageModel: decide(languageModel, given.languageModel),
+    speechInput: { ...decide(speechInput, given.speechInput), language },
+    speechOutput: {
+      ...decide(
+        speechOutput,
+        voice === null ? given.speechOutput : { voice, ...given.speechOutput },
+      ),
+      language,
+    },
   });
 }
 
-/** Today's providers and values: what a Cascade Run uses when its start gives no settings. */
-export const cascadeDefaultProviderSettings: CascadeProviderSettingsValue = Object.freeze(
-  resolveCascadeProviderSettings(undefined),
-);
+/**
+ * The refusal of a Run whose language a chosen speech provider does not accept, naming the
+ * language, the provider and its component, as
+ * `unsupported_language:<language>:<provider>_<component>`; or whose speech output's chosen
+ * voice speaks another language, naming the voice and the Run's language, such as
+ * `unsupported_voice:Everly:fr`; null when every one accepts it.
+ */
+export function unsupportedCascadeLanguage(
+  settings: CascadeProviderSettingsValue,
+): `unsupported_language:${string}` | `unsupported_voice:${string}` | null {
+  const chosen = chosenCascadeProviders(settings);
+
+  const speech = [
+    ["speech_input", chosen.speechInput, settings.speechInput.language],
+    ["speech_output", chosen.speechOutput, settings.speechOutput.language],
+  ] as const;
+
+  for (const [component, declaration, language] of speech) {
+    const accepted: readonly RuntimeLanguage[] = declaration.languages;
+
+    if (!accepted.includes(language))
+      return `unsupported_language:${language}:${declaration.provider}_${component}`;
+  }
+
+  const { voice, language } = settings.speechOutput;
+  const voices: VoicesByLanguage = chosen.speechOutput;
+  const spoken = voices.voiceLanguages?.[voice];
+
+  return spoken === undefined || spoken === language
+    ? null
+    : `unsupported_voice:${voice}:${language}`;
+}
 
 /** Each component's provider declaration, as a Run's settings choose them. */
 export function chosenCascadeProviders(settings: CascadeProviderSettingsValue) {
@@ -182,6 +217,7 @@ export function cascadeLanguageModelAccepts(
 ): boolean {
   const chosen: Readonly<{ provider: string; reasoningEfforts?: readonly ReasoningEffort[] }> =
     chosenCascadeProviders(settings).languageModel;
+
   return chosen.reasoningEfforts?.includes(effort) ?? true;
 }
 

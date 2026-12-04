@@ -10,6 +10,18 @@ import type { Transcript, TranscriptCompletionReviewStatus } from "../../shared/
  */
 export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
+/**
+ * Whether the participant may interrupt the interviewer during the run: the Start's
+ * `interruption`, which every execution honours.
+ */
+export type LabInterruption = "allowed" | "not_allowed";
+
+/**
+ * The participant's language for the run: the Start's `language`, which speech recognition uses
+ * on every execution, and speech output too on Cascade.
+ */
+export type LabLanguage = "en" | "fr";
+
 /** The interview a Lab client starts: the selected Conversation's fields and the run's limits. */
 export type LabInterviewConfig = {
   instructions: string;
@@ -21,6 +33,8 @@ export type LabInterviewConfig = {
   selection?: ConversationSelection | undefined;
   maxDurationMs: number;
   reasoningEffort: LabReasoningEffort;
+  interruption: LabInterruption;
+  language: LabLanguage;
 };
 
 export type LabInterviewRunIdentity = {
@@ -60,8 +74,23 @@ export type LabInterviewNotice = {
   text: string;
 };
 
+/**
+ * Runtime's accepted Conversation state (`runtime.conversation_state`): while live, the design's
+ * step label, such as `interviewing` or `question-2`, and the time limit; in the closing, whether
+ * it speaks a farewell, and its cutoff.
+ */
+export type LabConversationState = Readonly<
+  | { phase: "live"; step: string; deadlineAt: number | null }
+  | { phase: "closing"; farewell: boolean; deadlineAt: number | null }
+>;
+
+/** What the Lab page shows of the Conversation state: the live step, or `closing`. */
+export function labConversationLabel(conversation: LabConversationState): string {
+  return conversation.phase === "live" ? conversation.step : "closing";
+}
+
 type LabInterviewStatusBase = {
-  conversation?: Readonly<{ state: string; deadlineAt: number | null }>;
+  conversation?: LabConversationState;
   label: string;
   detail: string;
   debugFacts?: LabInterviewDebugFact[];
@@ -135,6 +164,7 @@ export function createLabInterviewStatusChannel(
 
     subscribe(listener) {
       listeners.add(listener);
+
       return () => {
         listeners.delete(listener);
       };

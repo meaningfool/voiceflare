@@ -69,9 +69,7 @@ export type ProviderCommandSocket = Readonly<{
   send(data: string): void;
 }>;
 
-export function buildInitialInterviewResponseCommand(
-  now = Date.now(),
-): InitialInterviewResponseCommand {
+export function buildInitialInterviewResponseCommand(now: number): InitialInterviewResponseCommand {
   return {
     event_id: `evt_initial_interview_response_${now}`,
     type: "response.create",
@@ -131,6 +129,7 @@ export function sendProviderCommand(
 ): ProviderOutcome<void> {
   try {
     socket.send(JSON.stringify(command));
+
     return providerSuccess(undefined);
   } catch {
     return providerFailure({
@@ -167,14 +166,17 @@ export type TurnDetection = Readonly<{
   create_response: boolean;
   interrupt_response: boolean;
 }>;
+
 export type InputTurnConfiguration = Readonly<{
   input: Readonly<{ turn_detection: TurnDetection }>;
 }>;
+
 export type TurnDetectionUpdateCommand = Readonly<{
   type: "session.update";
   event_id: string;
   session: Readonly<{ type: "realtime"; audio: InputTurnConfiguration }>;
 }>;
+
 export type SessionInstructionsUpdateCommand = Readonly<{
   type: "session.update";
   event_id: string;
@@ -185,11 +187,13 @@ export type SessionInstructionsUpdateCommand = Readonly<{
     audio: InputTurnConfiguration;
   }>;
 }>;
+
 export type FunctionCallOutputCommand = Readonly<{
   type: "conversation.item.create";
   event_id: string;
   item: Readonly<{ type: "function_call_output"; call_id: string; output: string }>;
 }>;
+
 export type TrackedResponseCommand = Readonly<{
   type: "response.create";
   event_id: string;

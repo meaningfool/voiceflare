@@ -3,6 +3,7 @@
 .dev.vars
 .dev.vars.*
 node_modules/
+.alchemy/
 .wrangler/
 dist/
 test-results/

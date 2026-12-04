@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runLab } from "../testing/labDatabase.ts";
 import type {
   D1DatabaseCapability,
   D1PreparedStatementCapability,
@@ -17,10 +18,12 @@ function ingressDatabase(row: Readonly<Record<string, unknown>>): D1DatabaseCapa
           throw new Error("read_only_ingress_fixture");
         },
       };
+
       return statement;
     },
   };
 }
+
 const startupRow = {
   run_id: "lab_ingress",
   started_at: 1000,
@@ -34,6 +37,7 @@ const startupRow = {
   startup_stop_retry_at: null,
   startup_stop_attempt_count: 0,
 };
+
 const terminalRow = {
   terminal_result_json: null,
   transcript_revision: 0,
@@ -43,7 +47,7 @@ const terminalRow = {
 
 describe("Lab current persistence ingress", () => {
   it("returns the complete owned startup policy and rejects unowned fields", async () => {
-    expect(await getLabStartupState(ingressDatabase(startupRow), "lab_ingress")).toEqual({
+    expect(await runLab(ingressDatabase(startupRow), getLabStartupState("lab_ingress"))).toEqual({
       runId: "lab_ingress",
       receivedAt: 1000,
       expiresAt: 31000,
@@ -57,25 +61,34 @@ describe("Lab current persistence ingress", () => {
       stopAttemptCount: 0,
     });
     await expect(
-      getLabStartupState(ingressDatabase({ ...startupRow, extra: true }), "lab_ingress"),
+      runLab(ingressDatabase({ ...startupRow, extra: true }), getLabStartupState("lab_ingress")),
     ).rejects.toThrow();
+
     for (const [key, value] of Object.entries(startupRow)) {
       const missing = Object.fromEntries(
         Object.entries(startupRow).filter(([field]) => field !== key),
       );
-      await expect(getLabStartupState(ingressDatabase(missing), "lab_ingress")).rejects.toThrow();
-      Object.setPrototypeOf(missing, { [key]: value });
-      await expect(getLabStartupState(ingressDatabase(missing), "lab_ingress")).rejects.toThrow();
+
       await expect(
-        getLabStartupState(
+        runLab(ingressDatabase(missing), getLabStartupState("lab_ingress")),
+      ).rejects.toThrow();
+      Object.setPrototypeOf(missing, { [key]: value });
+      await expect(
+        runLab(ingressDatabase(missing), getLabStartupState("lab_ingress")),
+      ).rejects.toThrow();
+      await expect(
+        runLab(
           ingressDatabase({ ...startupRow, [key]: { invalid: true } }),
-          "lab_ingress",
+          getLabStartupState("lab_ingress"),
         ),
       ).rejects.toThrow();
     }
   });
   it("rejects malformed or unowned canonical result rows before exposing technical evidence", async () => {
-    expect(await getLabTerminalResult(ingressDatabase(terminalRow), "lab_ingress")).toBeNull();
+    expect(
+      await runLab(ingressDatabase(terminalRow), getLabTerminalResult("lab_ingress")),
+    ).toBeNull();
+
     for (const invalid of [
       { ...terminalRow, extra: true },
       { ...terminalRow, transcript_turn_count: "0" },
@@ -91,14 +104,22 @@ describe("Lab current persistence ingress", () => {
         }),
       },
     ])
-      await expect(getLabTerminalResult(ingressDatabase(invalid), "lab_ingress")).rejects.toThrow();
+      await expect(
+        runLab(ingressDatabase(invalid), getLabTerminalResult("lab_ingress")),
+      ).rejects.toThrow();
+
     for (const [key, value] of Object.entries(terminalRow)) {
       const missing = Object.fromEntries(
         Object.entries(terminalRow).filter(([field]) => field !== key),
       );
-      await expect(getLabTerminalResult(ingressDatabase(missing), "lab_ingress")).rejects.toThrow();
+
+      await expect(
+        runLab(ingressDatabase(missing), getLabTerminalResult("lab_ingress")),
+      ).rejects.toThrow();
       Object.setPrototypeOf(missing, { [key]: value });
-      await expect(getLabTerminalResult(ingressDatabase(missing), "lab_ingress")).rejects.toThrow();
+      await expect(
+        runLab(ingressDatabase(missing), getLabTerminalResult("lab_ingress")),
+      ).rejects.toThrow();
     }
   });
 });

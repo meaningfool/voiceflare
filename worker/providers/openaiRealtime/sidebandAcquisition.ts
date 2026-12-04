@@ -33,8 +33,10 @@ export function acquireSideband(
     const driver = yield* RealtimeDriver;
     const deadlineAt = input.retryDeadlineAt;
     let lastFailure: ProviderFailureOutcome | undefined;
+
     const expired = () =>
       new ProviderOperationFailed({ failure: lastFailure ?? expiredSidebandSetup });
+
     const acquisition = driver.connectSideband({
       ...input,
       observeAttempt(observation) {
@@ -44,14 +46,19 @@ export function acquireSideband(
         input.observeAttempt?.(structuredClone(observation));
       },
     });
+
     const result = yield* deadlineAt === undefined
       ? acquisition
       : acquisition.pipe(untilDeadline(deadlineAt, () => Effect.fail(expired())));
+
     if (!result.ok) return yield* new ProviderOperationFailed({ failure: result.failure });
+
     if (deadlineAt !== undefined && (yield* remainingUntil(deadlineAt)) === 0) {
       releaseLateSocket(result.value);
+
       return yield* expired();
     }
+
     return result.value;
   });
 }

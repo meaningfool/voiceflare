@@ -1,10 +1,21 @@
-import { Cause, Clock, Deferred, Duration, Effect, Layer, Queue, Schedule, Stream } from "effect";
-import { z } from "zod";
-import { boundary, failure } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import {
+  Cause,
+  Clock,
+  Deferred,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
 import { cascadeMediaInputFormat } from "../../shared/contracts/cascadeMedia.ts";
+import { runtimeLanguageValues } from "../../shared/contracts/runtimeStart.ts";
 import { CascadeSpeechInput, SpeechInputFailed, type SpeechInputEvent } from "./adapters.ts";
 import type { CascadeAdapterOptions, CascadeProviderDeclaration } from "./providerDeclaration.ts";
-import { jsonText } from "./providerJson.ts";
+import { providerDecoded, type ProviderDecoded } from "./providerJson.ts";
 import { providerConnectionTimeLimit } from "./providerTimeLimits.ts";
 
 /**
@@ -31,31 +42,40 @@ export const sonioxSpeechInputModels = Object.freeze(["stt-rt-v5", "stt-rt-v6"] 
  *   speech into more turns.
  */
 const settingFields = {
-  model: z.enum(sonioxSpeechInputModels),
-  endpointSensitivity: z.number().min(-1).max(1),
-  maxEndpointDelayMs: z.number().int().min(500).max(3_000),
-  endpointLatencyAdjustmentLevel: z.number().int().min(0).max(3),
+  model: Schema.Literals(sonioxSpeechInputModels),
+  endpointSensitivity: Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
+  maxEndpointDelayMs: Schema.Int.check(Schema.isBetween({ minimum: 500, maximum: 3_000 })),
+  endpointLatencyAdjustmentLevel: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
 };
-const provider = z.literal("soniox");
+
+const provider = Schema.Literal("soniox");
 
 /** The Soniox speech-input settings a Start may give, beside `provider`; each may be left out. */
-export const sonioxSpeechInputGivenSettings = z
-  .strictObject(settingFields)
-  .partial()
-  .extend({ provider });
+export const sonioxSpeechInputGivenSettings = Schema.Struct({
+  model: Schema.optionalKey(settingFields.model),
+  endpointSensitivity: Schema.optionalKey(settingFields.endpointSensitivity),
+  maxEndpointDelayMs: Schema.optionalKey(settingFields.maxEndpointDelayMs),
+  endpointLatencyAdjustmentLevel: Schema.optionalKey(settingFields.endpointLatencyAdjustmentLevel),
+  provider,
+});
 
 /**
  * The Soniox speech-input settings a session uses, every one decided. The two turn-detection
  * settings Cascade never sent before are null unless a start gave them: they are then not sent,
- * and Soniox's own defaults (2000 ms and level 0) apply.
+ * and Soniox's own defaults (2000 ms and level 0) apply. The language is the Run's; settings
+ * stored before it was (#1225) were English.
  */
-export const sonioxSpeechInputSettings = z.strictObject({
+export const sonioxSpeechInputSettings = Schema.Struct({
   provider,
   ...settingFields,
-  maxEndpointDelayMs: settingFields.maxEndpointDelayMs.nullable(),
-  endpointLatencyAdjustmentLevel: settingFields.endpointLatencyAdjustmentLevel.nullable(),
+  maxEndpointDelayMs: Schema.NullOr(settingFields.maxEndpointDelayMs),
+  endpointLatencyAdjustmentLevel: Schema.NullOr(settingFields.endpointLatencyAdjustmentLevel),
+  language: Schema.Literals(runtimeLanguageValues).pipe(
+    Schema.withDecodingDefault(Effect.succeed("en" as const)),
+  ),
 });
-export type SonioxSpeechInputSettings = z.output<typeof sonioxSpeechInputSettings>;
+
+export type SonioxSpeechInputSettings = typeof sonioxSpeechInputSettings.Type;
 
 /** The recognition fields the adapter sends before the media profile's audio format. */
 type SonioxRecognitionConfiguration = {
@@ -68,23 +88,26 @@ type SonioxRecognitionConfiguration = {
 };
 
 /**
- * A recognition stream's configuration under the session's speech-input settings. English and
- * endpoint detection are fixed. A turn-detection setting the session leaves null is not sent,
- * so Soniox's own default applies.
+ * A recognition stream's configuration under the session's speech-input settings: the Run's
+ * language is Soniox's only language hint, and endpoint detection is fixed. A turn-detection
+ * setting the session leaves null is not sent, so Soniox's own default applies.
  */
 export function sonioxRecognitionConfiguration(
   settings: SonioxSpeechInputSettings,
 ): SonioxRecognitionConfiguration {
   const configuration: SonioxRecognitionConfiguration = {
     model: settings.model,
-    language_hints: ["en"],
+    language_hints: [settings.language],
     enable_endpoint_detection: true,
     endpoint_sensitivity: settings.endpointSensitivity,
   };
+
   if (settings.maxEndpointDelayMs !== null)
     configuration.max_endpoint_delay_ms = settings.maxEndpointDelayMs;
+
   if (settings.endpointLatencyAdjustmentLevel !== null)
     configuration.endpoint_latency_adjustment_level = settings.endpointLatencyAdjustmentLevel;
+
   return configuration;
 }
 
@@ -105,32 +128,35 @@ const finalizedToken = "<fin>";
  * reads final tokens in order, the stream's end and errors; non-final tokens are provisional
  * and carry no text into a turn.
  */
-export const decodeRecognitionMessage = boundary.tolerant({
-  source: "Soniox real-time STT WebSocket message",
-  variants: [
-    {
-      schema: jsonText(z.object({ error_type: z.string().min(1) })),
-      convert: (message): RecognitionMessage => ({ kind: "error", type: message.error_type }),
-    },
-    {
-      schema: jsonText(
-        z.object({
-          tokens: z.array(z.object({ text: z.string(), is_final: z.boolean() })),
-          finished: z.boolean().optional(),
-        }),
-      ),
-      convert: (message): RecognitionMessage => ({
-        kind: "tokens",
-        final: message.tokens.filter((token) => token.is_final).map((token) => token.text),
-        finished: message.finished === true,
+const decodeRecognition = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ error_type: Schema.NonEmptyString }),
+      Schema.Struct({
+        tokens: Schema.Array(Schema.Struct({ text: Schema.String, is_final: Schema.Boolean })),
+        finished: Schema.optional(Schema.Boolean),
       }),
-    },
-  ],
-  otherwise: failure("soniox_message_undecodable"),
-});
+    ]),
+  ),
+);
+
+export function decodeRecognitionMessage(data: unknown): ProviderDecoded<RecognitionMessage> {
+  return providerDecoded(
+    Option.map(decodeRecognition(data), (message): RecognitionMessage =>
+      "error_type" in message
+        ? { kind: "error", type: message.error_type }
+        : {
+            kind: "tokens",
+            final: message.tokens.filter((token) => token.is_final).map((token) => token.text),
+            finished: message.finished === true,
+          },
+    ),
+    "soniox_message_undecodable",
+  );
+}
 
 /**
- * Soniox real-time STT as Cascade's speech input: today's provider, with its turn detection
+ * Soniox real-time STT as Cascade's speech input, listed first, with its turn detection
  * slightly less likely to end a turn than Soniox's default 0 (user decision on #829,
  * 2026-10-30): at 0, a short pause between two sentences ended the turn before the second was
  * heard. It needs the Soniox API key, and reports the participant audio its recognition model
@@ -147,6 +173,7 @@ export const sonioxSpeechInputProvider = Object.freeze({
   }),
   credentials: ["SONIOX_API_KEY"],
   usage: Object.freeze({ provider: "soniox" }),
+  languages: runtimeLanguageValues,
   adapter: (options, settings) => sonioxSpeechInput(options, settings),
 } satisfies CascadeProviderDeclaration<SonioxSpeechInputSettings, CascadeSpeechInput>);
 
@@ -164,7 +191,9 @@ function sonioxSpeechInput(
   }).pipe(
     Effect.flatMap((response) => {
       const socket = response.webSocket;
+
       if (socket !== null) return Effect.succeed(socket);
+
       // A refused upgrade answers over HTTP; its body is not read.
       return Effect.promise(
         () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
@@ -180,6 +209,7 @@ function sonioxSpeechInput(
       orElse: () => Effect.fail(new SpeechInputFailed({ code: "soniox_connection_timeout" })),
     }),
   );
+
   return Layer.effect(
     CascadeSpeechInput,
     Effect.sync(() => {
@@ -191,6 +221,7 @@ function sonioxSpeechInput(
           let released = false;
           let settled = false;
           let lastSentAt = yield* Clock.currentTimeMillis;
+
           const fail = (code: string) => {
             if (settled || released) return;
             settled = true;
@@ -198,6 +229,7 @@ function sonioxSpeechInput(
             Queue.failCauseUnsafe(events, Cause.fail(error));
             Deferred.doneUnsafe(finalized, Effect.fail(error));
           };
+
           const socket = yield* Effect.acquireRelease(
             connect.pipe(
               Effect.tap((socket) =>
@@ -210,20 +242,24 @@ function sonioxSpeechInput(
             (socket) =>
               Effect.sync(() => {
                 released = true;
+
                 try {
                   // An empty text frame ends the stream; nothing after it is read.
                   socket.send("");
                 } catch {
                   /* Closing the connection still ends the stream. */
                 }
+
                 try {
                   socket.close(1000, "recognition_released");
                 } catch {
                   /* An already-closed connection needs no release. */
                 }
+
                 Queue.endUnsafe(events);
               }),
           );
+
           const send = (data: string | Uint8Array) =>
             Effect.suspend(() =>
               settled
@@ -232,6 +268,7 @@ function sonioxSpeechInput(
                     try: () => socket.send(data),
                     catch: () => {
                       fail("soniox_send_failed");
+
                       return new SpeechInputFailed({ code: "soniox_send_failed" });
                     },
                   }),
@@ -241,18 +278,23 @@ function sonioxSpeechInput(
                 lastSentAt = now;
               }),
             );
+
           socket.addEventListener("message", (event) => {
             if (settled || released) return;
             const decoded = decodeRecognitionMessage(event.data);
+
             if (!decoded.ok) return fail(decoded.error.code);
             const message = decoded.value;
+
             if (message.kind === "error") return fail(`soniox_${message.type}`);
             let text = "";
+
             const flush = () => {
               if (text.length > 0)
                 Queue.offerUnsafe(events, { kind: "transcript", text, final: true });
               text = "";
             };
+
             for (const token of message.final) {
               if (token === endToken) {
                 flush();
@@ -263,7 +305,9 @@ function sonioxSpeechInput(
                 Deferred.doneUnsafe(finalized, Effect.void);
               } else text += token;
             }
+
             flush();
+
             if (message.finished) {
               settled = true;
               Queue.endUnsafe(events);
@@ -283,6 +327,7 @@ function sonioxSpeechInput(
           // participant takes; the interviewing deadline, not the provider, bounds the wait.
           yield* Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
+
             if (now - lastSentAt >= sonioxKeepaliveIntervalMs)
               yield* send(JSON.stringify({ type: "keepalive" }));
           }).pipe(
@@ -291,6 +336,7 @@ function sonioxSpeechInput(
             Effect.catchTag("SpeechInputFailed", () => Effect.void),
             Effect.forkScoped,
           );
+
           return {
             ingest: (audio: Uint8Array) => send(audio),
             events: Stream.fromQueue(events),

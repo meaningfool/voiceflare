@@ -1,6 +1,9 @@
-import { z } from "zod";
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
-import { runtimeReasoningEffortValues } from "../../shared/contracts/runtimeStart.ts";
+import { Option, Schema } from "effect";
+import { OwnFields } from "../../shared/structs.ts";
+import {
+  defaultRuntimeLanguage,
+  runtimeReasoningEffortValues,
+} from "../../shared/contracts/runtimeStart.ts";
 import type { ExecutionSettingsPreparation } from "../../runtime/nativeContracts.ts";
 import {
   cascadeExecutionSettingsSchema,
@@ -9,14 +12,16 @@ import {
   resolveCascadeProviderSettings,
 } from "./settings.ts";
 
-const cascadeSessionSettingsSchema = z.strictObject({
+const cascadeSessionSettingsSchema = Schema.Struct({
   /** The pair's registered provider combination, `cascade-v1/<conversation id>`. */
-  combination: z.string().min(1),
+  combination: Schema.NonEmptyString,
   /** The model's reasoning effort; none when none, or `none`, was requested. */
-  reasoning: z.strictObject({ effort: z.enum(runtimeReasoningEffortValues) }).nullable(),
-  toolChoice: z.literal("auto"),
-  maxOutputTokens: z.literal("inf"),
-  /** What each provider uses: the start's Cascade settings, or today's values. */
+  reasoning: Schema.NullOr(
+    Schema.Struct({ effort: Schema.Literals(runtimeReasoningEffortValues) }),
+  ),
+  toolChoice: Schema.Literal("auto"),
+  maxOutputTokens: Schema.Literal("inf"),
+  /** What each provider uses: the provider the start named, its settings and its defaults. */
   providers: cascadeProviderSettingsSchema,
 });
 
@@ -25,12 +30,15 @@ const cascadeSessionSettingsSchema = z.strictObject({
  * choice, the output cap and the reasoning effort; the combination names the pair's providers in
  * the settings summary; each provider uses its own settings.
  */
-export type CascadeSessionSettings = z.output<typeof cascadeSessionSettingsSchema>;
+export type CascadeSessionSettings = typeof cascadeSessionSettingsSchema.Type;
 
-/** A start request's execution settings arrive as JSON: inherited fields are not settings. */
-const requestedSettingsSchema = z.preprocess(
-  (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-  cascadeExecutionSettingsSchema,
+/**
+ * A start request's execution settings arrive as JSON, and are read from their JSON text:
+ * inherited fields are not settings, and any field Cascade does not declare is refused.
+ */
+const decodeRequestedSettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(cascadeExecutionSettingsSchema),
+  { onExcessProperty: "error" },
 );
 
 /** The provider combination a Cascade pair of this Conversation registers. */
@@ -39,11 +47,14 @@ export function cascadeCombination(conversation: string): string {
 }
 
 /**
- * Prepares Cascade's settings from the Run's start choices: its reasoning effort and the start
- * request's execution settings, Cascade's own when given. Execution settings that are not
- * Cascade's, and a reasoning effort the chosen language model does not accept, such as `minimal`
- * on Cerebras, are refused before any provider work. A requested reasoning effort of `none`
- * sends no reasoning effort, as no effort requested does.
+ * Prepares Cascade's settings from the Run's start choices: its reasoning effort, the start
+ * request's execution settings, which name a provider for each component, and the participant's
+ * language, which both speech providers take, English when none is given. A start without
+ * execution settings, execution settings that are not Cascade's, and a reasoning effort the
+ * chosen language model does not accept, such as `minimal` on Cerebras, are refused before any
+ * provider work; the host refuses a language a chosen speech provider does not accept
+ * (`unsupportedCascadeLanguage`). A requested reasoning effort of `none` sends no reasoning
+ * effort, as no effort requested does.
  */
 export function prepareCascadeSettings(
   combination: string,
@@ -51,13 +62,20 @@ export function prepareCascadeSettings(
 ): CascadeSessionSettings {
   const requested =
     choices.requested === undefined
-      ? undefined
-      : requestedSettingsSchema.safeParse(choices.requested);
-  if (requested !== undefined && !requested.success) throw new Error("invalid_execution_settings");
+      ? Option.none()
+      : decodeRequestedSettings(JSON.stringify(choices.requested));
+
+  if (Option.isNone(requested)) throw new Error("invalid_execution_settings");
   const effort = choices.reasoningEffort;
-  const providers = resolveCascadeProviderSettings(requested?.data);
+
+  const providers = resolveCascadeProviderSettings(
+    requested.value,
+    choices.language ?? defaultRuntimeLanguage,
+  );
+
   if (effort !== null && !cascadeLanguageModelAccepts(providers, effort))
     throw new Error("invalid_execution_settings");
+
   return {
     combination,
     reasoning: effort === null || effort === "none" ? null : { effort },
@@ -67,17 +85,18 @@ export function prepareCascadeSettings(
   };
 }
 
+const decodeStoredSettings = Schema.decodeUnknownSync(
+  OwnFields.pipe(Schema.decodeTo(cascadeSessionSettingsSchema)),
+  { onExcessProperty: "error" },
+);
+
 /**
  * Cascade's prepared settings as Runtime stored them: the kit's own persisted format, which its
- * session reads back when it starts.
+ * session reads back when it starts. Settings it does not accept throw.
  */
-export const decodeCascadeSessionSettings = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value ?? null))),
-    cascadeSessionSettingsSchema,
-  ),
-  convert: (settings): CascadeSessionSettings => settings,
-});
+export function decodeCascadeSessionSettings(value: unknown): CascadeSessionSettings {
+  return decodeStoredSettings(value);
+}
 
 /**
  * The summary Runtime keeps of Cascade's settings, which the Run's diagnostics show. Lab reads a
@@ -91,6 +110,7 @@ export function summarizeCascadeSettings(settings: CascadeSessionSettings) {
     maxOutputTokens: settings.maxOutputTokens,
     ...structuredClone(settings.providers),
   };
+
   return settings.reasoning === null
     ? summary
     : { ...summary, reasoningEffort: settings.reasoning.effort };

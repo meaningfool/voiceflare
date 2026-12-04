@@ -53,6 +53,7 @@ export function realtimeTestDriver(script: RealtimeDriverScript = {}): RealtimeD
     Effect.gen(function* () {
       const openAi = yield* RealtimeDriver;
       const { createCall, connectSideband, hangUp } = script;
+
       return RealtimeDriver.of({
         normalizeEvent: script.normalizeEvent ?? openAi.normalizeEvent,
         normalizeRuntimeObservation:
@@ -77,6 +78,7 @@ export function realtimeTestDriver(script: RealtimeDriverScript = {}): RealtimeD
 function scripted<A>(operation: () => Scripted<A>): Effect.Effect<A> {
   return Effect.suspend(() => {
     const outcome = operation();
+
     return Effect.isEffect(outcome) ? outcome : Effect.promise(() => outcome);
   });
 }
@@ -88,11 +90,15 @@ function scriptedConnection(
   return Effect.suspend(() => {
     const controller = new AbortController();
     const outcome = connect({ ...input, signal: controller.signal });
+
     if (Effect.isEffect(outcome)) return outcome;
+
     const native = outcome.then((result) => {
       if (result.ok && controller.signal.aborted) releaseSocket(result.value);
+
       return result;
     });
+
     // The promise may outlive the wait. Retain only its release continuation.
     input.retainAcquisition?.(
       native.then(
@@ -100,6 +106,7 @@ function scriptedConnection(
         () => undefined,
       ),
     );
+
     return Effect.tryPromise({
       try: () => native,
       catch: (cause) => new ScriptedConnectionRejected({ cause }),
@@ -124,12 +131,7 @@ function releaseSocket(socket: ProviderWebSocket): void {
  */
 export function openAiDriverOver(transport?: typeof fetch): RealtimeProviderDriver {
   return Effect.runSync(
-    Effect.provide(
-      Effect.gen(function* () {
-        return yield* RealtimeDriver;
-      }),
-      openAiRealtimeDriver(transport),
-    ),
+    Effect.provide(Effect.service(RealtimeDriver), openAiRealtimeDriver(transport)),
   );
 }
 

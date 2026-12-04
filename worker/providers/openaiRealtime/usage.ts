@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { boundary, failure } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Option, Schema } from "effect";
+import { ownStruct } from "../../shared/structs.ts";
 import type {
   ConversationUsageEvidence,
   ExpectedUsageEvidence,
@@ -18,6 +18,7 @@ const speechMeasures = [
   "output_text",
   "output_audio",
 ] as const;
+
 const transcriptionMeasures = ["input_audio", "input_text", "output_text"] as const;
 
 /**
@@ -48,133 +49,120 @@ export type RealtimeUsageModels = Readonly<{
 /** One usage entry as OpenAI reports it, before Realtime names the model that produced it. */
 type RealtimeUsageMeasurement = Omit<RuntimeUsageObservation, "model">;
 
-const count = z.number().int().safe().nonnegative();
-const ownJson = <Schema extends z.ZodType>(schema: Schema) =>
-  z.preprocess((value) => z.json().parse(JSON.parse(JSON.stringify(value))), schema);
-const realtimeUsageSchema = z
-  .looseObject({
-    total_tokens: count,
-    input_tokens: count,
-    output_tokens: count,
-    input_token_details: z.looseObject({
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const realtimeUsage = ownStruct({
+  total_tokens: count,
+  input_tokens: count,
+  output_tokens: count,
+  input_token_details: ownStruct({
+    text_tokens: count,
+    audio_tokens: count,
+    image_tokens: count,
+    cached_tokens: count,
+    cached_tokens_details: ownStruct({
       text_tokens: count,
       audio_tokens: count,
       image_tokens: count,
-      cached_tokens: count,
-      cached_tokens_details: z.looseObject({
-        text_tokens: count,
-        audio_tokens: count,
-        image_tokens: count,
-      }),
     }),
-    output_token_details: z.looseObject({
-      text_tokens: count,
-      audio_tokens: count,
-    }),
-  })
-  .superRefine((usage, context) => {
+  }),
+  output_token_details: ownStruct({
+    text_tokens: count,
+    audio_tokens: count,
+  }),
+}).check(
+  Schema.makeFilter((usage) => {
     const input = usage.input_token_details;
     const cached = input.cached_tokens_details;
     const output = usage.output_token_details;
-    if (
-      usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-      usage.input_tokens !== input.text_tokens + input.audio_tokens + input.image_tokens ||
-      usage.output_tokens !== output.text_tokens + output.audio_tokens ||
-      input.cached_tokens !== cached.text_tokens + cached.audio_tokens + cached.image_tokens ||
-      input.image_tokens !== 0 ||
-      cached.image_tokens !== 0 ||
-      cached.text_tokens > input.text_tokens ||
-      cached.audio_tokens > input.audio_tokens
-    ) {
-      context.addIssue({ code: "custom", message: "Realtime usage totals are inconsistent." });
-    }
-  });
 
-const transcriptionUsageSchema = z
-  .looseObject({
-    type: z.literal("tokens"),
-    total_tokens: count,
-    input_tokens: count,
-    output_tokens: count,
-    input_token_details: z.looseObject({
-      audio_tokens: count,
-      text_tokens: count,
-    }),
-  })
-  .superRefine((usage, context) => {
-    if (
-      usage.total_tokens !== usage.input_tokens + usage.output_tokens ||
-      usage.input_tokens !==
-        usage.input_token_details.audio_tokens + usage.input_token_details.text_tokens
-    ) {
-      context.addIssue({ code: "custom", message: "Transcription usage totals are inconsistent." });
-    }
-  });
+    return (
+      (usage.total_tokens === usage.input_tokens + usage.output_tokens &&
+        usage.input_tokens === input.text_tokens + input.audio_tokens + input.image_tokens &&
+        usage.output_tokens === output.text_tokens + output.audio_tokens &&
+        input.cached_tokens === cached.text_tokens + cached.audio_tokens + cached.image_tokens &&
+        input.image_tokens === 0 &&
+        cached.image_tokens === 0 &&
+        cached.text_tokens <= input.text_tokens &&
+        cached.audio_tokens <= input.audio_tokens) ||
+      "Realtime usage totals are inconsistent."
+    );
+  }),
+);
+
+const transcriptionUsage = ownStruct({
+  type: Schema.Literal("tokens"),
+  total_tokens: count,
+  input_tokens: count,
+  output_tokens: count,
+  input_token_details: ownStruct({
+    audio_tokens: count,
+    text_tokens: count,
+  }),
+}).check(
+  Schema.makeFilter(
+    (usage) =>
+      (usage.total_tokens === usage.input_tokens + usage.output_tokens &&
+        usage.input_tokens ===
+          usage.input_token_details.audio_tokens + usage.input_token_details.text_tokens) ||
+      "Transcription usage totals are inconsistent.",
+  ),
+);
 
 // OpenAI owns these independently evolving provider payloads. The accepted
 // variants are deliberately finite; unknown fields are ignored, while any
-// incompatible or internally inconsistent operation is rejected as a whole.
-const realtimeUsageBoundary = boundary.tolerant({
-  source: "OpenAI Realtime response.done usage",
-  variants: [
-    {
-      schema: ownJson(realtimeUsageSchema),
-      convert: (usage) => {
-        const input = usage.input_token_details;
-        const cached = input.cached_tokens_details;
-        const output = usage.output_token_details;
-        return compact([
-          speechMeasurement("uncached_input_text", input.text_tokens - cached.text_tokens),
-          speechMeasurement("cached_input_text", cached.text_tokens),
-          speechMeasurement("uncached_input_audio", input.audio_tokens - cached.audio_tokens),
-          speechMeasurement("cached_input_audio", cached.audio_tokens),
-          speechMeasurement("output_text", output.text_tokens),
-          speechMeasurement("output_audio", output.audio_tokens),
-        ]);
-      },
-    },
-  ],
-  otherwise: failure("invalid_openai_realtime_usage"),
-});
+// incompatible or internally inconsistent operation is rejected as a whole. Only own fields
+// are read, as `JSON.parse` gives them.
+const decodeRealtimeUsage = Schema.decodeUnknownOption(realtimeUsage);
+const decodeTranscriptionUsage = Schema.decodeUnknownOption(transcriptionUsage);
 
-const transcriptionUsageBoundary = boundary.tolerant({
-  source: "OpenAI Realtime participant transcription terminal usage",
-  variants: [
-    {
-      schema: ownJson(transcriptionUsageSchema),
-      convert: (usage) =>
-        compact([
-          transcriptionMeasurement("input_audio", usage.input_token_details.audio_tokens),
-          transcriptionMeasurement("input_text", usage.input_token_details.text_tokens),
-          transcriptionMeasurement("output_text", usage.output_tokens),
-        ]),
-    },
-  ],
-  otherwise: failure("invalid_openai_transcription_usage"),
-});
+function realtimeMeasurements(usage: typeof realtimeUsage.Type) {
+  const input = usage.input_token_details;
+  const cached = input.cached_tokens_details;
+  const output = usage.output_token_details;
+
+  return compact([
+    speechMeasurement("uncached_input_text", input.text_tokens - cached.text_tokens),
+    speechMeasurement("cached_input_text", cached.text_tokens),
+    speechMeasurement("uncached_input_audio", input.audio_tokens - cached.audio_tokens),
+    speechMeasurement("cached_input_audio", cached.audio_tokens),
+    speechMeasurement("output_text", output.text_tokens),
+    speechMeasurement("output_audio", output.audio_tokens),
+  ]);
+}
+
+function transcriptionMeasurements(usage: typeof transcriptionUsage.Type) {
+  return compact([
+    transcriptionMeasurement("input_audio", usage.input_token_details.audio_tokens),
+    transcriptionMeasurement("input_text", usage.input_token_details.text_tokens),
+    transcriptionMeasurement("output_text", usage.output_tokens),
+  ]);
+}
 
 /**
  * A response's `response.done` usage as Realtime's usage entries, naming the speech-to-speech
  * model. Without the model, or with usage it does not accept, the response's usage is invalid.
  */
-export function normalizeRealtimeUsage<Value>(
-  value: Value,
+export function normalizeRealtimeUsage(
+  value: unknown,
   models: RealtimeUsageModels | undefined,
 ): RuntimeUsageNormalization {
-  const parsed = realtimeUsageBoundary(value);
-  return attribute(parsed.ok ? parsed.value : null, models?.speechToSpeech);
+  const measurements = Option.map(decodeRealtimeUsage(value), realtimeMeasurements);
+
+  return attribute(Option.getOrNull(measurements), models?.speechToSpeech);
 }
 
 /**
  * A participant transcription's terminal usage as Realtime's usage entries, naming the
  * transcription model. Without the model, or with usage it does not accept, it is invalid.
  */
-export function normalizeTranscriptionUsage<Value>(
-  value: Value,
+export function normalizeTranscriptionUsage(
+  value: unknown,
   models: RealtimeUsageModels | undefined,
 ): RuntimeUsageNormalization {
-  const parsed = transcriptionUsageBoundary(value);
-  return attribute(parsed.ok ? parsed.value : null, models?.speechToText);
+  const measurements = Option.map(decodeTranscriptionUsage(value), transcriptionMeasurements);
+
+  return attribute(Option.getOrNull(measurements), models?.speechToText);
 }
 
 function attribute(
@@ -182,6 +170,7 @@ function attribute(
   model: string | undefined,
 ): RuntimeUsageNormalization {
   if (measurements === null || model === undefined) return { status: "invalid" };
+
   return {
     status: "valid",
     observations: measurements.map((measurement) => ({ ...measurement, model })),
@@ -253,6 +242,7 @@ export function settledTranscriptionUsage(
     | Readonly<{ kind: "failed" }>,
 ): readonly ConversationUsageEvidence[] {
   const pendingKey = transcriptionKey(itemId);
+
   return outcome.kind === "completed"
     ? [
         settled(

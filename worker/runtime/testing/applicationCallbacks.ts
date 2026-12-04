@@ -1,27 +1,34 @@
+// Lab's callbacks as a Run controller hosted outside Runtime's Alchemy entry reaches them: the
+// test compositions and the Node tests bind Lab as a plain service binding, and these make
+// Runtime's callbacks over Alchemy's typed stub of it, as Runtime's entry does over its
+// `bindWorker` stub (worker/runtimeHost.ts).
+import { makeRpcStub } from "@alchemy.run/cloudflare/Bridge";
 import type { ApplicationCallbacks } from "../applicationCallbacks.ts";
-import type { RuntimeEnvironmentCapabilities, RuntimeFetchBinding } from "../types.ts";
+import { labCallbacks } from "../../runtimeLabDelivery.ts";
+import type { ApplicationBindings } from "../../runtimeHostDelivery.ts";
+import { LabRefused, type LabMethods } from "../../shared/contracts/lab.ts";
+import type { RpcBinding, RpcClient } from "../../shared/contracts/runtime.ts";
+
+/** Lab's typed RPC stub over a plain service binding, reviving its refusals. */
+export const labStub = (binding: RpcBinding<LabMethods>): RpcClient<LabMethods> =>
+  makeRpcStub<RpcClient<LabMethods>>(binding, { errors: [LabRefused] });
 
 /**
  * A Runtime environment that may also bind the test application, as `TEST_CALLBACK_WORKER`.
  * Runtime delivers a Start whose delivery target names `test` to it, as it delivers to any
  * application its configuration binds.
  */
-export type TestApplicationEnvironment = RuntimeEnvironmentCapabilities &
+export type TestApplicationEnvironment = ApplicationBindings &
   Readonly<{ TEST_CALLBACK_WORKER?: ApplicationCallbacks }>;
 
 /**
- * A test application that holds every Run and sends its readiness, Transcripts and results to
- * `binding`. Runtime's host addresses each request to the callback it calls, such as
- * `/completion`. Like Lab, it keeps no startup timings.
+ * A composition's environment with Lab's callbacks when it binds Lab as `Lab`, over its typed
+ * stub, as Runtime's host reads them.
  */
-export function applicationCallbacks(binding: RuntimeFetchBinding): ApplicationCallbacks {
-  const deliver = (request: Request) => Promise.resolve(binding.fetch(request));
-  return {
-    authorizeDelivery: async (request) =>
-      Response.json({ runId: new URL(request.url).searchParams.get("runId"), authorized: true }),
-    readiness: deliver,
-    transcript: deliver,
-    completion: deliver,
-    startupDiagnostic: async () => new Response(null, { status: 204 }),
-  };
+export function withApplicationCallbacks<Environment extends object>(
+  env: Environment & Readonly<{ Lab?: RpcBinding<LabMethods> }>,
+): Environment & ApplicationBindings {
+  return env.Lab === undefined
+    ? env
+    : { ...env, LAB_CALLBACK_WORKER: labCallbacks(labStub(env.Lab)) };
 }

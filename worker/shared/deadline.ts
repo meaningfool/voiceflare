@@ -41,9 +41,25 @@ export function untilDeadline<B, E2, R2>(
     );
 }
 
-/** Waits until `deadlineAt`. A passed deadline waits no time: it yields once and returns. */
+/**
+ * Waits until the Clock reaches `deadlineAt`. A passed deadline waits no time: it yields once and
+ * returns. A timer can wake before the Clock reaches its time (a Node timer by a millisecond), so
+ * a wait that wakes early waits out the rest.
+ */
 export function sleepUntil(deadlineAt: number): Effect.Effect<void> {
-  return Effect.flatMap(remainingUntil(deadlineAt), (remainingMs) => Effect.sleep(remainingMs));
+  return Effect.flatMap(remainingUntil(deadlineAt), (remainingMs) =>
+    remainingMs === 0 ? Effect.yieldNow : sleepThrough(deadlineAt, remainingMs),
+  );
+}
+
+/** Sleeps `remainingMs`, then again for any time the Clock still leaves before `deadlineAt`. */
+function sleepThrough(deadlineAt: number, remainingMs: number): Effect.Effect<void> {
+  return Effect.andThen(
+    Effect.sleep(remainingMs),
+    Effect.flatMap(remainingUntil(deadlineAt), (leftMs) =>
+      leftMs === 0 ? Effect.void : sleepThrough(deadlineAt, leftMs),
+    ),
+  );
 }
 
 /**

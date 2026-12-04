@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { runLab } from "../testing/labDatabase.ts";
 import { promptLibrarySeed } from "../../../src/apps/lab/content/promptLibrary.ts";
 import { createTestLabD1Database } from "../../shared/testing/d1.ts";
-import { decodePromptRow, listLabPrompts, type LabPrompt } from "./labPromptsD1.ts";
-import { labWorkerTestHarness } from "../../lab.ts";
+import { listLabPrompts, type LabPrompt } from "./labPromptsD1.ts";
+import { labWorkerTestHarness } from "../testing/labWorker.ts";
 
 const byId = (prompts: readonly LabPrompt[]) =>
   prompts.toSorted((a, b) => a.id.localeCompare(b.id));
@@ -10,8 +11,10 @@ const byId = (prompts: readonly LabPrompt[]) =>
 describe("Lab prompt migration", () => {
   it("creates, updates, rejects name collisions, and round-trips exact text", async () => {
     const database = createTestLabD1Database();
+
     try {
-      const before = (await listLabPrompts(database.d1)).length;
+      const before = (await runLab(database.d1, listLabPrompts())).length;
+
       const first = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts", {
           method: "POST",
@@ -20,8 +23,10 @@ describe("Lab prompt migration", () => {
         }),
         { LAB_DB: database.d1 },
       );
+
       expect(first.status).toBe(201);
       const created: unknown = await first.json();
+
       if (
         typeof created !== "object" ||
         created === null ||
@@ -30,6 +35,7 @@ describe("Lab prompt migration", () => {
       )
         throw new Error("Missing created prompt ID");
       expect(created).toMatchObject({ fileName: "Experiment", content: " line 1\n\nline 3\n" });
+
       const collision = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts", {
           method: "POST",
@@ -38,7 +44,9 @@ describe("Lab prompt migration", () => {
         }),
         { LAB_DB: database.d1 },
       );
+
       expect(collision.status).toBe(409);
+
       const updated = await labWorkerTestHarness.fetch(
         new Request(`https://lab.example/_api/prompts/${created.id}`, {
           method: "PATCH",
@@ -47,36 +55,45 @@ describe("Lab prompt migration", () => {
         }),
         { LAB_DB: database.d1 },
       );
+
       expect(updated.status).toBe(200);
       expect(await updated.json()).toMatchObject({ id: created.id, content: "\nreplacement\n" });
       expect(
-        (await listLabPrompts(database.d1)).find((prompt) => prompt.id === created.id)?.content,
+        (await runLab(database.d1, listLabPrompts())).find((prompt) => prompt.id === created.id)
+          ?.content,
       ).toBe("\nreplacement\n");
-      expect(await listLabPrompts(database.d1)).toHaveLength(before + 1);
+      expect(await runLab(database.d1, listLabPrompts())).toHaveLength(before + 1);
     } finally {
       database.close();
     }
   });
-  it("rejects malformed or extra D1 prompt fields", () => {
-    expect(() => decodePromptRow({ id: "a", file_name: 3, content: "text" })).toThrow();
-    expect(() => decodePromptRow({ id: "a", file_name: "a.md" })).toThrow();
-    expect(() =>
-      decodePromptRow({ id: "a", file_name: "a.md", content: "text", extra: true }),
-    ).toThrow();
-    const inheritedId = { file_name: "a.md", content: "text" };
-    Object.setPrototypeOf(inheritedId, { id: "a" });
-    expect(() => decodePromptRow(inheritedId)).toThrow();
+  it("refuses a stored prompt whose columns break its contract", async () => {
+    const database = createTestLabD1Database();
+
+    try {
+      await database.d1
+        .prepare("INSERT INTO lab_prompts (id, file_name, content) VALUES (?, ?, ?)")
+        .bind("a", new Uint8Array([1]), "text")
+        .run();
+
+      await expect(runLab(database.d1, listLabPrompts())).rejects.toThrow();
+    } finally {
+      database.close();
+    }
   });
   it("fills an empty library from the content folder's prompts", async () => {
     const database = createTestLabD1Database();
+
     try {
       await database.d1.prepare("DELETE FROM lab_prompts").run();
+
       const response = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts"),
         { LAB_DB: database.d1 },
       );
+
       expect(response.status).toBe(200);
-      const library = await listLabPrompts(database.d1);
+      const library = await runLab(database.d1, listLabPrompts());
       expect(byId(library)).toEqual(byId(promptLibrarySeed));
       await expect(response.json()).resolves.toEqual(library);
     } finally {
@@ -86,8 +103,10 @@ describe("Lab prompt migration", () => {
 
   it("keeps a library that holds a prompt as it is", async () => {
     const database = createTestLabD1Database();
+
     try {
       await database.d1.prepare("DELETE FROM lab_prompts").run();
+
       const saved = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts", {
           method: "POST",
@@ -96,15 +115,18 @@ describe("Lab prompt migration", () => {
         }),
         { LAB_DB: database.d1 },
       );
+
       expect(saved.status).toBe(201);
+
       const response = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts"),
         { LAB_DB: database.d1 },
       );
+
       await expect(response.json()).resolves.toEqual([
         expect.objectContaining({ fileName: "Experiment", content: "Sample prompt" }),
       ]);
-      expect(await listLabPrompts(database.d1)).toHaveLength(1);
+      expect(await runLab(database.d1, listLabPrompts())).toHaveLength(1);
     } finally {
       database.close();
     }
@@ -121,19 +143,22 @@ describe("Lab prompt migration", () => {
         },
       },
     );
+
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({ error: "lab_prompts_unavailable" });
   });
 
   it("serves exact migrated text from the Lab Worker", async () => {
     const database = createTestLabD1Database();
+
     try {
       const response = await labWorkerTestHarness.fetch(
         new Request("https://lab.example/_api/prompts"),
         { LAB_DB: database.d1 },
       );
+
       expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toEqual(await listLabPrompts(database.d1));
+      await expect(response.json()).resolves.toEqual(await runLab(database.d1, listLabPrompts()));
     } finally {
       database.close();
     }

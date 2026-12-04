@@ -1,4 +1,5 @@
-import { z } from "zod";
+import { Schema } from "effect";
+
 export const runtimeReasoningEffortValues = Object.freeze([
   "none",
   "minimal",
@@ -10,11 +11,12 @@ export const runtimeReasoningEffortValues = Object.freeze([
 
 /**
  * Realtime's execution settings, which a start request carries as opaque data: Lab's Realtime
- * settings. Realtime refuses any other value before provider work.
+ * settings. Realtime refuses any other value before provider work; its decoder refuses any
+ * other field.
  */
-export const realtimeExecutionSettingsSchema = z.strictObject({
-  model: z.enum(["gpt-realtime-2", "gpt-realtime-2.1"]),
-  voice: z.enum([
+export const realtimeExecutionSettingsSchema = Schema.Struct({
+  model: Schema.Literals(["gpt-realtime-2", "gpt-realtime-2.1"]),
+  voice: Schema.Literals([
     "alloy",
     "ash",
     "ballad",
@@ -26,21 +28,24 @@ export const realtimeExecutionSettingsSchema = z.strictObject({
     "marin",
     "cedar",
   ]),
-  speed: z.number().min(0.25).max(1.5),
-  inputNoiseReduction: z.enum(["off", "near_field", "far_field"]),
-  semanticVadEagerness: z.enum(["low", "medium", "high"]),
-  maxOutputTokens: z.union([z.number().int().min(1).max(4096), z.literal("inf")]),
-  truncation: z.enum(["auto", "disabled"]),
+  speed: Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 1.5 })),
+  inputNoiseReduction: Schema.Literals(["off", "near_field", "far_field"]),
+  semanticVadEagerness: Schema.Literals(["low", "medium", "high"]),
+  maxOutputTokens: Schema.Union([
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4096 })),
+    Schema.Literal("inf"),
+  ]),
+  truncation: Schema.Literals(["auto", "disabled"]),
 });
 
-export type RealtimeExecutionSettings = z.output<typeof realtimeExecutionSettingsSchema>;
+export type RealtimeExecutionSettings = typeof realtimeExecutionSettingsSchema.Type;
 
 interface ReasoningEffortGuard {
   (
     value: unknown,
   ): value is import("../../shared/contracts/runtimeStart.ts").RuntimeReasoningEffort;
 }
-export const isReasoningEffort: ReasoningEffortGuard = (
-  value,
-): value is import("../../shared/contracts/runtimeStart.ts").RuntimeReasoningEffort =>
-  z.enum(runtimeReasoningEffortValues).safeParse(value).success;
+
+export const isReasoningEffort: ReasoningEffortGuard = Schema.is(
+  Schema.Literals(runtimeReasoningEffortValues),
+);

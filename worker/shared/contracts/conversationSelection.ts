@@ -1,63 +1,99 @@
-import { z } from "zod";
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Schema } from "effect";
 import { usageDeclarationSchema } from "../../../src/browser/runtimeTerminalResult.ts";
+import { serialized } from "../structs.ts";
 import { resultWarningSchema } from "./resultWarnings.ts";
 
-export const conversationSelectionSchema = z.preprocess(
-  (value) => z.json().parse(JSON.parse(JSON.stringify(value ?? null))),
-  z.strictObject({
-    conversation: z.strictObject({ id: z.string().min(1), version: z.number().int().positive() }),
-    execution: z.strictObject({ id: z.string().min(1), version: z.number().int().positive() }),
+/** The catalog's formats refuse a field they do not name. */
+const strict = { onExcessProperty: "error" } as const;
+
+const name = Schema.NonEmptyString;
+const version = Schema.Int.check(Schema.isGreaterThan(0));
+
+export const conversationSelectionSchema = serialized(
+  Schema.Struct({
+    conversation: Schema.Struct({ id: name, version }),
+    execution: Schema.Struct({ id: name, version }),
   }),
 );
-export type ConversationSelection = z.output<typeof conversationSelectionSchema>;
+
+export type ConversationSelection = typeof conversationSelectionSchema.Type;
+
 export const originalRealtimeSelection: ConversationSelection = Object.freeze({
   conversation: Object.freeze({ id: "original-interview", version: 1 }),
   execution: Object.freeze({ id: "realtime", version: 1 }),
 });
+
 /**
  * A credential's name, as its provider declares it and as Runtime reads it from its environment,
  * such as `OPENAI_API_KEY`.
  */
-const credentialNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
+const credentialNameSchema = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/));
+
+/** A list in which each item's key appears once. */
+const uniqueBy = <A>(key: (item: A) => string, message: string) =>
+  Schema.makeFilter((items: ReadonlyArray<A>) => new Set(items.map(key)).size === items.length, {
+    message,
+  });
+
 /**
- * Whether a combination can start on this Runtime: the credentials its providers need under
- * this Runtime's configuration, none when it is configured with stand-ins, and those of them
- * Runtime lacks. It can start when none is missing.
+ * One part of a combination's execution, such as Cascade's speech input, and the providers
+ * registered for it in their registered order: each with the credential it needs and whether
+ * Runtime holds it. Runtime names a credential it holds, never its value. Any one provider whose
+ * credential Runtime holds can serve the part.
  */
-const combinationAvailabilitySchema = z.strictObject({
-  credentials: z.array(credentialNameSchema),
-  missingCredentials: z.array(credentialNameSchema),
+const executionPartSchema = Schema.Struct({
+  part: name,
+  providers: Schema.Array(
+    Schema.Struct({ provider: name, credential: credentialNameSchema, held: Schema.Boolean }),
+  ).check(
+    Schema.isMinLength(1),
+    uniqueBy(
+      ({ provider }: { readonly provider: string }) => provider,
+      "each provider appears once",
+    ),
+  ),
 });
-export type CombinationAvailability = z.output<typeof combinationAvailabilitySchema>;
-export const conversationCatalogSchema = z.strictObject({
-  selections: z.array(
-    z.strictObject({
-      id: z.string().min(1),
-      version: z.number().int().positive(),
-      name: z.string().min(1),
+
+/**
+ * Whether a combination can start on this Runtime: its execution's parts under this Runtime's
+ * configuration, none when it is configured with stand-ins. It can start when each part has a
+ * provider whose credential Runtime holds.
+ */
+const combinationAvailabilitySchema = Schema.Struct({
+  parts: Schema.Array(executionPartSchema).check(
+    uniqueBy(({ part }: { readonly part: string }) => part, "each part appears once"),
+  ),
+});
+
+export type CombinationAvailability = typeof combinationAvailabilitySchema.Type;
+
+export const conversationCatalogSchema = Schema.Struct({
+  selections: Schema.Array(
+    Schema.Struct({
+      id: name,
+      version,
+      name,
       selection: conversationSelectionSchema,
-      connectionProfiles: z.array(z.string().min(1)),
-      inputContract: z.string().min(1),
+      connectionProfiles: Schema.Array(name),
+      inputContract: name,
       /** The usage entries this combination can report, declared by its providers. */
-      usage: z.array(usageDeclarationSchema),
+      usage: Schema.Array(usageDeclarationSchema),
       /**
        * The result warnings this combination's execution may attach, declared next to its code;
        * Runtime's own warnings, `runtimeWarnings`, are the same for every combination.
        */
-      warnings: z.array(resultWarningSchema),
+      warnings: Schema.Array(resultWarningSchema),
       availability: combinationAvailabilitySchema,
     }),
   ),
 });
-export type ConversationCatalog = z.output<typeof conversationCatalogSchema>;
-export const decodeConversationCatalog = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value ?? null))),
-    conversationCatalogSchema,
-  ),
-  convert: (value) => value,
-});
+
+export type ConversationCatalog = typeof conversationCatalogSchema.Type;
+
+export const decodeConversationCatalog = Schema.decodeUnknownSync(
+  serialized(conversationCatalogSchema),
+  strict,
+);
 
 /**
  * The refusal of a combination that cannot start because Runtime lacks credentials its providers
@@ -67,12 +103,14 @@ export const decodeConversationCatalog = boundary({
 export function missingCredentialsRefusal(names: readonly string[]): string {
   return `missing_credentials:${names.join(",")}`;
 }
-const missingCredentialsRefusalSchema = z
-  .string()
-  .regex(/^missing_credentials:[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$/);
-export function isMissingCredentialsRefusal(code: string): boolean {
-  return missingCredentialsRefusalSchema.safeParse(code).success;
-}
+
+const missingCredentialsRefusalSchema = Schema.String.check(
+  Schema.isPattern(/^missing_credentials:[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$/),
+);
+
+export const isMissingCredentialsRefusal: (code: string) => boolean = Schema.is(
+  missingCredentialsRefusalSchema,
+);
 
 /**
  * Runtime's catalog check of a selection's interview input, and of the execution settings the
@@ -81,31 +119,39 @@ export function isMissingCredentialsRefusal(code: string): boolean {
  * start, or 400 with one of `conversationInputRefusals` or a `missingCredentialsRefusal`.
  */
 export const conversationInputCheckPath = "/_runtime/conversation-inputs/validate";
-const conversationInputCheckSchema = z.strictObject({
+
+const conversationInputCheckSchema = Schema.Struct({
   selection: conversationSelectionSchema,
-  agentInput: z.json(),
+  agentInput: Schema.MutableJson,
   /** The Start's execution settings, opaque here: only the selected execution reads them. */
-  executionSettings: z.json().optional(),
+  executionSettings: Schema.optional(Schema.MutableJson),
 });
-export type ConversationInputCheck = z.output<typeof conversationInputCheckSchema>;
-export const decodeConversationInputCheck = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value ?? null))),
-    conversationInputCheckSchema,
-  ),
-  convert: (value) => value,
-});
+
+export type ConversationInputCheck = typeof conversationInputCheckSchema.Type;
+
+export const decodeConversationInputCheck = Schema.decodeUnknownSync(
+  serialized(conversationInputCheckSchema),
+  strict,
+);
+
 export const conversationInputRefusals = [
   "conversation_selection_unavailable",
   "invalid_conversation_input",
   "invalid_execution_settings",
 ] as const;
-export const decodeConversationInputRefusal = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value ?? null))),
-    z.strictObject({
-      error: z.union([z.enum(conversationInputRefusals), missingCredentialsRefusalSchema]),
+
+const decodeConversationInputRefusalBody = Schema.decodeUnknownSync(
+  serialized(
+    Schema.Struct({
+      error: Schema.Union([
+        Schema.Literals(conversationInputRefusals),
+        missingCredentialsRefusalSchema,
+      ]),
     }),
   ),
-  convert: (value) => value.error,
-});
+  strict,
+);
+
+/** The code of Runtime's refusal of a selection's interview input. */
+export const decodeConversationInputRefusal = (body: unknown) =>
+  decodeConversationInputRefusalBody(body).error;

@@ -1,11 +1,27 @@
 // @vitest-environment happy-dom
+import { Schema } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { z } from "zod";
 import type { CascadeMediaServerMessage } from "../../../../worker/shared/contracts/cascadeMedia.ts";
 import { questionPromptPresets } from "../content/presets";
 import type { LabRunDetail } from "../data/labRunStore";
-import type { LabInterviewConfig } from "../interviewClient";
-import { createLabCascadeClient } from "./labCascadeClient";
+import { createLabCascadeClient, type LabCascadeClientConfig } from "./labCascadeClient";
+
+/** The Start's attempt and connection exchange. */
+const decodeStart = Schema.decodeUnknownSync(
+  Schema.Struct({
+    attemptId: Schema.String,
+    connection: Schema.Struct({ exchangeId: Schema.String }),
+  }),
+);
+
+/** Runtime's answer to a Stop, as Lab relays it. */
+const stopAnswer = (accepted: boolean) => ({
+  accepted,
+  ending: true,
+  idempotent: false,
+  conflict: false,
+  state: {},
+});
 
 class Track {
   enabled = true;
@@ -24,6 +40,13 @@ const runtimeConfig = {
   },
   maxDurationMs: 60_000,
   reasoningEffort: "low",
+  interruption: "not_allowed",
+  language: "en",
+  cascadeSettings: {
+    speechInput: { provider: "soniox" },
+    languageModel: { provider: "cerebras" },
+    speechOutput: { provider: "soniox" },
+  },
 } as const;
 
 function microphone() {
@@ -33,6 +56,7 @@ function microphone() {
     configurable: true,
     value: { getUserMedia: vi.fn(async () => stream) },
   });
+
   return track;
 }
 
@@ -102,6 +126,7 @@ const goodbyeConfig = {
   selection: { ...runtimeConfig.selection, conversation: { id: "goodbye-interview", version: 1 } },
   closingSentence: "Thank you. Goodbye.",
 } as const;
+
 const questionsConfig = {
   ...runtimeConfig,
   selection: {
@@ -121,6 +146,7 @@ it.each([
     {
       contract: "original-interview-input/v1",
       interviewingDurationMs: 60_000,
+      maximumClosingDurationMs: 45_000,
       interviewing: {
         instructions: { kind: "literal", text: "Say Welcome." },
         toolDescriptions: { finish_interview: "Call this tool when done." },
@@ -161,39 +187,54 @@ it.each([
 ])("starts %s with its Conversation's interview input", async (_, config, agentInput) => {
   microphone();
   const bodies: unknown[] = [];
-  const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init?.body)));
+
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(await new Request(url, init).json());
+
     return Response.json({ error: "invalid_run_start_request" }, { status: 400 });
   });
+
   const client = createLabCascadeClient({ labWorkerUrl: "https://lab.test", fetchImpl });
   await expect(client.start({ runtimeConfig: config })).rejects.toThrow("cascade_start_failed:400");
   expect(bodies).toEqual([expect.objectContaining({ selection: config.selection, agentInput })]);
 });
 
-it.each([
-  ["the chosen settings", { speechOutput: { provider: "soniox", voice: "Nina" } }],
-  ["no settings with today's providers", undefined],
-])("sends %s as the Start's execution settings", async (_, cascadeSettings) => {
+it("sends the chosen providers and settings as the Start's execution settings, beside its language", async () => {
+  const cascadeSettings = {
+    speechInput: { provider: "gradium", turnSteps: 4 },
+    languageModel: { provider: "openai" },
+    speechOutput: { provider: "soniox", voice: "Nina" },
+  };
+
   microphone();
   const bodies: unknown[] = [];
-  const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init?.body)));
+
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(await new Request(url, init).json());
+
     return Response.json({ error: "invalid_run_start_request" }, { status: 400 });
   });
+
   const client = createLabCascadeClient({ labWorkerUrl: "https://lab.test", fetchImpl });
   await expect(
-    client.start({ runtimeConfig: { ...runtimeConfig, cascadeSettings } }),
+    client.start({ runtimeConfig: { ...runtimeConfig, cascadeSettings, language: "fr" } }),
   ).rejects.toThrow("cascade_start_failed:400");
-  const [body] = z.array(z.record(z.string(), z.unknown())).parse(bodies);
+
+  const [body] = Schema.decodeUnknownSync(
+    Schema.Array(Schema.Struct({ executionSettings: Schema.Unknown, language: Schema.String })),
+  )(bodies);
+
   expect(body?.executionSettings).toEqual(cascadeSettings);
-  expect(body !== undefined && "executionSettings" in body).toBe(cascadeSettings !== undefined);
+  expect(body?.language).toBe("fr");
 });
 
 it("rejects with the missing credential when Lab refuses the Start before a Run exists", async () => {
   microphone();
+
   const fetchImpl = vi.fn(async () =>
     Response.json({ error: "missing_credentials:GRADIUM_API_KEY" }, { status: 503 }),
   );
+
   const client = createLabCascadeClient({ labWorkerUrl: "https://lab.test", fetchImpl });
   await expect(client.start({ runtimeConfig })).rejects.toThrow(
     "missing_credentials:GRADIUM_API_KEY",
@@ -207,11 +248,12 @@ it("names the missing credential in the failed outcome of a Run whose Start Runt
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+
       if (path === "/_api/runtime/runs") {
-        const { attemptId } = z
-          .object({ attemptId: z.string() })
-          .parse(JSON.parse(String(init?.body)));
+        const { attemptId } = decodeStart(await new Request(input, init).json());
+
         runId = `lab_${attemptId}`;
+
         return Response.json(
           { error: "missing_credentials:CEREBRAS_API_KEY" },
           {
@@ -223,7 +265,9 @@ it("names the missing credential in the failed outcome of a Run whose Start Runt
           },
         );
       }
-      if (path.endsWith("/complete")) return Response.json({ accepted: true }, { status: 202 });
+
+      if (path.endsWith("/complete")) return Response.json(stopAnswer(true), { status: 202 });
+
       if (path === `/_api/runs/${runId}`)
         return Response.json({
           runId,
@@ -237,6 +281,7 @@ it("names the missing credential in the failed outcome of a Run whose Start Runt
             runtimeUsage: { completeness: "complete", observations: [] },
           },
         });
+
       return Response.json({ error: "lab_run_not_found" }, { status: 404 });
     }),
   );
@@ -249,9 +294,11 @@ it("names the missing credential in the failed outcome of a Run whose Start Runt
   });
 });
 
-// Runtime's event stream outlasts interviewing, then the Conversation's closing or finishing.
+// Runtime's event stream outlasts interviewing, then the Conversation's closing: its maximum
+// duration, 45 s when the run sets none.
 it.each([
-  ["Original", runtimeConfig, 60_000 + 25_000 + 10_000],
+  ["Original", runtimeConfig, 60_000 + 25_000 + 45_000],
+  ["Original with its own", { ...runtimeConfig, maximumClosingDurationMs: 20_000 }, 105_000],
   ["Goodbye", goodbyeConfig, 60_000 + 25_000 + 45_000],
   ["Questions", questionsConfig, 60_000 + 25_000 + 30_000],
 ])("waits for %s's Runtime events as long as its closing allows", async (_, config, durationMs) => {
@@ -269,10 +316,10 @@ it("ends an allocated Run whose Start reply it cannot play, and releases its mic
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+
       if (path === "/_api/runtime/runs") {
-        const attemptId = z
-          .object({ attemptId: z.string() })
-          .parse(JSON.parse(String(init?.body))).attemptId;
+        const { attemptId } = decodeStart(await new Request(input, init).json());
+
         return Response.json(
           { runId: `lab_${attemptId}`, exchangeId: "other", acceptance: "accepted", reply: {} },
           {
@@ -283,19 +330,24 @@ it("ends an allocated Run whose Start reply it cannot play, and releases its mic
           },
         );
       }
+
       if (path.endsWith("/complete")) {
-        closes.push(JSON.parse(String(init?.body)));
-        return Response.json({ accepted: true }, { status: 202 });
+        closes.push(await new Request(input, init).json());
+
+        return Response.json(stopAnswer(true), { status: 202 });
       }
+
       return Response.json({ error: "lab_run_not_found" }, { status: 404 });
     }),
   );
   const statuses: string[] = [];
   const client = createLabCascadeClient({ labWorkerUrl: "https://lab.test" });
+
   const session = await client.start({
     runtimeConfig,
     onStatus: (status) => statuses.push(status.label),
   });
+
   expect(session.handle.runId).toMatch(/^lab_/);
   expect(track.readyState).toBe("ended");
   expect(statuses.at(-1)).toBe("Resolving Interview");
@@ -327,7 +379,7 @@ class MediaSocket extends EventTarget {
 
 /** The Runtime events Lab forwards: an accepted Conversation state, or Ending. */
 type RuntimeEventPayload =
-  | Readonly<{ state: string; deadlineAt: number | null }>
+  | Readonly<{ phase: "closing"; farewell: boolean; deadlineAt: number | null }>
   | Readonly<{ endReason: string; strategy: "hard_stop" }>;
 
 /**
@@ -338,7 +390,7 @@ async function liveCascade({
   stopStatus = 202,
   config = runtimeConfig,
   signal,
-}: { stopStatus?: number; config?: LabInterviewConfig; signal?: AbortSignal } = {}) {
+}: { stopStatus?: number; config?: LabCascadeClientConfig; signal?: AbortSignal } = {}) {
   const track = microphone();
   const chunks: Chunk[] = [];
   const node = { connect() {}, disconnect() {}, addEventListener() {} };
@@ -359,6 +411,7 @@ async function liveCascade({
       createBufferSource = () => {
         const chunk = new Chunk();
         chunks.push(chunk);
+
         return chunk;
       };
       createMediaStreamSource = () => node;
@@ -390,11 +443,12 @@ async function liveCascade({
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+
       if (path === "/_api/runtime/runs") {
-        const body = z
-          .object({ attemptId: z.string(), connection: z.object({ exchangeId: z.string() }) })
-          .parse(JSON.parse(String(init?.body)));
+        const body = decodeStart(await new Request(input, init).json());
+
         const runId = `lab_${body.attemptId}`;
+
         return Response.json(
           {
             runId,
@@ -413,8 +467,10 @@ async function liveCascade({
           },
         );
       }
+
       if (path.endsWith("/startup")) {
         const runId = decodeURIComponent(path.split("/")[4] ?? "");
+
         return Response.json({
           runId,
           disposition: "succeeded",
@@ -423,16 +479,23 @@ async function liveCascade({
           stopRequired: false,
         });
       }
+
       if (path.endsWith("/complete")) {
         stops.push({
-          endReason: z.object({ endReason: z.string() }).parse(JSON.parse(String(init?.body)))
-            .endReason,
+          endReason: Schema.decodeUnknownSync(Schema.Struct({ endReason: Schema.String }))(
+            await new Request(input, init).json(),
+          ).endReason,
           attachmentOpen: sockets[0]?.closed === false,
         });
-        return Response.json({ accepted: stopStatus < 300 }, { status: stopStatus });
+
+        return Response.json(stopStatus < 300 ? stopAnswer(true) : { error: "runtime_refused" }, {
+          status: stopStatus,
+        });
       }
+
       if (path.startsWith("/_api/runs/")) {
         const runId = decodeURIComponent(path.split("/")[3] ?? "");
+
         if (terminal?.runId === runId)
           return Response.json({
             runId,
@@ -442,6 +505,7 @@ async function liveCascade({
             terminalResult: terminal,
           });
       }
+
       return Response.json({ error: "lab_run_not_found" }, { status: 404 });
     }),
   );
@@ -455,21 +519,27 @@ async function liveCascade({
     },
   );
   const client = createLabCascadeClient({ labWorkerUrl: "https://lab.test" });
+
   const session = await client.start(
     signal === undefined ? { runtimeConfig: config } : { runtimeConfig: config, signal },
   );
+
   await vi.waitFor(() => expect(session.getStatus().phase).toBe("live"));
   const socket = sockets[0];
+
   if (socket === undefined) throw new Error("The media attachment did not open");
+
   const media = (message: CascadeMediaServerMessage) =>
     socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+
   const runtime = (type: string, payload: RuntimeEventPayload) =>
     events[0]?.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(payload) }));
+
   /**
-   * The closing, in Runtime's `state` (`finishing` unless given): 900 ms of audio, started and,
+   * The closing, with Runtime's `farewell` (none unless given): 900 ms of audio, started and,
    * when `delivered`, ended.
    */
-  const closing = ({ delivered, state = "finishing" }: { delivered: boolean; state?: string }) => {
+  const closing = ({ delivered, farewell = false }: { delivered: boolean; farewell?: boolean }) => {
     media({ type: "output.started", outputId: "closing" });
     media({
       type: "output.audio",
@@ -477,13 +547,16 @@ async function liveCascade({
       sequence: 0,
       audio: btoa("\0".repeat(43_200)),
     });
-    runtime("runtime.conversation_state", { state, deadlineAt: null });
+    runtime("runtime.conversation_state", { phase: "closing", farewell, deadlineAt: null });
+
     if (delivered) media({ type: "output.ended", outputId: "closing", chunkCount: 1 });
   };
+
   /** Lab's outcome read returns Runtime's terminal result from now on. */
   const settle = (result: NonNullable<LabRunDetail["terminalResult"]>) => {
     terminal = result;
   };
+
   /** An interviewer output that started playing and is still playing. */
   const question = () => {
     media({ type: "output.started", outputId: "question" });
@@ -494,6 +567,7 @@ async function liveCascade({
       audio: btoa("\0".repeat(43_200)),
     });
   };
+
   return {
     session,
     track,
@@ -512,14 +586,14 @@ async function liveCascade({
 // Runtime announces a normal end only once the closing has had time to play, plus its margin:
 // the page plays the closing to its end and leaves Live on that announcement, not before.
 it.each([
-  { state: "finishing", endReason: "agent_requested_end" },
+  { farewell: false, endReason: "agent_requested_end" },
   // A Goodbye entered by expiry keeps its reserved reason.
-  { state: "goodbye", endReason: "timebox_reached" },
+  { farewell: true, endReason: "timebox_reached" },
 ])(
-  "plays a $state closing to its end and leaves Live only when Runtime announces $endReason",
-  async ({ state, endReason }) => {
+  "plays a closing (farewell: $farewell) to its end and leaves Live only when Runtime announces $endReason",
+  async ({ farewell, endReason }) => {
     const { session, track, socket, chunks, closing, runtime } = await liveCascade();
-    closing({ delivered: true, state });
+    closing({ delivered: true, farewell });
     expect(track.readyState).toBe("ended");
     chunks[0]?.playToEnd();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -626,6 +700,7 @@ it.each([
   async ({ seen, stops }) => {
     const page = new AbortController();
     const { session, runtime, settle, stops: sent } = await liveCascade({ signal: page.signal });
+
     if (seen === "ended") {
       runtime("runtime.ending", { endReason: "timebox_reached", strategy: "hard_stop" });
       settle({
@@ -641,6 +716,7 @@ it.each([
       });
       await vi.waitFor(() => expect(session.getStatus().phase).toBe("ended"), { timeout: 2_000 });
     }
+
     page.abort();
     await session.cancel("Lab view replaced.");
     await new Promise((resolve) => setTimeout(resolve, 100));

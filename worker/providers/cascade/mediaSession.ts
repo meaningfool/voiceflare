@@ -104,6 +104,7 @@ export class CascadeMediaSession {
     if (this.#attached) return false;
     this.#attached = true;
     this.#socket = socket;
+
     const close = () => {
       if (this.#closed) return;
       this.#closed = true;
@@ -111,9 +112,11 @@ export class CascadeMediaSession {
       this.#closeListening();
       detached();
     };
+
     socket.addEventListener("close", close);
     socket.addEventListener("error", close);
     socket.addEventListener("message", (event) => this.#receive(event.data));
+
     return true;
   }
 
@@ -123,7 +126,9 @@ export class CascadeMediaSession {
     this.#closed = true;
     this.#socket = null;
     this.#closeListening();
+
     if (socket === null) return;
+
     try {
       socket.close(1000, reason);
     } catch {
@@ -135,16 +140,21 @@ export class CascadeMediaSession {
   #receive(data: string | ArrayBuffer): void {
     const listening = this.#listening;
     let message;
+
     try {
       message = decodeCascadeMediaClientMessage(data);
     } catch {
       this.#discarded += 1;
+
       return;
     }
+
     if (this.#closed || listening === null || message.opportunityId !== listening.opportunityId) {
       this.#discarded += 1;
+
       return;
     }
+
     listening.accepted += 1;
     Queue.offerUnsafe(listening.queue, decodeBase64(message.audio));
   }
@@ -155,6 +165,7 @@ export class CascadeMediaSession {
    */
   #closeListening(): void {
     const listening = this.#listening;
+
     if (listening === null) return;
     this.#listening = null;
     Queue.endUnsafe(listening.queue);
@@ -163,10 +174,13 @@ export class CascadeMediaSession {
   #deliver(message: CascadeMediaServerMessage) {
     return Effect.suspend(() => {
       const socket = this.#socket;
+
       if (socket === null || this.#closed)
         return Effect.fail(new MediaDeliveryFailed({ code: "media_attachment_closed" }));
+
       try {
         socket.send(JSON.stringify(message));
+
         return Effect.void;
       } catch {
         return Effect.fail(new MediaDeliveryFailed({ code: "media_delivery_failed" }));
@@ -179,6 +193,7 @@ export class CascadeMediaSession {
       let sequence = 0;
       let settled = false;
       const deliver = (message: CascadeMediaServerMessage) => this.#deliver(message);
+
       const output: MediaOutput = {
         write: (audio) =>
           Effect.suspend(() =>
@@ -195,21 +210,25 @@ export class CascadeMediaSession {
           if (settled)
             return Effect.fail(new MediaDeliveryFailed({ code: "media_output_settled" }));
           settled = true;
+
           return deliver({ type: "output.ended", outputId, chunkCount: sequence });
         }),
         fail: (code) =>
           Effect.suspend(() => {
             if (settled) return Effect.void;
             settled = true;
+
             return Effect.ignore(deliver({ type: "output.failed", outputId, code }));
           }),
       };
+
       return Effect.acquireRelease(
         Effect.as(deliver({ type: "output.started", outputId }), output),
         () =>
           Effect.suspend(() => {
             if (settled) return Effect.void;
             settled = true;
+
             return Effect.ignore(deliver({ type: "output.cancelled", outputId }));
           }),
       );
@@ -217,6 +236,7 @@ export class CascadeMediaSession {
     stop: (outputId) => Effect.ignore(this.#deliver({ type: "output.cancelled", outputId })),
     listen: (afterOutputId) => {
       const self = this;
+
       return Effect.acquireRelease(
         Effect.gen(function* () {
           const listening: Listening = {
@@ -224,6 +244,7 @@ export class CascadeMediaSession {
             queue: yield* Queue.unbounded<Uint8Array, Cause.Done>(),
             accepted: 0,
           };
+
           yield* self.#deliver({
             type: "input.listening",
             opportunityId: listening.opportunityId,
@@ -233,6 +254,7 @@ export class CascadeMediaSession {
           self.#closeListening();
           self.#listening = listening;
           let closed = false;
+
           const input: MediaInput = {
             opportunityId: listening.opportunityId,
             audio: Stream.fromQueue(listening.queue),
@@ -240,15 +262,18 @@ export class CascadeMediaSession {
             close: Effect.suspend(() => {
               if (closed) return Effect.void;
               closed = true;
+
               if (self.#listening === listening) {
                 self.#listening = null;
                 Queue.endUnsafe(listening.queue);
               }
+
               return Effect.ignore(
                 self.#deliver({ type: "input.closed", opportunityId: listening.opportunityId }),
               );
             }),
           };
+
           return input;
         }),
         (input) => input.close,
@@ -269,19 +294,24 @@ export function acceptMediaAttachment(
   const client = pair[0];
   const server = pair[1];
   server.accept();
+
   return { response: new Response(null, { status: 101, webSocket: client }), socket: server };
 }
 
 function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
+
   for (let index = 0; index < bytes.length; index += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+
   return btoa(binary);
 }
 
 function decodeBase64(text: string): Uint8Array {
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
+
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+
   return bytes;
 }

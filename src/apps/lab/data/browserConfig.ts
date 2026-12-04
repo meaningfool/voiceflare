@@ -1,14 +1,15 @@
-import { z } from "zod";
-import { boundary } from "../../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Schema } from "effect";
 
 export type BrowserConfig = {
   labWorkerUrl: string | null;
 };
 
-export const readBrowserEnvironment = boundary({
-  schema: z.object({ VITE_LAB_WORKER_URL: z.string().optional() }),
-  convert: (environment) => environment,
+/** Vite's environment as the Lab reads it: its Worker's URL, when one is set. */
+const BrowserEnvironment = Schema.Struct({
+  VITE_LAB_WORKER_URL: Schema.optionalKey(Schema.String),
 });
+
+const readBrowserEnvironment = Schema.decodeUnknownSync(BrowserEnvironment);
 
 export function readBrowserConfig(): BrowserConfig {
   const environment = readBrowserEnvironment(import.meta.env);

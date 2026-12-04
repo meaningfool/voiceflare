@@ -20,6 +20,7 @@ describe("Shared D1 test adapter", () => {
       await database.d1
         .prepare("CREATE TABLE d1_helper_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
         .run();
+
       const result = await database.d1
         .prepare("INSERT INTO d1_helper_test (value) VALUES (?)")
         .bind("first")
@@ -42,6 +43,7 @@ describe("Shared D1 test adapter", () => {
 
   it("observes writes and rejects values unsupported by the SQLite adapter", async () => {
     const writes: Readonly<{ params: readonly unknown[]; sql: string }>[] = [];
+
     const database = createTestLabD1Database({
       beforeRun: (write) => {
         writes.push(write);
@@ -49,15 +51,12 @@ describe("Shared D1 test adapter", () => {
     });
 
     try {
-      await database.d1
-        .prepare("DELETE FROM runtime_events WHERE run_id = ?")
-        .bind("run_123")
-        .run();
+      await database.d1.prepare("DELETE FROM lab_runs WHERE run_id = ?").bind("run_123").run();
 
       expect(writes).toEqual([
         {
           params: ["run_123"],
-          sql: "DELETE FROM runtime_events WHERE run_id = ?",
+          sql: "DELETE FROM lab_runs WHERE run_id = ?",
         },
       ]);
       await expect(database.d1.prepare("SELECT ? AS value").bind({}).all()).rejects.toThrowError(

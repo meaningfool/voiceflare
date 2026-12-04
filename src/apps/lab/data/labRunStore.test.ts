@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createInterviewPromptProvenance } from "./interviewPrompt";
-import { createWorkerLabRunStore, readLabOutcome, decodeLabRunDetail } from "./labRunStore";
+import { createWorkerLabRunStore, readLabOutcome } from "./labRunStore";
+import { sentRequest } from "../testing/sentRequest";
 
 describe("Lab run store", () => {
   it("creates Lab Runs through the Lab Worker and keeps prompt provenance out of the returned run identity", async () => {
@@ -16,7 +17,9 @@ describe("Lab run store", () => {
         },
       ),
     );
+
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
+
     const promptProvenance = createInterviewPromptProvenance({
       promptId: "sample-prompt",
       content: "Sample prompt",
@@ -30,21 +33,19 @@ describe("Lab run store", () => {
       runId: "run-1",
       startedAt: 1_700_000_000_000,
     });
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "http://127.0.0.1:8795/_api/runs",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          promptProvenance,
-        }),
-      }),
-    );
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+      url: "http://127.0.0.1:8795/_api/runs",
+      method: "POST",
+      contentType: "application/json",
+      body: { promptProvenance },
+    });
   });
 
   it("records setup failure through its intent-shaped Worker route", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(() => {
       return Promise.resolve(Response.json({ ok: true }));
     });
+
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
 
     await store.recordSetupFailureEnd({
@@ -52,15 +53,12 @@ describe("Lab run store", () => {
       endedAt: 1_700_000_030_000,
     });
 
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "http://127.0.0.1:8795/_api/runs/run-1/setup-failure",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({
-          endedAt: 1_700_000_030_000,
-        }),
-      }),
-    );
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+      url: "http://127.0.0.1:8795/_api/runs/run-1/setup-failure",
+      method: "PATCH",
+      contentType: "application/json",
+      body: { endedAt: 1_700_000_030_000 },
+    });
   });
 
   it("lists and opens clean Lab Run projections", async () => {
@@ -74,46 +72,70 @@ describe("Lab run store", () => {
         transcriptTurnCount: 1,
       },
     ];
+
     const detail = {
       ...list[0],
+      transcriptTurnCount: 3,
       executionModel: "gpt-realtime-2.1",
       maxOutputTokens: 1024,
-      responseUsage: [
-        { responseId: "resp_1", outputTokens: 81, model: "gpt-realtime-2.1", answerTurnNumber: 1 },
-      ],
       transcript: {
         turns: [
           {
-            role: "participant" as const,
-            text: "It worked.",
+            role: "conversationAgent",
+            text: "How did it go?",
+            step: "interviewing",
+            outputId: "reply-1",
+            replyId: "resp_1",
+            cut: false,
+            outputTokens: 81,
           },
+          {
+            role: "participant",
+            text: "It worked.",
+            step: "interviewing",
+            commitId: "item_1",
+            ignored: false,
+          },
+          // A turn saved before turns carried their details.
+          { role: "conversationAgent", text: "Thank you." },
         ],
       },
     };
+
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(list))
       .mockResolvedValueOnce(Response.json(detail));
+
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
 
     await expect(store.listLabRuns()).resolves.toEqual(list);
-    await expect(store.getLabRun("run-1")).resolves.toEqual(detail);
-    expect(fetchImpl).toHaveBeenNthCalledWith(
-      1,
-      "http://127.0.0.1:8795/_api/runs",
-      expect.objectContaining({ method: "GET" }),
-    );
-    expect(fetchImpl).toHaveBeenNthCalledWith(
-      2,
-      "http://127.0.0.1:8795/_api/runs/run-1",
-      expect.objectContaining({ method: "GET" }),
-    );
+    // The Lab keeps each turn's words and the output tokens it shows.
+    await expect(store.getLabRun("run-1")).resolves.toEqual({
+      ...detail,
+      transcript: {
+        turns: [
+          { role: "conversationAgent", text: "How did it go?", outputTokens: 81 },
+          { role: "participant", text: "It worked." },
+          { role: "conversationAgent", text: "Thank you." },
+        ],
+      },
+    });
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toMatchObject({
+      url: "http://127.0.0.1:8795/_api/runs",
+      method: "GET",
+    });
+    await expect(sentRequest(fetchImpl.mock.calls[1])).resolves.toMatchObject({
+      url: "http://127.0.0.1:8795/_api/runs/run-1",
+      method: "GET",
+    });
   });
 
   it("returns null when the Worker reports a missing Lab Run", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ error: "lab_run_not_found" }, { status: 404 }));
+
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
 
     await expect(store.getLabRun("missing")).resolves.toBeNull();
@@ -123,8 +145,11 @@ describe("Lab run store", () => {
     const createStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
       fetchImpl: vi
         .fn<typeof fetch>()
-        .mockResolvedValue(Response.json({ runId: "run-1", startedAt: "unchecked" })),
+        .mockResolvedValue(
+          Response.json({ runId: "run-1", startedAt: "unchecked" }, { status: 201 }),
+        ),
     });
+
     await expect(createStore.createLabRun()).rejects.toThrow(
       "Interview Lab Worker returned an invalid response for POST /_api/runs.",
     );
@@ -141,6 +166,7 @@ describe("Lab run store", () => {
         ]),
       ),
     });
+
     await expect(listStore.listLabRuns()).rejects.toThrow(
       "Interview Lab Worker returned an invalid response for GET /_api/runs.",
     );
@@ -155,35 +181,54 @@ describe("Lab run store", () => {
         }),
       ),
     });
+
     await expect(detailStore.getLabRun("run-1")).rejects.toThrow(
-      "Interview Lab Worker returned an invalid response for GET /_api/runs/run-1.",
+      "Interview Lab Worker returned an invalid response for GET /_api/runs/:runId.",
     );
 
-    const malformedUsageStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
-        Response.json({
-          runId: "run-1",
-          startedAt: 1_700_000_000_000,
-          transcriptTurnCount: 0,
-          transcript: { turns: [] },
-          responseUsage: [{ responseId: "resp_1", outputTokens: "81" }],
-        }),
-      ),
-    });
-    await expect(malformedUsageStore.getLabRun("run-1")).rejects.toThrow(
-      "Interview Lab Worker returned an invalid response for GET /_api/runs/run-1.",
-    );
+    const reply = {
+      role: "conversationAgent",
+      text: "How did it go?",
+      step: "interviewing",
+      outputId: "reply-1",
+      replyId: null,
+      cut: false,
+      outputTokens: 81,
+    };
+
+    for (const turn of [
+      { ...reply, outputTokens: "81" },
+      { ...reply, outputTokens: -1 },
+      { role: "conversationAgent", text: "How did it go?", outputTokens: 81 },
+      { ...reply, role: "participant" },
+    ]) {
+      const malformedTurnStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
+        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+          Response.json({
+            runId: "run-1",
+            startedAt: 1_700_000_000_000,
+            transcriptTurnCount: 1,
+            transcript: { turns: [turn] },
+          }),
+        ),
+      });
+
+      await expect(malformedTurnStore.getLabRun("run-1")).rejects.toThrow(
+        "Interview Lab Worker returned an invalid response for GET /_api/runs/:runId.",
+      );
+    }
 
     const setupFailureStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
       fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: false })),
     });
+
     await expect(
       setupFailureStore.recordSetupFailureEnd({
         runId: "run-1",
         endedAt: 1_700_000_030_000,
       }),
     ).rejects.toThrow(
-      "Interview Lab Worker returned an invalid response for PATCH /_api/runs/run-1/setup-failure.",
+      "Interview Lab Worker returned an invalid response for PATCH /_api/runs/:runId/setup-failure.",
     );
   });
 
@@ -210,35 +255,19 @@ describe("Lab canonical outcome reads", () => {
     transcriptTurnCount: 0,
     transcript: { turns: [] },
   };
+
   const failed = {
     runId: "lab_retained",
     outcome: "failed_to_start",
     endedAt: 150,
     runtimeUsage: { completeness: "complete", observations: [] },
   };
-  it("does not accept inherited record or nested terminal fields", () => {
-    const ownDetail = { ...detail };
-    Reflect.deleteProperty(ownDetail, "runId");
-    expect(() =>
-      decodeLabRunDetail(Object.assign(Object.create({ runId: "lab_retained" }), ownDetail)),
-    ).toThrow();
-    const ownTerminal = { ...failed };
-    Reflect.deleteProperty(ownTerminal, "runtimeUsage");
-    const inheritedTerminal: unknown = Object.assign(
-      Object.create({ runtimeUsage: failed.runtimeUsage }),
-      ownTerminal,
-    );
-    expect(() => decodeLabRunDetail({ ...detail, terminalResult: inheritedTerminal })).toThrow();
-    expect(
-      decodeLabRunDetail(
-        Object.assign(Object.create({ ignored: true }), { ...detail, terminalResult: failed }),
-      ),
-    ).not.toHaveProperty("ignored");
-  });
+
   it("retains failed startup without inventing live evidence", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ ...detail, terminalResult: failed }));
+
     await expect(
       readLabOutcome({
         endpointBaseUrl: "https://lab.test",
@@ -247,10 +276,10 @@ describe("Lab canonical outcome reads", () => {
         fetchImpl,
       }),
     ).resolves.toMatchObject({ terminalResult: failed });
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "https://lab.test/_api/runs/lab_retained",
-      expect.objectContaining({ credentials: "same-origin" }),
-    );
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toMatchObject({
+      url: "https://lab.test/_api/runs/lab_retained",
+      method: "GET",
+    });
   });
   it("bounds a stalled result transport independently of participation", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() => new Promise(() => {}));
@@ -274,11 +303,13 @@ describe("Lab canonical outcome reads", () => {
       transcriptIncompleteReasons: [],
       runtimeUsage: { completeness: "complete", observations: [] },
     };
+
     const store = createWorkerLabRunStore("https://lab.test", {
       fetchImpl: vi
         .fn<typeof fetch>()
         .mockResolvedValue(Response.json({ ...detail, terminalResult })),
     });
+
     await expect(store.getLabRun("lab_retained")).resolves.toMatchObject({ terminalResult });
   });
   it.each([
@@ -292,23 +323,7 @@ describe("Lab canonical outcome reads", () => {
         .fn<typeof fetch>()
         .mockResolvedValue(Response.json({ ...detail, terminalResult })),
     });
+
     await expect(store.getLabRun("lab_retained")).rejects.toThrow("invalid response");
   });
-});
-
-it("validates Lab-owned closing diagnostic state without changing canonical terminal data", () => {
-  const run = { runId: "run", startedAt: 1000, transcriptTurnCount: 0, transcript: { turns: [] } };
-  expect(
-    decodeLabRunDetail({
-      ...run,
-      closingDiagnostic: { status: "limited", warnings: ["closing_interrupted"] },
-    }).closingDiagnostic,
-  ).toEqual({ status: "limited", warnings: ["closing_interrupted"] });
-  for (const closingDiagnostic of [
-    { status: "limited", warnings: [] },
-    { status: "unknown", warnings: ["closing_interrupted"] },
-    { status: "limited", warnings: ["made_up"] },
-    { status: "successful", warnings: [] },
-  ])
-    expect(() => decodeLabRunDetail({ ...run, closingDiagnostic })).toThrow();
 });

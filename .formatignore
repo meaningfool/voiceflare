@@ -4,9 +4,9 @@
 .dev.vars.*
 .git
 node_modules
+.alchemy
 .wrangler
 dist
 test-results
 worker/generated
 pnpm-lock.yaml
-tools/boundary-contracts/**

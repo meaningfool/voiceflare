@@ -11,10 +11,12 @@ import { createLabPromptStore } from "./labPrompts";
 
 export function mountConfiguredInterviewLab(appRoot: HTMLElement): void {
   const browserConfig = readBrowserConfig();
+
   const labRunStore =
     browserConfig.labWorkerUrl === null
       ? null
       : createWorkerLabRunStore(browserConfig.labWorkerUrl);
+
   const labRealtimeClient =
     labRunStore === null || browserConfig.labWorkerUrl === null
       ? null

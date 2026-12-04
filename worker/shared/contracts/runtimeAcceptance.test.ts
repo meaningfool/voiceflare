@@ -7,6 +7,7 @@ import {
 describe("acceptance HTTP consumer contracts", () => {
   it("returns owned request and both finite response variants", () => {
     expect(decodeRuntimeAcceptanceRequest({ runId: "attempt" })).toEqual({ runId: "attempt" });
+
     for (const acceptance of ["accepted", "not_accepted"]) {
       expect(decodeRuntimeAcceptanceResponse({ runId: "attempt", acceptance })).toEqual({
         runId: "attempt",
@@ -41,6 +42,7 @@ describe("acceptance HTTP consumer contracts", () => {
       runId: "attempt",
       acceptance: "accepted",
     });
+
     expect(decodeRuntimeAcceptanceResponse(value)).toEqual({
       runId: "attempt",
       acceptance: "accepted",

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decodeLabCascadeProviderOptions } from "./cascadeProviderOptions";
+import { createLabCascadeProviderOptionsStore } from "./cascadeProviderOptions";
+
+/** The page's read of Lab's Cascade providers, given Lab's answer. */
+const load = (answer: unknown) =>
+  createLabCascadeProviderOptionsStore("https://lab.example", () =>
+    Promise.resolve(Response.json(answer)),
+  ).load();
 
 const soniox = {
   provider: "soniox",
@@ -9,27 +15,50 @@ const soniox = {
   },
   numbers: {},
 };
+
 const turnRule = {
   turnHorizon: { values: [0.5, 1, 2, 3], default: 2 },
   turnThreshold: { minimum: 0, maximum: 1, integer: false, default: 0.5 },
   turnSteps: { minimum: 1, maximum: 10, integer: true, default: 3 },
 };
+
 const gradium = { provider: "gradium", lists: {}, numbers: turnRule };
+
+// Gradium's voices each speak one language, and the list names them by language.
+const gradiumVoices = {
+  values: ["Everly", "Manon"],
+  default: "Everly",
+  languages: {
+    en: { values: ["Everly"], default: "Everly" },
+    fr: { values: ["Manon"], default: "Manon" },
+  },
+};
+
+const gradiumOutput = { provider: "gradium", lists: { voice: gradiumVoices }, numbers: {} };
+
 const valid = {
   speechInput: [{ provider: "soniox", lists: {}, numbers: {} }, gradium],
   languageModel: [
     { provider: "openai", lists: { model: { values: ["m"], default: "m" } }, numbers: {} },
   ],
-  speechOutput: [soniox],
+  speechOutput: [soniox, gradiumOutput],
 };
+
+const withLanguages = (
+  languages: Partial<Record<"en" | "fr", object>> | readonly (readonly string[])[],
+) => ({
+  ...valid,
+  speechOutput: [{ ...gradiumOutput, lists: { voice: { ...gradiumVoices, languages } } }],
+});
+
 const withTurn = (numbers: Partial<Record<keyof typeof turnRule | "delayInFrames", object>>) => ({
   ...valid,
   speechInput: [{ ...gradium, numbers: { ...turnRule, ...numbers } }],
 });
 
 describe("Lab Worker's Cascade providers, as the page reads them", () => {
-  it("returns each component's providers, their listed settings and their numeric settings", () => {
-    expect(decodeLabCascadeProviderOptions(valid)).toEqual(valid);
+  it("returns each component's providers, their listed settings and their numeric settings", async () => {
+    await expect(load(valid)).resolves.toEqual(valid);
   });
 
   it.each([
@@ -105,15 +134,25 @@ describe("Lab Worker's Cascade providers, as the page reads them", () => {
         speechOutput: [{ ...soniox, lists: { speed: { values: ["1"], default: "1" } } }],
       },
     ],
+    [
+      "a language's voice that is not among the voices",
+      withLanguages({ fr: { values: ["Claire"], default: "Claire" } }),
+    ],
+    [
+      "a language's default outside its voices",
+      withLanguages({ fr: { values: ["Manon"], default: "Everly" } }),
+    ],
+    ["a language with no voice", withLanguages({ fr: { values: [], default: "Manon" } })],
+    ["languages given as a list", withLanguages([["fr", "Manon"]])],
+    [
+      "a model list by language",
+      {
+        ...valid,
+        languageModel: [{ provider: "openai", lists: { model: gradiumVoices }, numbers: {} }],
+      },
+    ],
     ["an unknown component", { ...valid, vision: [] }],
-  ])("rejects %s", (_, value) => {
-    expect(() => decodeLabCascadeProviderOptions(value)).toThrow();
-  });
-
-  it("does not accept an inherited required component", () => {
-    const { speechOutput, ...own } = valid;
-    expect(() =>
-      decodeLabCascadeProviderOptions(Object.assign(Object.create({ speechOutput }), own)),
-    ).toThrow();
+  ])("rejects %s", async (_, value) => {
+    await expect(load(value)).rejects.toThrow("invalid response");
   });
 });

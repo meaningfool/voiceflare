@@ -1,8 +1,25 @@
-import { Clock, Context, Data, Effect, Exit, Layer } from "effect";
-import { z } from "zod";
+import {
+  Cause,
+  Clock,
+  Context,
+  Data,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Schedule,
+  Schema,
+  Scope,
+} from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { callUntilDeadline, remainingUntil, untilDeadline } from "../../shared/deadline.ts";
+import { providerHttpClient, providerHttpClientOver } from "../providerHttpClient.ts";
 
-import { boundary, failure } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
 import {
   toProviderRealtimeSession,
   type PreparedModelSession,
@@ -31,20 +48,25 @@ import {
 } from "./providerEvents.ts";
 import type { RealtimeEndingCommand } from "./providerOperations.ts";
 import type { RealtimeUsageModels } from "./usage.ts";
+
 export { summarizeProviderMessageReceipt } from "./providerEvents.ts";
+
 import type { RealtimeObservation } from "./speech.ts";
 
 export const OPENAI_BASE = "https://api.openai.com/v1";
 export const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
 const SIDEBAND_MAX_ATTEMPTS = 38;
 const sidebandDeadlineFailure = { code: "sideband_connect_failed", retryable: false } as const;
+
 /** A call creation without a deadline: only its caller's interruption ends its native waits. */
 const noDeadline = Number.POSITIVE_INFINITY;
 
 class ProviderRequestFailure extends Data.TaggedError("ProviderRequestFailure")<{
   readonly outcome: ProviderOutcome<never>;
 }> {}
+
 class ProviderRequestDeadline extends Data.TaggedError("ProviderRequestDeadline") {}
+
 class ProviderHeaderObservationDefect extends Data.TaggedError("ProviderHeaderObservationDefect")<{
   cause: unknown;
 }> {}
@@ -221,29 +243,57 @@ export type RealtimeDriverLayer = Layer.Layer<RealtimeDriver>;
 
 /**
  * OpenAI's Realtime driver over `transport`, the platform's `fetch` unless a caller injects
- * one. The transport is called as a plain function, never as a method.
+ * one. The transport is called as a plain function, never as a method. The call's creation and
+ * hang-up are HTTP requests sent with `httpClient`, Effect's fetch client over `transport` unless
+ * a caller injects another; the side connection is a WebSocket, which opens over `transport`
+ * itself (../providerHttpClient.ts).
  */
-export function openAiRealtimeDriver(transport: typeof fetch = fetch): RealtimeDriverLayer {
-  return Layer.succeed(
+export function openAiRealtimeDriver(
+  transport: typeof fetch = fetch,
+  httpClient: Layer.Layer<HttpClient.HttpClient> = providerHttpClientOver(transport),
+): RealtimeDriverLayer {
+  return Layer.effect(
     RealtimeDriver,
-    RealtimeDriver.of({
-      normalizeEvent: normalizeProviderRealtimeEvent,
-      normalizeRuntimeObservation: (data, input) =>
-        normalizeProviderRuntimeObservation(
-          data,
-          input.sequence,
-          input.observeAllProviderEvents,
-          input.observedAt,
-          input.usageModels,
-        ),
-      createCall: (input) => createCall(transport, input),
-      connectSideband: (input) => connectSideband(transport, input),
-      sendCommand: ({ socket, command }) => sendProviderCommand(socket, command),
-      sendFinalizationOperation: ({ socket, operation }) =>
-        sendProviderCommand(socket, encodeFinalizationOperation(operation)),
-      hangUp: (input) => hangUp(transport, input),
-    }),
-  );
+    Effect.map(providerHttpClient, (client) =>
+      RealtimeDriver.of({
+        normalizeEvent: normalizeProviderRealtimeEvent,
+        normalizeRuntimeObservation: (data, input) =>
+          normalizeProviderRuntimeObservation(
+            data,
+            input.sequence,
+            input.observeAllProviderEvents,
+            input.observedAt,
+            input.usageModels,
+          ),
+        createCall: (input) => createCall(client, input),
+        connectSideband: (input) => connectSideband(transport, input),
+        sendCommand: ({ socket, command }) => sendProviderCommand(socket, command),
+        sendFinalizationOperation: ({ socket, operation }) =>
+          sendProviderCommand(socket, encodeFinalizationOperation(operation)),
+        hangUp: (input) => hangUp(client, input),
+      }),
+    ),
+  ).pipe(Layer.provide(httpClient));
+}
+
+/** A response header's value; none when the response does not send it. */
+function header(response: HttpClientResponse.HttpClientResponse, name: string): string | null {
+  return response.headers[name] ?? null;
+}
+
+/** Whether a response's status is a success, as `Response.ok` reads it. */
+function succeeded(response: HttpClientResponse.HttpClientResponse): boolean {
+  return response.status >= 200 && response.status < 300;
+}
+
+/** Bounds `operation` by `deadlineAt` when there is one, failing with the deadline. */
+function boundedBy(deadlineAt: number | undefined) {
+  return <A, E, R>(
+    operation: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | ProviderRequestDeadline, R> =>
+    deadlineAt === undefined
+      ? operation
+      : operation.pipe(untilDeadline(deadlineAt, () => Effect.fail(new ProviderRequestDeadline())));
 }
 
 /** Fails with the deadline once `deadlineAt` has passed; no deadline never fails. */
@@ -251,98 +301,123 @@ function failAtDeadline(
   deadlineAt: number | undefined,
 ): Effect.Effect<void, ProviderRequestDeadline> {
   if (deadlineAt === undefined) return Effect.void;
+
   return Effect.flatMap(remainingUntil(deadlineAt), (remainingMs) =>
     remainingMs === 0 ? Effect.fail(new ProviderRequestDeadline()) : Effect.void,
   );
 }
 
 function createCall(
-  transport: typeof fetch,
+  client: HttpClient.HttpClient,
   input: RealtimeCallRequest,
 ): Effect.Effect<ProviderOutcome<ProviderCall>> {
   const sessionConfig = toProviderRealtimeSession(input.session);
   const deadlineAt = input.deadlineAt ?? noDeadline;
-  let observedResponse: Response | null = null;
-  const operation = providerRequestUntil(input.deadlineAt, (controller) =>
+  let observedResponse: HttpClientResponse.HttpClientResponse | null = null;
+
+  /**
+   * Reports the call's identity once its headers arrive, before the answer is read; the call's
+   * creation waits for the report.
+   */
+  const identify = (response: HttpClientResponse.HttpClientResponse) => {
+    observedResponse = response;
+    const sessionLocation = header(response, "location");
+    const sessionId = getProviderCallId(sessionLocation);
+    const report = input.onCallIdentified;
+
+    if (!succeeded(response) || sessionId === null || report === undefined) return Effect.void;
+
+    return callUntilDeadline({
+      deadlineAt: noDeadline,
+      operation: () =>
+        Promise.resolve(
+          report({
+            status: response.status,
+            responseContentType: header(response, "content-type"),
+            sessionLocation,
+            sessionId,
+            upstreamRequestId: header(response, "x-request-id"),
+          }),
+        ),
+      onTransportFailure: (cause) =>
+        cause instanceof ProviderIdentityPersistenceError
+          ? cause
+          : new ProviderHeaderObservationDefect({ cause }),
+      onTimeout: () => new ProviderHeaderObservationDefect({ cause: "identity_unbounded" }),
+    }).pipe(Effect.catchTag("ProviderHeaderObservationDefect", ({ cause }) => Effect.die(cause)));
+  };
+
+  // The request lives as long as the call's creation: ending it, or reaching its deadline,
+  // closes the request's scope, which aborts the request.
+  const operation = Effect.scoped(
     Effect.gen(function* () {
-      // The native continuation owns header observation even if Effect stops waiting.
-      // No SDP is read on this retained path. The session retains the handoff task.
-      const response = yield* callUntilDeadline({
-        deadlineAt,
-        operation: () => {
-          const headers = transport(
-            `${OPENAI_BASE}/realtime/calls`,
-            buildProviderCallRequest(input, sessionConfig, controller.signal),
-          ).then(
-            async (response) => {
-              observedResponse = response;
-              const sessionLocation = response.headers.get("Location");
-              const sessionId = getProviderCallId(sessionLocation);
-              if (response.ok && sessionId !== null) {
-                await input.onCallIdentified?.({
-                  status: response.status,
-                  responseContentType: response.headers.get("content-type"),
-                  sessionLocation,
-                  sessionId,
-                  upstreamRequestId: response.headers.get("x-request-id"),
-                });
-              }
-              return response;
-            },
-            () => {
-              throw new ProviderRequestFailure({
+      const scope = yield* Effect.scope;
+      let settleIdentity: (defect: Option.Option<unknown>) => void = () => undefined;
+
+      // The identity task the session retains: it settles once the headers' observation ends,
+      // and fails only with a defect of that observation.
+      const identityTask = new Promise<void>((resolve, reject) => {
+        settleIdentity = (defect) => (Option.isSome(defect) ? reject(defect.value) : resolve());
+      });
+
+      // The headers are observed apart from the call's creation, so the identity is reported
+      // even once the creation stops waiting for them at its deadline. No SDP is read there.
+      const headers = yield* HttpClient.withScope(client)
+        .execute(buildProviderCallRequest(input, sessionConfig))
+        .pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.mapError(
+            () =>
+              new ProviderRequestFailure({
                 outcome: providerFailure({
                   stage: "call_creation",
                   code: "provider_call_request_failed",
                   retryable: true,
                 }),
-              });
-            },
-          );
-          // The native headers continuation already owns late identity persistence.
-          input.retainCallIdentity?.(
-            headers.then(
-              () => undefined,
-              (cause) => {
-                if (
-                  cause instanceof ProviderRequestFailure ||
-                  cause instanceof ProviderIdentityPersistenceError
-                )
-                  return;
-                throw cause;
-              },
+              }),
+          ),
+          Effect.tap(identify),
+          Effect.onExit((exit) =>
+            Effect.sync(() =>
+              settleIdentity(
+                Exit.isFailure(exit) && Cause.hasDies(exit.cause)
+                  ? Option.some(Cause.squash(exit.cause))
+                  : Option.none(),
+              ),
             ),
-          );
-          return headers;
-        },
-        onTransportFailure: (cause) =>
-          cause instanceof ProviderRequestFailure ||
-          cause instanceof ProviderIdentityPersistenceError
-            ? cause
-            : new ProviderHeaderObservationDefect({ cause }),
-        onTimeout: () => new ProviderRequestDeadline(),
-      }).pipe(Effect.catchTag("ProviderHeaderObservationDefect", ({ cause }) => Effect.die(cause)));
-      const upstreamRequestId = response.headers.get("x-request-id");
-      if (!response.ok) return callHttpFailure(response);
+          ),
+          Effect.forkDetach,
+        );
+
+      input.retainCallIdentity?.(identityTask);
+
+      const response = yield* Fiber.join(headers).pipe(
+        untilDeadline(deadlineAt, () => Effect.fail(new ProviderRequestDeadline())),
+      );
+
+      const upstreamRequestId = header(response, "x-request-id");
+
+      if (!succeeded(response)) return callHttpFailure(response);
       yield* failAtDeadline(input.deadlineAt);
-      const answerSdp = yield* callUntilDeadline({
-        deadlineAt,
-        operation: () => response.text(),
-        onTransportFailure: () =>
-          new ProviderRequestFailure({ outcome: callReadFailure(response) }),
-        onTimeout: () => new ProviderRequestDeadline(),
-      });
+
+      const answerSdp = yield* response.text.pipe(
+        Effect.mapError(() => new ProviderRequestFailure({ outcome: callReadFailure(response) })),
+        untilDeadline(deadlineAt, () => Effect.fail(new ProviderRequestDeadline())),
+      );
+
       yield* failAtDeadline(input.deadlineAt);
+
       return providerSuccess({
         status: response.status,
         answerSdp,
-        responseContentType: response.headers.get("content-type"),
-        sessionLocation: response.headers.get("Location"),
-        sessionId: getProviderCallId(response.headers.get("Location")),
+        responseContentType: header(response, "content-type"),
+        sessionLocation: header(response, "location"),
+        sessionId: getProviderCallId(header(response, "location")),
         upstreamRequestId,
       });
     }),
-  );
+  ).pipe(boundedBy(input.deadlineAt));
+
   return operation.pipe(
     Effect.catchTags({
       ProviderRequestFailure: ({ outcome }) => Effect.succeed(outcome),
@@ -368,25 +443,31 @@ function createCall(
   );
 }
 
-function callReadFailure(response: Response): ProviderOutcome<never> {
-  const requestId = response.headers.get("x-request-id");
+function callReadFailure(response: HttpClientResponse.HttpClientResponse): ProviderOutcome<never> {
+  const requestId = header(response, "x-request-id");
+
   const details: Omit<ProviderCallReadFailure, "retryable"> = {
     stage: "call_creation",
     code: "provider_call_response_read_failed",
     providerStatus: response.status,
   };
+
   if (requestId !== null) details.requestId = requestId;
+
   return providerFailure({ ...details, retryable: isRetryableProviderStatus(response.status) });
 }
 
-function callHttpFailure(response: Response): ProviderOutcome<never> {
-  const requestId = response.headers.get("x-request-id");
+function callHttpFailure(response: HttpClientResponse.HttpClientResponse): ProviderOutcome<never> {
+  const requestId = header(response, "x-request-id");
+
   const details: Omit<ProviderCallHttpFailure, "retryable"> = {
     stage: "call_creation",
     code: `provider_call_http_${response.status}`,
     providerStatus: response.status,
   };
+
   if (requestId !== null) details.requestId = requestId;
+
   return providerFailure({ ...details, retryable: isRetryableProviderStatus(response.status) });
 }
 
@@ -409,6 +490,7 @@ function providerRequestUntil<A, E, R>(
         controller.abort();
       }),
   );
+
   return deadlineAt === undefined
     ? request
     : request.pipe(untilDeadline(deadlineAt, () => Effect.fail(new ProviderRequestDeadline())));
@@ -417,20 +499,18 @@ function providerRequestUntil<A, E, R>(
 function buildProviderCallRequest(
   input: Readonly<{ apiKey: string; sdp: string }>,
   sessionConfig: ProviderRealtimeSession,
-  signal: AbortSignal,
-): RequestInit {
+): HttpClientRequest.HttpClientRequest {
   const formData = new FormData();
   formData.set("sdp", input.sdp);
   formData.set("session", JSON.stringify(sessionConfig));
-  return {
-    method: "POST",
-    headers: {
+
+  return HttpClientRequest.post(`${OPENAI_BASE}/realtime/calls`).pipe(
+    HttpClientRequest.setHeaders({
       Authorization: `Bearer ${input.apiKey}`,
       "OpenAI-Safety-Identifier": "runtime-server-call",
-    },
-    body: formData,
-    signal,
-  };
+    }),
+    HttpClientRequest.bodyFormData(formData),
+  );
 }
 
 class ProviderHangupTransportError extends Data.TaggedError("ProviderHangupTransportError")<{
@@ -443,32 +523,34 @@ class ProviderHangupTransportError extends Data.TaggedError("ProviderHangupTrans
  * at or after that cutoff is its timeout.
  */
 function hangUp(
-  transport: typeof fetch,
+  client: HttpClient.HttpClient,
   input: RealtimeHangupRequest,
 ): Effect.Effect<ProviderOutcome<ProviderHangup>> {
   const timeoutMs = input.timeoutMs ?? DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS;
+
   return Effect.gen(function* () {
     const deadlineAt = (yield* Clock.currentTimeMillis) + timeoutMs;
-    return yield* providerRequestUntil(deadlineAt, (controller) =>
-      Effect.gen(function* () {
-        const response = yield* callUntilDeadline({
-          deadlineAt,
-          operation: () =>
-            transport(`${OPENAI_BASE}/realtime/calls/${encodeURIComponent(input.callId)}/hangup`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${input.apiKey}`,
-                "OpenAI-Safety-Identifier": "runtime-close",
-              },
-              signal: controller.signal,
-            }),
-          onTransportFailure: (cause) => new ProviderHangupTransportError({ cause }),
-          onTimeout: () => new ProviderRequestDeadline(),
-        });
-        yield* failAtDeadline(deadlineAt);
-        return response;
-      }),
+
+    // The request ends with its outcome: its scope closes, aborting the unread body.
+    const response = yield* Effect.scoped(
+      HttpClient.withScope(client).execute(
+        HttpClientRequest.post(
+          `${OPENAI_BASE}/realtime/calls/${encodeURIComponent(input.callId)}/hangup`,
+        ).pipe(
+          HttpClientRequest.setHeaders({
+            Authorization: `Bearer ${input.apiKey}`,
+            "OpenAI-Safety-Identifier": "runtime-close",
+          }),
+        ),
+      ),
+    ).pipe(
+      Effect.mapError((cause) => new ProviderHangupTransportError({ cause })),
+      boundedBy(deadlineAt),
     );
+
+    yield* failAtDeadline(deadlineAt);
+
+    return response;
   }).pipe(
     Effect.map(classifyHangupResponse),
     Effect.catchTags({
@@ -493,10 +575,12 @@ function hangUp(
   );
 }
 
-function classifyHangupResponse(response: Response): ProviderOutcome<ProviderHangup> {
-  const upstreamRequestId = response.headers.get("x-request-id");
+function classifyHangupResponse(
+  response: HttpClientResponse.HttpClientResponse,
+): ProviderOutcome<ProviderHangup> {
+  const upstreamRequestId = header(response, "x-request-id");
 
-  if (!response.ok) {
+  if (!succeeded(response)) {
     const failure: ProviderHangupHttpFailure =
       upstreamRequestId === null
         ? {
@@ -512,6 +596,7 @@ function classifyHangupResponse(response: Response): ProviderOutcome<ProviderHan
             requestId: upstreamRequestId,
             retryable: isRetryableProviderStatus(response.status),
           };
+
     return providerFailure(failure);
   }
 
@@ -519,6 +604,41 @@ function classifyHangupResponse(response: Response): ProviderOutcome<ProviderHan
     status: response.status,
     upstreamRequestId,
   });
+}
+
+/** A side connection attempt that failed, which `connectSideband` may attempt again. */
+class SidebandAttemptFailed extends Data.TaggedError("SidebandAttemptFailed")<{
+  readonly failure: SidebandAttemptFailure;
+}> {}
+
+/** The last side connection attempt's failure; none before an attempt fails. */
+type LastSidebandFailure = { failure: SidebandAttemptFailure | null };
+
+/** The side connection's deadline, reached before another attempt could start. */
+class SidebandDeadlineReached extends Data.TaggedError("SidebandDeadlineReached") {}
+
+/**
+ * When a side connection attempt is attempted again: after a failure it may retry, while fewer
+ * than `SIDEBAND_MAX_ATTEMPTS` have been made and time is left, after up to 2 s and never past
+ * `deadline`. A reached deadline is never retried.
+ */
+function sidebandRetries(deadline: number) {
+  return Schedule.fromStepWithMetadata(
+    Effect.succeed(
+      (step: Schedule.InputMetadata<SidebandAttemptFailed | SidebandDeadlineReached>) =>
+        Effect.flatMap(remainingUntil(deadline), (remainingMs) =>
+          Predicate.isTagged(step.input, "SidebandDeadlineReached") ||
+          !step.input.failure.retryable ||
+          step.attempt >= SIDEBAND_MAX_ATTEMPTS ||
+          remainingMs === 0
+            ? Cause.done(step.attempt)
+            : Effect.succeed<[number, Duration.Duration]>([
+                step.attempt,
+                Duration.millis(Math.min(2_000, remainingMs)),
+              ]),
+        ),
+    ),
+  );
 }
 
 /**
@@ -533,18 +653,23 @@ function connectSideband(
   return Effect.gen(function* () {
     const deadline = input.retryDeadlineAt ?? (yield* Clock.currentTimeMillis) + 75_000;
     let attemptNumber = 0;
-    let lastFailure: SidebandAttemptFailure | null = null;
-    while (attemptNumber < SIDEBAND_MAX_ATTEMPTS && (yield* remainingUntil(deadline)) > 0) {
+    const last: LastSidebandFailure = { failure: null };
+
+    const attempt = Effect.gen(function* () {
+      // A pause that reaches the deadline ends the attempts; none starts after it.
+      if ((yield* remainingUntil(deadline)) === 0) return yield* new SidebandDeadlineReached();
       attemptNumber += 1;
-      const attempt: ProviderSidebandAttempt = {
+
+      const sideband: ProviderSidebandAttempt = {
         url: `${OPENAI_BASE}/realtime?call_id=${encodeURIComponent(input.callId)}`,
         attemptNumber,
         apiKey: input.apiKey,
         emit: input.emit,
         deadlineAt: deadline,
       };
+
       if (input.retainAcquisition !== undefined)
-        attempt.retainAcquisition = input.retainAcquisition;
+        sideband.retainAcquisition = input.retainAcquisition;
       input.observeAttempt?.({
         kind: "started",
         deadlineFailure: {
@@ -553,38 +678,45 @@ function connectSideband(
           ...sidebandDeadlineFailure,
         },
       });
-      const result = yield* sidebandAttempt(transport, attempt);
-      if (result.ok) return providerSuccess(result.socket);
-      lastFailure = result.failure;
+      const result = yield* sidebandAttempt(transport, sideband);
+
+      if (result.ok) return result.socket;
+      last.failure = result.failure;
       input.observeAttempt?.({
         kind: "failed",
         failure: { kind: "provider_failure", stage: "session_setup", ...result.failure },
       });
-      if (!result.failure.retryable) break;
-      const remainingMs = yield* remainingUntil(deadline);
-      if (remainingMs === 0) break;
-      yield* Effect.sleep(Math.min(2_000, remainingMs));
-    }
-    if (lastFailure?.providerStatus === undefined)
+
+      return yield* new SidebandAttemptFailed({ failure: result.failure });
+    });
+
+    const socket = yield* attempt.pipe(Effect.retry(sidebandRetries(deadline)), Effect.option);
+
+    if (Option.isSome(socket)) return providerSuccess(socket.value);
+
+    const failure = last.failure;
+
+    if (failure?.providerStatus === undefined)
       return providerFailure({
         stage: "session_setup",
-        code: lastFailure?.code ?? "sideband_connect_failed",
-        retryable: lastFailure?.retryable ?? true,
+        code: failure?.code ?? "sideband_connect_failed",
+        retryable: failure?.retryable ?? true,
       });
+
     return providerFailure(
-      lastFailure.requestId === undefined
+      failure.requestId === undefined
         ? {
             stage: "session_setup",
-            code: lastFailure.code,
-            providerStatus: lastFailure.providerStatus,
-            retryable: lastFailure.retryable,
+            code: failure.code,
+            providerStatus: failure.providerStatus,
+            retryable: failure.retryable,
           }
         : {
             stage: "session_setup",
-            code: lastFailure.code,
-            providerStatus: lastFailure.providerStatus,
-            requestId: lastFailure.requestId,
-            retryable: lastFailure.retryable,
+            code: failure.code,
+            providerStatus: failure.providerStatus,
+            requestId: failure.requestId,
+            retryable: failure.retryable,
           },
     );
   });
@@ -612,28 +744,9 @@ export function getProviderCallId(sessionLocation: string | null): string | null
 
   const locationPath = sessionLocation.split("?")[0] ?? "";
   const candidate = locationPath.split("/").filter(Boolean).at(-1) ?? "";
+
   return /^rtc_[A-Za-z0-9_-]+$/.test(candidate) ? candidate : null;
 }
-
-const providerHangupTimeoutSettingSchema = z
-  .union([
-    z
-      .number()
-      .refine((setting) => Number.isFinite(setting) && setting > 0)
-      .transform(Math.floor),
-    z
-      .string()
-      .refine((setting) => setting.trim().length > 0)
-      .transform(Number)
-      .refine((setting) => Number.isFinite(setting) && setting > 0)
-      .transform(Math.floor),
-  ])
-  .catch(DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS);
-
-export const readProviderHangupTimeoutMs = boundary({
-  schema: providerHangupTimeoutSettingSchema,
-  convert: (timeoutMs) => timeoutMs,
-});
 
 type SidebandAttemptFailure = Readonly<{
   code: "sideband_connect_failed" | "sideband_call_id_not_found" | "sideband_connect_rejected";
@@ -662,6 +775,7 @@ class ProviderSidebandTransportError extends Data.TaggedError("ProviderSidebandT
  */
 function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSidebandAttempt>) {
   let arrived: Response | null = null;
+
   const operation = providerRequestUntil(
     input.deadlineAt,
     (controller) =>
@@ -670,6 +784,7 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
           url: redactSidebandUrl(input.url),
           attemptNumber: input.attemptNumber,
         });
+
         const response = yield* callUntilDeadline({
           deadlineAt: input.deadlineAt,
           operation: () => {
@@ -680,8 +795,10 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
               // Fetch implementations can ignore abort. Their late upgraded socket still needs release.
               if (controller.signal.aborted) releaseUpgrade(reply);
               else arrived = reply;
+
               return reply;
             });
+
             // The bounded waiter can end before ignored-abort native I/O. Retain its
             // resource-only completion; the waiting operation owns transport failure mapping.
             input.retainAcquisition?.(
@@ -690,18 +807,22 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
                 () => undefined,
               ),
             );
+
             return nativeHeaders;
           },
           onTransportFailure: (cause) => new ProviderSidebandTransportError({ cause }),
           onTimeout: () => new ProviderRequestDeadline(),
         });
+
         yield* failAtDeadline(input.deadlineAt);
         const webSocket = readWebSocket(response);
+
         if (webSocket !== null) {
           return yield* Effect.acquireUseRelease(
             Effect.sync(() => {
               // Taken: from here the attempt's own release decides the socket's fate.
               arrived = null;
+
               return webSocket;
             }),
             (socket) =>
@@ -713,11 +834,13 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
                   status: response.status,
                   upstreamRequestId: response.headers.get("x-request-id"),
                 });
+
                 return { ok: true, socket } as const;
               }),
             (socket, exit) =>
               Effect.sync(() => {
                 if (Exit.isSuccess(exit)) return;
+
                 try {
                   socket.close(1000, "sideband_acquisition_failed");
                 } catch {
@@ -726,26 +849,31 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
               }),
           );
         }
+
         const body = yield* callUntilDeadline({
           deadlineAt: input.deadlineAt,
           operation: () => response.text(),
           onTransportFailure: (cause) => new ProviderSidebandTransportError({ cause }),
           onTimeout: () => new ProviderRequestDeadline(),
         });
+
         yield* failAtDeadline(input.deadlineAt);
         const isRetryableCallIdMiss = response.status === 404 && body.includes("call_id_not_found");
         const upstreamRequestId = response.headers.get("x-request-id");
+
         const failure: ProviderSidebandRejection = {
           code: isRetryableCallIdMiss ? "sideband_call_id_not_found" : "sideband_connect_rejected",
           providerStatus: response.status,
           retryable: isRetryableCallIdMiss,
         };
+
         input.emit("sideband.connect_attempt_rejected", {
           url: redactSidebandUrl(input.url),
           attemptNumber: input.attemptNumber,
           status: response.status,
           upstreamRequestId,
         });
+
         return {
           ok: false,
           failure:
@@ -754,12 +882,14 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
       }),
     (result) => result.ok,
   );
+
   return operation.pipe(
     // The request was aborted first, so a reply still arriving releases itself.
     Effect.ensuring(
       Effect.sync(() => {
         const reply = arrived;
         arrived = null;
+
         if (reply !== null) releaseUpgrade(reply);
       }),
     ),
@@ -776,6 +906,7 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
             attemptNumber: input.attemptNumber,
             stackName: cause instanceof Error ? cause.name : undefined,
           });
+
           return {
             ok: false,
             failure: sidebandDeadlineFailure,
@@ -788,12 +919,15 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
 /** Accepts and closes the upgraded socket of a reply no attempt takes; other replies hold none. */
 function releaseUpgrade(reply: Response): void {
   const lateSocket = readWebSocket(reply);
+
   if (lateSocket === null) return;
+
   try {
     lateSocket.accept();
   } catch {
     /* Native accept failure must not skip the independent release. */
   }
+
   try {
     lateSocket.close(1000, "sideband_acquisition_cancelled");
   } catch {
@@ -801,38 +935,33 @@ function releaseUpgrade(reply: Response): void {
   }
 }
 
-// Native sockets retain prototype methods; supported injected drivers may omit listener removal.
-const providerWebSocketBoundary = boundary.tolerant({
-  source: "Cloudflare provider sideband upgrade response",
-  variants: [
-    {
-      schema: z.custom<ProviderWebSocket>(
-        (value) =>
-          value !== null &&
-          typeof value === "object" &&
-          "readyState" in value &&
-          typeof value.readyState === "number" &&
-          "accept" in value &&
-          typeof value.accept === "function" &&
-          "send" in value &&
-          typeof value.send === "function" &&
-          "addEventListener" in value &&
-          typeof value.addEventListener === "function" &&
-          (!("removeEventListener" in value) ||
-            value.removeEventListener === undefined ||
-            typeof value.removeEventListener === "function") &&
-          "close" in value &&
-          typeof value.close === "function",
-      ),
-      convert: (socket) => socket,
-    },
-  ],
-  otherwise: failure("invalid_provider_sideband_websocket"),
-});
+/**
+ * Cloudflare's side connection upgrade reply, as a socket the driver can use. Native sockets keep
+ * their methods on their prototype; supported injected drivers may omit listener removal.
+ */
+const ProviderWebSocketReply = Schema.declare(
+  (value): value is ProviderWebSocket =>
+    value !== null &&
+    typeof value === "object" &&
+    "readyState" in value &&
+    typeof value.readyState === "number" &&
+    "accept" in value &&
+    typeof value.accept === "function" &&
+    "send" in value &&
+    typeof value.send === "function" &&
+    "addEventListener" in value &&
+    typeof value.addEventListener === "function" &&
+    (!("removeEventListener" in value) ||
+      value.removeEventListener === undefined ||
+      typeof value.removeEventListener === "function") &&
+    "close" in value &&
+    typeof value.close === "function",
+);
+
+const decodeProviderWebSocket = Schema.decodeUnknownOption(ProviderWebSocketReply);
 
 function readWebSocket(response: Response): ProviderWebSocket | null {
-  const parsed = providerWebSocketBoundary(response.webSocket);
-  return parsed.ok ? parsed.value : null;
+  return Option.getOrNull(decodeProviderWebSocket(response.webSocket));
 }
 
 function isRetryableProviderStatus(status: number): boolean {

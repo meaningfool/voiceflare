@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationCallbackJson } from "../../runtime/conversationContracts.ts";
+import type { ExecutionSettingsJson as ConversationCallbackJson } from "../../runtime/nativeContracts.ts";
 import {
   decodeCascadeSessionSettings,
   prepareCascadeSettings,
   summarizeCascadeSettings,
 } from "./preparedSession.ts";
+import { unsupportedCascadeLanguage } from "./settings.ts";
 
-/** Today's providers and their values, which a start without Cascade settings uses. */
-const todays = {
+/** A start's settings that name Soniox, Cerebras and Soniox and give no other setting. */
+const named = {
+  languageModel: { provider: "cerebras" },
+  speechInput: { provider: "soniox" },
+  speechOutput: { provider: "soniox" },
+} as const;
+
+/**
+ * Those providers with each of their defaults, which such a start uses, both speech providers in
+ * the Run's language, English when the Run names none.
+ */
+const namedDefaults = {
   languageModel: { provider: "cerebras", model: "qwen-3.8-27b" },
   speechInput: {
     provider: "soniox",
@@ -15,15 +26,16 @@ const todays = {
     endpointSensitivity: -0.3,
     maxEndpointDelayMs: null,
     endpointLatencyAdjustmentLevel: null,
+    language: "en",
   },
-  speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
+  speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian", language: "en" },
 };
 
 /**
- * Every Cascade setting given, each away from its default where its list allows another, in
- * groups that name no provider.
+ * Every Soniox and Cerebras setting, each away from its default where its list allows another,
+ * in groups that name no provider: as #1020 stored them.
  */
-const everySetting = {
+const everySettingUnnamed = {
   languageModel: { model: "qwen-3.8-27b" },
   speechInput: {
     model: "stt-rt-v6",
@@ -34,82 +46,194 @@ const everySetting = {
   speechOutput: { model: "tts-rt-v2", voice: "Nina" },
 } as const;
 
-/** The same settings, each group naming today's provider explicitly. */
-const everySettingNamed = {
-  languageModel: { provider: "cerebras", ...everySetting.languageModel },
-  speechInput: { provider: "soniox", ...everySetting.speechInput },
-  speechOutput: { provider: "soniox", ...everySetting.speechOutput },
+/** The same settings, each group naming its provider, as a start gives them. */
+const everySetting = {
+  languageModel: { provider: "cerebras", ...everySettingUnnamed.languageModel },
+  speechInput: { provider: "soniox", ...everySettingUnnamed.speechInput },
+  speechOutput: { provider: "soniox", ...everySettingUnnamed.speechOutput },
 } as const;
+
+/** Those settings as an English Run uses them. */
+const everySettingInEnglish = {
+  ...everySetting,
+  speechInput: { ...everySetting.speechInput, language: "en" },
+  speechOutput: { ...everySetting.speechOutput, language: "en" },
+} as const;
+
+/** Gradium speech-input settings a start may give, valid or not, beside its provider. */
+type GradiumSpeechInputGiven = Readonly<
+  Partial<
+    Record<
+      | "model"
+      | "delayInFrames"
+      | "turnHorizon"
+      | "turnThreshold"
+      | "turnSteps"
+      | "endpointSensitivity",
+      string | number
+    >
+  >
+>;
 
 /** The Cascade kit's settings preparation, which the registry gives every Cascade pair. */
 describe("Cascade settings preparation", () => {
   const prepare = (
     reasoningEffort: Parameters<typeof prepareCascadeSettings>[1]["reasoningEffort"],
     requested?: ConversationCallbackJson,
+    language?: Parameters<typeof prepareCascadeSettings>[1]["language"],
   ) =>
     prepareCascadeSettings(
       "cascade-v1/test",
-      requested === undefined ? { reasoningEffort } : { reasoningEffort, requested },
+      requested === undefined ? { reasoningEffort } : { reasoningEffort, requested, language },
     );
 
-  it("uses today's provider values when the start gives no Cascade settings", () => {
-    expect(prepare("low")).toEqual({
+  it("uses each named provider's defaults when the start gives no other setting", () => {
+    expect(prepare("low", named)).toEqual({
       combination: "cascade-v1/test",
       reasoning: { effort: "low" },
       toolChoice: "auto",
       maxOutputTokens: "inf",
-      providers: todays,
+      providers: namedDefaults,
     });
-    expect(prepare(null, {}).providers).toEqual(todays);
+  });
+
+  it("refuses a start that does not name a provider for every component", () => {
+    const { speechOutput: _speechOutput, ...withoutSpeechOutput } = named;
+
+    for (const requested of [
+      undefined,
+      {},
+      withoutSpeechOutput,
+      { ...named, speechInput: {} },
+      { ...named, languageModel: { model: "qwen-3.8-27b" } },
+      { ...named, speechOutput: { voice: "Nina" } },
+    ])
+      expect(() => prepare("low", requested)).toThrow("invalid_execution_settings");
   });
 
   it("sends a requested reasoning effort, and none for `none` or no request", () => {
-    expect(prepare("none").reasoning).toBeNull();
-    expect(prepare(null).reasoning).toBeNull();
+    expect(prepare("none", named).reasoning).toBeNull();
+    expect(prepare(null, named).reasoning).toBeNull();
   });
 
-  it("uses each setting the start gives, and today's value for each one left out", () => {
-    expect(prepare(null, everySetting).providers).toEqual(everySettingNamed);
-    expect(prepare(null, { speechInput: { maxEndpointDelayMs: 500 } }).providers).toEqual({
-      ...todays,
-      speechInput: { ...todays.speechInput, maxEndpointDelayMs: 500 },
+  it("uses each setting the start gives, and its provider's default for each one left out", () => {
+    expect(prepare(null, everySetting).providers).toEqual(everySettingInEnglish);
+    expect(
+      prepare(null, { ...named, speechInput: { provider: "soniox", maxEndpointDelayMs: 500 } })
+        .providers,
+    ).toEqual({
+      ...namedDefaults,
+      speechInput: { ...namedDefaults.speechInput, maxEndpointDelayMs: 500 },
     });
     expect(
       prepare(null, {
-        speechInput: { endpointSensitivity: -1, endpointLatencyAdjustmentLevel: 3 },
-        speechOutput: { voice: "Daniel" },
+        ...named,
+        speechInput: {
+          provider: "soniox",
+          endpointSensitivity: -1,
+          endpointLatencyAdjustmentLevel: 3,
+        },
+        speechOutput: { provider: "soniox", voice: "Daniel" },
       }).providers,
     ).toEqual({
-      ...todays,
+      ...namedDefaults,
       speechInput: {
-        ...todays.speechInput,
+        ...namedDefaults.speechInput,
         endpointSensitivity: -1,
         endpointLatencyAdjustmentLevel: 3,
       },
-      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Daniel" },
+      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Daniel", language: "en" },
     });
   });
 
-  it("uses the provider each group names, and today's provider for a group that names none", () => {
-    expect(prepare(null, everySettingNamed).providers).toEqual(everySettingNamed);
-    expect(
-      prepare(null, {
-        languageModel: { provider: "cerebras" },
-        speechInput: { provider: "soniox" },
-        speechOutput: { provider: "soniox" },
-      }).providers,
-    ).toEqual(todays);
-    // OpenAI Responses stays selectable, with its own default model.
-    expect(prepare("low", { languageModel: { provider: "openai" } })).toMatchObject({
+  it("uses the provider each group names, with that provider's own defaults", () => {
+    expect(prepare("low", { ...named, languageModel: { provider: "openai" } })).toMatchObject({
       reasoning: { effort: "low" },
       providers: {
-        ...todays,
+        ...namedDefaults,
         languageModel: { provider: "openai", model: "gpt-5.4-mini-2026-03-17" },
       },
     });
     expect(
-      prepare(null, { speechOutput: { provider: "soniox", voice: "Nina" } }).providers,
-    ).toEqual({ ...todays, speechOutput: { ...todays.speechOutput, voice: "Nina" } });
+      prepare(null, {
+        speechInput: { provider: "gradium" },
+        languageModel: { provider: "openai" },
+        speechOutput: { provider: "gradium" },
+      }).providers,
+    ).toEqual({
+      speechInput: {
+        provider: "gradium",
+        model: "default",
+        delayInFrames: 10,
+        turnHorizon: 2,
+        turnThreshold: 0.5,
+        turnSteps: 3,
+        language: "en",
+      },
+      languageModel: { provider: "openai", model: "gpt-5.4-mini-2026-03-17" },
+      speechOutput: { provider: "gradium", model: "default", voice: "Everly", language: "en" },
+    });
+  });
+
+  it("gives both speech providers the Run's language, which no group can set", () => {
+    for (const speechInput of [{ provider: "soniox" }, { provider: "gradium" }] as const) {
+      const { providers } = prepare(null, { ...named, speechInput }, "fr");
+      expect(providers.speechInput.language).toBe("fr");
+      expect(providers.speechOutput.language).toBe("fr");
+      expect(providers.languageModel).toEqual(namedDefaults.languageModel);
+    }
+
+    expect(prepare(null, named, "en").providers).toEqual(namedDefaults);
+
+    for (const group of ["speechInput", "speechOutput"] as const)
+      expect(() =>
+        prepare(null, { ...named, [group]: { ...named[group], language: "fr" } }, "fr"),
+      ).toThrow("invalid_execution_settings");
+  });
+
+  it("speaks a Run on Gradium with its language's voice, and refuses a voice of another language, naming both", () => {
+    const onGradium = (speechOutput: Readonly<{ voice?: "Everly" | "Manon" }>) =>
+      ({
+        speechInput: { provider: "gradium" },
+        languageModel: { provider: "openai" },
+        speechOutput: { provider: "gradium", ...speechOutput },
+      }) as const;
+
+    // The user's voices: Everly in English, Manon in French (2026-11-24).
+    for (const [language, voice] of [
+      ["en", "Everly"],
+      ["fr", "Manon"],
+    ] as const) {
+      const prepared = prepare(null, onGradium({}), language);
+      const { providers } = prepared;
+      expect(providers.speechOutput).toEqual({
+        provider: "gradium",
+        model: "default",
+        voice,
+        language,
+      });
+      expect(unsupportedCascadeLanguage(providers)).toBeNull();
+      // Runtime reads the voice back as it stored it.
+      expect(decodeCascadeSessionSettings(JSON.parse(JSON.stringify(prepared)))).toEqual(prepared);
+      expect(
+        unsupportedCascadeLanguage(prepare(null, onGradium({ voice }), language).providers),
+      ).toBeNull();
+    }
+
+    expect(
+      unsupportedCascadeLanguage(prepare(null, onGradium({ voice: "Everly" }), "fr").providers),
+    ).toBe("unsupported_voice:Everly:fr");
+    expect(
+      unsupportedCascadeLanguage(prepare(null, onGradium({ voice: "Manon" }), "en").providers),
+    ).toBe("unsupported_voice:Manon:en");
+
+    // Soniox's voices name no language: each speaks the Run's.
+    expect(
+      unsupportedCascadeLanguage(
+        prepare(null, { ...named, speechOutput: { provider: "soniox", voice: "Nina" } }, "fr")
+          .providers,
+      ),
+    ).toBeNull();
   });
 
   it("decides Gradium speech input's turn rule from its defaults and the settings given", () => {
@@ -120,15 +244,16 @@ describe("Cascade settings preparation", () => {
       turnHorizon: 2,
       turnThreshold: 0.5,
       turnSteps: 3,
+      language: "en",
     };
-    expect(prepare(null, { speechInput: { provider: "gradium" } }).providers).toEqual({
-      ...todays,
-      speechInput: gradium,
-    });
+
+    const onGradium = (speechInput: GradiumSpeechInputGiven) =>
+      prepare(null, { ...named, speechInput: { provider: "gradium", ...speechInput } });
+
+    expect(onGradium({}).providers).toEqual({ ...namedDefaults, speechInput: gradium });
     const given = { delayInFrames: 48, turnHorizon: 0.5, turnThreshold: 0, turnSteps: 10 };
-    expect(
-      prepare(null, { speechInput: { provider: "gradium", ...given } }).providers.speechInput,
-    ).toEqual({ ...gradium, ...given });
+    expect(onGradium(given).providers.speechInput).toEqual({ ...gradium, ...given });
+
     for (const speechInput of [
       { delayInFrames: 9 },
       { delayInFrames: "10" },
@@ -141,18 +266,21 @@ describe("Cascade settings preparation", () => {
       { model: "stt-rt-v5" },
       { endpointSensitivity: 0 },
     ])
-      expect(() => prepare(null, { speechInput: { provider: "gradium", ...speechInput } })).toThrow(
-        "invalid_execution_settings",
-      );
+      expect(() => onGradium(speechInput)).toThrow("invalid_execution_settings");
   });
 
   it("refuses an unknown setting and every value outside its list or range", () => {
     const refused = (requested: ConversationCallbackJson) => () => prepare(null, requested);
     const input = everySetting.speechInput;
+    const output = everySetting.speechOutput;
+
     for (const requested of [
       { ...everySetting, reasoning: "low" },
-      { ...everySetting, languageModel: { model: "gpt-5.5" } },
-      { ...everySetting, languageModel: { model: "gpt-5.4-mini-2026-03-17", temperature: 1 } },
+      { ...everySetting, languageModel: { provider: "cerebras", model: "gpt-5.5" } },
+      {
+        ...everySetting,
+        languageModel: { provider: "openai", model: "gpt-5.4-mini-2026-03-17", temperature: 1 },
+      },
       { ...everySetting, speechInput: { ...input, model: "stt-async-v6" } },
       { ...everySetting, speechInput: { ...input, endpointSensitivity: -1.1 } },
       { ...everySetting, speechInput: { ...input, endpointSensitivity: 1.1 } },
@@ -165,9 +293,9 @@ describe("Cascade settings preparation", () => {
       { ...everySetting, speechInput: { ...input, endpointLatencyAdjustmentLevel: 4 } },
       { ...everySetting, speechInput: { ...input, endpointLatencyAdjustmentLevel: 1.5 } },
       { ...everySetting, speechInput: { ...input, languageHints: ["fr"] } },
-      { ...everySetting, speechOutput: { model: "tts-rt-v1", voice: "Nina" } },
-      { ...everySetting, speechOutput: { model: "tts-rt-v2", voice: "nina" } },
-      { ...everySetting, speechOutput: { model: "tts-rt-v2", voice: "Nina", language: "fr" } },
+      { ...everySetting, speechOutput: { ...output, model: "tts-rt-v1" } },
+      { ...everySetting, speechOutput: { ...output, voice: "nina" } },
+      { ...everySetting, speechOutput: { ...output, language: "fr" } },
       { ...everySetting, speechOutput: null },
       // A provider that is not registered for its component, or not named exactly.
       { ...everySetting, speechInput: { provider: "cerebras" } },
@@ -189,17 +317,18 @@ describe("Cascade settings preparation", () => {
 
   it("reads a start's settings as JSON: an inherited field is not a setting", () => {
     const inherited = {};
-    Object.setPrototypeOf(inherited, { speechOutput: { voice: "Nina" } });
-    expect(prepare(null, inherited).providers).toEqual(todays);
-    const nested = { speechOutput: { model: "tts-rt-v2" } };
+    Object.setPrototypeOf(inherited, named);
+    expect(() => prepare(null, inherited)).toThrow("invalid_execution_settings");
+    const nested = { ...named, speechOutput: { provider: "soniox", model: "tts-rt-v2" } };
     Object.setPrototypeOf(nested.speechOutput, { voice: "Nina", extra: true });
-    expect(prepare(null, nested).providers).toEqual(todays);
+    expect(prepare(null, nested).providers).toEqual(namedDefaults);
   });
 
   it("reads back only the settings it prepared, as Runtime stored them", () => {
     const prepared = prepare("low", everySetting);
     expect(decodeCascadeSessionSettings(JSON.parse(JSON.stringify(prepared)))).toEqual(prepared);
     const { providers } = prepared;
+
     for (const invalid of [
       {
         ...prepared,
@@ -225,19 +354,24 @@ describe("Cascade settings preparation", () => {
         providers: { ...providers, speechInput: { model: providers.speechInput.model } },
       },
       { ...prepared, providers: { ...providers, speechOutput: { model: "tts-rt-v2" } } },
+      {
+        ...prepared,
+        providers: { ...providers, speechInput: { ...providers.speechInput, language: "de" } },
+      },
       null,
     ])
       expect(() => decodeCascadeSessionSettings(invalid)).toThrow();
   });
 
   it("reads settings stored before groups named their provider as the providers #1020 used", () => {
-    // A Run's prepared settings as #1020 stored them: no group names its provider, and the
-    // language model was OpenAI Responses, whatever today's provider is.
+    // A Run's prepared settings as #1020 stored them: no group names its provider, the
+    // language model was OpenAI Responses, and the speech providers had no language: English.
     const providers = {
       languageModel: { model: "gpt-5.4-mini-2026-03-17" },
-      speechInput: everySetting.speechInput,
-      speechOutput: everySetting.speechOutput,
+      speechInput: everySettingUnnamed.speechInput,
+      speechOutput: everySettingUnnamed.speechOutput,
     };
+
     const stored = {
       combination: "cascade-v1/test",
       reasoning: null,
@@ -245,27 +379,28 @@ describe("Cascade settings preparation", () => {
       maxOutputTokens: "inf",
       providers,
     };
+
     expect(decodeCascadeSessionSettings(stored)).toEqual({
       ...stored,
       providers: {
         languageModel: { provider: "openai", ...providers.languageModel },
-        speechInput: everySettingNamed.speechInput,
-        speechOutput: everySettingNamed.speechOutput,
+        speechInput: everySettingInEnglish.speechInput,
+        speechOutput: everySettingInEnglish.speechOutput,
       },
     });
   });
 
   it("summarizes the settings for the Run's diagnostics, with each provider and what it used", () => {
-    expect(summarizeCascadeSettings(prepare("low"))).toEqual({
+    expect(summarizeCascadeSettings(prepare("low", named))).toEqual({
       model: "cascade-v1/test",
       maxOutputTokens: "inf",
       reasoningEffort: "low",
-      ...todays,
+      ...namedDefaults,
     });
     expect(summarizeCascadeSettings(prepare(null, everySetting))).toEqual({
       model: "cascade-v1/test",
       maxOutputTokens: "inf",
-      ...everySettingNamed,
+      ...everySettingInEnglish,
     });
   });
 });

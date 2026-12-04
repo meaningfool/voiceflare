@@ -53,15 +53,21 @@ export function standInInterviewResponse(request: LanguageModelRequest): StandIn
   const last = answers.at(-1);
   const prompt = request.instructions.kind === "literal" ? request.instructions.text : "";
   const question = standInQuestion(prompt);
+
   if (question !== null) return standInQuestionResponse(question, request.history);
+
   if (last === undefined) return standInOpening;
+
   const questions = prompt
     .split("\n")
     .flatMap((line) => (/^\d+\. /.test(line) ? [line.replace(/^\d+\. /, "")] : []));
+
   const stopRequested = /end the interview/i.test(last.text);
+
   if (stopRequested || (questions.length > 0 && answers.length >= questions.length))
     return /dedicated closing response/i.test(prompt) ? standInFinish : standInClosing;
   const next = questions[answers.length];
+
   return next === undefined
     ? standInNextQuestion
     : { text: next.match(/[^,.?]+[,.?]?\s*/g) ?? [next] };
@@ -79,7 +85,9 @@ function standInQuestion(prompt: string): StandInQuestion | null {
   const index = lines.findIndex((line) => /^Current question: \d+ of \d+$/.test(line));
   const header = /^Current question: (\d+) of (\d+)$/.exec(lines[index] ?? "");
   const text = lines[index + 1]?.trim() ?? "";
+
   if (header === null || text.length === 0) return null;
+
   return { position: Number(header[1]), count: Number(header[2]), text };
 }
 
@@ -99,6 +107,7 @@ function standInQuestionResponse(
   history.forEach((turn, index) => {
     if (turn.role === "interviewer" && turn.text.includes(question.text)) asked = index;
   });
+
   const answer =
     asked < 0
       ? undefined
@@ -106,6 +115,7 @@ function standInQuestionResponse(
           .slice(asked + 1)
           .filter((turn) => turn.role === "participant")
           .at(-1);
+
   if (answer === undefined)
     return {
       text: [
@@ -113,7 +123,9 @@ function standInQuestionResponse(
         ...(question.text.match(/[^,.?]+[,.?]?\s*/g) ?? [question.text]),
       ],
     };
+
   if (/end the interview/i.test(answer.text) || question.position >= question.count)
     return standInFinish;
+
   return { text: [], toolCalls: [{ name: "next_question", arguments: "{}" }] };
 }

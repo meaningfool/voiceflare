@@ -19,6 +19,8 @@ describe("provider event ingress", () => {
         normalizeProviderRuntimeObservation(
           JSON.stringify({ type: "response.output_audio.delta", delta: "base64-audio" }),
           1,
+          false,
+          1_000,
         ),
       ).toBeNull();
       expect(parseRealtimeEvent(new ArrayBuffer(12))).toEqual({
@@ -67,7 +69,8 @@ describe("provider event ingress", () => {
       expect(normalized).not.toHaveProperty("transcriptObservation");
       expect(normalized.error).toBeNull();
       expect(normalized.diagnosticSummary).not.toHaveProperty("call_id");
-      expect(normalized.runtimeEventPayload).not.toHaveProperty("callId");
+      // The record's payload, as the Run's log keeps its JSON.
+      expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"callId"');
     });
 
     it("excludes arbitrary raw keys and inherited required identities from the owned output", () => {
@@ -79,6 +82,7 @@ describe("provider event ingress", () => {
         unrelated: "secret",
         __proto__: { item_id: "inherited" },
       };
+
       const normalized = normalizeProviderRealtimeEvent(JSON.stringify(event));
       expect(normalized.toolInvocations).toEqual([
         {
@@ -88,8 +92,8 @@ describe("provider event ingress", () => {
           responseId: "response",
         },
       ]);
-      expect(normalized.runtimeEventPayload).not.toHaveProperty("unrelated");
-      expect(normalized.runtimeEventPayload).not.toHaveProperty("itemId");
+      expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"unrelated"');
+      expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"itemId"');
       expect(normalizeProviderRealtimeEvent(event)).toMatchObject({
         type: "binary_message",
         toolInvocations: [],
@@ -130,6 +134,8 @@ describe("provider Runtime observation normalization", () => {
           response: { id: "response_1" },
         }),
         7,
+        false,
+        1_000,
       ),
     ).toMatchObject({
       kind: "reply_started",
@@ -147,10 +153,13 @@ describe("provider Runtime observation normalization", () => {
           transcript: "   ",
         }),
         1,
+        false,
+        1_000,
       ),
     ).toEqual({
       generation: 1,
       sequence: 1,
+      observedAt: 1_000,
       kind: "participant_answer_transcribed",
       itemId: "item_empty",
       usage: [
@@ -173,6 +182,8 @@ describe("provider Runtime observation normalization", () => {
           transcript: "  exact final text\n",
         }),
         2,
+        false,
+        1_000,
       ),
     ).toMatchObject({
       kind: "participant_answer_transcribed",
@@ -193,6 +204,8 @@ describe("provider Runtime observation normalization", () => {
           },
         }),
         3,
+        false,
+        1_000,
       ),
     ).toMatchObject({
       kind: "session_error_observed",
@@ -215,13 +228,16 @@ describe("provider Runtime observation normalization", () => {
           unrelated: "private",
         },
       });
+
       const observation = normalizeProviderRuntimeObservation(data, 9, true, 123);
+
       const order = {
         generation: 1,
         sequence: 9,
         observedAt: 123,
         providerEventId: "envelope-command",
       };
+
       // Without the commit it answers, the rejection settles nothing; the envelope is no command.
       expect(observation).toEqual(
         requestId === " other-command "
@@ -233,10 +249,12 @@ describe("provider Runtime observation normalization", () => {
         message: "No buffered audio",
         reportAsDegradation: false,
       });
+
       const expectedDiagnostic = {
         code: "input_audio_buffer_commit_empty",
         message: "No buffered audio",
       };
+
       expect(normalizeProviderRealtimeEvent(data).diagnosticSummary.error).toEqual(
         requestId === " other-command "
           ? { ...expectedDiagnostic, event_id: " other-command " }
@@ -249,7 +267,7 @@ describe("provider Runtime observation normalization", () => {
     "does not infer empty input from another rejection code (%o)",
     (code) => {
       const data = JSON.stringify({ type: "error", error: { code, event_id: "command" } });
-      expect(normalizeProviderRuntimeObservation(data, 10)).toMatchObject({
+      expect(normalizeProviderRuntimeObservation(data, 10, false, 1_000)).toMatchObject({
         kind: "session_error_observed",
         eventId: "command",
       });
@@ -263,6 +281,7 @@ describe("provider Runtime observation normalization", () => {
       event_id: "envelope",
       error: { code: "input_audio_buffer_commit_empty", event_id: "command" },
     });
+
     expect(normalizeProviderRealtimeEvent(data).error).toBeNull();
     expect(normalizeProviderRealtimeEvent(data).diagnosticSummary.error).toEqual({
       code: "input_audio_buffer_commit_empty",
@@ -284,6 +303,7 @@ describe("provider Runtime observation normalization", () => {
         JSON.stringify({ event_id: "provider-rate", type: "rate_limits.updated" }),
         7,
         true,
+        1_000,
       ),
     ).toMatchObject({
       kind: "session_activity_observed",
@@ -295,11 +315,14 @@ describe("provider Runtime observation normalization", () => {
         JSON.stringify({ type: "response.output_audio.delta", delta: "audio" }),
         8,
         true,
+        1_000,
       ),
     ).toMatchObject({ kind: "session_activity_observed", sequence: 8 });
-    expect(normalizeProviderRuntimeObservation("{invalid", 9, true)).toBeNull();
-    expect(normalizeProviderRuntimeObservation(new ArrayBuffer(12), 10, true)).toBeNull();
-    expect(normalizeProviderRuntimeObservation(JSON.stringify({ type: "" }), 11, true)).toBeNull();
+    expect(normalizeProviderRuntimeObservation("{invalid", 9, true, 1_000)).toBeNull();
+    expect(normalizeProviderRuntimeObservation(new ArrayBuffer(12), 10, true, 1_000)).toBeNull();
+    expect(
+      normalizeProviderRuntimeObservation(JSON.stringify({ type: "" }), 11, true, 1_000),
+    ).toBeNull();
   });
 
   it("does not turn every output audio delta into a durable lifecycle observation", () => {
@@ -312,6 +335,8 @@ describe("provider Runtime observation normalization", () => {
           delta: "base64-audio",
         }),
         4,
+        false,
+        1_000,
       ),
     ).toBeNull();
   });
@@ -326,13 +351,15 @@ describe("provider Runtime observation normalization", () => {
         }),
         9,
         false,
-        undefined,
+        1_000,
         selectInterviewModels(),
       );
+
       expect(observation).toMatchObject({
         kind: status === "cancelled" ? "reply_cancelled" : "reply_generated",
         responseId: `response_${status}`,
       });
+
       if (observation?.kind !== "reply_generated" && observation?.kind !== "reply_cancelled")
         return;
       const [settled, ...others] = observation.usage ?? [];
@@ -365,7 +392,7 @@ describe("provider Runtime observation normalization", () => {
         }),
         10,
         false,
-        undefined,
+        1_000,
         selectInterviewModels(),
       ),
     ).toMatchObject({
@@ -391,7 +418,9 @@ describe("provider Runtime observation normalization", () => {
   ])(
     "retains an accounting gap when all events are observed and a terminal identity is missing",
     (event) => {
-      expect(normalizeProviderRuntimeObservation(JSON.stringify(event), 11, true)).toMatchObject({
+      expect(
+        normalizeProviderRuntimeObservation(JSON.stringify(event), 11, true, 1_000),
+      ).toMatchObject({
         kind: "session_activity_observed",
         usage: [{ status: "uncertain" }],
       });
@@ -422,6 +451,7 @@ describe("closing response inventory at the provider JSON ingress", () => {
       const content = type.endsWith("text")
         ? { type, text: "  Final closing text\n" }
         : { type, transcript: "  Final closing text\n" };
+
       const event = JSON.stringify({
         type: "response.done",
         response: {
@@ -430,15 +460,16 @@ describe("closing response inventory at the provider JSON ingress", () => {
           output: [{ id: "message", type: "message", role: "assistant", content: [content] }],
         },
       });
-      expect(normalizeProviderRuntimeObservation(event, 1, true)).toMatchObject({
+
+      expect(normalizeProviderRuntimeObservation(event, 1, true, 1_000)).toMatchObject({
         transcriptItems: [{ itemId: "message", text: "  Final closing text\n" }],
       });
-      expect(normalizeProviderRuntimeObservation(event, 1)).toMatchObject({
+      expect(normalizeProviderRuntimeObservation(event, 1, false, 1_000)).toMatchObject({
         transcriptItems: [{ itemId: "message" }],
       });
-      expect(JSON.stringify(normalizeProviderRuntimeObservation(event, 1))).not.toContain(
-        "Final closing text",
-      );
+      expect(
+        JSON.stringify(normalizeProviderRuntimeObservation(event, 1, false, 1_000)),
+      ).not.toContain("Final closing text");
     },
   );
 
@@ -463,7 +494,9 @@ describe("closing response inventory at the provider JSON ingress", () => {
         }),
         1,
         true,
+        1_000,
       );
+
       expect(observation).toMatchObject({
         transcriptItems: [{ itemId: "message" }],
       });
@@ -480,16 +513,18 @@ describe("closing response inventory at the provider JSON ingress", () => {
         text,
         extra: { secret: "discard" },
       });
-      const observation = normalizeProviderRuntimeObservation(event, 1, true);
+
+      const observation = normalizeProviderRuntimeObservation(event, 1, true, 1_000);
       expect(observation).toMatchObject({
         kind: "agent_transcript_finalized",
         responseId: "closing",
         itemId: "message",
       });
+
       if (text === "Final text") expect(observation).toHaveProperty("text", text);
       else expect(observation).not.toHaveProperty("text");
       expect(JSON.stringify(observation)).not.toContain("discard");
-      expect(normalizeProviderRuntimeObservation(event, 1)).toBeNull();
+      expect(normalizeProviderRuntimeObservation(event, 1, false, 1_000)).toBeNull();
     }
   });
 
@@ -518,7 +553,9 @@ describe("closing response inventory at the provider JSON ingress", () => {
         }),
         1,
         true,
+        1_000,
       );
+
       if (finalPart.text === "Second part")
         expect(observation).toMatchObject({
           transcriptItems: [{ text: "First part\nSecond part" }],
@@ -558,7 +595,9 @@ describe("closing response inventory at the provider JSON ingress", () => {
       }),
       1,
       true,
+      1_000,
     );
+
     expect(observation).not.toHaveProperty("transcriptInventoryComplete", true);
   });
   it.each(
@@ -579,7 +618,9 @@ describe("closing response inventory at the provider JSON ingress", () => {
       }),
       1,
       true,
+      1_000,
     );
+
     expect(observation).toMatchObject({ responseId: "closing", transcriptInventoryComplete: true });
     expect(JSON.stringify(observation)).not.toContain("discard");
     expect(JSON.stringify(observation)).not.toContain("extra");
@@ -593,6 +634,7 @@ describe("closing response inventory at the provider JSON ingress", () => {
         }),
         1,
         true,
+        1_000,
       ),
     ).toMatchObject({ kind: "reply_cancelled", transcriptInventoryComplete: true });
     expect(
@@ -606,6 +648,7 @@ describe("closing response inventory at the provider JSON ingress", () => {
         }),
         1,
         true,
+        1_000,
       ),
     ).not.toHaveProperty("transcriptInventoryComplete");
   });

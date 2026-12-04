@@ -12,10 +12,12 @@ it("decodes a catalog input check, keeping its input opaque", () => {
   expect(
     decodeConversationInputCheck({ selection: originalRealtimeSelection, agentInput }),
   ).toEqual({ selection: originalRealtimeSelection, agentInput });
+
   const inheritedExtra: unknown = Object.assign(Object.create({ extra: true }), {
     selection: originalRealtimeSelection,
     agentInput,
   });
+
   expect(decodeConversationInputCheck(inheritedExtra)).toStrictEqual({
     selection: originalRealtimeSelection,
     agentInput,
@@ -29,6 +31,7 @@ it("decodes a catalog input check, keeping its input opaque", () => {
     }),
   ).toEqual({ selection: originalRealtimeSelection, agentInput, executionSettings });
 });
+
 it.each([
   { agentInput },
   { selection: originalRealtimeSelection },
@@ -39,6 +42,7 @@ it.each([
 ])("refuses a missing, malformed, unknown or inherited check field: %j", (value) => {
   expect(() => decodeConversationInputCheck(value)).toThrow();
 });
+
 it("decodes Runtime's refusal of a check to its code", () => {
   expect(decodeConversationInputRefusal({ error: "invalid_conversation_input" })).toBe(
     "invalid_conversation_input",
@@ -58,6 +62,7 @@ it("decodes Runtime's refusal of a check to its code", () => {
     }),
   ).toBe("missing_credentials:OPENAI_API_KEY,SONIOX_API_KEY");
 });
+
 it.each([
   {},
   { error: 42 },

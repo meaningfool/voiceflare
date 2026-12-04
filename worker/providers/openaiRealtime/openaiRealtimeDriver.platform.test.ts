@@ -1,14 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
+import {
+  startPlatform,
+  type Platform,
+  type PlatformWorker,
+} from "../../shared/testing/localPlatform.ts";
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
-import { Miniflare, Response as NativeResponse, type Request as NativeRequest } from "miniflare";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 
-let platform: Miniflare;
-let defaultTransportPlatform: Miniflare;
-let injectedTransportPlatform: Miniflare;
-let sidebandProvider: Miniflare;
+let platform: Platform;
+let defaultTransportPlatform: Platform;
+let injectedTransportPlatform: Platform;
+let sidebandProvider: Platform;
 let sidebandOrigin: URL;
 let server: Server;
 let origin: string;
@@ -21,10 +25,12 @@ beforeAll(async () => {
     const path = request.url ?? "";
     received.push(path);
     response.on("close", () => closed.push(path));
+
     if (path === "/hangup-typed-failure-stalled") {
       response.writeHead(503, { "x-request-id": "req_hangup_failure" });
       response.write("partial failure");
     }
+
     if (path === "/body" || path === "/hangup-body") {
       response.writeHead(path === "/body" ? 201 : 200, {
         "Content-Type": "application/sdp",
@@ -33,6 +39,7 @@ beforeAll(async () => {
       });
       response.write("v=0\r\n");
     }
+
     if (path === "/read-failed") {
       response.writeHead(201, { Location: "https://api.openai.com/v1/realtime/calls/rtc_native" });
       response.write("partial");
@@ -42,8 +49,10 @@ beforeAll(async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
+
   if (address === null || typeof address === "string") throw new Error("missing_probe_address");
   origin = `http://127.0.0.1:${address.port}`;
+
   const bundle = await build({
     ...platformBuildOptions,
     stdin: {
@@ -120,26 +129,37 @@ beforeAll(async () => {
       resolveDir: process.cwd(),
     },
   });
-  platform = new Miniflare({
-    modules: true,
-    script: bundle.outputFiles[0]?.text ?? "",
-    compatibilityDate: "2026-06-05",
-    compatibilityFlags: ["nodejs_compat"],
+
+  const probe = [
+    { name: "probe.js", type: "ESModule", content: bundle.outputFiles[0]?.text ?? "" },
+  ] as const;
+
+  platform = await startPlatform({
+    workers: [
+      {
+        name: "probe",
+        modules: probe,
+        compatibilityDate: "2026-06-05",
+        compatibilityFlags: ["nodejs_compat"],
+      },
+    ],
   });
-  const nativeTransportOptions = {
-    modules: true,
-    script: bundle.outputFiles[0]?.text ?? "",
+
+  const nativeTransport: PlatformWorker = {
+    name: "probe",
+    modules: probe,
     compatibilityDate: "2026-06-05",
     compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
-    outboundService: async (request: NativeRequest) => {
+    outboundService: async (request: Request) => {
       providerRequests.push({
         url: request.url,
         method: request.method,
         authorization: request.headers.get("Authorization"),
       });
       const url = new URL(request.url);
+
       if (url.pathname === "/v1/realtime/calls") {
-        return new NativeResponse("answer-sdp", {
+        return new Response("answer-sdp", {
           status: 201,
           headers: {
             "Content-Type": "application/sdp",
@@ -148,23 +168,28 @@ beforeAll(async () => {
           },
         });
       }
+
       if (url.pathname === "/v1/realtime/calls/rtc_default/hangup") {
-        return new NativeResponse(null, {
+        return new Response(null, {
           status: 200,
           headers: { "x-request-id": "req_default_hangup" },
         });
       }
+
       if (url.pathname === "/v1/realtime") {
-        return new NativeResponse("sideband rejected", {
+        return new Response("sideband rejected", {
           status: 403,
           headers: { "x-request-id": "req_default_sideband" },
         });
       }
+
       throw new Error("unexpected_provider_request");
     },
   };
-  defaultTransportPlatform = new Miniflare(nativeTransportOptions);
-  injectedTransportPlatform = new Miniflare(nativeTransportOptions);
+
+  defaultTransportPlatform = await startPlatform({ workers: [nativeTransport] });
+  injectedTransportPlatform = await startPlatform({ workers: [nativeTransport] });
+
   const sidebandBundle = await build({
     ...platformBuildOptions,
     stdin: {
@@ -178,12 +203,23 @@ beforeAll(async () => {
       resolveDir: process.cwd(),
     },
   });
-  sidebandProvider = new Miniflare({
-    modules: true,
-    compatibilityDate: "2026-06-05",
-    script: sidebandBundle.outputFiles[0]?.text ?? "",
+
+  sidebandProvider = await startPlatform({
+    workers: [
+      {
+        name: "sideband",
+        modules: [
+          {
+            name: "sideband.js",
+            type: "ESModule",
+            content: sidebandBundle.outputFiles[0]?.text ?? "",
+          },
+        ],
+        compatibilityDate: "2026-06-05",
+      },
+    ],
   });
-  sidebandOrigin = await sidebandProvider.ready;
+  sidebandOrigin = sidebandProvider.url();
 }, 30_000);
 
 afterAll(async () => {
@@ -208,6 +244,7 @@ describe("finite provider native HTTP on workerd", () => {
     const response = await platform.dispatchFetch(
       `https://probe.test/?upgrade=${encodeURIComponent(sidebandOrigin.href)}`,
     );
+
     expect(await response.json()).toMatchObject({
       reply: { kind: "message", data: "sideband-after-acquisition" },
       readyState: 1,
@@ -277,8 +314,10 @@ describe("finite provider native HTTP on workerd", () => {
     "dispatches native $transport fetch for $operation",
     async ({ operation, transport, url, method, expected }) => {
       const previousRequests = providerRequests.length;
+
       const nativePlatform =
         transport === "default" ? defaultTransportPlatform : injectedTransportPlatform;
+
       expect(
         await (
           await nativePlatform.dispatchFetch(

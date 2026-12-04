@@ -1,0 +1,31 @@
+{
+  "source": "meaningfool/skills/install-boundary-aware-anti-slop",
+  "version": 2,
+  "component": "plugin",
+  "files": [
+    {
+      "path": "index.mjs",
+      "sha256": "f850e472b33f04b8272b5e690c1099de62fa91b3d20f379d4c286bdab7b22b21"
+    },
+    {
+      "path": "shared.mjs",
+      "sha256": "0e973128e6bed873f32c8b1597c2f50b4c7e756739882cd794782e9fef7875be"
+    },
+    {
+      "path": "rules/no-raw-boundary-data-escape.mjs",
+      "sha256": "18e21aa45e454ef8ed8fe26b1b37a6010f7a4ed9b446cfc3fa020db9b3a33d67"
+    },
+    {
+      "path": "rules/require-declared-boundary.mjs",
+      "sha256": "8156c515fd178698649e98f7b172daa39f51fd620a8488f28aaa1d1bdecc64f8"
+    },
+    {
+      "path": "rules/require-constraining-schema.mjs",
+      "sha256": "42a051dc804bbf25a465e6f3d17095ea76662b27ffb163269fcdc070ed41b6c9"
+    },
+    {
+      "path": "rules/require-bounded-tolerant-boundary.mjs",
+      "sha256": "38fc08a90751e75619608083a55a0dd68a9f41115459d3af0e88485e688e73fe"
+    }
+  ]
+}

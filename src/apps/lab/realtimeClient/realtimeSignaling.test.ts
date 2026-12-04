@@ -1,18 +1,16 @@
+import { Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import { createInterviewConversationInput } from "../data/conversationPresets";
+import { sentRequest } from "../testing/sentRequest";
 
 import { readVitestAsymmetricMatcher } from "@/test/domTestSetup";
 
 import {
   LAB_RUN_ID_HEADER,
   LAB_RUN_STARTED_AT_HEADER,
-  buildRuntimeCloseUrl,
-  buildRuntimePresenceUrl,
   buildRuntimeEventsUrl,
   getProviderCallId,
-  decodeRealtimeConnectionReply,
-  readRuntimeCompletionPayload,
+  readRuntimeCompletion,
   requestRuntimeClose,
   RealtimeCallError,
   RUNTIME_WORKER_UNAVAILABLE_MESSAGE,
@@ -21,58 +19,16 @@ import {
   signalRealtimeCall,
 } from "./realtimeSignaling";
 
-describe("Lab native connection reply boundary", () => {
-  const valid = {
-    runId: "lab_123",
-    exchangeId: "first",
-    acceptance: "accepted",
-    reply: { sdp: "answer" },
-    diagnostics: { sessionId: "rtc_123" },
-  };
-
-  it("returns only browser-owned fields from valid replies", () => {
-    expect(
-      decodeRealtimeConnectionReply({
-        ...valid,
-        extra: "excluded",
-        reply: { ...valid.reply, extra: "excluded" },
-        diagnostics: { ...valid.diagnostics, secret: "excluded" },
-      }),
-    ).toEqual(valid);
-    const inheritedExtra: unknown = Object.assign(Object.create({ extra: "excluded" }), valid);
-    expect(decodeRealtimeConnectionReply(inheritedExtra)).toEqual(valid);
-  });
-
-  it.each(["runId", "exchangeId", "acceptance", "reply", "diagnostics"] as const)(
-    "rejects inherited required %s",
-    (field) => {
-      const ownFields = { ...valid };
-      Reflect.deleteProperty(ownFields, field);
-      const value: unknown = Object.assign(Object.create({ [field]: valid[field] }), ownFields);
-      expect(() => decodeRealtimeConnectionReply(value)).toThrow();
-    },
-  );
-
-  it("rejects inherited native answer and provider identity", () => {
-    const reply: unknown = Object.create({ sdp: "answer" });
-    const diagnostics: unknown = Object.create({ sessionId: "rtc_123" });
-    expect(() => decodeRealtimeConnectionReply({ ...valid, reply })).toThrow();
-    expect(() => decodeRealtimeConnectionReply({ ...valid, diagnostics })).toThrow();
-  });
-
-  it.each([
-    { ...valid, runId: 42 },
-    { ...valid, reply: { sdp: 42 } },
-    { ...valid, diagnostics: {} },
-    { ...valid, diagnostics: { sessionId: 42 } },
-  ])("rejects JSON that violates browser-owned fields", (value) => {
-    expect(() => decodeRealtimeConnectionReply(value)).toThrow();
-  });
-});
+/** The connection exchange the page sent with its start. */
+const sentExchange = async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+  Schema.decodeUnknownSync(
+    Schema.Struct({ connection: Schema.Struct({ exchangeId: Schema.String }) }),
+  )(await new Request(input, init).json()).connection.exchangeId;
 
 describe("Realtime signaling helpers", () => {
   it("rejects a replacement experiment header before publishing allocation", async () => {
     const onRunAllocated = vi.fn();
+
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("answer", {
         headers: {
@@ -81,6 +37,7 @@ describe("Realtime signaling helpers", () => {
         },
       }),
     );
+
     await expect(
       signalRealtimeCall({
         agentInput: createInterviewConversationInput("  Ask why  "),
@@ -100,18 +57,21 @@ describe("Realtime signaling helpers", () => {
     [{ ok: "true" }, false],
   ])("accepts only a successful media readiness acknowledgment %j", async (ack, expected) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json(ack));
+
     const ok = await sendRuntimeMediaReady({
       endpointBaseUrl: "https://lab.example",
       runId: "run/one",
       signal: new AbortController().signal,
       fetchImpl,
     });
+
     expect(ok).toBe(expected);
-    const sentUrl = fetchImpl.mock.calls[0]?.[0];
-    expect(sentUrl instanceof URL ? sentUrl.href : sentUrl).toBe(
-      "https://lab.example/_api/runtime/runs/run%2Fone/media-ready",
-    );
-    expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ method: "POST", body: "{}" });
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+      url: "https://lab.example/_api/runtime/runs/run%2Fone/media-ready",
+      method: "POST",
+      contentType: "application/json",
+      body: {},
+    });
   });
 
   it("sends a start-time snapshot of Lab Realtime settings", async () => {
@@ -124,30 +84,27 @@ describe("Realtime signaling helpers", () => {
       maxOutputTokens: 1024,
       truncation: "disabled" as const,
     };
-    let sentBody = "";
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
-      sentBody = typeof init?.body === "string" ? init.body : "";
-      const connection = z
-        .object({ connection: z.object({ exchangeId: z.string() }) })
-        .parse(JSON.parse(sentBody)).connection;
-      return Promise.resolve(
-        Response.json(
-          {
-            runId: "lab_123",
-            exchangeId: connection.exchangeId,
-            acceptance: "accepted",
-            reply: { sdp: "answer-sdp" },
-            diagnostics: { sessionId: "rtc_123" },
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const exchangeId = await sentExchange(url, init);
+
+      return Response.json(
+        {
+          runId: "lab_123",
+          exchangeId,
+          acceptance: "accepted",
+          reply: { sdp: "answer-sdp" },
+          diagnostics: { sessionId: "rtc_123" },
+        },
+        {
+          headers: {
+            [LAB_RUN_ID_HEADER]: "lab_123",
+            [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
           },
-          {
-            headers: {
-              [LAB_RUN_ID_HEADER]: "lab_123",
-              [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
-            },
-          },
-        ),
+        },
       );
     });
+
     const start = signalRealtimeCall({
       endpointBaseUrl: "http://127.0.0.1:8795",
       offerSdp: "v=0",
@@ -156,18 +113,20 @@ describe("Realtime signaling helpers", () => {
       executionSettings: settings,
       fetchImpl,
     });
+
     settings.speed = 0.5;
     await expect(start).resolves.toMatchObject({
       runIdentity: { runId: "lab_123", startedAt: 1700000000000 },
       answerSdp: "answer-sdp",
       sessionId: "rtc_123",
     });
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe("http://127.0.0.1:8795/_api/runtime/runs");
-    expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({
+    const sent = await sentRequest(fetchImpl.mock.calls[0]);
+    expect(sent).toMatchObject({
+      url: "http://127.0.0.1:8795/_api/runtime/runs",
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      contentType: "application/json",
     });
-    expect(JSON.parse(sentBody)).toEqual({
+    expect(sent.body).toEqual({
       selection: {
         conversation: { id: "original-interview", version: 1 },
         execution: { id: "realtime", version: 1 },
@@ -175,6 +134,7 @@ describe("Realtime signaling helpers", () => {
       agentInput: {
         contract: "original-interview-input/v1",
         interviewingDurationMs: 60_000,
+        maximumClosingDurationMs: 45_000,
         interviewing: {
           instructions: { kind: "literal", text: "  Ask why  " },
           toolDescriptions: { finish_interview: readVitestAsymmetricMatcher(expect.any(String)) },
@@ -216,27 +176,25 @@ describe("Realtime signaling helpers", () => {
   ])(
     "rejects JSON that cannot drive the native browser while retaining Lab run identity",
     async (reply) => {
-      const fetchImpl = vi.fn<typeof fetch>().mockImplementation((_url, init) => {
-        const request = z
-          .object({ connection: z.object({ exchangeId: z.string() }) })
-          .parse(JSON.parse(typeof init?.body === "string" ? init.body : ""));
-        return Promise.resolve(
-          Response.json(
-            {
-              runId: "lab_123",
-              exchangeId: request.connection.exchangeId,
-              acceptance: "accepted",
-              ...reply,
+      const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const exchangeId = await sentExchange(url, init);
+
+        return Response.json(
+          {
+            runId: "lab_123",
+            exchangeId,
+            acceptance: "accepted",
+            ...reply,
+          },
+          {
+            headers: {
+              [LAB_RUN_ID_HEADER]: "lab_123",
+              [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
             },
-            {
-              headers: {
-                [LAB_RUN_ID_HEADER]: "lab_123",
-                [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
-              },
-            },
-          ),
+          },
         );
       });
+
       await expect(
         signalRealtimeCall({
           agentInput: createInterviewConversationInput("  Ask why  "),
@@ -265,6 +223,7 @@ describe("Realtime signaling helpers", () => {
         },
       ),
     );
+
     await expect(
       signalRealtimeCall({
         agentInput: createInterviewConversationInput("  Ask why  "),
@@ -292,12 +251,6 @@ describe("Realtime signaling helpers", () => {
     expect(() =>
       buildRuntimeEventsUrl("", "abc123", "rtc_u1_Dm0cLlND6egD2Zfd19qs8", 60_000),
     ).toThrow("Set VITE_LAB_WORKER_URL before opening sideband control.");
-    expect(() => buildRuntimeCloseUrl("", "abc123")).toThrow(
-      "Set VITE_LAB_WORKER_URL before ending a live Interview.",
-    );
-    expect(() => buildRuntimePresenceUrl("", "abc123")).toThrow(
-      "Set VITE_LAB_WORKER_URL before sending runtime presence.",
-    );
   });
 
   it("rejects invalid sideband durations instead of falling back to a default", () => {
@@ -353,8 +306,19 @@ describe("Realtime signaling helpers", () => {
     } satisfies Partial<RealtimeCallError>);
   });
 
+  /** Runtime's answer to a Stop it accepted, as Lab relays it. */
+  const stopAnswer = {
+    accepted: true,
+    ending: true,
+    idempotent: false,
+    conflict: false,
+    state: {},
+  };
+
   it("requests Runtime Controller close through the Lab Worker runtime control path", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true }));
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json(stopAnswer, { status: 202 }));
 
     await expect(
       requestRuntimeClose({
@@ -373,36 +337,33 @@ describe("Realtime signaling helpers", () => {
       }),
     ).resolves.toEqual({
       ok: true,
-      status: 200,
+      status: 202,
       debugText: "Requested controller close for abc123.",
       completion: null,
     });
 
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "http://127.0.0.1:8795/_api/runtime/runs/abc123/complete",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+      url: "http://127.0.0.1:8795/_api/runtime/runs/abc123/complete",
+      method: "POST",
+      contentType: "application/json",
+      body: {
+        endReason: "participant_stopped",
+        microphoneStoppedAt: 1_700_000_001_234,
+        finalTurnFlush: {
+          status: "sidebandClosed",
+          inputCommitSent: true,
+          completionReviewStatus: "clean",
+          debugText: "Final turn evidence was retained.",
         },
-        body: JSON.stringify({
-          endReason: "participant_stopped",
-          microphoneStoppedAt: 1_700_000_001_234,
-          finalTurnFlush: {
-            status: "sidebandClosed",
-            inputCommitSent: true,
-            completionReviewStatus: "clean",
-            debugText: "Final turn evidence was retained.",
-          },
-        }),
-        signal: readVitestAsymmetricMatcher(expect.any(AbortSignal)),
       },
-    );
+    });
   });
 
   it("projects a terminal current close response without losing warnings or turn count", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
+        ...stopAnswer,
+        accepted: false,
         completion: {
           runId: "abc123",
           endedAt: 1_700_000_030_000,
@@ -441,15 +402,12 @@ describe("Realtime signaling helpers", () => {
 
   it("keeps malformed optional completion fields out of the owned projection", () => {
     expect(
-      readRuntimeCompletionPayload({
-        completion: {
-          endedAt: "invalid",
-          endReason: "participant_stopped",
-          warnings: ["session_close_unconfirmed", 42],
-          transcriptSnapshot: { turnCount: "invalid" },
-          callerSelected: true,
-        },
-        callerEnvelopeField: true,
+      readRuntimeCompletion({
+        endedAt: "invalid",
+        endReason: "participant_stopped",
+        warnings: ["session_close_unconfirmed", 42],
+        transcriptSnapshot: { turnCount: "invalid" },
+        callerSelected: true,
       }),
     ).toEqual({
       endReason: "participant_stopped",
@@ -463,16 +421,13 @@ describe("Realtime signaling helpers", () => {
     class RuntimeCompletionWithInheritedField {
       readonly endedAt = 1_700_000_030_000;
     }
+
     Object.defineProperty(RuntimeCompletionWithInheritedField.prototype, "providerSecret", {
       enumerable: true,
       value: "must-not-escape",
     });
 
-    expect(
-      readRuntimeCompletionPayload({
-        completion: new RuntimeCompletionWithInheritedField(),
-      }),
-    ).toEqual({
+    expect(readRuntimeCompletion(new RuntimeCompletionWithInheritedField())).toEqual({
       endedAt: 1_700_000_030_000,
       completionReviewStatus: "clean",
     });
@@ -506,7 +461,9 @@ describe("Realtime signaling helpers", () => {
   });
 
   it("sends browser presence heartbeats to the Lab Worker runtime path", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true }));
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ accepted: true, state: {} }));
 
     await expect(
       sendRuntimePresence({
@@ -521,18 +478,11 @@ describe("Realtime signaling helpers", () => {
       status: 200,
     });
 
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "http://127.0.0.1:8795/_api/runtime/presence?runId=abc123",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          mediaPresent: true,
-        }),
-        signal: readVitestAsymmetricMatcher(expect.any(AbortSignal)),
-      },
-    );
+    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+      url: "http://127.0.0.1:8795/_api/runtime/presence?runId=abc123",
+      method: "POST",
+      contentType: "application/json",
+      body: { mediaPresent: true },
+    });
   });
 });

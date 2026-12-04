@@ -1,19 +1,18 @@
-import { z } from "zod";
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Schema } from "effect";
+import { serialized } from "../structs.ts";
 
-const runId = z.string().trim().min(1);
-export const decodeRuntimeAcceptanceRequest = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-    z.strictObject({ runId }),
-  ),
-  convert: (value) => value,
-});
-export const decodeRuntimeAcceptanceResponse = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-    z.strictObject({ runId, acceptance: z.enum(["accepted", "not_accepted"]) }),
-  ),
-  convert: (value) => value,
-});
+const runId = Schema.Trim.check(Schema.isNonEmpty());
+
+const strict = { onExcessProperty: "error" } as const;
+
+export const decodeRuntimeAcceptanceRequest = Schema.decodeUnknownSync(
+  serialized(Schema.Struct({ runId })),
+  strict,
+);
+
+export const decodeRuntimeAcceptanceResponse = Schema.decodeUnknownSync(
+  serialized(Schema.Struct({ runId, acceptance: Schema.Literals(["accepted", "not_accepted"]) })),
+  strict,
+);
+
 export type RuntimeAcceptance = ReturnType<typeof decodeRuntimeAcceptanceResponse>["acceptance"];

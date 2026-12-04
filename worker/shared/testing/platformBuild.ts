@@ -12,7 +12,7 @@ export const platformBuildOptions = {
   platform: "neutral",
   conditions: ["workerd", "worker", "browser"],
   mainFields: ["browser", "module", "main"],
-  external: ["cloudflare:workers", "node:*"],
+  external: ["cloudflare:*", "node:*"],
   alias: { liquidjs: "liquidjs/dist/liquid.browser.mjs" },
   loader: { ".liquid": "text", ".md": "text" },
 } satisfies BuildOptions;

@@ -1,4 +1,8 @@
-import { canStartLabConversation, type LabConversationOption } from "./data/conversationCatalog";
+import {
+  canStartLabConversation,
+  labMissingKeyAlternatives,
+  type LabConversationOption,
+} from "./data/conversationCatalog";
 import { CheckCircle2Icon, CircleAlertIcon, LoaderCircleIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
@@ -18,10 +22,20 @@ import type {
   LabConversationFields,
 } from "./conversationEditors";
 import type { LabExecutionPanel } from "./executionPanels";
-import type { LabInterviewStatus } from "./interviewClient";
+import { labConversationLabel, type LabInterviewStatus } from "./interviewClient";
 import { LabSelectField } from "./LabSelectField";
 import type { LabPromptOption } from "./labPrompts";
 import { addMissingKeys } from "./content/providerKeys";
+
+/**
+ * The keys that would let Runtime start a combination it cannot: each part's alternatives joined
+ * with "or", parts apart with a semicolon.
+ */
+function describeMissingKeys(option: LabConversationOption): string {
+  return labMissingKeyAlternatives(option)
+    .map((alternatives) => alternatives.join(" or "))
+    .join("; ");
+}
 
 export type LabMaxDurationPreset = {
   label: string;
@@ -57,6 +71,12 @@ type LiveInterviewSurfaceProps = {
   maxDurationPresets: readonly LabMaxDurationPreset[];
   selectedMaxDurationMs: number;
   onMaxDurationChange: (value: number) => void;
+  interruptionOptions: readonly Readonly<{ label: string; value: string }>[];
+  selectedInterruption: string;
+  onInterruptionChange: (value: string) => void;
+  languageOptions: readonly Readonly<{ label: string; value: string }>[];
+  selectedLanguage: string;
+  onLanguageChange: (value: string) => void;
   onStartInterview: () => void;
   onEndInterview: () => void;
   runtimeStatus: LabInterviewStatus;
@@ -89,6 +109,12 @@ export function LiveInterviewSurface({
   maxDurationPresets,
   selectedMaxDurationMs,
   onMaxDurationChange,
+  interruptionOptions,
+  selectedInterruption,
+  onInterruptionChange,
+  languageOptions,
+  selectedLanguage,
+  onLanguageChange,
   onStartInterview,
   onEndInterview,
   runtimeStatus,
@@ -103,39 +129,61 @@ export function LiveInterviewSurface({
     if (!showsCountdown || conversation?.deadlineAt == null) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 250);
+
     return () => clearInterval(timer);
   }, [showsCountdown, conversation?.deadlineAt]);
+
   const remainingInterviewMs =
     conversation?.deadlineAt == null ? null : Math.max(0, conversation.deadlineAt - now);
+
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveChoice, setSaveChoice] = useState<"replace" | "new">("replace");
   const [saveName, setSaveName] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
   async function submitSave() {
     if (isSaving || (saveChoice === "new" && saveName.trim().length === 0)) return;
     setIsSaving(true);
     const error = await savedPrompts.onSavePrompt(saveChoice, saveName);
     setIsSaving(false);
+
     if (error !== null) {
       setSaveError(error);
+
       return;
     }
+
     setSaveOpen(false);
     setSaveName("");
     setSaveError(null);
   }
+
   const statusDescriptionId = useId();
   const shouldShowEndButton = isLiveSessionActive && runtimeStatus.phase !== "ending";
-  const closesWithGoodbye = editor.builder.closingLimit;
-  // The keys Runtime lacks for the combinations it cannot start, in catalog order.
+  const closesWithGoodbye = editor.builder.closesWithGoodbye;
+
+  // The keys that would let Runtime start the combinations it cannot, in catalog order: each
+  // part's alternatives once.
   const missingKeys = [
-    ...new Set(conversationOptions.flatMap((option) => option.availability.missingCredentials)),
+    ...new Set(
+      conversationOptions.flatMap((option) =>
+        labMissingKeyAlternatives(option).map((alternatives) => alternatives.join(" or ")),
+      ),
+    ),
   ];
+
+  // The closing says whether it speaks a farewell, which the voice suite checks.
   const conversationState =
     conversation === undefined ? null : (
-      <p data-testid="conversation-state">{conversation.state}</p>
+      <p
+        data-testid="conversation-state"
+        data-farewell={conversation.phase === "closing" ? String(conversation.farewell) : undefined}
+      >
+        {labConversationLabel(conversation)}
+      </p>
     );
+
   const editorProps: LabConversationEditorProps = {
     fields,
     onFieldsChange,
@@ -146,6 +194,7 @@ export function LiveInterviewSurface({
       <SavedPromptPicker savedPrompts={savedPrompts} disabled={isSaving} />
     ) : undefined,
   };
+
   const id = panel.idPrefix;
 
   return (
@@ -217,7 +266,7 @@ export function LiveInterviewSurface({
                   canStartLabConversation(option)
                     ? { label: option.name, value: option.id }
                     : {
-                        label: `${option.name} (missing ${option.availability.missingCredentials.join(", ")})`,
+                        label: `${option.name} (missing ${describeMissingKeys(option)})`,
                         value: option.id,
                         disabled: true,
                       },
@@ -228,7 +277,7 @@ export function LiveInterviewSurface({
               />
               {missingKeys.length === 0 ? null : (
                 <p data-testid="lab-missing-keys">
-                  Missing keys: {missingKeys.join(", ")}. {addMissingKeys}
+                  Missing keys: {missingKeys.join("; ")}. {addMissingKeys}
                 </p>
               )}
               {conversationError === null ? null : <p role="alert">{conversationError}</p>}
@@ -254,6 +303,22 @@ export function LiveInterviewSurface({
                   value: String(preset.value),
                 }))}
                 value={String(selectedMaxDurationMs)}
+              />
+              <LabSelectField
+                disabled={isRunSettingsDisabled}
+                label="Interruption"
+                name="interruption"
+                onValueChange={onInterruptionChange}
+                options={interruptionOptions}
+                value={selectedInterruption}
+              />
+              <LabSelectField
+                disabled={isRunSettingsDisabled}
+                label="Language"
+                name="language"
+                onValueChange={onLanguageChange}
+                options={languageOptions}
+                value={selectedLanguage}
               />
               {panel.settings}
             </FieldGroup>
@@ -365,10 +430,12 @@ function SavedPromptPicker({
   disabled: boolean;
 }) {
   const { options, selectedPromptId, onPromptChange } = savedPrompts;
+
   const promptFileOptions = options.map((option) => ({
     label: option.fileName,
     value: option.id,
   }));
+
   return (
     <>
       <LabSelectField

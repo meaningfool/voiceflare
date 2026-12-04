@@ -1,6 +1,6 @@
-import { Deferred, Effect, Layer, Stream } from "effect";
-import { z } from "zod";
-import { boundary, failure } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Deferred, Effect, Layer, Option, Predicate, Schema, Stream } from "effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import {
   CascadeLanguageModel,
   LanguageModelFailed,
@@ -9,7 +9,8 @@ import {
   type PreparedToolChoice,
 } from "./adapters.ts";
 import type { CascadeAdapterOptions, CascadeProviderDeclaration } from "./providerDeclaration.ts";
-import { jsonText } from "./providerJson.ts";
+import { providerHttpClient } from "../providerHttpClient.ts";
+import { providerDecoded, type ProviderDecoded } from "./providerJson.ts";
 import { modelAnswerStartTimeLimit } from "./providerTimeLimits.ts";
 import type { ReasoningEffort } from "../../runtime/nativeContracts.ts";
 import type { PreparedInstructions } from "../../runtime/nodeContentContracts.ts";
@@ -27,18 +28,19 @@ export const openAiResponsesUrl = "https://api.openai.com/v1/responses";
 /** OpenAI Responses models Cascade may run on; the first is the one it always ran. */
 export const openAiResponsesModels = Object.freeze(["gpt-5.4-mini-2026-03-17"] as const);
 
-const settingFields = { model: z.enum(openAiResponsesModels) };
-const provider = z.literal("openai");
+const settingFields = { model: Schema.Literals(openAiResponsesModels) };
+const provider = Schema.Literal("openai");
 
 /** The OpenAI Responses settings a Start may give, beside `provider`; each may be left out. */
-export const openAiResponsesGivenSettings = z
-  .strictObject(settingFields)
-  .partial()
-  .extend({ provider });
+export const openAiResponsesGivenSettings = Schema.Struct({
+  model: Schema.optionalKey(settingFields.model),
+  provider,
+});
 
 /** The OpenAI Responses settings a session uses, every one decided. */
-export const openAiResponsesSettings = z.strictObject({ provider, ...settingFields });
-export type OpenAiResponsesSettings = z.output<typeof openAiResponsesSettings>;
+export const openAiResponsesSettings = Schema.Struct({ provider, ...settingFields });
+
+export type OpenAiResponsesSettings = typeof openAiResponsesSettings.Type;
 
 type ResponsesInputMessage = { role: "developer" | "assistant" | "user"; content: string };
 
@@ -74,6 +76,7 @@ export function openAiResponsesRequestBody(
   request: LanguageModelRequest,
 ): ResponsesRequestBody {
   const instructions = request.instructions;
+
   const body: ResponsesRequestBody = {
     model,
     stream: true,
@@ -81,6 +84,7 @@ export function openAiResponsesRequestBody(
     input: [],
     reasoning: { effort: request.reasoning?.effort ?? "none" },
   };
+
   if (request.tools.length > 0)
     body.tools = request.tools.map((tool) => ({
       type: tool.type,
@@ -90,31 +94,35 @@ export function openAiResponsesRequestBody(
       // The caller's parameter schema is used as written, not rewritten for strict mode.
       strict: false,
     }));
+
   if (request.toolChoice !== null) body.tool_choice = structuredClone(request.toolChoice);
+
   // The conversation so far, in order: the interviewer's generated text as the assistant's
   // messages and each participant transcript as the user's, each verbatim.
-  const history = request.history.map(
-    (turn): ResponsesInputMessage => ({
-      role: turn.role === "interviewer" ? "assistant" : "user",
-      content: turn.text,
-    }),
-  );
+  const history = request.history.map((turn): ResponsesInputMessage => ({
+    role: turn.role === "interviewer" ? "assistant" : "user",
+    content: turn.text,
+  }));
+
   if (instructions.kind === "literal")
     body.input = [{ role: "developer", content: instructions.text }, ...history];
   else {
     body.input = history;
     body.prompt = structuredClone(instructions.prompt);
+
     if (request.operationalInstructions.length > 0)
       body.instructions = request.operationalInstructions;
   }
+
   if (request.maxOutputTokens !== "inf") body.max_output_tokens = request.maxOutputTokens;
+
   return body;
 }
 
 /** The model that answered a completed response, and the tokens OpenAI counted for it. */
 type ResponseUsage = Readonly<{ model: string; inputTokens: number; outputTokens: number }>;
 
-const tokenCount = z.number().int().safe().nonnegative();
+const tokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** One server-sent event of a streamed response, as the adapter uses it. */
 type ResponseStreamEvent =
@@ -136,132 +144,101 @@ const terminalOrTextTypes = [
   "error",
 ];
 
-/** The events the adapter reads, each mapped to its owned meaning. */
-const responseStreamEventSchema = z.union([
-  z
-    .object({ type: z.literal("response.output_text.delta"), delta: z.string() })
-    .transform(({ delta }): ResponseStreamEvent => ({ kind: "text", text: delta })),
-  z
-    .object({
-      type: z.literal("response.output_item.done"),
-      item: z.object({
-        type: z.literal("function_call"),
-        call_id: z.string().min(1),
-        name: z.string().min(1),
-        arguments: z.string(),
-      }),
-    })
-    .transform(
-      ({ item }): ResponseStreamEvent => ({
-        kind: "tool_call",
-        callId: item.call_id,
-        name: item.name,
-        arguments: item.arguments,
-      }),
-    ),
-  // A completed message reports the length of its text, which its deltas already delivered.
-  z
-    .object({
-      type: z.literal("response.output_item.done"),
-      item: z.object({
-        type: z.literal("message"),
-        content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
-      }),
-    })
-    .transform(
-      ({ item }): ResponseStreamEvent => ({
-        kind: "output_item",
-        itemType: "message",
-        characters: item.content
-          .filter((part) => part.type === "output_text")
-          .reduce((total, part) => total + (part.text?.length ?? 0), 0),
-      }),
-    ),
-  // Any other completed item, such as reasoning, reports only its type.
-  z
-    .object({
-      type: z.literal("response.output_item.done"),
-      item: z.object({ type: z.string().min(1) }),
-    })
-    .refine(({ item }) => item.type !== "function_call")
-    .transform(
-      ({ item }): ResponseStreamEvent => ({
-        kind: "output_item",
-        itemType: item.type,
-        characters: null,
-      }),
-    ),
-  z
-    .object({
-      type: z.literal("response.completed"),
-      response: z.object({
-        model: z.string().min(1),
-        usage: z.object({ input_tokens: tokenCount, output_tokens: tokenCount }),
-      }),
-    })
-    .transform(
-      ({ response }): ResponseStreamEvent => ({
-        kind: "completed",
-        usage: {
-          model: response.model,
-          inputTokens: response.usage.input_tokens,
-          outputTokens: response.usage.output_tokens,
-        },
-      }),
-    ),
-  // A completed response without a usable usage account still completes; its usage is unknown.
-  z
-    .object({ type: z.literal("response.completed") })
-    .transform((): ResponseStreamEvent => ({ kind: "completed", usage: null })),
-  z
-    .object({
-      type: z.literal("response.failed"),
-      response: z.object({ error: z.object({ code: z.string().nullish() }).nullish() }),
-    })
-    .transform(
-      ({ response }): ResponseStreamEvent => ({
-        kind: "failed",
-        code: `openai_response_failed:${code(response.error?.code, "unknown")}`,
-      }),
-    ),
-  z
-    .object({
-      type: z.literal("response.incomplete"),
-      response: z.object({
-        incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
-      }),
-    })
-    .transform(
-      ({ response }): ResponseStreamEvent => ({
-        kind: "failed",
-        code: `openai_response_incomplete:${code(response.incomplete_details?.reason, "unknown")}`,
-      }),
-    ),
-  // The stream's error names its code inside `error`, as an exhausted credit balance does;
-  // an older shape names it at the top level.
-  z
-    .object({
-      type: z.literal("error"),
-      code: z.string().nullish(),
-      error: z.object({ code: z.string().nullish() }).nullish(),
-    })
-    .transform(
-      (event): ResponseStreamEvent => ({
-        kind: "failed",
-        code: `openai_stream_error:${code(event.error?.code ?? event.code, "unknown")}`,
-      }),
-    ),
-  // Every other event. A text, terminal or completed function-call event whose shape no
-  // member above accepts is not ignored: it is undecodable.
-  z
-    .object({ type: z.string(), item: z.object({ type: z.unknown() }).optional() })
-    .refine(
-      (event) =>
-        !terminalOrTextTypes.includes(event.type) &&
-        !(event.type === "response.output_item.done" && event.item?.type === "function_call"),
-    )
-    .transform((): ResponseStreamEvent => ({ kind: "ignored" })),
-]);
+/** An OpenAI event's JSON text, read as one of the shapes the adapter reads. */
+const responseEvent = <
+  const Fields extends Readonly<Record<string, Schema.Codec<unknown, unknown>>>,
+>(
+  fields: Fields,
+) => Schema.fromJsonString(Schema.Struct(fields));
+
+const decodeTextDelta = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.output_text.delta"),
+    delta: Schema.String,
+  }),
+);
+
+const decodeFunctionCall = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.output_item.done"),
+    item: Schema.Struct({
+      type: Schema.Literal("function_call"),
+      call_id: Schema.NonEmptyString,
+      name: Schema.NonEmptyString,
+      arguments: Schema.String,
+    }),
+  }),
+);
+
+const decodeMessage = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.output_item.done"),
+    item: Schema.Struct({
+      type: Schema.Literal("message"),
+      content: Schema.Array(
+        Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+      ),
+    }),
+  }),
+);
+
+const decodeOtherItem = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.output_item.done"),
+    item: Schema.Struct({
+      type: Schema.NonEmptyString.check(Schema.makeFilter((type) => type !== "function_call")),
+    }),
+  }),
+);
+
+const decodeCompleted = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.completed"),
+    response: Schema.Struct({
+      model: Schema.NonEmptyString,
+      usage: Schema.Struct({ input_tokens: tokenCount, output_tokens: tokenCount }),
+    }),
+  }),
+);
+
+const decodeCompletedWithoutUsage = Schema.decodeUnknownOption(
+  responseEvent({ type: Schema.Literal("response.completed") }),
+);
+
+const nullableCode = Schema.optional(Schema.NullOr(Schema.String));
+
+const decodeFailed = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.failed"),
+    response: Schema.Struct({
+      error: Schema.optional(Schema.NullOr(Schema.Struct({ code: nullableCode }))),
+    }),
+  }),
+);
+
+const decodeIncomplete = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("response.incomplete"),
+    response: Schema.Struct({
+      incomplete_details: Schema.optional(Schema.NullOr(Schema.Struct({ reason: nullableCode }))),
+    }),
+  }),
+);
+
+const decodeStreamError = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.Literal("error"),
+    code: nullableCode,
+    error: Schema.optional(Schema.NullOr(Schema.Struct({ code: nullableCode }))),
+  }),
+);
+
+const decodeOtherEvent = Schema.decodeUnknownOption(
+  responseEvent({
+    type: Schema.String,
+    item: Schema.optional(Schema.Struct({ type: Schema.Unknown })),
+  }),
+);
 
 /**
  * OpenAI's streamed response events, which evolve independently of Runtime. The adapter
@@ -269,12 +246,92 @@ const responseStreamEventSchema = z.union([
  * response's model and token usage when it reports them. Every completed output item is also
  * read as evidence: its type, and a message's text length. Partial function-call arguments
  * acquire no authority and, like every other event type, are ignored.
+ *
+ * Each shape below is tried in its order and mapped to its owned meaning. A text, terminal or
+ * completed function-call event whose shape no shape before the last accepts is not ignored: it
+ * is undecodable.
  */
-export const decodeResponseStreamEvent = boundary.tolerant({
-  source: "OpenAI Responses server-sent event data",
-  variants: [{ schema: jsonText(responseStreamEventSchema), convert: (event) => event }],
-  otherwise: failure("openai_stream_event_undecodable"),
-});
+export function decodeResponseStreamEvent(data: unknown): ProviderDecoded<ResponseStreamEvent> {
+  const decoded = Option.map(decodeTextDelta(data), ({ delta }): ResponseStreamEvent => ({
+    kind: "text",
+    text: delta,
+  })).pipe(
+    Option.orElse(() =>
+      Option.map(decodeFunctionCall(data), ({ item }): ResponseStreamEvent => ({
+        kind: "tool_call",
+        callId: item.call_id,
+        name: item.name,
+        arguments: item.arguments,
+      })),
+    ),
+    // A completed message reports the length of its text, which its deltas already delivered.
+    Option.orElse(() =>
+      Option.map(decodeMessage(data), ({ item }): ResponseStreamEvent => ({
+        kind: "output_item",
+        itemType: "message",
+        characters: item.content
+          .filter((part) => part.type === "output_text")
+          .reduce((total, part) => total + (part.text?.length ?? 0), 0),
+      })),
+    ),
+    // Any other completed item, such as reasoning, reports only its type.
+    Option.orElse(() =>
+      Option.map(decodeOtherItem(data), ({ item }): ResponseStreamEvent => ({
+        kind: "output_item",
+        itemType: item.type,
+        characters: null,
+      })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeCompleted(data), ({ response }): ResponseStreamEvent => ({
+        kind: "completed",
+        usage: {
+          model: response.model,
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+        },
+      })),
+    ),
+    // A completed response without a usable usage account still completes; its usage is unknown.
+    Option.orElse(() =>
+      Option.map(decodeCompletedWithoutUsage(data), (): ResponseStreamEvent => ({
+        kind: "completed",
+        usage: null,
+      })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeFailed(data), ({ response }): ResponseStreamEvent => ({
+        kind: "failed",
+        code: `openai_response_failed:${code(response.error?.code, "unknown")}`,
+      })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeIncomplete(data), ({ response }): ResponseStreamEvent => ({
+        kind: "failed",
+        code: `openai_response_incomplete:${code(response.incomplete_details?.reason, "unknown")}`,
+      })),
+    ),
+    // The stream's error names its code inside `error`, as an exhausted credit balance does;
+    // an older shape names it at the top level.
+    Option.orElse(() =>
+      Option.map(decodeStreamError(data), (event): ResponseStreamEvent => ({
+        kind: "failed",
+        code: `openai_stream_error:${code(event.error?.code ?? event.code, "unknown")}`,
+      })),
+    ),
+    // Every other event.
+    Option.orElse(() =>
+      Option.flatMap(decodeOtherEvent(data), (event) =>
+        terminalOrTextTypes.includes(event.type) ||
+        (event.type === "response.output_item.done" && event.item?.type === "function_call")
+          ? Option.none()
+          : Option.some<ResponseStreamEvent>({ kind: "ignored" }),
+      ),
+    ),
+  );
+
+  return providerDecoded(decoded, "openai_stream_event_undecodable");
+}
 
 /**
  * Groups the lines of a server-sent event stream into each event's data. A blank line ends an
@@ -286,8 +343,10 @@ function sseData<E, R>(lines: Stream.Stream<string, E, R>): Stream.Stream<string
       (): readonly string[] => [],
       (data, line): readonly [readonly string[], readonly string[]] => {
         if (line === "") return [[], data.length === 0 ? [] : [data.join("\n")]];
+
         if (!line.startsWith("data:")) return [data, []];
         const value = line.slice(5);
+
         return [[...data, value.startsWith(" ") ? value.slice(1) : value], []];
       },
     ),
@@ -305,6 +364,7 @@ function answerStartedInTime(
   return Stream.unwrap(
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
+
       const limit = Deferred.await(started).pipe(
         Effect.timeoutOrElse({
           duration: modelAnswerStartTimeLimit,
@@ -312,6 +372,7 @@ function answerStartedInTime(
             Effect.fail(new LanguageModelFailed({ code: "openai_response_start_timeout" })),
         }),
       );
+
       // The response's end, not the limit's, ends the stream.
       return Stream.merge(
         response.pipe(Stream.tap(() => Deferred.succeed(started, undefined))),
@@ -338,10 +399,10 @@ export const openAiResponsesProvider = Object.freeze({
 function openAiResponsesLanguageModel(
   options: CascadeAdapterOptions,
   { model }: OpenAiResponsesSettings,
-): Layer.Layer<CascadeLanguageModel> {
+): Layer.Layer<CascadeLanguageModel, never, HttpClient.HttpClient> {
   return Layer.effect(
     CascadeLanguageModel,
-    Effect.sync(() => {
+    Effect.map(providerHttpClient, (client) => {
       return CascadeLanguageModel.of({
         usage: openAiResponsesProvider.usage,
         respond: (modelRequest) =>
@@ -349,41 +410,49 @@ function openAiResponsesLanguageModel(
             Effect.gen(function* () {
               // The request lives as long as the response stream: ending or interrupting the
               // stream aborts it, so a cancelled response stops at the provider too.
-              const request = new AbortController();
-              yield* Effect.addFinalizer(() => Effect.sync(() => request.abort()));
-              const response = yield* Effect.tryPromise({
-                try: (interrupted) =>
-                  options.transport(openAiResponsesUrl, {
-                    method: "POST",
-                    headers: {
+              const response = yield* HttpClient.withScope(client)
+                .execute(
+                  HttpClientRequest.post(openAiResponsesUrl).pipe(
+                    HttpClientRequest.setHeaders({
                       Authorization: `Bearer ${options.apiKey}`,
-                      "Content-Type": "application/json",
                       Accept: "text/event-stream",
-                    },
-                    body: JSON.stringify(openAiResponsesRequestBody(model, modelRequest)),
-                    signal: AbortSignal.any([request.signal, interrupted]),
-                  }),
-                catch: () => new LanguageModelFailed({ code: "openai_transport_failed" }),
-              });
-              const body = response.body;
-              if (!response.ok || body === null) {
-                yield* Effect.promise(
-                  () => body?.cancel().catch(() => undefined) ?? Promise.resolve(),
+                    }),
+                    HttpClientRequest.bodyText(
+                      JSON.stringify(openAiResponsesRequestBody(model, modelRequest)),
+                      "application/json",
+                    ),
+                  ),
+                )
+                .pipe(
+                  Effect.mapError(
+                    () => new LanguageModelFailed({ code: "openai_transport_failed" }),
+                  ),
                 );
+
+              // A refused body is released with its request, when the response ends.
+              if (response.status < 200 || response.status >= 300)
                 return Stream.fail(
                   new LanguageModelFailed({ code: `openai_http_${String(response.status)}` }),
                 );
-              }
+
               let completed = false;
-              const events = Stream.fromReadableStream({
-                evaluate: () => body,
-                onError: () => new LanguageModelFailed({ code: "openai_stream_failed" }),
-              }).pipe(
+
+              const events = response.stream.pipe(
+                // A success without a body is a failed status, as an error without one is.
+                Stream.mapError(
+                  (error) =>
+                    new LanguageModelFailed({
+                      code: Predicate.isTagged(error.reason, "EmptyBodyError")
+                        ? `openai_http_${String(response.status)}`
+                        : "openai_stream_failed",
+                    }),
+                ),
                 Stream.decodeText,
                 Stream.splitLines,
                 sseData,
                 Stream.mapEffect((data) => {
                   const decoded = decodeResponseStreamEvent(data);
+
                   return decoded.ok
                     ? Effect.succeed(decoded.value)
                     : Effect.fail(new LanguageModelFailed({ code: decoded.error.code }));
@@ -391,6 +460,7 @@ function openAiResponsesLanguageModel(
                 // The terminal event ends the response; nothing after it is read.
                 Stream.takeUntil((event) => {
                   if (event.kind === "completed") completed = true;
+
                   return completed;
                 }),
                 Stream.flatMap((event): Stream.Stream<LanguageModelEvent, LanguageModelFailed> => {
@@ -416,6 +486,7 @@ function openAiResponsesLanguageModel(
                   }
                 }),
               );
+
               // A stream that closes before its terminal event did not complete.
               return Stream.concat(
                 events,

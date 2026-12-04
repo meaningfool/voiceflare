@@ -25,7 +25,9 @@ const componentMeasures = Object.freeze({
     { measure: "output_audio", unit: "audio_millisecond" },
   ],
 } as const);
+
 type CascadeComponent = keyof typeof componentMeasures;
+
 type ComponentMeasure<Component extends CascadeComponent> =
   (typeof componentMeasures)[Component][number]["measure"];
 
@@ -46,6 +48,7 @@ export function cascadeUsageDeclarations(
         unit,
       })),
     );
+
   return Object.freeze([
     ...declare("speech_to_text", providers.speechInput),
     ...declare("language_model", providers.languageModel),
@@ -72,11 +75,14 @@ export function settledUsage<Component extends CascadeComponent>(
   }> | null,
 ): ConversationUsageEvidence {
   const identity = { componentRole: component, key: `${component}:${key}` };
+
   if (account === null) return { ...identity, status: "unavailable" };
   const quantities: Readonly<Record<string, number | undefined>> = account.quantities;
+
   const measurements = componentMeasures[component].flatMap(
     ({ measure, unit }): RuntimeUsageObservation[] => {
       const quantity = quantities[measure] ?? 0;
+
       return quantity > 0
         ? [
             {
@@ -91,5 +97,6 @@ export function settledUsage<Component extends CascadeComponent>(
         : [];
     },
   );
+
   return { ...identity, status: "satisfied", measurements };
 }

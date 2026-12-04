@@ -6,11 +6,14 @@ import { devVarsFile, readDevVars, savedKeys, withKeys, writeDevVars } from "./p
 
 const names = ["OPENAI_API_KEY", "SONIOX_API_KEY", "CEREBRAS_API_KEY"];
 const folders: string[] = [];
+
 function project(): string {
   const folder = mkdtempSync(join(tmpdir(), "dev-vars-"));
   folders.push(folder);
+
   return folder;
 }
+
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
@@ -23,10 +26,12 @@ describe("saved provider keys", () => {
       "# my settings\nOTHER=1\nexport OPENAI_API_KEY=old\n\nOPENAI_API_KEY=older # again\n",
       { mode: 0o644 },
     );
+
     const keys = new Map([
       ["OPENAI_API_KEY", "sk-new#1"],
       ["SONIOX_API_KEY", ""],
     ]);
+
     writeDevVars(root, withKeys(readDevVars(root), keys));
 
     expect(readDevVars(root)).toBe(

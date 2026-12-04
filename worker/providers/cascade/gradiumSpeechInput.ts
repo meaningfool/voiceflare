@@ -1,15 +1,14 @@
-import { Cause, Deferred, Effect, Layer, Queue, Stream } from "effect";
-import { z } from "zod";
-import { boundary, failure } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Cause, Deferred, Effect, Layer, Option, Queue, Schema, Stream } from "effect";
+import { runtimeLanguageValues } from "../../shared/contracts/runtimeStart.ts";
 import { CascadeSpeechInput, SpeechInputFailed, type SpeechInputEvent } from "./adapters.ts";
 import type { CascadeAdapterOptions, CascadeProviderDeclaration } from "./providerDeclaration.ts";
-import { jsonText } from "./providerJson.ts";
+import { providerDecoded, type ProviderDecoded } from "./providerJson.ts";
 import { providerConnectionTimeLimit } from "./providerTimeLimits.ts";
 
 /**
  * The Gradium STT adapter of the Cascade speech-input contract. Each recognition stream is one
- * Gradium connection: `setup` names the profile's 16 kHz PCM, English and the delay, and audio
- * is sent once Gradium answers `ready`. Gradium sends final text and, every 80 ms, the
+ * Gradium connection: `setup` names the profile's 16 kHz PCM, the Run's language and the delay,
+ * and audio is sent once Gradium answers `ready`. Gradium sends final text and, every 80 ms, the
  * probability that the speaker has stopped at several horizons; it has no end-of-turn token, so
  * the adapter applies Gradium's turn rule itself: once the chosen horizon's probability has
  * exceeded the threshold on enough consecutive steps with recognized text pending, it sends
@@ -46,23 +45,38 @@ const inputFormat = "pcm_16000";
  *   threshold starts the count again.
  */
 const settingFields = {
-  model: z.enum(gradiumSpeechInputModels),
-  delayInFrames: z.literal(gradiumSpeechInputDelays),
-  turnHorizon: z.literal(gradiumSpeechInputTurnHorizons),
-  turnThreshold: z.number().min(0).max(1),
-  turnSteps: z.number().int().min(1).max(10),
+  model: Schema.Literals(gradiumSpeechInputModels),
+  delayInFrames: Schema.Literals(gradiumSpeechInputDelays),
+  turnHorizon: Schema.Literals(gradiumSpeechInputTurnHorizons),
+  turnThreshold: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  turnSteps: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
 };
-const provider = z.literal("gradium");
+
+const provider = Schema.Literal("gradium");
 
 /** The Gradium speech-input settings a Start may give, beside `provider`; each may be left out. */
-export const gradiumSpeechInputGivenSettings = z
-  .strictObject(settingFields)
-  .partial()
-  .extend({ provider });
+export const gradiumSpeechInputGivenSettings = Schema.Struct({
+  model: Schema.optionalKey(settingFields.model),
+  delayInFrames: Schema.optionalKey(settingFields.delayInFrames),
+  turnHorizon: Schema.optionalKey(settingFields.turnHorizon),
+  turnThreshold: Schema.optionalKey(settingFields.turnThreshold),
+  turnSteps: Schema.optionalKey(settingFields.turnSteps),
+  provider,
+});
 
-/** The Gradium speech-input settings a session uses, every one decided. */
-export const gradiumSpeechInputSettings = z.strictObject({ provider, ...settingFields });
-export type GradiumSpeechInputSettings = z.output<typeof gradiumSpeechInputSettings>;
+/**
+ * The Gradium speech-input settings a session uses, every one decided. The language is the
+ * Run's; settings stored before it was (#1225) were English.
+ */
+export const gradiumSpeechInputSettings = Schema.Struct({
+  provider,
+  ...settingFields,
+  language: Schema.Literals(runtimeLanguageValues).pipe(
+    Schema.withDecodingDefault(Effect.succeed("en" as const)),
+  ),
+});
+
+export type GradiumSpeechInputSettings = typeof gradiumSpeechInputSettings.Type;
 
 /**
  * Gradium STT as Cascade's speech input. Its turn rule starts from the 2 s horizon above 0.5 on
@@ -84,6 +98,7 @@ export const gradiumSpeechInputProvider = Object.freeze({
   }),
   credentials: ["GRADIUM_API_KEY"],
   usage: Object.freeze({ provider: "gradium" }),
+  languages: runtimeLanguageValues,
   adapter: (options, settings) => gradiumSpeechInput(options, settings),
 } satisfies CascadeProviderDeclaration<GradiumSpeechInputSettings, CascadeSpeechInput>);
 
@@ -123,65 +138,102 @@ const readTypes: readonly string[] = [
   "error",
 ];
 
-const inactivitySchema = z.array(
-  z.object({ horizon_s: z.number(), inactivity_prob: z.number().min(0).max(1) }),
+/** A Gradium message's JSON text, read as one of the shapes the adapter reads. */
+const gradiumMessage = <
+  const Fields extends Readonly<Record<string, Schema.Codec<unknown, unknown>>>,
+>(
+  fields: Fields,
+) => Schema.fromJsonString(Schema.Struct(fields));
+
+const decodeReady = Schema.decodeUnknownOption(gradiumMessage({ type: Schema.Literal("ready") }));
+
+const decodeText = Schema.decodeUnknownOption(
+  gradiumMessage({ type: Schema.Literal("text"), text: Schema.String }),
+);
+
+const decodeStep = Schema.decodeUnknownOption(
+  gradiumMessage({
+    type: Schema.Literals(["step", "vad"]),
+    vad: Schema.Array(
+      Schema.Struct({
+        horizon_s: Schema.Finite,
+        inactivity_prob: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+      }),
+    ),
+  }),
+);
+
+const decodeFlushed = Schema.decodeUnknownOption(
+  gradiumMessage({ type: Schema.Literal("flushed"), flush_id: Schema.Int }),
+);
+
+const decodeEnd = Schema.decodeUnknownOption(
+  gradiumMessage({ type: Schema.Literal("end_of_stream") }),
+);
+
+const decodeError = Schema.decodeUnknownOption(
+  gradiumMessage({
+    type: Schema.Literal("error"),
+    code: Schema.optional(Schema.NullOr(Schema.Int)),
+  }),
+);
+
+const decodeIgnored = Schema.decodeUnknownOption(
+  gradiumMessage({
+    type: Schema.String.check(Schema.makeFilter((type) => !readTypes.includes(type))),
+  }),
 );
 
 /**
  * Gradium's STT WebSocket messages, which evolve independently of Runtime. The adapter reads
  * `ready`, each `text`, the inactivity probabilities of each `step` (or of `vad`, which older
  * servers send instead), `flushed` with its `flush_id`, the server's `end_of_stream` and
- * `error` with its numeric code. Every other type, such as `end_text`, is ignored.
+ * `error` with its numeric code. Every other type, such as `end_text`, is ignored. Each shape is
+ * tried in that order, and the fields it does not read are ignored.
  */
-export const decodeGradiumRecognitionMessage = boundary.tolerant({
-  source: "Gradium STT WebSocket message",
-  variants: [
-    {
-      schema: jsonText(
-        z.union([
-          z
-            .object({ type: z.literal("ready") })
-            .transform((): RecognitionMessage => ({ kind: "ready" })),
-          z
-            .object({ type: z.literal("text"), text: z.string() })
-            .transform(({ text }): RecognitionMessage => ({ kind: "text", text })),
-          z.object({ type: z.enum(["step", "vad"]), vad: inactivitySchema }).transform(
-            ({ vad }): RecognitionMessage => ({
-              kind: "step",
-              inactivity: vad.map((entry) => ({
-                horizonS: entry.horizon_s,
-                probability: entry.inactivity_prob,
-              })),
-            }),
-          ),
-          z.object({ type: z.literal("flushed"), flush_id: z.number().int() }).transform(
-            ({ flush_id }): RecognitionMessage => ({
-              kind: "flushed",
-              flushId: flush_id,
-            }),
-          ),
-          z
-            .object({ type: z.literal("end_of_stream") })
-            .transform((): RecognitionMessage => ({ kind: "end" })),
-          z
-            .object({ type: z.literal("error"), code: z.number().int().nullish() })
-            .transform(({ code }): RecognitionMessage => ({ kind: "error", code: code ?? null })),
-          z
-            .object({ type: z.string() })
-            .refine(({ type }) => !readTypes.includes(type))
-            .transform((): RecognitionMessage => ({ kind: "ignored" })),
-        ]),
-      ),
-      convert: (message) => message,
-    },
-  ],
-  otherwise: failure("gradium_message_undecodable"),
-});
+export function decodeGradiumRecognitionMessage(
+  data: unknown,
+): ProviderDecoded<RecognitionMessage> {
+  const message = Option.map(decodeReady(data), (): RecognitionMessage => ({ kind: "ready" })).pipe(
+    Option.orElse(() =>
+      Option.map(decodeText(data), ({ text }): RecognitionMessage => ({ kind: "text", text })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeStep(data), ({ vad }): RecognitionMessage => ({
+        kind: "step",
+        inactivity: vad.map((entry) => ({
+          horizonS: entry.horizon_s,
+          probability: entry.inactivity_prob,
+        })),
+      })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeFlushed(data), ({ flush_id }): RecognitionMessage => ({
+        kind: "flushed",
+        flushId: flush_id,
+      })),
+    ),
+    Option.orElse(() => Option.map(decodeEnd(data), (): RecognitionMessage => ({ kind: "end" }))),
+    Option.orElse(() =>
+      Option.map(decodeError(data), ({ code }): RecognitionMessage => ({
+        kind: "error",
+        code: code ?? null,
+      })),
+    ),
+    Option.orElse(() =>
+      Option.map(decodeIgnored(data), (): RecognitionMessage => ({ kind: "ignored" })),
+    ),
+  );
+
+  return providerDecoded(message, "gradium_message_undecodable");
+}
 
 function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
+
   for (let index = 0; index < bytes.length; index += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+
   return btoa(binary);
 }
 
@@ -199,7 +251,9 @@ function gradiumSpeechInput(
   }).pipe(
     Effect.flatMap((response) => {
       const socket = response.webSocket;
+
       if (socket !== null) return Effect.succeed(socket);
+
       // A refused upgrade answers over HTTP; its body is not read.
       return Effect.promise(
         () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
@@ -216,6 +270,7 @@ function gradiumSpeechInput(
       }),
     ),
   );
+
   return Layer.effect(
     CascadeSpeechInput,
     Effect.sync(() =>
@@ -238,6 +293,7 @@ function gradiumSpeechInput(
           let turnFlushId: number | null = null;
           // The flush finalization sent, until its `flushed`; no turn rule fires once it is sent.
           let finalizeFlushId: number | null = null;
+
           const fail = (code: string) => {
             if (settled || released) return;
             settled = true;
@@ -246,20 +302,26 @@ function gradiumSpeechInput(
             Deferred.doneUnsafe(ready, Effect.fail(error));
             Deferred.doneUnsafe(finalized, Effect.fail(error));
           };
+
           const sendNow = (socket: WebSocket, message: RecognitionRequest) => {
             try {
               socket.send(JSON.stringify(message));
+
               return true;
             } catch {
               fail("gradium_send_failed");
+
               return false;
             }
           };
+
           const onMessage = (socket: WebSocket) => (event: MessageEvent) => {
             if (settled || released) return;
             const decoded = decodeGradiumRecognitionMessage(event.data);
+
             if (!decoded.ok) return fail(decoded.error.code);
             const message = decoded.value;
+
             switch (message.kind) {
               case "ignored":
                 return;
@@ -272,6 +334,7 @@ function gradiumSpeechInput(
                 return fail("gradium_stream_ended");
               case "ready":
                 Deferred.doneUnsafe(ready, Effect.void);
+
                 return;
               case "text": {
                 if (message.text.length === 0) return;
@@ -281,15 +344,19 @@ function gradiumSpeechInput(
                 spoken = true;
                 textPending = true;
                 Queue.offerUnsafe(events, { kind: "transcript", text, final: true });
+
                 return;
               }
+
               case "step": {
                 const step = message.inactivity.find(
                   ({ horizonS }) => horizonS === settings.turnHorizon,
                 );
+
                 // Without its horizon the rule could never end a turn: the stream fails instead.
                 if (step === undefined) return fail("gradium_turn_horizon_missing");
                 inactiveSteps = step.probability > settings.turnThreshold ? inactiveSteps + 1 : 0;
+
                 // A count already past the required steps still ends the turn once text is
                 // pending: Gradium commits text a delay after its speech, so the last words can
                 // arrive after the pause has begun to count.
@@ -302,8 +369,10 @@ function gradiumSpeechInput(
                   turnFlushId = nextFlushId++;
                   sendNow(socket, { type: "flush", flush_id: turnFlushId });
                 }
+
                 return;
               }
+
               case "flushed": {
                 // Gradium sends any text the flush settled before its `flushed`.
                 if (message.flushId === turnFlushId) {
@@ -315,10 +384,12 @@ function gradiumSpeechInput(
                   Queue.offerUnsafe(events, { kind: "finalized" });
                   Deferred.doneUnsafe(finalized, Effect.void);
                 }
+
                 return;
               }
             }
           };
+
           /**
            * The stream's connection: upgraded, set up and `ready` within the connection limit.
            * Released, it ends the stream and closes.
@@ -329,6 +400,7 @@ function gradiumSpeechInput(
               Effect.sync(() => {
                 const wasSettled = settled;
                 released = true;
+
                 if (!wasSettled) {
                   try {
                     open.send(
@@ -338,11 +410,13 @@ function gradiumSpeechInput(
                     /* Closing the connection still ends the stream. */
                   }
                 }
+
                 try {
                   open.close(1000, "recognition_released");
                 } catch {
                   /* An already-closed connection needs no release. */
                 }
+
                 Queue.endUnsafe(events);
               }),
             { interruptible: true },
@@ -356,7 +430,10 @@ function gradiumSpeechInput(
                   type: "setup",
                   model_name: settings.model,
                   input_format: inputFormat,
-                  json_config: { language: "en", delay_in_frames: settings.delayInFrames },
+                  json_config: {
+                    language: settings.language,
+                    delay_in_frames: settings.delayInFrames,
+                  },
                 });
                 yield* Deferred.await(ready);
               }),
@@ -368,6 +445,7 @@ function gradiumSpeechInput(
                 Effect.fail(new SpeechInputFailed({ code: "gradium_connection_timeout" })),
             }),
           );
+
           const send = (message: RecognitionRequest) =>
             Effect.suspend(() =>
               settled
@@ -376,11 +454,13 @@ function gradiumSpeechInput(
                   ? Effect.void
                   : Effect.fail(new SpeechInputFailed({ code: "gradium_send_failed" })),
             );
+
           return {
             ingest: (audio: Uint8Array) => send({ type: "audio", audio: encodeBase64(audio) }),
             events: Stream.fromQueue(events),
             finalize: Effect.suspend(() => {
               if (finalizeFlushId === null) finalizeFlushId = nextFlushId++;
+
               return send({ type: "flush", flush_id: finalizeFlushId });
             }).pipe(Effect.andThen(Deferred.await(finalized))),
           };

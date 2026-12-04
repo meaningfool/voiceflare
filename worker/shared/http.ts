@@ -29,8 +29,10 @@ export function corsHeaders<Environment extends object>(
   exposedHeaders: readonly string[] = [],
 ): Headers {
   const headers = new Headers();
+
   const allowedOrigin =
     "ALLOWED_ORIGIN" in env && typeof env.ALLOWED_ORIGIN === "string" ? env.ALLOWED_ORIGIN : "*";
+
   const requestOrigin = request.headers.get("Origin");
 
   headers.set(
@@ -64,17 +66,21 @@ export function jsonResponse<Environment extends object, Data>(
 export function safeString<Value>(value: Value, fallback = ""): string {
   if (typeof value !== "string") return fallback;
   const trimmed = value.trim();
+
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
 export function clampInteger(value: string, fallback: number, max: number): number {
   const parsed = Number.parseInt(value, 10);
+
   if (!Number.isFinite(parsed)) return fallback;
+
   return Math.max(1_000, Math.min(max, parsed));
 }
 
 export function withoutUndefined<Value>(object: UndefinedEntries<Value>): DefinedEntries<Value> {
   const definedEntries: DefinedEntries<Value> = {};
+
   for (const [key, value] of Object.entries(object)) {
     if (value === undefined) continue;
     Object.defineProperty(definedEntries, key, {
@@ -84,6 +90,7 @@ export function withoutUndefined<Value>(object: UndefinedEntries<Value>): Define
       writable: true,
     });
   }
+
   return definedEntries;
 }
 

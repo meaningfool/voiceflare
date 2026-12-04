@@ -12,6 +12,7 @@ describe("terminal result and acceptance ingress", () => {
     endedAt: 123,
     runtimeUsage: { completeness: "complete", observations: [] },
   };
+
   it("returns the owned failed-start value, without sharing the raw object", () => {
     expect(parseFailedToStartResult(result)).toEqual(result);
     expect(parseFailedToStartResult(result)).not.toBe(result);
@@ -64,6 +65,39 @@ describe("terminal result and acceptance ingress", () => {
   });
 });
 
+describe("the Runtime's version on a result (#1273)", () => {
+  const failed = {
+    runId: "response_1",
+    outcome: "failed_to_start",
+    endedAt: 123,
+    runtimeUsage: { completeness: "complete", observations: [] },
+  };
+
+  const live = {
+    runId: "response_1",
+    outcome: "completed",
+    reason: "participant_stopped",
+    liveAt: 100,
+    endedAt: 200,
+    transcriptSnapshot: { revision: 0, digest: `sha256:${"0".repeat(64)}`, turnCount: 0 },
+    transcriptCompleteness: "complete",
+    transcriptIncompleteReasons: [],
+    runtimeUsage: { completeness: "complete", observations: [] },
+  };
+
+  it("keeps the version a Runtime names, or none, and reads results that carry no version", () => {
+    for (const result of [failed, live])
+      for (const runtimeVersion of ["0f6a2c1e-version", null, undefined]) {
+        const value = runtimeVersion === undefined ? result : { ...result, runtimeVersion };
+        expect(parseRuntimeTerminalResult(value)).toEqual(value);
+      }
+  });
+  it.each([42, { id: "0f6a2c1e-version" }])("rejects a version that is not text: %j", (version) => {
+    expect(parseRuntimeTerminalResult({ ...failed, runtimeVersion: version })).toBeNull();
+    expect(parseRuntimeTerminalResult({ ...live, runtimeVersion: version })).toBeNull();
+  });
+});
+
 describe("Conversation evidence gap result ingress", () => {
   const result = {
     runId: "gap_run",
@@ -75,6 +109,7 @@ describe("Conversation evidence gap result ingress", () => {
     transcriptIncompleteReasons: [{ kind: "conversation_evidence_gap" }],
     runtimeUsage: { completeness: "complete", observations: [] },
   };
+
   it("owns the finite gap reason while retaining older complete results", () => {
     expect(parseRuntimeTerminalResult(result)).toEqual(result);
     expect(
@@ -115,6 +150,7 @@ describe("published usage entries", () => {
     endedAt: 123,
     runtimeUsage: { completeness: "complete", observations: [] },
   };
+
   const entry = {
     componentRole: "text_to_speech",
     provider: "soniox",
@@ -123,10 +159,12 @@ describe("published usage entries", () => {
     unit: "character",
     quantity: 92,
   };
+
   const withEntries = (observations: readonly unknown[]) => ({
     ...result,
     runtimeUsage: { completeness: "complete", observations },
   });
+
   it("accepts any declared names in each unit of the closed list", () => {
     const observations = [
       { ...entry, componentRole: "language_model", provider: "openai", unit: "token" },
@@ -138,6 +176,7 @@ describe("published usage entries", () => {
       },
       entry,
     ];
+
     expect(parseFailedToStartResult(withEntries(observations))).toEqual(withEntries(observations));
   });
   it.each([

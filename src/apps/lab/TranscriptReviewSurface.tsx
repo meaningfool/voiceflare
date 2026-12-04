@@ -21,7 +21,7 @@ import {
 } from "@/apps/lab/components/ui/empty";
 import { Separator } from "@/apps/lab/components/ui/separator";
 import { cn } from "@/apps/lab/lib/utils";
-import { formatOutputUsage, getMatchedAnswerUsage, getOutputUsageSummary } from "./lib/outputUsage";
+import { formatOutputUsage, getOutputUsageSummary, getTurnOutputTokens } from "./lib/outputUsage";
 import type { LabRunDetail, LabRunEndReason, LabRunListItem } from "./data/labRunStore";
 import {
   getInterviewTiming,
@@ -245,7 +245,7 @@ function TranscriptDetail({
   const timing = getInterviewTiming(selectedInterview);
   const turns = getOrderedTranscriptTurns(selectedInterview.transcript, transcriptRoleLabels);
   const usageSummary = getOutputUsageSummary(selectedInterview);
-  const matchedUsage = getMatchedAnswerUsage(selectedInterview);
+  const turnOutputTokens = getTurnOutputTokens(selectedInterview);
 
   return (
     <article
@@ -296,20 +296,6 @@ function TranscriptDetail({
         ) : null}
       </dl>
 
-      {selectedInterview.closingDiagnostic === undefined ? null : (
-        <section aria-label="Goodbye diagnostic" data-testid="lab-closing-diagnostic">
-          <h4>Goodbye diagnostic</h4>
-          {selectedInterview.closingDiagnostic.status === "checked" ? (
-            <p>No closing limitation reported.</p>
-          ) : selectedInterview.closingDiagnostic.status === "unknown" ? (
-            <p>Closing evidence is unavailable.</p>
-          ) : (
-            <p role="status">
-              Closing was limited: {selectedInterview.closingDiagnostic.warnings.join(", ")}
-            </p>
-          )}
-        </section>
-      )}
       <section className="output-usage-summary" aria-label="Response output usage">
         <h4>Response output usage</h4>
         {usageSummary.peak === null ? (
@@ -354,7 +340,7 @@ function TranscriptDetail({
               label={`${turn.turnNumber}. ${turn.roleLabel}`}
               role={turn.role}
               text={turn.text}
-              usage={matchedUsage.get(turn.turnNumber)}
+              outputTokens={turnOutputTokens.get(turn.turnNumber)}
               outputCap={selectedInterview.maxOutputTokens}
             />
           ))}
@@ -379,13 +365,13 @@ function TranscriptTurn({
   label,
   role,
   text,
-  usage,
+  outputTokens,
   outputCap,
 }: {
   label: string;
   role: "participant" | "conversationAgent";
   text: string;
-  usage: NonNullable<LabRunDetail["responseUsage"]>[number] | undefined;
+  outputTokens: number | undefined;
   outputCap: number | "inf" | undefined;
 }) {
   const isParticipant = role === "participant";
@@ -402,8 +388,8 @@ function TranscriptTurn({
               {label}
             </span>
             <p className="turn-text">{text}</p>
-            {usage === undefined ? null : (
-              <p className="turn-usage">{formatOutputUsage(usage.outputTokens, outputCap)}</p>
+            {outputTokens === undefined ? null : (
+              <p className="turn-usage">{formatOutputUsage(outputTokens, outputCap)}</p>
             )}
           </MessageContent>
         </Message>
