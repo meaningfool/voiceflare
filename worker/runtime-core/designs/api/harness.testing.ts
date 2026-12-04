@@ -6,7 +6,6 @@
  *
  * Piece: designs/api (test support)
  * Implements: none
- * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
 import { Result } from "effect";
 import type { InterviewExecution } from "../../../shared/contracts/runtimeStart.ts";

@@ -20,7 +20,6 @@
  * Piece: executions/realtime
  * Implements: R9, R11
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 import { Effect, Option } from "effect";
 import {

@@ -13,7 +13,6 @@
  * Piece: host
  * Implements: R12, D13, D26, D30
  * I/O: decodes the rows the Durable Object's storage returns.
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { Cause, Exit, Schema } from "effect";
 import { runtimeUsageUnits } from "../../shared/contracts/runtimeTerminalResult.ts";

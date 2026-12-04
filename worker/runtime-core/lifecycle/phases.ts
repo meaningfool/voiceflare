@@ -5,7 +5,6 @@
  *
  * Piece: lifecycle
  * Implements: D23, R8
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 
 export const phases = ["starting", "live", "closing", "ending", "ended", "delivered"] as const;

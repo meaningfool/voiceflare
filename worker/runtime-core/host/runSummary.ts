@@ -12,7 +12,6 @@
  *
  * Piece: host
  * Implements: D13, D15
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 
 /** What the store saved for the Run: its writes, their bytes and the largest. */

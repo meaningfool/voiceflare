@@ -24,7 +24,6 @@
  * Piece: host
  * Implements: D27
  * I/O: the host's delivery transport.
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Data, Effect, Option, Schema } from "effect";
 import type { ApplicationAnswer, ApplicationDelivery } from "../../runtime/applicationCallbacks.ts";

@@ -22,7 +22,6 @@
  *
  * Piece: run (test support)
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { Arbitrary, Effect, Match, Schema } from "effect";
 import {

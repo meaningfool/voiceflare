@@ -11,7 +11,6 @@
  *
  * Piece: run (test support)
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";

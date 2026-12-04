@@ -15,7 +15,6 @@
  *
  * Piece: executions/realtime
  * Implements: R12
- * Plan: ../../../../docs/plans/runtime-target-design.md#rules
  */
 import { Schema } from "effect";
 

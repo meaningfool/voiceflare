@@ -10,7 +10,6 @@
  *
  * Piece: run
  * Implements: R2, D1, D26, D29, D9
- * Plan: ../../../docs/plans/runtime-target-design.md#route-table
  */
 import type { RouteKey } from "./events.ts";
 

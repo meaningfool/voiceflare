@@ -7,7 +7,6 @@
  *
  * Piece: lifecycle
  * Implements: D26, R11, D27
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Schema } from "effect";
 

@@ -26,7 +26,6 @@
  *
  * Piece: run
  * Implements: D1, R2, R3, R5, R12, D2, D4, D13, D14, D15, S2, X4, D26, D22, D29, D9
- * Plan: ../../../docs/plans/runtime-target-design.md#stages
  */
 import type { DesignEvent } from "../designs/api/design.ts";
 import type { ProposalOf } from "../designs/api/proposal.ts";

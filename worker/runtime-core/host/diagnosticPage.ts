@@ -8,7 +8,6 @@
  *
  * Piece: host
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import { Schema } from "effect";
 

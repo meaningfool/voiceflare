@@ -12,7 +12,6 @@
  * Piece: host
  * Implements: D14, D21
  * I/O: the Durable Object's RPC methods, its media upgrade and its alarm.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import {

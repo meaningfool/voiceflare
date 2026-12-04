@@ -26,7 +26,6 @@
  *
  * Piece: record
  * Implements: S5, D12, D14, D15, D22, D29, X7, X10, D9
- * Plan: ../../../docs/plans/runtime-target-design.md#stages
  */
 import type {
   RuntimeEndReason,

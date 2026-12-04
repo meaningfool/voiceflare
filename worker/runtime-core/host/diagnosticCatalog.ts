@@ -23,7 +23,6 @@
  * Piece: host
  * Implements: D15
  * I/O: none; the declarations of what the diagnostic log writes (`diagnosticLog.ts`).
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Schema } from "effect";
 import type { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";

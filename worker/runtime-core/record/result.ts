@@ -8,7 +8,6 @@
  *
  * Piece: record
  * Implements: D12, D29
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import type {
   RuntimeEndReason,

@@ -41,7 +41,6 @@
  * Piece: host
  * Implements: R1, R2, R12, D12, D13, D14, D20, D21, D26, D27, D30, D31, E0, E6
  * I/O: the Run's storage, alarm, delivery callbacks and browser event stream.
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
 import { decodeApplicationStartupDisposition } from "../../shared/contracts/applicationStartup.ts";

@@ -63,7 +63,6 @@
  *
  * Piece: executions/realtime
  * Implements: S4, R9, X1, X2, X3, X4, X5, X6, X9, D5, D8, D9, D13, D28, R10, E0, B3, D22
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { Directive } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";

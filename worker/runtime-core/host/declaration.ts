@@ -9,7 +9,6 @@
  * Piece: host
  * Implements: D11
  * I/O: none; the hosting each execution brings does its I/O.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Context, type Effect } from "effect";
 import type { RealtimeDriver } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";

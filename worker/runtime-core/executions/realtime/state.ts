@@ -21,7 +21,6 @@
  *
  * Piece: executions/realtime
  * Implements: X7, X5, R12, D22, D9
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { EndingOperation, Farewell } from "../contract/directives.ts";
 import type { Interruption } from "../contract/interruption.ts";

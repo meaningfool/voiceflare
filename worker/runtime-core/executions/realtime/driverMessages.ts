@@ -14,7 +14,6 @@
  * Piece: executions/realtime
  * Implements: none
  * I/O: reads the OpenAI side connection's server events.
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 import { Effect, Option, Schema } from "effect";
 import {

@@ -32,7 +32,6 @@
  * Piece: host
  * Implements: D15
  * I/O: the Durable Object's SQLite storage, and a 2-second timer for the waiting records.
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Context, Effect, Layer, Schema } from "effect";
 import { versionOf, type DiagnosticKind } from "./diagnosticCatalog.ts";

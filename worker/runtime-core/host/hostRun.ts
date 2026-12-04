@@ -18,7 +18,6 @@
  * Piece: host
  * Implements: D14, D21
  * I/O: the Durable Object's storage, through the Run it holds.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Clock, Context, Effect, Layer } from "effect";
 import { RealtimeDriver } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";

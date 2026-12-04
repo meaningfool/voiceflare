@@ -6,7 +6,6 @@
  *
  * Piece: executions/contract
  * Implements: D7
- * Plan: ../../../../docs/plans/runtime-target-design.md#decisions
  */
 
 export type ToolOffer = Readonly<{ name: string; description: string }>;

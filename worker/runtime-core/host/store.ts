@@ -15,7 +15,6 @@
  * Piece: host
  * Implements: R2, R12, D13, D15, D30
  * I/O: the Durable Object's SQLite storage.
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { Context, Effect, Layer } from "effect";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";

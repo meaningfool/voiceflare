@@ -8,7 +8,6 @@
  *
  * Piece: run
  * Implements: D4, D11, D14, R12, X10, E6
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Result } from "effect";
 import type { Design } from "../designs/api/design.ts";

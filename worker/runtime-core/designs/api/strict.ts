@@ -4,7 +4,6 @@
  *
  * Piece: designs/api
  * Implements: X10, D11
- * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
 import { Result, Schema, SchemaIssue } from "effect";
 

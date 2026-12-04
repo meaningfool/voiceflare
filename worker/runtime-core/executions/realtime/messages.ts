@@ -21,7 +21,6 @@
  *
  * Piece: executions/realtime
  * Implements: none
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 
 import type { UsageReading } from "../contract/usage.ts";

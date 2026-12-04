@@ -11,7 +11,6 @@
  * Piece: host
  * Implements: none
  * I/O: the Durable Object's RPC methods and its media upgrade.
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import { Cause, Effect, Option, Schema } from "effect";
 import { runtimeEndReasons } from "../../shared/runtimeControllerCallback.ts";

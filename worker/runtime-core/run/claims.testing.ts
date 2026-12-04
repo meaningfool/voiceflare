@@ -11,7 +11,6 @@
  *
  * Piece: run (test support)
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import assert from "node:assert/strict";
 import { onTestFinished } from "vitest";

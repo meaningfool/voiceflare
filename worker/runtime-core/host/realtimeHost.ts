@@ -23,7 +23,6 @@
  * Piece: host
  * Implements: R12, D19, E6
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Effect, Schema, type Context } from "effect";
 import {

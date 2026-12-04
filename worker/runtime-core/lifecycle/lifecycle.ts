@@ -52,7 +52,6 @@
  *
  * Piece: lifecycle
  * Implements: S3, R4, R8, R11, R12, D2, D4, D5, D6, D12, D14, D18, D19, D20, D21, D22, D26, D27, E0, E2, E3, E6
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import {
   applicationStartupBudgetMs,

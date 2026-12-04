@@ -9,7 +9,6 @@
  *
  * Piece: run
  * Implements: R1, R2, D21
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import type { DriverEvent } from "../executions/contract/events.ts";
 import type { StoredTimer } from "../lifecycle/timers.ts";

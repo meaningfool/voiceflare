@@ -13,7 +13,6 @@
  *
  * Piece: run (test support)
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import type { DeliveredResult } from "../record/result.ts";
 import { nextDueAt } from "./clock.ts";

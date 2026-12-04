@@ -13,7 +13,6 @@
  *
  * Piece: host
  * Implements: D23, D28
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import type { ConversationPosition } from "../../shared/contracts/conversationRecords.ts";
 import type { RuntimeEndReason, EndCause } from "../lifecycle/endReasons.ts";

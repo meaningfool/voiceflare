@@ -17,7 +17,6 @@
  *
  * Piece: designs/api
  * Implements: D4, D11, R5, R6, D7, D26, X10
- * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
 import { Schema } from "effect";
 import type { DesignTimer, MoveOf, ProposalOf, ProposalRules } from "./proposal.ts";

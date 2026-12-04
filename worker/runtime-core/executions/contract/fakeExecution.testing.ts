@@ -12,7 +12,6 @@
  *
  * Piece: executions/contract (test support)
  * Implements: none
- * Plan: ../../../../docs/plans/runtime-target-design.md#delivery
  */
 import type { EndingOperation } from "./directives.ts";
 import type { DriverEvent, EndingOutcome, Settlement } from "./events.ts";

@@ -8,7 +8,6 @@
  * Piece: host
  * Implements: D11
  * I/O: the Durable Object's state and environment, and the host's delivery transport.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Context, Effect, Layer } from "effect";
 import type { PreparedModelSession } from "../../providers/openaiRealtime/preparedModelSession.ts";

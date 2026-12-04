@@ -32,7 +32,6 @@
  *
  * Piece: executions/contract
  * Implements: X3, X7, D22, D29, D9
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { ResultWarning } from "../../../shared/contracts/resultWarnings.ts";
 import type { OutputUsage, UsageEvidence } from "./usage.ts";

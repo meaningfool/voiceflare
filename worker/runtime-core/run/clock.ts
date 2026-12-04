@@ -7,7 +7,6 @@
  *
  * Piece: run
  * Implements: R11, R12, D26
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import type { StoredTimer } from "../lifecycle/timers.ts";
 import type { ClockEvent, FiredDesignTimer, FiredPerformerTimer } from "./events.ts";

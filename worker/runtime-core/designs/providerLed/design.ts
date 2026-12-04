@@ -12,7 +12,6 @@
  *
  * Piece: designs/providerLed
  * Implements: D4, D5, D6, D11
- * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
 import {
   defaultMaximumClosingDurationMs,

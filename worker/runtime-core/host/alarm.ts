@@ -11,7 +11,6 @@
  * Piece: host
  * Implements: D26, R11
  * I/O: the Durable Object's alarm.
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Context, Data, Effect, Layer } from "effect";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";

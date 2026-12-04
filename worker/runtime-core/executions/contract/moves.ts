@@ -6,7 +6,6 @@
  *
  * Piece: executions/contract
  * Implements: none
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 
 export type SpeechMove = Readonly<{ kind: "speak" }> | Readonly<{ kind: "cut"; outputId: string }>;

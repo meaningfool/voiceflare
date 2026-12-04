@@ -11,7 +11,6 @@
  *
  * Piece: record
  * Implements: D29
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import type {
   RuntimeUsageAggregate,

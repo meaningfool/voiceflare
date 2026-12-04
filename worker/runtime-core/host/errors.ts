@@ -5,7 +5,6 @@
  *
  * Piece: host
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import { Data, Match } from "effect";
 

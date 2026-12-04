@@ -18,7 +18,6 @@
  *
  * Piece: executions/contract
  * Implements: R12, S4, D22, D9
- * Plan: ../../../../docs/plans/runtime-target-design.md#stages
  */
 import type { Directive } from "./directives.ts";
 import type { DriverEvent, ResultWarning } from "./events.ts";

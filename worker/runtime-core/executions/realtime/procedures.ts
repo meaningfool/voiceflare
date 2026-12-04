@@ -14,7 +14,6 @@
  *
  * Piece: executions/realtime
  * Implements: D13, X5, X8, D9
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { View } from "../contract/view.ts";
 import type { ProviderTool, SessionConfig } from "./messages.ts";

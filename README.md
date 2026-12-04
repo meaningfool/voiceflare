@@ -82,7 +82,7 @@ suite runs.
 
 - `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
   database and the local stages.
-- `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the interview engine in
+- `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the runtime core in
   `worker/runtime-core/`, with the providers' clients in `worker/providers/`.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
   stores what they deliver. Its database schema is in `worker/migrations/`.
@@ -92,9 +92,7 @@ suite runs.
 
 - [Runtime invariants](docs/invariants.md): the nine rules every Run keeps.
 - [Plans](docs/plans/): the active [provider-led core plan](docs/plans/m1-m2-provider-led-core.md)
-  (M1 and M2), the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md), and the
-  [runtime target design](docs/plans/runtime-target-design.md), the design of the interview engine
-  inherited from EventPulse, kept until M1.
+  (M1 and M2) and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
 - [Operations](docs/operations/): [local development](docs/operations/local-dev.md) and
   [verification](docs/operations/verification.md).
 - [Research](docs/research/README.md): dated, read-only notes carried over from EventPulse.

@@ -47,15 +47,25 @@ Besides the TypeScript and Effect rules, the lint policy holds:
 
 - the boundary rules (`tools/oxlint/boundary-aware/`): raw data, such as a request, a provider's
   message or a stored row, becomes a typed value once, through an Effect Schema decode;
-- a fence around the interview engine's pure core in `worker/interview/`: outside `host/` and the
-  execution drivers, a module reads no clock, timer, random source or I/O global and keeps no
-  module-level `let` or `var` (`tools/oxlint/runtime-core/`). This enforces invariant 2 of the
-  [runtime invariants](../invariants.md);
-- the engine's import rules, from the
-  [runtime target design](../plans/runtime-target-design.md#code-structure): which of its folders
-  may import which, what it imports from outside, and that outside it only Runtime's entry files
-  and tests import it, and only its `host/`. `scripts/runtime-core-lint.test.ts` lints fixture
-  modules with the real policy to show which imports pass and which fail.
+- a fence around the runtime core in `worker/runtime-core/`: outside `host/` and the execution
+  drivers (`executions/<execution>/driver*.ts`), a module reads no clock, timer, random source or
+  I/O global and keeps no module-level `let` or `var` (`tools/oxlint/runtime-core/`). This
+  enforces invariant 2 of the [runtime invariants](../invariants.md);
+- the core's import rules, one `no-restricted-imports` override per folder:
+  - a design imports only `designs/api/`, and only `catalog.ts` imports individual designs;
+  - `lifecycle/` and `record/` import nothing from `executions/` or `designs/`;
+  - an execution imports only its contract (`executions/contract/`), and only its driver reaches
+    the provider connections;
+  - outside `host/` and the drivers, the core imports no package but `effect`, neither `host/` nor
+    a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
+    numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
+    also import the provider connections and Runtime's delivery code;
+  - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
+    `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
+    the entry files import only its `host/`.
+
+  `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
+  imports pass and which fail.
 
 `pnpm install` sets up a git pre-commit hook (husky and lint-staged) that formats and lints the
 staged files. Do not bypass it.

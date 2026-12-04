@@ -13,7 +13,6 @@
  * Piece: host
  * Implements: D11
  * I/O: the connection setups' validation of a connection before any Run.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import {
   missingCredentialsRefusal,

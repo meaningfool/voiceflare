@@ -13,7 +13,6 @@
  *
  * Piece: designs/api
  * Implements: D3, D5, R4, X10, D26
- * Plan: ../../../../docs/plans/runtime-target-design.md#decisions
  */
 import { Schema } from "effect";
 import { strictProblems } from "./strict.ts";

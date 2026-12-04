@@ -6,7 +6,6 @@
  *
  * Piece: catalog
  * Implements: D11
- * Plan: ../../docs/plans/runtime-target-design.md#code-structure
  */
 import type { Schema } from "effect";
 import { providerLedDesign } from "./designs/providerLed/design.ts";

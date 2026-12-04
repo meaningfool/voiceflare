@@ -13,7 +13,6 @@
  * Piece: host
  * Implements: none
  * I/O: the Realtime side connection's messages.
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import { Layer } from "effect";
 import {

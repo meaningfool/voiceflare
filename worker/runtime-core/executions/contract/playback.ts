@@ -17,7 +17,6 @@
  *
  * Piece: executions/contract
  * Implements: X3, X4
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 
 export const outputStages = ["requested", "started", "ended", "played", "cut"] as const;

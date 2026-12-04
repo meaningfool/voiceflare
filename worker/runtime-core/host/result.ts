@@ -21,7 +21,6 @@
  *
  * Piece: host
  * Implements: D12, D22, D29
- * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import type {
   RuntimeTerminalResult,

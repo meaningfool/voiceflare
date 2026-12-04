@@ -10,7 +10,6 @@
  * Implements: none
  * I/O: the real drivers own the OpenAI call, its hang-up and its side connection; these fakes
  * only build the messages those drivers deliver.
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 import type { UsageReading } from "../contract/usage.ts";
 import type { HangupStatus, RealtimeRaw, ResponseStatus, SessionUpdate } from "./messages.ts";

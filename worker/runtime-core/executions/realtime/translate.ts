@@ -66,7 +66,6 @@
  *
  * Piece: executions/realtime
  * Implements: S1, R2, X7, X8, X2, X1, D26, D29, D22, R12, D9
- * Plan: ../../../../docs/plans/runtime-target-design.md#stages
  */
 import type { DriverEvent, EndingOutcome, ResultWarning, Settlement } from "../contract/events.ts";
 import type { TranslateInput } from "../contract/performer.ts";

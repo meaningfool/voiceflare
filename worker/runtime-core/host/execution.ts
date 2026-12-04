@@ -8,7 +8,6 @@
  * Piece: host
  * Implements: D9, D11
  * I/O: the drivers and requests each execution's part holds, as types.
- * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
  */
 import type { Effect } from "effect";
 import type { ConnectionPayload } from "../../shared/contracts/runtimeConnection.ts";

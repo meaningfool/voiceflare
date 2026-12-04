@@ -7,7 +7,6 @@
  *
  * Piece: host
  * Implements: D29
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
 import type { DriverEvent } from "../executions/contract/events.ts";

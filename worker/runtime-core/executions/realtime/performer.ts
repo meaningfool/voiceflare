@@ -10,7 +10,6 @@
  *
  * Piece: executions/realtime
  * Implements: R12, D22
- * Plan: ../../../../docs/plans/runtime-target-design.md#stages
  */
 import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";

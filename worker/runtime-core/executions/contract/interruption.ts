@@ -19,7 +19,6 @@
  *
  * Piece: executions/contract
  * Implements: D9, X3
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 
 export type Interruption = "allowed" | "not_allowed";

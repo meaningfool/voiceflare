@@ -8,7 +8,6 @@
  *
  * Piece: run
  * Implements: R1, D26, D20
- * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { driverEventKinds, type DriverEvent } from "../executions/contract/events.ts";
 import type { PerformerTimerValue } from "../executions/contract/timers.ts";

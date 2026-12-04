@@ -13,7 +13,6 @@
  *
  * Piece: executions/realtime
  * Implements: X6, R7, D5, D28
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { Farewell } from "../contract/directives.ts";
 import type { ClosingResponse } from "./messages.ts";

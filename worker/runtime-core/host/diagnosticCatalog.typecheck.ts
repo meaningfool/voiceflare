@@ -5,7 +5,6 @@
  *
  * Piece: host (type cases)
  * Implements: none
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import type { HostedContext } from "./execution.ts";
 

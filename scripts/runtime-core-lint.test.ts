@@ -16,8 +16,8 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
 
 /**
  * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/` and its
- * import rules (docs/plans/runtime-target-design.md#code-structure), linted with the repository's
- * `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none passes them all.
+ * import rules (docs/operations/verification.md), linted with the repository's `.oxlintrc.json`.
+ * Each line lists the checked rules it breaks; a line with none passes them all.
  *
  * The import rules are `no-restricted-imports` patterns, one override per piece. They fail open:
  * oxlint keeps only the last matching override's patterns for a file, and a `!` pattern that

@@ -11,7 +11,6 @@
  *
  * Piece: run
  * Implements: S2, X10, D11, R6, D4, D26
- * Plan: ../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import { Schema } from "effect";
 import {

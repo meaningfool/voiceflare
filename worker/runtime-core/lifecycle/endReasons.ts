@@ -23,7 +23,6 @@
  *
  * Piece: lifecycle
  * Implements: D12, D20, D21, D22, R8
- * Plan: ../../../docs/plans/runtime-target-design.md#decisions
  */
 import type {
   RuntimeEndReason,

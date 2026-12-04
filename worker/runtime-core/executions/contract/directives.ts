@@ -9,7 +9,6 @@
  *
  * Piece: executions/contract
  * Implements: D5
- * Plan: ../../../../docs/plans/runtime-target-design.md#vocabulary
  */
 /** The closing's last words: a known sentence, or none (#1025). */
 export type Farewell = Readonly<{ kind: "sentence"; text: string }> | Readonly<{ kind: "none" }>;

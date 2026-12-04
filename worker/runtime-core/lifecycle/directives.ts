@@ -15,7 +15,6 @@
  *
  * Piece: lifecycle
  * Implements: D5, D14, D19, D22, R12
- * Plan: ../../../docs/plans/runtime-target-design.md#vocabulary
  */
 import type { RuntimeWarning } from "./endReasons.ts";
 

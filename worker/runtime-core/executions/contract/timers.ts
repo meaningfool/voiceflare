@@ -7,7 +7,6 @@
  *
  * Piece: executions/contract
  * Implements: D26, X8
- * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import { Schema } from "effect";
 
