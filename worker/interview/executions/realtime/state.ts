@@ -4,7 +4,8 @@
  * as OpenAI has acknowledged it, which every reply starts from (X1, X4); the session updates not
  * yet acknowledged, in the order sent; every output, from when it was asked for or, for a reply
  * OpenAI started on its own, created, with the procedure that asked for it, OpenAI's response
- * once it exists, how far it got and its transcript; the participant's commits, each with the step
+ * once it exists and that response's items, how far it got and its transcript; the participant's
+ * commits, each with the step
  * current when it was committed (X7); the procedure running and those waiting; the Ending
  * operations waiting for an answer; and what the execution handle keeps (R12): the call's id,
  * whether speech is buffered, whether the answer last committed still awaits its transcript and
@@ -65,6 +66,8 @@ export type RealtimeOutput = Readonly<{
   transcript: string;
   /** The procedure that asked for it, or null for a reply OpenAI started on its own. */
   requestedBy: string | null;
+  /** The items of OpenAI's response, as it added them: the one it truncates names its output. */
+  items: readonly string[];
 }>;
 
 /** What a procedure waits for: a condition on the state that the provider's answers make true. */
@@ -297,6 +300,11 @@ export function outputOf(state: RealtimeState, outputId: string): RealtimeOutput
 
 export function outputOfResponse(state: RealtimeState, responseId: string): RealtimeOutput | null {
   return state.outputs.find((output) => output.responseId === responseId) ?? null;
+}
+
+/** The output whose response OpenAI added this item to, if any. */
+export function outputOfItem(state: RealtimeState, itemId: string): RealtimeOutput | null {
+  return state.outputs.find((output) => output.items.includes(itemId)) ?? null;
 }
 
 /** The reply a procedure asked for that OpenAI has not created yet, if any. */

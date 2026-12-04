@@ -100,7 +100,7 @@ Voice workflow there.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
 Runtime for the normal finishes, which need the model's `finish`, then a Runtime built
-with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Seven
+with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Eight
 tests cover four scenarios, each on Provider-led · Realtime:
 
 1. Normal finish after one answer: without a farewell, then with one, which is spoken word for
@@ -113,7 +113,12 @@ tests cover four scenarios, each on Provider-led · Realtime:
    interviewer and counts. With `not_allowed`, the page switches its microphone off while the
    interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the
    transcript holds none), and the interviewer's reply plays in full, its audio uninterrupted and
-   its turn not cut.
+   its turn not cut. Still with `not_allowed`, the test then makes the microphone leak past the
+   switch-off: the answer reaches the call (OpenAI hears it) and counts as no turn, the transcript
+   keeping its words marked ignored. If OpenAI cleared or truncated the interviewer's audio on
+   hearing it, as Realtime WebRTC does even with `interrupt_response` off, the transcript marks
+   the interviewer's reply cut; if it did not, the reply plays through, not cut
+   ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. The
@@ -146,15 +151,14 @@ evidence as the `voice-evidence` artifact for 14 days.
 Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio
 and Realtime client, once the change is reviewed, and only with the maintainer's approval.
 
-### The known gap
+### Known gaps
 
 A known gap's test, tagged `@known-gap`, fails until its issue is fixed, so the default run leaves
 it out and the report lists it apart, outside its count. `VOICE_KNOWN_GAPS=1` adds it to the run,
 and so does the workflow's `known_gaps` input. To run the known gaps alone:
 `VOICE_KNOWN_GAPS=1 pnpm test:voice --grep @known-gap`.
 
-The one known gap is [#10](https://github.com/meaningfool/voiceflare/issues/10): with
-`not_allowed`, speech that leaks past the page's switch-off (the test makes the microphone leak)
-should be ignored without cutting the interviewer, but OpenAI clears the interviewer's audio when
-it hears the speech, and the transcript misses the cut. Its test, "4. Interruption not allowed
-ignores leaked speech (known gap #10)", rejoins the default run once M1 fixes #10.
+There is none today. The last one,
+[#10](https://github.com/meaningfool/voiceflare/issues/10)'s leaked-speech test, "4. Interruption
+not allowed ignores leaked speech", is in the default run since #10's fix, so the default run has
+all eight tests.

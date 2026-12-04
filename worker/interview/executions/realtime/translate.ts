@@ -20,7 +20,10 @@
  *   reply's transcript is its text, and its first text the output's first words; its end is the
  *   output's end; its audio stopping at the browser is the output played, and a reply that ended
  *   with no words and no audio, as one that only calls a tool, has played at its end. Nothing
- *   from an output already cut reaches the Design: its stage stays cut (X2, X3).
+ *   from an output already cut reaches the Design: its stage stays cut (X2, X3). OpenAI clearing
+ *   a reply's audio or truncating its item on its own, other than for Ending's stop, cuts that
+ *   output, reported with the text it had then (X3, #10); a truncated item names its output
+ *   through the items OpenAI added to the reply's response, or else is the output playing.
  * - A session update's acknowledgement, in the order the updates were sent, gives OpenAI's view;
  *   with a reply's end, it is an acknowledgement for the running procedure.
  * - An error event on the side connection without its close is no event: only its close is the
@@ -82,8 +85,10 @@ import {
   speaking,
   callHandle,
   currentStep,
+  inFlight,
   lastAnswerWait,
   outputOf,
+  outputOfItem,
   outputOfResponse,
   withOutput,
   type PendingOperation,
@@ -158,6 +163,8 @@ export function track(state: RealtimeState, event: DriverEvent): RealtimeState {
       return advance(state, event.outputId, "ended");
     case "output_played":
       return advance(state, event.outputId, "played");
+    case "output_cut":
+      return advance(state, event.outputId, "cut");
     case "ending_operation_outcome":
       return {
         ...state,
@@ -296,11 +303,39 @@ function translateRaw(state: RealtimeState, raw: RealtimeRaw): Translated {
     }
 
     case "output_audio_buffer.cleared": {
-      const cleared = raw.response_id === null ? state : audio(state, raw.response_id, "cleared");
+      // OpenAI names the response whose audio it cleared; without a name, it is the one playing.
+      const output =
+        raw.response_id === null ? playingOutput(state) : outputOfResponse(state, raw.response_id);
 
-      return answered(cleared, "stop_output", "done", false, null);
+      const cleared =
+        output === null
+          ? state
+          : withOutput(state, output.outputId, (current) => ({ ...current, audio: "cleared" }));
+
+      return stopping(state)
+        ? answered(cleared, "stop_output", "done", false, null)
+        : cutByProvider(cleared, output);
     }
 
+    case "response.output_item.added": {
+      const output = outputOfResponse(state, raw.response_id);
+
+      return output === null || output.items.includes(raw.item_id)
+        ? [state, []]
+        : [
+            withOutput(state, output.outputId, (current) => ({
+              ...current,
+              items: [...current.items, raw.item_id],
+            })),
+            [],
+          ];
+    }
+
+    case "conversation.item.truncated":
+      // The item OpenAI added to a reply names its output; one it never added is the one playing.
+      return stopping(state)
+        ? [state, []]
+        : cutByProvider(state, outputOfItem(state, raw.item_id) ?? playingOutput(state));
     case "error":
       return providerError(state, raw.error.event_id, raw.error.code);
   }
@@ -502,6 +537,7 @@ function created(state: RealtimeState, responseId: string, requestedBy: string |
     audio: "none",
     transcript: "",
     requestedBy,
+    items: [],
   };
 
   return [
@@ -658,6 +694,41 @@ function audio(
   return output === null
     ? state
     : withOutput(state, output.outputId, (current) => ({ ...current, audio: progress }));
+}
+
+/** The output whose audio plays at the browser and that is still to be heard, if any. */
+function playingOutput(state: RealtimeState): RealtimeOutput | null {
+  return state.outputs.find((output) => output.audio === "playing" && inFlight(output)) ?? null;
+}
+
+/** Ending's stop is waiting for its answer: the audio OpenAI clears now is the one it stopped. */
+function stopping(state: RealtimeState): boolean {
+  return state.pending.some((pending) => pending.operation === "stop_output");
+}
+
+/**
+ * OpenAI cut an output's audio on its own, before it played to its end: on the WebRTC call it
+ * clears the audio playing when it hears speech, even with `interrupt_response` off, and
+ * truncates the reply's item at what had played. The output is cut from then on, with the text it
+ * had then (X3, #10): nothing from it reaches the Design or the Record afterwards, so later
+ * transcript text, its transcript's end and its response's end change neither. An output already
+ * played or cut, or one OpenAI names that is not the Run's, is left as it is.
+ */
+function cutByProvider(state: RealtimeState, output: RealtimeOutput | null): Translated {
+  if (output === null || !inFlight(output)) return [state, []];
+
+  return [
+    state,
+    [
+      {
+        source: "driver",
+        kind: "output_cut",
+        outputId: output.outputId,
+        step: output.step,
+        text: output.transcript,
+      },
+    ],
+  ];
 }
 
 /**

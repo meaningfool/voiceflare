@@ -15,9 +15,10 @@
  * sees only its own (D26). The pass writes the execution handle as the Performer
  * now holds it (R12). The Record files the result warnings the execution reports with its
  * events and as it carries out directives (D22), the usage it reports (D29), how settling the
- * last answer came out, each output's first words, and its whole text when the execution knows
- * it before the end; after a restart, usage the lost execution had not reported is unknown, and
- * an output that had words and whose text the Record does not have is lost.
+ * last answer came out, each output's first words, its whole text when the execution knows it
+ * before the end, and an output the provider cut, with the text it had then (X3); after a
+ * restart, usage the lost execution had not reported is unknown, and an output that had words
+ * and whose text the Record does not have is lost.
  *
  * run/ is the composition root: the Lifecycle, the Record, the Design API and the execution
  * contract each declare their own inputs and outputs, and the compiler checks here that the
@@ -408,6 +409,7 @@ function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
     case "delivery_outcome":
     case "ending_operation_outcome":
     case "execution_connected":
+    case "output_cut":
     case "output_played":
     case "output_text_final":
     case "output_words_produced":
@@ -490,6 +492,7 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "restart":
       return event;
     case "acknowledgement":
+    case "output_cut":
     case "output_ended":
     case "output_started":
     case "output_text_final":
@@ -618,9 +621,16 @@ function recordStage<Raw, Command>(
   // gives rise to.
   const reported = event !== null && "warnings" in event ? event.warnings : [];
 
+  // An output the provider cut on its own is filed cut with the text it had then, as one Carry
+  // out cut is (X3).
+  const providerCut: readonly CutOutput[] =
+    event?.kind === "output_cut"
+      ? [{ outputId: event.outputId, step: event.step, text: event.text }]
+      : [];
+
   const input: RecordInput = {
     fact: event === null ? null : recordFactOf(event, s2.disposition, before.lifecycle),
-    cut: s4.cut,
+    cut: [...providerCut, ...s4.cut],
     warnings: [...reported, ...s3.output.warnings, ...s4.warnings],
     diagnostic:
       s2.fault === null
@@ -699,6 +709,8 @@ function recordFactOf(
     case "connection_lost":
     case "delivery_outcome":
     case "execution_connected":
+    // Filed as a cut, with the text it had then (recordStage).
+    case "output_cut":
     case "output_played":
     case "output_started":
     case "participant_started_speaking":

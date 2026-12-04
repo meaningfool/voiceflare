@@ -54,9 +54,8 @@ export const scenarios = [
   },
   {
     id: "leaked-speech-ignored",
-    title: "4. Interruption not allowed ignores leaked speech (known gap #10)",
+    title: "4. Interruption not allowed ignores leaked speech",
     runtime: "gate",
-    knownGap: 10,
   },
 ] as const satisfies readonly Readonly<{
   id: string;

@@ -452,6 +452,7 @@ the event its type names, and that event's row applies.
 | Usage reported (driver)                                                                                        | yes                                                                            | –                      | –                         | –                                               | yes       |
 | Provider failure, connection lost (driver)                                                                     | yes                                                                            | –                      | yes                       | yes                                             | yes       |
 | Final output played, while closing (driver)                                                                    | yes                                                                            | –                      | yes                       | yes                                             | yes       |
+| Output cut by the provider (driver)                                                                            | yes                                                                            | –                      | –                         | yes                                             | yes       |
 | Timer fired, a Performer's (clock)                                                                             | becomes a provider failure (`Wait`) or the final output played (`PlaybackEnd`) | as that event's row    | as that event's row       | as that event's row                             | yes       |
 | Stop, with its cause (browser, or the application that started the Run; D12)                                   | –                                                                              | –                      | yes                       | yes                                             | yes       |
 | Browser presence report (browser)                                                                              | –                                                                              | –                      | yes                       | –                                               | yes       |
@@ -525,7 +526,11 @@ the event its type names, and that event's row applies.
   `interrupt_response` off (D9), so OpenAI cuts nothing itself. In closing,
   input is closed. (Amended on 2026-11-06 with D9's deferral: on Realtime,
   OpenAI had cut the output; and on 2026-11-23 with the interruption setting,
-  #1228.)
+  #1228.) On Realtime WebRTC, OpenAI still clears the audio playing and
+  truncates the reply when it hears speech, `interrupt_response` off or not:
+  the runtime does not fight it, Translate reports that output cut by the
+  provider, and the Record marks it cut with the text it had then (amended
+  with voiceflare#10).
 - **X4. Every tool call is answered** with a fixed output before the next reply.
   A call to a tool that the view the model held when its reply started (on
   Realtime, the session OpenAI acknowledged) doesn't offer, or from

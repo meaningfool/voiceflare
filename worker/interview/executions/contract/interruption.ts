@@ -5,10 +5,12 @@
  *
  * - Allowed: speech over the interviewer cuts the output in flight at once, and the
  *   participant's words are a normal turn (X3).
- * - Not allowed: speech over the interviewer never cuts it. The commit that speech goes into is
- *   ignored: it reaches no Design, no reply answers it, and the Record keeps its words marked as
- *   spoken over the interviewer and ignored. Switching the browser's microphone off is only a
- *   noise measure, so the execution assumes such speech can still reach its provider.
+ * - Not allowed: the execution never cuts the interviewer for speech over it. The commit that
+ *   speech goes into is ignored: it reaches no Design, no reply answers it, and the Record keeps
+ *   its words marked as spoken over the interviewer and ignored. The execution assumes such
+ *   speech can still reach its provider past the browser's microphone switch-off. A provider
+ *   that cuts the interviewer's audio itself on hearing it, as OpenAI's Realtime WebRTC call
+ *   does, is not fought: the execution reports that output cut, and the Record marks it (#10).
  * - In closing, input is closed in both modes.
  *
  * The interviewer speaks while an output is being produced or its audio plays, as the execution

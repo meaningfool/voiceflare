@@ -120,6 +120,19 @@ const serverEvent = Schema.Union([
   server({ type: Schema.Literal("output_audio_buffer.stopped"), response_id: id }),
   server({ type: Schema.Literal("output_audio_buffer.cleared"), response_id: Schema.optional(id) }),
   server({
+    type: Schema.Literal("response.output_item.added"),
+    response_id: id,
+    item: Schema.Struct({ id }),
+  }),
+  server({
+    type: Schema.Literal("conversation.item.truncated"),
+    item_id: id,
+    // Translate needs only the item: a truncation whose end it cannot read still cuts it.
+    audio_end_ms: Schema.optionalKey(
+      Schema.Finite.pipe(Schema.catchDecoding(() => Effect.succeedNone)),
+    ),
+  }),
+  server({
     type: Schema.Literal("error"),
     error: Schema.Struct({
       event_id: Schema.optional(Schema.NullOr(id)),
@@ -230,6 +243,10 @@ function toRaw(event: ServerEvent, models: RealtimeUsageModels): ServerMessage {
       return { type: event.type, response_id: event.response_id };
     case "output_audio_buffer.cleared":
       return { type: event.type, response_id: event.response_id ?? null };
+    case "response.output_item.added":
+      return { type: event.type, response_id: event.response_id, item_id: event.item.id };
+    case "conversation.item.truncated":
+      return { type: event.type, item_id: event.item_id, audio_end_ms: event.audio_end_ms ?? null };
     case "error":
       return {
         type: "error",

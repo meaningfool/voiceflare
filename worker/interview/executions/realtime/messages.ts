@@ -8,7 +8,8 @@
  * - side: the call's side connection. It sends OpenAI's client events and delivers its server
  *   events, in the shapes package 7 sends (`providerCommands.ts`) and reads (`receipts.ts`,
  *   `providerEvents.ts`). On the WebRTC call, `output_audio_buffer.stopped` is the output played
- *   at the browser and `output_audio_buffer.cleared` its audio cleared.
+ *   at the browser, `output_audio_buffer.cleared` its audio cleared, and
+ *   `conversation.item.truncated` an item of its output cut short at what had played.
  *
  * The provider keeps the conversation: no request carries history.
  *
@@ -180,6 +181,18 @@ export type ServerMessage =
   | Readonly<{ type: "output_audio_buffer.started"; response_id: string }>
   | Readonly<{ type: "output_audio_buffer.stopped"; response_id: string }>
   | Readonly<{ type: "output_audio_buffer.cleared"; response_id: string | null }>
+  /** An item of a reply's output: the item OpenAI truncates when it cuts the reply's audio. */
+  | Readonly<{ type: "response.output_item.added"; response_id: string; item_id: string }>
+  /**
+   * OpenAI truncated an item's audio at `audio_end_ms`, how much of it had played; null when it
+   * named none. On the WebRTC call it does so as it clears the audio playing on hearing speech,
+   * even with `interrupt_response` off.
+   */
+  | Readonly<{
+      type: "conversation.item.truncated";
+      item_id: string;
+      audio_end_ms: number | null;
+    }>
   | Readonly<{ type: "error"; error: Readonly<{ event_id: string | null; code: string }> }>;
 
 export type RealtimeRaw =

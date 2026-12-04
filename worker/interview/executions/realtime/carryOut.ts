@@ -12,17 +12,19 @@
  *   running other than one waiting for that reply; any other is cancelled before it is heard, and
  *   so is one of a procedure the closing or Ending abandoned, or one already cut. This is what
  *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
- * - X3, D9: every turn detection keeps `interrupt_response` off, as package 7's does: OpenAI cuts
- *   nothing when the participant starts speaking, and the Run's interruption setting decides.
- *   When it allows interruption, speech over the interviewer has Carry out cut the output playing
- *   (its reply cancelled, its audio cleared), the Record marks it cut, and the commit is a normal
- *   turn. When it does not, nothing is cut: Translate marks the commit ignored, the reply OpenAI
- *   may start on its own from it is cancelled before it is heard (OpenAI may also start none,
- *   since with `interrupt_response` off its turn detection may fail to create a response while
- *   the model is responding), and once its transcription came back, with words or failed, the
- *   item is deleted from OpenAI's conversation, so no later reply hears it. The deletion waits for
- *   the transcription so that the Record keeps the words. In closing, input is closed and nothing
- *   is cut.
+ * - X3, D9: every turn detection keeps `interrupt_response` off, as package 7's does: OpenAI
+ *   cancels no reply when the participant starts speaking, and the Run's interruption setting
+ *   decides. When it allows interruption, speech over the interviewer has Carry out cut the
+ *   output playing (its reply cancelled, its audio cleared), the Record marks it cut, and the
+ *   commit is a normal turn. When it does not, Carry out cuts nothing. OpenAI's WebRTC call may
+ *   still clear the audio playing when it hears the speech: Translate then reports that output
+ *   cut, the Record marks it cut, and Carry out sends nothing for it (#10). Translate marks the
+ *   commit ignored, the reply OpenAI may start on its own from it is cancelled before it is
+ *   heard (OpenAI may also start none, since with `interrupt_response` off its turn detection
+ *   may fail to create a response while the model is responding), and once its transcription
+ *   came back, with words or failed, the item is deleted from OpenAI's conversation, so no later
+ *   reply hears it. The deletion waits for the transcription so that the Record keeps the words.
+ *   In closing, input is closed and nothing is cut.
  * - X4: every tool call is answered at once with package 7's fixed output, before any next reply.
  *   A reply Carry out asks for keeps the tools of the session OpenAI acknowledged: every update
  *   is acknowledged before a procedure asks, and none goes out until OpenAI creates the reply.
@@ -210,6 +212,9 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "acknowledgement":
     case "connection_lost":
     case "ending_operation_outcome":
+    // OpenAI already stopped the output it cut: nothing is sent, and a procedure that waited for
+    // it to finish moves on.
+    case "output_cut":
     case "output_ended":
     case "output_played":
     case "output_text_final":
@@ -684,6 +689,7 @@ function requested(
     audio: "none",
     transcript: "",
     requestedBy: procedureId,
+    items: [],
   };
 
   return { ...work, state: { ...work.state, outputs: [...work.state.outputs, output] } };

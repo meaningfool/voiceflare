@@ -113,6 +113,29 @@ export function cleared(responseId: string | null): readonly RealtimeRaw[] {
   return [{ type: "output_audio_buffer.cleared", response_id: responseId }];
 }
 
+/** OpenAI added an item, the reply's audio message, to the reply's response. */
+export function outputItemAdded(responseId: string, itemId: string): readonly RealtimeRaw[] {
+  return [{ type: "response.output_item.added", response_id: responseId, item_id: itemId }];
+}
+
+/** OpenAI truncated an item's audio at what had played of it. */
+export function truncated(itemId: string, audioEndMs: number | null): readonly RealtimeRaw[] {
+  return [{ type: "conversation.item.truncated", item_id: itemId, audio_end_ms: audioEndMs }];
+}
+
+/**
+ * What OpenAI's WebRTC call does when it hears speech while a reply's audio plays, even with
+ * `interrupt_response` off (voice run 47372052765): it clears the audio playing and truncates the
+ * reply's item at what had played. It cancels nothing: the reply goes on being produced.
+ */
+export function clearedOnSpeech(
+  responseId: string,
+  itemId: string,
+  audioEndMs: number,
+): readonly RealtimeRaw[] {
+  return [...cleared(responseId), ...truncated(itemId, audioEndMs)];
+}
+
 /** The participant starts speaking: OpenAI's turn detection admits an input item. */
 export function speechStarted(
   itemId: string,

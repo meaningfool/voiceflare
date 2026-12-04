@@ -26,9 +26,12 @@
  *   result names the gap (decided on #1148).
  * - An output's whole text, once known before the output ends, is reported, so a restart before
  *   the end keeps it (decided on #1148), as package 7 keeps it then. Realtime reports none.
+ * - An output the provider cut on its own, before it played to its end, is reported cut, with the
+ *   text it had then: the Record marks it cut and keeps that text (X3, #10). OpenAI's Realtime
+ *   WebRTC call clears the audio playing when it hears speech, even with `interrupt_response` off.
  *
  * Piece: executions/contract
- * Implements: X7, D22, D29, D9
+ * Implements: X3, X7, D22, D29, D9
  * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import type { ResultWarning } from "../../../shared/contracts/resultWarnings.ts";
@@ -119,6 +122,18 @@ export type DriverEvent =
       text: string;
     }>
   | Readonly<{ source: "driver"; kind: "output_played"; outputId: string }>
+  /**
+   * The provider cut the output on its own before it played to its end: its stage is cut from
+   * then on, and the Record keeps the text it had produced by then, marked cut. Reported once,
+   * never for an output already played or cut, and never for one Ending's stop cut.
+   */
+  | Readonly<{
+      source: "driver";
+      kind: "output_cut";
+      outputId: string;
+      step: string;
+      text: string;
+    }>
   | Readonly<{ source: "driver"; kind: "acknowledgement"; procedureId: string }>
   | Readonly<{
       source: "driver";
@@ -163,6 +178,7 @@ export const driverEventKinds = [
   "output_text_final",
   "output_ended",
   "output_played",
+  "output_cut",
   "acknowledgement",
   "ending_operation_outcome",
   "usage_reported",
