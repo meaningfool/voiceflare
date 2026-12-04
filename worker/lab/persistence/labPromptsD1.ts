@@ -1,86 +1,71 @@
-import { z } from "zod";
+// Lab's prompt library (#1328): the prompts Lab's page edits and starts Runs with.
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { selectFirst, selectRows, write, type LabStatements } from "./labDatabase.ts";
 
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
-import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
-
-const promptRowSchema = z
-  .unknown()
-  .refine(
-    (row) =>
-      typeof row === "object" &&
-      row !== null &&
-      Object.hasOwn(row, "id") &&
-      Object.hasOwn(row, "file_name") &&
-      Object.hasOwn(row, "content"),
-    { error: "Lab prompt row requires own fields" },
-  )
-  .pipe(
-    z.strictObject({
-      id: z.string(),
-      file_name: z.string(),
-      content: z.string(),
-    }),
-  );
-
-export const decodePromptRow = boundary({
-  schema: promptRowSchema,
-  convert: (row) => ({ id: row.id, fileName: row.file_name, content: row.content }),
+/** A prompt as Lab stores it. */
+const PromptRow = Schema.Struct({
+  id: Schema.String,
+  file_name: Schema.String,
+  content: Schema.String,
 });
 
-export type LabPrompt = ReturnType<typeof decodePromptRow>;
+const labPrompt = (row: typeof PromptRow.Type) => ({
+  id: row.id,
+  fileName: row.file_name,
+  content: row.content,
+});
 
-export async function listLabPrompts(db: D1DatabaseCapability): Promise<LabPrompt[]> {
-  const rows = await db
-    .prepare("SELECT id, file_name, content FROM lab_prompts ORDER BY file_name")
-    .all();
-  return rows.results.map(decodePromptRow);
-}
+export type LabPrompt = ReturnType<typeof labPrompt>;
+
+/** Every prompt, by file name. */
+export const listLabPrompts = (): LabStatements<LabPrompt[]> =>
+  Effect.map(
+    selectRows(PromptRow, "SELECT id, file_name, content FROM lab_prompts ORDER BY file_name", []),
+    (rows) => rows.map(labPrompt),
+  );
 
 /**
  * Puts `prompts` in Lab's prompt library when the library holds no prompt. One statement checks
  * and inserts, so a library that gains a prompt in between keeps only that prompt.
  */
-export async function fillEmptyLabPromptLibrary(
-  db: D1DatabaseCapability,
-  prompts: readonly LabPrompt[],
-): Promise<void> {
-  await db
-    .prepare(
-      "INSERT INTO lab_prompts (id, file_name, content) SELECT json_extract(value, '$.id'), json_extract(value, '$.fileName'), json_extract(value, '$.content') FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM lab_prompts)",
-    )
-    .bind(JSON.stringify(prompts))
-    .run();
-}
+export const fillEmptyLabPromptLibrary = (prompts: readonly LabPrompt[]): LabStatements<number> =>
+  write(
+    "INSERT INTO lab_prompts (id, file_name, content) SELECT json_extract(value, '$.id'), json_extract(value, '$.fileName'), json_extract(value, '$.content') FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM lab_prompts) RETURNING id",
+    [JSON.stringify(prompts)],
+  );
 
-export async function createLabPrompt(
-  db: D1DatabaseCapability,
+/** A new prompt under `fileName`; null when another prompt has that name in any case. */
+export const createLabPrompt = (
   fileName: string,
   content: string,
-): Promise<LabPrompt | null> {
-  const id = crypto.randomUUID();
-  const result = await db
-    .prepare(
-      "INSERT INTO lab_prompts (id, file_name, content) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM lab_prompts WHERE lower(file_name) = lower(?)) ON CONFLICT DO NOTHING",
-    )
-    .bind(id, fileName, content, fileName)
-    .run();
-  if (result.meta?.changes !== 1) return null;
-  return { id, fileName, content };
-}
+): LabStatements<LabPrompt | null> =>
+  Effect.gen(function* () {
+    const id = crypto.randomUUID();
 
-export async function updateLabPrompt(
-  db: D1DatabaseCapability,
-  id: string,
-  content: string,
-): Promise<LabPrompt | null> {
-  const result = await db
-    .prepare("UPDATE lab_prompts SET content = ? WHERE id = ?")
-    .bind(content, id)
-    .run();
-  if (result.meta?.changes !== 1) return null;
-  const row = await db
-    .prepare("SELECT id, file_name, content FROM lab_prompts WHERE id = ?")
-    .bind(id)
-    .first();
-  return row === null ? null : decodePromptRow(row);
-}
+    const created = yield* write(
+      "INSERT INTO lab_prompts (id, file_name, content) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM lab_prompts WHERE lower(file_name) = lower(?)) ON CONFLICT DO NOTHING RETURNING id",
+      [id, fileName, content, fileName],
+    );
+
+    return created === 1 ? { id, fileName, content } : null;
+  });
+
+/** The prompt `id` with new content; null when Lab holds no such prompt. */
+export const updateLabPrompt = (id: string, content: string): LabStatements<LabPrompt | null> =>
+  Effect.gen(function* () {
+    const updated = yield* write("UPDATE lab_prompts SET content = ? WHERE id = ? RETURNING id", [
+      content,
+      id,
+    ]);
+
+    if (updated !== 1) return null;
+
+    const row = yield* selectFirst(
+      PromptRow,
+      "SELECT id, file_name, content FROM lab_prompts WHERE id = ?",
+      [id],
+    );
+
+    return row === null ? null : labPrompt(row);
+  });

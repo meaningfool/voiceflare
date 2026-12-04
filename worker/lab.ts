@@ -1,189 +1,60 @@
-import { corsHeaders, jsonResponse } from "./shared/http.ts";
-import { handleHealth } from "./shared/routes/health.ts";
-import {
-  handleLabRunStart,
-  handleLabConversationSelections,
-  handleLabRuntimeConnection,
-  handleLabRuntimeClose,
-  handleLabRuntimeHealth,
-  handleLabRuntimeStartup,
-  handleLabRuntimePresence,
-  handleLabRuntimeMediaReady,
-  handleLabRuntimeMediaAttachment,
-  handleLabRuntimeEvents,
-} from "./lab/routes/labRuntime.ts";
-import { handleLabStorageRoute } from "./lab/routes/labStorage.ts";
-import { handleLabCascadeProviders } from "./lab/routes/labCascadeProviders.ts";
-import { purgeExpiredRunDiagnosticEvents } from "./shared/persistence/runDiagnosticsD1.ts";
-import type { LabEnvironmentCapabilities } from "./lab/types.ts";
+// Lab (#1328), an Effect Worker in Alchemy's class form, which runs only on a local stage: it serves
+// `/_api` as an `HttpApi` and its page (worker/lab/labApi.ts), calls Runtime's RPC methods for Lab,
+// receives Runtime's deliveries for its Runs as RPC methods (worker/lab/labDeliveries.ts), and
+// hosts each Run's startup deadline as an Effect Durable Object on Alchemy's callbacks
+// (worker/lab/labStartupDeadline.ts). Its classes are worker/labWorker.ts.
+//
+// Its bindings: Lab's database, yielded and read through Effect SQL; Runtime, which it calls and
+// which binds it back; its startup-deadline objects; and its page's built files. Its props on the
+// stage are stack/lab.ts.
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as SQL from "@alchemy.run/cloudflare/D1/SQL";
+import * as Effect from "effect/Effect";
+import { LabDb } from "../stack/databases.ts";
+import { labProps } from "../stack/lab.ts";
+import { Lab, LabStartupDeadline } from "./labWorker.ts";
+import { labHttp } from "./lab/labApi.ts";
+import { labDeliveries } from "./lab/labDeliveries.ts";
+import { labStartupDeadline } from "./lab/labStartupDeadline.ts";
+import type { LabFetchBinding } from "./lab/types.ts";
+import type { LabRuntimeBinding } from "./shared/contracts/runtime.ts";
 
-export { LabStartupDeadline } from "./lab/labStartupDeadline.ts";
-export { LabRuntimeCallbacks } from "./lab/labRuntimeCallbacks.ts";
+export { LabStartupDeadline } from "./labWorker.ts";
 
-const labServiceName = "lab";
+/** What Lab reads of its environment: Runtime's binding and its page's files, where bound. */
+type LabBindings = Readonly<{
+  RUNTIME_WORKER?: LabRuntimeBinding;
+  ASSETS?: LabFetchBinding;
+}>;
 
-export const labWorkerTestHarness = {
-  async fetch(request: Request, env: LabEnvironmentCapabilities): Promise<Response> {
-    const url = new URL(request.url);
+export default Lab.make(
+  labProps(import.meta.url),
+  Effect.gen(function* () {
+    const sql = yield* SQL.D1(yield* Cloudflare.D1.QueryDatabase(LabDb));
+    const deadlines = yield* LabStartupDeadline;
+    const env: LabBindings = yield* Cloudflare.Workers.WorkerEnvironment;
+    const deadline = (runId: string) => deadlines.getByName(runId);
+    // Lab's routes await their calls to the startup deadlines with the Worker's services, each in
+    // a scope of its own.
+    const services = yield* Effect.context<never>();
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: corsHeaders(request, env),
-      });
-    }
+    const run = <A, E>(call: Effect.Effect<A, E>) =>
+      Effect.runPromiseWith(services)(Effect.scoped(call));
 
-    if (request.method === "GET" && url.pathname === "/health") {
-      return handleHealth(request, env, labServiceName, {
-        hasRuntimeWorkerBinding: env.RUNTIME_WORKER !== undefined,
-        hasLabDatabaseBinding: env.LAB_DB !== undefined,
-      });
-    }
-
-    if (request.method === "GET" && url.pathname === "/_api/conversation-selections") {
-      return handleLabConversationSelections(request, env);
-    }
-
-    if (request.method === "GET" && url.pathname === "/_api/cascade-providers") {
-      return handleLabCascadeProviders(request, env);
-    }
-
-    if (request.method === "GET" && isLabInternalPath(url.pathname, "/runtime/health")) {
-      return handleLabRuntimeHealth(request, env);
-    }
-
-    if (request.method === "POST" && isLabInternalPath(url.pathname, "/runtime/runs")) {
-      return handleLabRunStart(request, env);
-    }
-
-    if (
-      request.method === "POST" &&
-      /^\/_api\/runtime\/runs\/[^/]+\/connection$/.test(url.pathname)
-    ) {
-      return handleLabRuntimeConnection(request, env);
-    }
-
-    if (request.method === "GET" && /^\/_api\/runtime\/runs\/[^/]+\/startup$/.test(url.pathname)) {
-      return handleLabRuntimeStartup(request, env);
-    }
-
-    if (request.method === "POST" && isLabRuntimeClosePath(url.pathname)) {
-      return handleLabRuntimeClose(request, env);
-    }
-
-    if (
-      request.method === "POST" &&
-      /^\/_api\/runtime\/runs\/[^/]+\/media-ready$/.test(url.pathname)
-    ) {
-      return handleLabRuntimeMediaReady(request, env);
-    }
-
-    if (request.method === "GET" && /^\/_api\/runtime\/runs\/[^/]+\/media$/.test(url.pathname)) {
-      return handleLabRuntimeMediaAttachment(request, env);
-    }
-
-    if (request.method === "POST" && isLabInternalPath(url.pathname, "/runtime/presence")) {
-      return handleLabRuntimePresence(request, env);
-    }
-
-    if (request.method === "GET" && isLabInternalPath(url.pathname, "/runtime/events")) {
-      return handleLabRuntimeEvents(request, env);
-    }
-
-    const labStorageResponse = await handleLabStorageRoute(request, env);
-
-    if (labStorageResponse !== null) {
-      return labStorageResponse;
-    }
-
-    if (request.method === "GET" || request.method === "HEAD") {
-      if (hasAssetsBinding(env) && isAssetRoute(url.pathname)) {
-        return env.ASSETS.fetch(request);
-      }
-
-      if (isBrowserNavigation(request)) {
-        return htmlNotFoundResponse(request);
-      }
-    }
-
-    return jsonResponse(request, env, { error: "not_found" }, 404);
-  },
-
-  async scheduled(controller: ScheduledController, env: LabEnvironmentCapabilities) {
-    if (env.LAB_DB === undefined) {
-      throw new Error("missing_lab_database");
-    }
-
-    const result = await purgeExpiredRunDiagnosticEvents(env.LAB_DB, {
-      now: controller.scheduledTime,
-    });
-
-    console.log(
-      JSON.stringify({
-        event: "run_diagnostics_retention_purged",
-        service: labServiceName,
-        scheduledTime: controller.scheduledTime,
-        deletedRunEventCount: result.deletedCount,
+    return {
+      ...labDeliveries({
+        sql,
+        wake: (runId) => deadline(runId).wake(runId).pipe(Effect.orDie),
       }),
-    );
-  },
-} satisfies ExportedHandler<LabEnvironmentCapabilities>;
-
-export default {
-  fetch(request: Request, env: LabEnv, _ctx: ExecutionContext): Promise<Response> {
-    return labWorkerTestHarness.fetch(request, env);
-  },
-
-  scheduled(controller: ScheduledController, env: LabEnv, _ctx: ExecutionContext): Promise<void> {
-    return labWorkerTestHarness.scheduled(controller, env);
-  },
-} satisfies ExportedHandler<LabEnv>;
-
-function isAssetRoute(pathname: string): boolean {
-  return pathname === "/" || pathname.startsWith("/assets/");
-}
-
-function isLabInternalPath(pathname: string, suffix: string): boolean {
-  return pathname === `/_api${suffix}`;
-}
-
-function isLabRuntimeClosePath(pathname: string): boolean {
-  return /^\/_api\/runtime\/runs\/[^/]+\/complete$/.test(pathname);
-}
-
-function hasAssetsBinding(
-  env: LabEnvironmentCapabilities,
-): env is LabEnvironmentCapabilities & Required<Pick<LabEnvironmentCapabilities, "ASSETS">> {
-  return env.ASSETS !== undefined && typeof env.ASSETS.fetch === "function";
-}
-
-function isBrowserNavigation(request: Request): boolean {
-  return (
-    request.headers.get("Sec-Fetch-Mode") === "navigate" ||
-    request.headers.get("Accept")?.includes("text/html") === true
-  );
-}
-
-function htmlNotFoundResponse(request: Request): Response {
-  return new Response(request.method === "HEAD" ? null : notFoundHtml(), {
-    status: 404,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-    },
-  });
-}
-
-function notFoundHtml(): string {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>404 Not Found</title>
-  </head>
-  <body>
-    <h1>404 Not Found</h1>
-  </body>
-</html>`;
-}
+      fetch: labHttp({
+        LAB_DB: sql,
+        RUNTIME_WORKER: env.RUNTIME_WORKER,
+        ASSETS: env.ASSETS,
+        LAB_STARTUP_DEADLINE: {
+          arm: (runId, expiresAt) => run(deadline(runId).arm(runId, expiresAt)),
+          wake: (runId) => run(deadline(runId).wake(runId)),
+        },
+      }),
+    };
+  }).pipe(Effect.provide([labStartupDeadline, Cloudflare.D1.QueryDatabaseBinding])),
+);

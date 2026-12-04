@@ -1,13 +1,11 @@
-import type {
-  ExecutionObservation,
-  ProviderObservationOrder,
-} from "../../runtime/interviewFinalizationModel.ts";
+import type { ExecutionObservation, ProviderObservationOrder } from "./observations.ts";
 
 /**
  * What the Realtime kit reads from one provider event: a report for Runtime, or the
  * participant's speech starting or stopping, which only the kit reads (its input closure).
  */
 export type RealtimeObservation = ExecutionObservation | SpeechObservation;
+
 type SpeechObservation = ProviderObservationOrder &
   Readonly<{ kind: "speech_started" | "speech_stopped"; at: number }>;
 
@@ -15,6 +13,7 @@ type SpeechObservation = ProviderObservationOrder &
 export function runtimeReport(observation: RealtimeObservation): ExecutionObservation {
   if (!isSpeech(observation)) return observation;
   const { kind: _speech, ...report } = observation;
+
   return { ...report, kind: "session_activity_observed" };
 }
 

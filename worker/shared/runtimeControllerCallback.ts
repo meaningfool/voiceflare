@@ -1,11 +1,5 @@
-import {
-  runtimeDiagnosticRecordSchema,
-  type RuntimeDiagnosticRecord,
-} from "./contracts/runtimeDiagnostics.ts";
-import { z } from "zod";
-import { resultWarningSchema, type ResultWarning } from "./contracts/resultWarnings.ts";
+import { Schema } from "effect";
 
-import { boundary } from "../../tools/boundary-contracts/boundary-contracts.mjs";
 import type {
   RuntimeTranscriptSnapshot,
   RuntimeTranscriptSnapshotRef,
@@ -19,10 +13,10 @@ export type {
   RuntimeTranscriptTurn,
 } from "./runtimeTranscriptSnapshot.ts";
 
-export const runtimeCompletedCallbackType = "runtimeCompleted";
 export const runtimeTranscriptUpdatedCallbackType = "runtimeTranscriptUpdated";
 
 export const runtimeTerminalOutcomes = Object.freeze(["ended", "failed"] as const);
+
 export const runtimeEndReasons = Object.freeze([
   "participant_stopped",
   "timebox_reached",
@@ -32,6 +26,7 @@ export const runtimeEndReasons = Object.freeze([
 ] as const);
 
 export type RuntimeTerminalOutcome = (typeof runtimeTerminalOutcomes)[number];
+
 export type RuntimeEndReason = (typeof runtimeEndReasons)[number];
 
 export {
@@ -41,29 +36,11 @@ export {
   type RuntimeWarning,
 } from "./contracts/resultWarnings.ts";
 
-export type RuntimeCompletion = Readonly<{
-  runId: string;
-  outcome: RuntimeTerminalOutcome;
-  endReason: RuntimeEndReason;
-  source: string;
-  endingStartedAt: number;
-  endedAt: number;
-  finalizedAt: number;
-  transcriptSnapshot: RuntimeTranscriptSnapshotRef;
-  warnings: readonly ResultWarning[];
-}>;
-
 export type RuntimeTranscriptUpdatedCallback = Readonly<{
   version: 2;
   type: typeof runtimeTranscriptUpdatedCallbackType;
   runId: string;
   snapshot: RuntimeTranscriptSnapshot;
-}>;
-
-export type RuntimeCompletedCallback = Readonly<{
-  version: 2;
-  type: typeof runtimeCompletedCallbackType;
-  completion: RuntimeCompletion;
 }>;
 
 export type SnapshotReceiptStatus = "stored" | "idempotent" | "stale" | "conflict" | "sealed";
@@ -96,99 +73,93 @@ type RuntimeTranscriptPayloadWithValidatedTurns = Readonly<{
   turns: readonly RuntimeTranscriptTurn[];
 }>;
 
-export type RuntimeEventRecordEnvelope = RuntimeDiagnosticRecord;
-
 type TranscriptPayloadOptions = Readonly<{
   requireTranscriptTurns?: boolean;
 }>;
 
-interface RuntimeTranscriptTurnGuard {
-  (value: unknown): value is RuntimeTranscriptTurn;
-}
+const runtimeTerminalOutcomeSchema = Schema.Literals(runtimeTerminalOutcomes);
+const runtimeEndReasonSchema = Schema.Literals(runtimeEndReasons);
 
-interface RuntimeTranscriptSnapshotRefGuard {
-  (value: unknown): value is RuntimeTranscriptSnapshotRef;
-}
+const runtimeCallbackRunIdSchema = Schema.String.check(
+  Schema.makeFilter((value: string) => value.trim().length > 0, { expected: "a non-blank Run id" }),
+);
 
-interface ResultWarningGuard {
-  (value: unknown): value is ResultWarning;
-}
+const runtimeTranscriptDigestSchema = Schema.String.check(
+  Schema.isPattern(/^sha256:[0-9a-f]{64}$/),
+);
 
-interface RuntimeTerminalOutcomeGuard {
-  (value: unknown): value is RuntimeTerminalOutcome;
-}
+const nonNegativeSafeIntegerSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-interface RuntimeEndReasonGuard {
-  (value: unknown): value is RuntimeEndReason;
-}
+/**
+ * A turn as a Runtime delivers it, and as Lab stores it: with its step, ids and flags
+ * since #1273, or role and text only, as a Runtime released before it delivers and as turns
+ * stored before it hold. A turn keeps every field of its role, or role and text alone; any other
+ * field is dropped, as before, so the digest a receiver computes covers only these.
+ */
+export const runtimeTranscriptTurnSchema = Schema.Union([
+  Schema.Struct({
+    role: Schema.Literal("participant"),
+    text: Schema.String,
+    step: Schema.String,
+    commitId: Schema.String,
+    ignored: Schema.Boolean,
+  }),
+  Schema.Struct({
+    role: Schema.Literal("conversationAgent"),
+    text: Schema.String,
+    step: Schema.String,
+    outputId: Schema.String,
+    replyId: Schema.NullOr(Schema.String),
+    cut: Schema.Boolean,
+    outputTokens: Schema.NullOr(nonNegativeSafeIntegerSchema),
+  }),
+  Schema.Struct({
+    role: Schema.Literals(["participant", "conversationAgent"]),
+    text: Schema.String,
+  }),
+]);
 
-const runtimeTerminalOutcomeSchema = z.enum(runtimeTerminalOutcomes);
-const runtimeEndReasonSchema = z.enum(runtimeEndReasons);
-const runtimeCallbackRunIdSchema = z.string().refine((value) => value.trim().length > 0);
-const runtimeTranscriptDigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
-const nonNegativeSafeIntegerSchema = z.number().int().safe().nonnegative();
-const finiteIntegerSchema = z.number().int().safe().finite();
-const runtimeTranscriptTurnSchema = z.object({
-  role: z.enum(["participant", "conversationAgent"]),
-  text: z.string(),
+const runtimeTranscriptPayloadSchema = Schema.Struct({ turns: Schema.Array(Schema.Unknown) });
+
+const validatedRuntimeTranscriptPayloadSchema = Schema.Struct({
+  turns: Schema.Array(runtimeTranscriptTurnSchema),
 });
-const runtimeTranscriptPayloadSchema = z.object({ turns: z.array(z.unknown()) });
-const validatedRuntimeTranscriptPayloadSchema = z.object({
-  turns: z.array(runtimeTranscriptTurnSchema),
-});
-const runtimeTranscriptSnapshotRefSchema = z.object({
+
+const runtimeTranscriptSnapshotRefSchema = Schema.Struct({
   revision: nonNegativeSafeIntegerSchema,
   digest: runtimeTranscriptDigestSchema,
   turnCount: nonNegativeSafeIntegerSchema,
 });
-const runtimeTranscriptSnapshotSchema = z
-  .object({
-    revision: nonNegativeSafeIntegerSchema,
-    digest: runtimeTranscriptDigestSchema,
-    turnCount: nonNegativeSafeIntegerSchema,
-    transcript: validatedRuntimeTranscriptPayloadSchema,
-  })
-  .refine((snapshot) => snapshot.turnCount === snapshot.transcript.turns.length);
-const runtimeCompletionSchema = z.object({
-  runId: runtimeCallbackRunIdSchema,
-  outcome: runtimeTerminalOutcomeSchema,
-  endReason: runtimeEndReasonSchema,
-  source: z.string(),
-  endingStartedAt: finiteIntegerSchema,
-  endedAt: finiteIntegerSchema,
-  finalizedAt: finiteIntegerSchema,
-  transcriptSnapshot: runtimeTranscriptSnapshotRefSchema,
-  warnings: z.array(resultWarningSchema),
-});
-const runtimeTranscriptUpdatedCallbackSchema = z.object({
-  version: z.literal(2),
-  type: z.literal(runtimeTranscriptUpdatedCallbackType),
+
+const runtimeTranscriptSnapshotSchema = Schema.Struct({
+  revision: nonNegativeSafeIntegerSchema,
+  digest: runtimeTranscriptDigestSchema,
+  turnCount: nonNegativeSafeIntegerSchema,
+  transcript: validatedRuntimeTranscriptPayloadSchema,
+}).check(
+  Schema.makeFilter((snapshot) => snapshot.turnCount === snapshot.transcript.turns.length, {
+    expected: "a turn count that counts the transcript's turns",
+  }),
+);
+
+const runtimeTranscriptUpdatedCallbackSchema = Schema.Struct({
+  version: Schema.Literal(2),
+  type: Schema.Literal(runtimeTranscriptUpdatedCallbackType),
   runId: runtimeCallbackRunIdSchema,
   snapshot: runtimeTranscriptSnapshotSchema,
 });
-const runtimeCompletedCallbackSchema = z
-  .object({
-    version: z.literal(2),
-    type: z.literal(runtimeCompletedCallbackType),
-    completion: runtimeCompletionSchema,
-    runId: z.unknown().optional(),
-  })
-  .refine((callback) => !Object.hasOwn(callback, "runId"));
-const runtimeEventRecordEnvelopeSchema = runtimeDiagnosticRecordSchema;
 
-export const isRuntimeTerminalOutcome: RuntimeTerminalOutcomeGuard = (
-  value,
-): value is RuntimeTerminalOutcome => runtimeTerminalOutcomeSchema.safeParse(value).success;
+export const isRuntimeTerminalOutcome: (value: unknown) => value is RuntimeTerminalOutcome =
+  Schema.is(runtimeTerminalOutcomeSchema);
 
-export const isRuntimeEndReason: RuntimeEndReasonGuard = (value): value is RuntimeEndReason =>
-  runtimeEndReasonSchema.safeParse(value).success;
+export const isRuntimeEndReason: (value: unknown) => value is RuntimeEndReason =
+  Schema.is(runtimeEndReasonSchema);
 
-export const isResultWarning: ResultWarningGuard = (value): value is ResultWarning =>
-  resultWarningSchema.safeParse(value).success;
+export const isRuntimeTranscriptTurn: (value: unknown) => value is RuntimeTranscriptTurn =
+  Schema.is(runtimeTranscriptTurnSchema);
 
-export const isRuntimeTranscriptTurn: RuntimeTranscriptTurnGuard = (
-  value,
-): value is RuntimeTranscriptTurn => runtimeTranscriptTurnSchema.safeParse(value).success;
+const isTranscriptPayload = Schema.is(runtimeTranscriptPayloadSchema);
+const isValidatedTranscriptPayload = Schema.is(validatedRuntimeTranscriptPayloadSchema);
 
 export function isRuntimeTranscriptPayload(
   value: unknown,
@@ -206,27 +177,16 @@ export function isRuntimeTranscriptPayload<Value>(
   value: Value,
   { requireTranscriptTurns = false }: TranscriptPayloadOptions = {},
 ): value is Value & RuntimeTranscriptPayload {
-  return requireTranscriptTurns
-    ? validatedRuntimeTranscriptPayloadSchema.safeParse(value).success
-    : runtimeTranscriptPayloadSchema.safeParse(value).success;
+  return requireTranscriptTurns ? isValidatedTranscriptPayload(value) : isTranscriptPayload(value);
 }
 
-export const isRuntimeTranscriptSnapshotRef: RuntimeTranscriptSnapshotRefGuard = (
-  value,
-): value is RuntimeTranscriptSnapshotRef =>
-  runtimeTranscriptSnapshotRefSchema.safeParse(value).success;
+export const isRuntimeTranscriptSnapshotRef: (
+  value: unknown,
+) => value is RuntimeTranscriptSnapshotRef = Schema.is(runtimeTranscriptSnapshotRefSchema);
 
-export const decodeRuntimeTranscriptUpdatedCallback = boundary({
-  schema: z.json().pipe(runtimeTranscriptUpdatedCallbackSchema),
-  convert: (callback): RuntimeTranscriptUpdatedCallback => callback,
-});
-
-export const decodeRuntimeCompletedCallback = boundary({
-  schema: z.preprocess((value) => z.json().parse(value), runtimeCompletedCallbackSchema),
-  convert: (callback): RuntimeCompletedCallback => callback,
-});
-
-export const decodeRuntimeEventRecordEnvelope = boundary({
-  schema: runtimeEventRecordEnvelopeSchema,
-  convert: (record): RuntimeEventRecordEnvelope => record,
-});
+/** A transcript callback, read from JSON: fields the callback does not name are dropped. */
+export const decodeRuntimeTranscriptUpdatedCallback: (
+  raw: unknown,
+) => RuntimeTranscriptUpdatedCallback = Schema.decodeUnknownSync(
+  Schema.Json.pipe(Schema.decodeTo(runtimeTranscriptUpdatedCallbackSchema)),
+);

@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Schema } from "effect";
+import { closedStruct, serialized } from "../structs.ts";
 
 /**
  * The Cascade browser media profile: Runtime's own media protocol between a Cascade
@@ -21,27 +21,34 @@ export const cascadeMediaInputFormat = Object.freeze({
   channels: 1,
 } as const);
 
-const identity = z.string().min(1);
-const outputFormatSchema = z.strictObject({
-  encoding: z.literal(cascadeMediaOutputFormat.encoding),
-  sampleRate: z.literal(cascadeMediaOutputFormat.sampleRate),
-  channels: z.literal(cascadeMediaOutputFormat.channels),
+const identity = Schema.NonEmptyString;
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const audio = Schema.String.check(Schema.isBase64());
+
+// The formats and the reply refuse a field they do not name, whatever the decode around them
+// does with fields its own contract leaves out.
+const outputFormatSchema = closedStruct({
+  encoding: Schema.Literal(cascadeMediaOutputFormat.encoding),
+  sampleRate: Schema.Literal(cascadeMediaOutputFormat.sampleRate),
+  channels: Schema.Literal(cascadeMediaOutputFormat.channels),
 });
-const inputFormatSchema = z.strictObject({
-  encoding: z.literal(cascadeMediaInputFormat.encoding),
-  sampleRate: z.literal(cascadeMediaInputFormat.sampleRate),
-  channels: z.literal(cascadeMediaInputFormat.channels),
+
+const inputFormatSchema = closedStruct({
+  encoding: Schema.Literal(cascadeMediaInputFormat.encoding),
+  sampleRate: Schema.Literal(cascadeMediaInputFormat.sampleRate),
+  channels: Schema.Literal(cascadeMediaInputFormat.channels),
 });
 
 /** The browser's Start connection input: the profile needs no native negotiation. */
-export const cascadeMediaConnectionInputSchema = z.strictObject({});
+export const cascadeMediaConnectionInputSchema = Schema.Record(Schema.String, Schema.Never);
 
 /** Runtime's Start reply: the output format the browser plays and the input format it sends. */
-export const cascadeMediaConnectionReplySchema = z.strictObject({
+export const cascadeMediaConnectionReplySchema = closedStruct({
   output: outputFormatSchema,
   input: inputFormatSchema,
 });
-export type CascadeMediaConnectionReply = z.output<typeof cascadeMediaConnectionReplySchema>;
+
+export type CascadeMediaConnectionReply = typeof cascadeMediaConnectionReplySchema.Type;
 
 /**
  * Messages from the media session to the browser. Each interviewer output is identified,
@@ -52,80 +59,63 @@ export type CascadeMediaConnectionReply = z.output<typeof cascadeMediaConnection
  * opportunity: the browser streams its microphone for it once the output it names, if any,
  * has finished playing locally, and stops at `input.closed` for that opportunity.
  */
-export const cascadeMediaServerMessageSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("output.started"), outputId: identity }),
-  z.strictObject({
-    type: z.literal("output.audio"),
+export const cascadeMediaServerMessageSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("output.started"), outputId: identity }),
+  Schema.Struct({
+    type: Schema.Literal("output.audio"),
     outputId: identity,
-    sequence: z.number().int().nonnegative(),
-    audio: z.base64(),
+    sequence: count,
+    audio,
   }),
-  z.strictObject({
-    type: z.literal("output.ended"),
-    outputId: identity,
-    chunkCount: z.number().int().nonnegative(),
-  }),
-  z.strictObject({ type: z.literal("output.cancelled"), outputId: identity }),
-  z.strictObject({ type: z.literal("output.failed"), outputId: identity, code: identity }),
-  z.strictObject({
-    type: z.literal("input.listening"),
+  Schema.Struct({ type: Schema.Literal("output.ended"), outputId: identity, chunkCount: count }),
+  Schema.Struct({ type: Schema.Literal("output.cancelled"), outputId: identity }),
+  Schema.Struct({ type: Schema.Literal("output.failed"), outputId: identity, code: identity }),
+  Schema.Struct({
+    type: Schema.Literal("input.listening"),
     opportunityId: identity,
-    afterOutputId: identity.nullable(),
+    afterOutputId: Schema.NullOr(identity),
   }),
-  z.strictObject({ type: z.literal("input.closed"), opportunityId: identity }),
+  Schema.Struct({ type: Schema.Literal("input.closed"), opportunityId: identity }),
 ]);
-export type CascadeMediaServerMessage = z.output<typeof cascadeMediaServerMessageSchema>;
 
-const serialized = z.preprocess((value) => {
-  const parsed: unknown = JSON.parse(JSON.stringify(value ?? null));
-  return parsed;
-}, z.unknown());
+export type CascadeMediaServerMessage = typeof cascadeMediaServerMessageSchema.Type;
 
 /** The Cascade browser's decoder of one parsed media-session message. */
-export const decodeCascadeMediaServerMessage = boundary({
-  schema: serialized.pipe(cascadeMediaServerMessageSchema),
-  convert: (value) => value,
-});
+export const decodeCascadeMediaServerMessage = Schema.decodeUnknownSync(
+  serialized(cascadeMediaServerMessageSchema),
+  { onExcessProperty: "error" },
+);
 
-/** The Cascade browser's decoder of an accepted Start: Runtime's reply for this profile. */
-export const decodeCascadeMediaStartReply = boundary({
-  schema: serialized.pipe(
-    z.object({
-      runId: identity,
-      exchangeId: identity,
-      acceptance: z.literal("accepted"),
-      reply: cascadeMediaConnectionReplySchema,
-    }),
-  ),
-  convert: (value) => value,
-});
+/**
+ * An accepted Start: Runtime's reply for this profile. The envelope leaves out fields it does not
+ * name, such as Runtime's diagnostics.
+ */
+export const cascadeMediaStartReplySchema = serialized(
+  Schema.Struct({
+    runId: identity,
+    exchangeId: identity,
+    acceptance: Schema.Literal("accepted"),
+    reply: cascadeMediaConnectionReplySchema,
+  }),
+);
+
+/** The Cascade browser's decoder of an accepted Start. */
+export const decodeCascadeMediaStartReply = Schema.decodeUnknownSync(cascadeMediaStartReplySchema);
 
 /**
  * The browser's message to the media session: microphone audio in the input format,
  * ordinary silence included, for the listening opportunity it names.
  */
-export const cascadeMediaClientMessageSchema = z.strictObject({
-  type: z.literal("input.audio"),
+export const cascadeMediaClientMessageSchema = Schema.Struct({
+  type: Schema.Literal("input.audio"),
   opportunityId: identity,
-  audio: z.base64(),
+  audio,
 });
-export type CascadeMediaClientMessage = z.output<typeof cascadeMediaClientMessageSchema>;
+
+export type CascadeMediaClientMessage = typeof cascadeMediaClientMessageSchema.Type;
 
 /** The media session's decoder of one WebSocket text message from the attached browser. */
-export const decodeCascadeMediaClientMessage = boundary({
-  schema: z.string().transform((text, context): CascadeMediaClientMessage => {
-    let parsed;
-    try {
-      parsed = z.json().parse(JSON.parse(text));
-    } catch {
-      context.addIssue({ code: "custom", message: "The media message is not JSON" });
-      return z.NEVER;
-    }
-    const message = cascadeMediaClientMessageSchema.safeParse(parsed);
-    if (message.success) return message.data;
-    for (const issue of message.error.issues)
-      context.addIssue({ code: "custom", message: issue.message, path: issue.path });
-    return z.NEVER;
-  }),
-  convert: (value) => value,
-});
+export const decodeCascadeMediaClientMessage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(cascadeMediaClientMessageSchema),
+  { onExcessProperty: "error" },
+);

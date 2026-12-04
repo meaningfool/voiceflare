@@ -1,19 +1,22 @@
-import { z } from "zod";
+import { Option } from "effect";
 
-/** A provider message's JSON text, validated by `schema` once parsed. */
-export function jsonText<T extends z.ZodType>(schema: T) {
-  return z.string().transform((text, context): z.output<T> => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      context.addIssue({ code: "custom", message: "The provider message is not JSON" });
-      return z.NEVER;
-    }
-    const accepted = schema.safeParse(parsed);
-    if (accepted.success) return accepted.data;
-    for (const issue of accepted.error.issues)
-      context.addIssue({ code: "custom", message: issue.message, path: issue.path });
-    return z.NEVER;
+/**
+ * What one provider message decodes to: the adapter's own value, or the code a message it cannot
+ * read fails its operation with. Provider messages evolve independently of Runtime, so each
+ * decoder accepts a finite list of message shapes, ignores the fields it does not read, and
+ * refuses anything else with its provider's code.
+ */
+export type ProviderDecoded<Value> =
+  | Readonly<{ ok: true; value: Value }>
+  | Readonly<{ ok: false; error: Readonly<{ code: string }> }>;
+
+/** A decoded provider message, or the provider's code for one its decoder refused. */
+export function providerDecoded<Value>(
+  decoded: Option.Option<Value>,
+  code: string,
+): ProviderDecoded<Value> {
+  return Option.match(decoded, {
+    onNone: () => ({ ok: false, error: { code } }),
+    onSome: (value) => ({ ok: true, value }),
   });
 }

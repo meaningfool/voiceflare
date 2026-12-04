@@ -16,11 +16,13 @@ describe("Runtime Transcript snapshots", () => {
         { role: "participant" as const, text: "  Keep the spaces.  " },
       ],
     };
+
     const reference = {
       revision: 7,
       digest: "sha256:0a11a5190b328ee62b08747a9a0d7f8f74109ebdbc1dcb2e6b43dd02a69b1104",
       turnCount: 2,
     };
+
     expect(canonicalizeRuntimeTranscript(transcript)).toBe(
       '{"turns":[{"role":"conversationAgent","text":"A closing question."},{"role":"participant","text":"  Keep the spaces.  "}]}',
     );
@@ -29,12 +31,44 @@ describe("Runtime Transcript snapshots", () => {
     expect(snapshot).toEqual({ ...reference, transcript });
     expect(toTranscriptSnapshotRef(snapshot)).toEqual(reference);
     expect(matchesTranscriptSnapshotRef(snapshot, reference)).toBe(true);
+
     for (const mismatched of [
       { ...reference, revision: 8 },
       { ...reference, digest: "sha256:wrong" },
       { ...reference, turnCount: 1 },
     ])
       expect(matchesTranscriptSnapshotRef(snapshot, mismatched)).toBe(false);
+  });
+  // Lab and Product compute the digest of what a Runtime sends, so every version writes each
+  // turn's fields in its role's order, whatever order they arrive in (#1273).
+  it("matches the fixed vector of turns with their step, ids and flags, in each role's field order", async () => {
+    const transcript = {
+      turns: [
+        {
+          outputTokens: 12,
+          cut: false,
+          replyId: null,
+          outputId: "reply-1",
+          step: "closing",
+          text: "A closing question.",
+          role: "conversationAgent" as const,
+        },
+        {
+          ignored: true,
+          commitId: "item-1",
+          step: "question-1",
+          text: "  Keep the spaces.  ",
+          role: "participant" as const,
+        },
+      ],
+    };
+
+    expect(canonicalizeRuntimeTranscript(transcript)).toBe(
+      '{"turns":[{"role":"conversationAgent","text":"A closing question.","step":"closing","outputId":"reply-1","replyId":null,"cut":false,"outputTokens":12},{"role":"participant","text":"  Keep the spaces.  ","step":"question-1","commitId":"item-1","ignored":true}]}',
+    );
+    await expect(computeRuntimeTranscriptDigest(transcript)).resolves.toBe(
+      "sha256:1ea9b694e106eede9bdaa34e0492d099008698b1df92f5739775c122d99035f1",
+    );
   });
   it("matches the independent empty revision-zero vector", async () => {
     await expect(createRuntimeTranscriptSnapshot(0, { turns: [] })).resolves.toEqual({

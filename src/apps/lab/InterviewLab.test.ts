@@ -27,7 +27,6 @@ import type {
 import type { LabCascadeClientConfig } from "./cascadeClient/labCascadeClient";
 import { createWorkerLabRunStore, type LabRunDetail, type LabRunStore } from "./data/labRunStore";
 import { RUNTIME_WORKER_UNAVAILABLE_MESSAGE } from "./realtimeClient/realtimeSignaling";
-import type { RuntimeDiagnosticsStore } from "./data/runtimeDiagnosticsStore";
 import {
   type InterviewLabDependencies,
   mountInterviewLab,
@@ -53,7 +52,14 @@ const labConversationStore = {
         inputContract: "original-interview-input/v1",
         usage: [],
         warnings: [],
-        availability: { credentials: ["OPENAI_API_KEY"], missingCredentials: [] },
+        availability: {
+          parts: [
+            {
+              part: "model",
+              providers: [{ provider: "openai", credential: "OPENAI_API_KEY", held: true }],
+            },
+          ],
+        },
       },
     ],
   }),
@@ -64,66 +70,11 @@ async function mountLab(dependencies: InterviewLabDependencies): Promise<void> {
 }
 
 describe("Interview Lab status projection", () => {
-  it.each(["limited", "checked", "unknown"] as const)(
-    "shows saved Goodbye diagnostic %s independently of transcript outcome",
-    async (status) => {
-      const root = document.createElement("div");
-      document.body.append(root);
-      const run = {
-        runId: "saved-goodbye",
-        startedAt: 1000,
-        endedAt: 2000,
-        outcome: "ended" as const,
-        endReason: "timebox_reached" as const,
-        transcriptTurnCount: 0,
-        transcript: { turns: [] },
-        closingDiagnostic: {
-          status,
-          warnings: status === "limited" ? ["closing_cutoff_exhausted"] : [],
-        },
-      };
-      await mountLab({
-        appRoot: root,
-        labRealtimeClient: null,
-        labRunStore: {
-          ...createFakeLabRunStore(),
-          listLabRuns: async () => [
-            {
-              runId: run.runId,
-              startedAt: run.startedAt,
-              endedAt: run.endedAt,
-              outcome: run.outcome,
-              endReason: run.endReason,
-              transcriptTurnCount: 0,
-            },
-          ],
-          getLabRun: async () => run,
-        },
-      });
-      await runInAct(() =>
-        requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
-      );
-      await flushPromises();
-      const diagnostic = requiredElement(
-        root,
-        '[data-testid="lab-closing-diagnostic"]',
-        HTMLElement,
-      );
-      if (status === "limited")
-        expect(diagnostic.textContent).toContain("closing_cutoff_exhausted");
-      else if (status === "checked") {
-        expect(diagnostic.textContent).toContain("No closing limitation reported");
-        expect(diagnostic.textContent).not.toContain("successful");
-      } else {
-        expect(diagnostic.textContent).toContain("unavailable");
-        expect(diagnostic.textContent).not.toContain("successful");
-      }
-    },
-  );
   it("enables Save As for changed text and selects a newly saved prompt", async () => {
     const root = document.createElement("div");
     document.body.append(root);
     const prompts = createLabPromptOptions();
+
     const createLabPrompt = vi
       .fn<LabPromptStore["createLabPrompt"]>()
       .mockImplementation(async (name, content) => ({
@@ -132,6 +83,7 @@ describe("Interview Lab status projection", () => {
         content,
         provenance: createInterviewPromptProvenance({ promptId: "new", content }),
       }));
+
     const updateLabPrompt = vi
       .fn<LabPromptStore["updateLabPrompt"]>()
       .mockImplementation(async (id, content) => ({
@@ -140,6 +92,7 @@ describe("Interview Lab status projection", () => {
         content,
         provenance: createInterviewPromptProvenance({ promptId: id, content }),
       }));
+
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
@@ -147,9 +100,11 @@ describe("Interview Lab status projection", () => {
       labPromptStore: { listLabPrompts: async () => prompts, createLabPrompt, updateLabPrompt },
     });
     await flushPromises();
+
     const saveAs = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Save As",
     );
+
     expect(saveAs?.disabled).toBe(true);
     const editor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
     await runInAct(() => {
@@ -161,9 +116,11 @@ describe("Interview Lab status projection", () => {
     });
     expect(saveAs?.disabled).toBe(false);
     await runInAct(() => saveAs?.click());
+
     const newChoice = [
       ...document.querySelectorAll<HTMLInputElement>('input[name="save-choice"]'),
     ][1];
+
     await runInAct(() => newChoice?.click());
     const name = requiredElement(document.body, "#new-prompt-name", HTMLInputElement);
     await runInAct(() => {
@@ -173,9 +130,11 @@ describe("Interview Lab status projection", () => {
       );
       name.dispatchEvent(new Event("input", { bubbles: true }));
     });
+
     const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Save",
     );
+
     await runInAct(() => confirm?.click());
     await flushPromises();
     expect(createLabPrompt).toHaveBeenCalledWith("Experiment", "Changed text\n");
@@ -196,9 +155,11 @@ describe("Interview Lab status projection", () => {
     await runInAct(() => saveAs?.click());
     const replaceChoice = document.querySelector<HTMLInputElement>('input[name="save-choice"]');
     await runInAct(() => replaceChoice?.click());
+
     const replaceConfirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Save",
     );
+
     await runInAct(() => replaceConfirm?.click());
     await flushPromises();
     expect(updateLabPrompt).toHaveBeenCalledWith("new", "Replacement\n");
@@ -207,10 +168,12 @@ describe("Interview Lab status projection", () => {
   });
   it("loads saved prompts from the Lab store and exposes read failures", async () => {
     const root = document.createElement("div");
+
     const listLabPrompts = vi
       .fn<LabPromptStore["listLabPrompts"]>()
       .mockResolvedValueOnce(createLabPromptOptions())
       .mockRejectedValueOnce(new Error("database unavailable"));
+
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
@@ -268,7 +231,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptionsWithSecondFileFirst(),
     });
@@ -291,6 +253,7 @@ describe("Interview Lab status projection", () => {
     const rerenderedPromptSelect = root.querySelector<HTMLSelectElement>(
       ".live-prompt-selector select",
     );
+
     expect(rerenderedPromptSelect?.value).toBe("short-form");
     expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
       "Short-form prompt",
@@ -322,16 +285,19 @@ describe("Interview Lab status projection", () => {
       ".live-prompt-selector [data-slot='select-trigger']",
       HTMLElement,
     );
+
     await runInAct(() => {
       trigger.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     });
+
     const selectedItem = requiredElement(
       document.body,
       "[data-slot='select-item'][data-state='checked']",
       HTMLElement,
     );
+
     await runInAct(() => {
       selectedItem.dispatchEvent(
         new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }),
@@ -354,10 +320,12 @@ describe("Interview Lab status projection", () => {
   it("refreshes Transcript review when the Transcripts tab is selected", async () => {
     const root = document.createElement("div");
     const interview = createReadableTranscriptInterview();
+
     const listLabRuns = vi
       .fn<LabRunStore["listLabRuns"]>()
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([interview]);
+
     const getLabRun = vi.fn<LabRunStore["getLabRun"]>().mockResolvedValue(interview);
 
     await mountLab({
@@ -367,7 +335,6 @@ describe("Interview Lab status projection", () => {
         listLabRuns,
         getLabRun,
       },
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -388,23 +355,23 @@ describe("Interview Lab status projection", () => {
     expect(root.querySelector(".turn-list")?.textContent).not.toContain("Manual finish");
   });
 
-  it("shows matched output usage beside the answer and summarizes unmatched usage", async () => {
+  it("shows each reply's output tokens beside its turn and summarizes them", async () => {
     const root = document.createElement("div");
+
     const interview: LabRunDetail = {
       ...createReadableTranscriptInterview(),
-      transcriptTurnCount: 2,
+      transcriptTurnCount: 4,
       transcript: {
         turns: [
+          { role: "conversationAgent", text: "Opening", outputTokens: 95 },
           { role: "participant", text: "Question" },
-          { role: "conversationAgent", text: "Answer" },
+          { role: "conversationAgent", text: "Answer", outputTokens: 80 },
+          { role: "conversationAgent", text: "Unknown", outputTokens: null },
         ],
       },
       maxOutputTokens: 100,
-      responseUsage: [
-        { responseId: "matched", outputTokens: 80, answerTurnNumber: 2 },
-        { responseId: "unmatched", outputTokens: 95 },
-      ],
     };
+
     await mountLab({
       appRoot: root,
       labRunStore: {
@@ -422,11 +389,11 @@ describe("Interview Lab status projection", () => {
     const detail = root.querySelector<HTMLElement>(".transcript-detail");
     expect(detail?.tabIndex).toBe(0);
     expect(detail?.getAttribute("aria-labelledby")).toBe(detail?.querySelector("h3")?.id);
-    expect(detail?.querySelector(".turn-list .turn:last-child .turn-usage")?.textContent).toBe(
-      "80 / 100 output tokens (80%)",
-    );
-    expect(root.querySelectorAll(".turn-usage")).toHaveLength(1);
-    expect(root.querySelector(".turn-usage")?.textContent).toBe("80 / 100 output tokens (80%)");
+    expect(
+      [...root.querySelectorAll(".turn-list .turn")].map(
+        (turn) => turn.querySelector(".turn-usage")?.textContent ?? null,
+      ),
+    ).toEqual(["95 / 100 output tokens (95%)", null, "80 / 100 output tokens (80%)", null]);
     expect(root.querySelector(".output-usage-summary")?.textContent).toContain(
       "95 / 100 output tokens (95%)",
     );
@@ -439,7 +406,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: null,
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -494,6 +460,7 @@ describe("Interview Lab status projection", () => {
       }
 
       await runInAct(() => reads.settleSecond());
+
       if (!settleEarlierFirst) {
         await runInAct(() => reads.settleFirst(earlierResult));
       }
@@ -525,11 +492,13 @@ describe("Interview Lab status projection", () => {
     reads.delayDetails();
     await runInAct(() => requiredElement(root, '[data-run-id="run-a"]', HTMLButtonElement).click());
     reads.delayList();
+
     const refresh = requiredElement(
       root,
       '[data-testid="lab-transcript-refresh"]',
       HTMLButtonElement,
     );
+
     await runInAct(() => refresh.click());
 
     expect(refresh.disabled).toBe(true);
@@ -645,13 +614,11 @@ describe("Interview Lab status projection", () => {
   it("starts the Lab Interview with the selected Run settings", async () => {
     const root = document.createElement("div");
     const labRunStore = createFakeLabRunStore();
-    const runtimeDiagnosticsStore = createFakeRuntimeDiagnosticsStore();
     const { runtime, startRequests, emitStatus } = createControllableLabRealtimeClient();
 
     await mountLab({
       appRoot: root,
       labRunStore,
-      runtimeDiagnosticsStore,
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -661,6 +628,7 @@ describe("Interview Lab status projection", () => {
 
     const promptSelect = root.querySelector<HTMLSelectElement>(".live-prompt-selector select");
     const maxDurationSelect = root.querySelector<HTMLSelectElement>("select[name='maxDurationMs']");
+
     const reasoningEffortSelect = root.querySelector<HTMLSelectElement>(
       "select[name='reasoningEffort']",
     );
@@ -676,18 +644,24 @@ describe("Interview Lab status projection", () => {
       maxDurationSelect.dispatchEvent(new Event("change", { bubbles: true }));
       reasoningEffortSelect.value = "high";
       reasoningEffortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
       for (const [name, value] of [
+        ["interruption", "allowed"],
+        ["language", "fr"],
         ["realtimeModel", "gpt-realtime-2.1"],
         ["voice", "cedar"],
         ["inputNoiseReduction", "near_field"],
         ["semanticVadEagerness", "high"],
       ] as const) {
         const select = root.querySelector<HTMLSelectElement>(`select[name='${name}']`);
+
         if (select === null) throw new Error(`Expected ${name} selector`);
         select.value = value;
         select.dispatchEvent(new Event("change", { bubbles: true }));
       }
+
       const speed = root.querySelector<HTMLInputElement>("input[name='speed']");
+
       if (speed === null) throw new Error("Expected speed input");
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         speed,
@@ -715,6 +689,8 @@ describe("Interview Lab status projection", () => {
         instructions: "Short-form prompt",
         maxDurationMs: 8 * 60 * 1000,
         reasoningEffort: "high",
+        interruption: "allowed",
+        language: "fr",
         realtimeSettings: {
           model: "gpt-realtime-2.1",
           voice: "cedar",
@@ -738,9 +714,10 @@ describe("Interview Lab status projection", () => {
       [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
         (select) => select.disabled,
       ),
-    ).toEqual([true, true, false, false, false, false, false, false, false]);
+    ).toEqual([true, true, true, true, false, false, false, false, false, false, false]);
     await runInAct(() => {
       const model = root.querySelector<HTMLSelectElement>("select[name='realtimeModel']");
+
       if (model === null) throw new Error("Expected model selector");
       model.value = "gpt-realtime-2";
       model.dispatchEvent(new Event("change", { bubbles: true }));
@@ -825,13 +802,13 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: {
         start: vi.fn((request: LabRealtimeClientStartRequest) => {
           request.onRunAllocated?.({
             runId: "lab-interview",
             startedAt: 1_700_000_000_000,
           });
+
           return Promise.reject(new Error(RUNTIME_WORKER_UNAVAILABLE_MESSAGE));
         }),
       },
@@ -855,7 +832,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore,
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: {
         start: vi.fn().mockRejectedValue(new Error("Microphone permission was denied.")),
       },
@@ -882,13 +858,13 @@ describe("Interview Lab status projection", () => {
       await mountLab({
         appRoot: root,
         labRunStore,
-        runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
         labRealtimeClient: {
           start: vi.fn((request: LabRealtimeClientStartRequest) => {
             request.onRunAllocated?.({
               runId: "lab-interview",
               startedAt: 1_700_000_000_000,
             });
+
             return Promise.reject(new Error("Runtime unavailable."));
           }),
         },
@@ -916,7 +892,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: createPendingStartLabRealtimeClient(),
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -931,7 +906,7 @@ describe("Interview Lab status projection", () => {
       [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
         (select) => select.disabled,
       ),
-    ).toEqual([true, true, false, false, false, false, false, true, true]);
+    ).toEqual([true, true, true, true, false, false, false, false, false, true, true]);
   });
 
   it("makes duration editable again after the Interview ends", async () => {
@@ -941,7 +916,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -956,9 +930,11 @@ describe("Interview Lab status projection", () => {
 
     const promptSelect = root.querySelector<HTMLSelectElement>(".live-prompt-selector select");
     const maxDurationSelect = root.querySelector<HTMLSelectElement>("select[name='maxDurationMs']");
+
     const reasoningEffortSelect = root.querySelector<HTMLSelectElement>(
       "select[name='reasoningEffort']",
     );
+
     expect(promptSelect?.disabled).toBe(false);
     expect(maxDurationSelect?.disabled).toBe(false);
     expect(reasoningEffortSelect?.disabled).toBe(false);
@@ -985,7 +961,6 @@ describe("Interview Lab status projection", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -1023,7 +998,7 @@ describe("Interview Lab status projection", () => {
       [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
         (select) => select.disabled,
       ),
-    ).toEqual([false, false, false, false, false, false, false, false, false]);
+    ).toEqual([false, false, false, false, false, false, false, false, false, false, false]);
     expect(root.querySelector('[role="status"]')?.textContent).toContain("Thank you");
   });
 
@@ -1093,7 +1068,51 @@ describe("Interview Lab status projection", () => {
 
 describe("Interview Lab editors and execution panels", () => {
   type Execution = "realtime" | "cascade";
-  const canStart: CombinationAvailability = { credentials: [], missingCredentials: [] };
+
+  /**
+   * Runtime's account of one part: each provider's key, and whether Runtime holds it, which it
+   * does for the providers named in `held`.
+   */
+  const part = (
+    name: string,
+    providers: readonly (readonly [provider: string, credential: string])[],
+    held: readonly string[],
+  ) => ({
+    part: name,
+    providers: providers.map(([provider, credential]) => ({
+      provider,
+      credential,
+      held: held.includes(provider),
+    })),
+  });
+
+  /** Cascade's parts as Runtime reports them, holding the keys of these providers. */
+  const cascadeHolding = (held: readonly string[]): CombinationAvailability => ({
+    parts: [
+      part(
+        "speechInput",
+        [
+          ["soniox", "SONIOX_API_KEY"],
+          ["second-stt", "SECOND_STT_API_KEY"],
+        ],
+        held,
+      ),
+      part("languageModel", [["openai", "OPENAI_API_KEY"]], held),
+      part(
+        "speechOutput",
+        [
+          ["soniox", "SONIOX_API_KEY"],
+          ["second-tts", "SECOND_TTS_API_KEY"],
+        ],
+        held,
+      ),
+    ],
+  });
+
+  const realtimeHolding = (held: boolean): CombinationAvailability => ({
+    parts: [part("model", [["openai", "OPENAI_API_KEY"]], held ? ["openai"] : [])],
+  });
+
   const catalogEntry = (conversation: string, execution: Execution) => ({
     id: `${conversation}-interview-${execution}`,
     version: 1,
@@ -1106,8 +1125,13 @@ describe("Interview Lab editors and execution panels", () => {
     inputContract: `${conversation}-interview-input/v1`,
     usage: [],
     warnings: [],
-    availability: canStart,
+    // Runtime holds every key.
+    availability:
+      execution === "cascade"
+        ? cascadeHolding(["soniox", "second-stt", "openai", "second-tts"])
+        : realtimeHolding(true),
   });
+
   const sixCombinations = (["realtime", "cascade"] as const).flatMap((execution) =>
     ["original", "goodbye", "questions"].map((conversation) =>
       catalogEntry(conversation, execution),
@@ -1176,12 +1200,16 @@ describe("Interview Lab editors and execution panels", () => {
       labCascadeProviderOptionsStore: { load: providerLoads },
     });
     await flushPromises();
+
     const conversationSelect = () =>
       requiredElement(root, 'select[name="conversationSelection"]', HTMLSelectElement);
+
     const startButton = () =>
       requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement);
+
     const setting = (name: string) =>
       requiredElement(root, `select[name="${name}"]`, HTMLSelectElement);
+
     return {
       root,
       realtime,
@@ -1209,10 +1237,12 @@ describe("Interview Lab editors and execution panels", () => {
       },
       async fill(selector: string, value: string) {
         const field = requiredElement(root, selector, HTMLElement);
+
         const prototype =
           field instanceof HTMLInputElement
             ? HTMLInputElement.prototype
             : HTMLTextAreaElement.prototype;
+
         await runInAct(() => {
           Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(field, value);
           field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1231,40 +1261,61 @@ describe("Interview Lab editors and execution panels", () => {
       { ...catalogEntry("original", "realtime"), id: "later", inputContract: "later-input/v1" },
       catalogEntry("questions", "cascade"),
     ]);
+
     expect(page.offered()).toEqual(["original-interview-realtime", "questions-interview-cascade"]);
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
   it("disables the entries Runtime reports it cannot start and starts only one it can", async () => {
-    const lacking = (entry: ReturnType<typeof catalogEntry>, missingCredentials: string[]) => ({
+    const holding = (entry: ReturnType<typeof catalogEntry>, held: readonly string[]) => ({
       ...entry,
-      availability: {
-        credentials: ["SONIOX_API_KEY", "CEREBRAS_API_KEY"],
-        missingCredentials,
-      },
+      availability: cascadeHolding(held),
     });
+
     const page = await mountCombinations([
-      lacking(catalogEntry("original", "cascade"), ["SONIOX_API_KEY"]),
+      // Neither speech output provider has its key.
+      holding(catalogEntry("original", "cascade"), ["second-stt", "openai"]),
       catalogEntry("original", "realtime"),
-      lacking(catalogEntry("goodbye", "cascade"), ["SONIOX_API_KEY", "CEREBRAS_API_KEY"]),
+      // No speech input or speech output provider, and no language model, has its key.
+      holding(catalogEntry("goodbye", "cascade"), []),
     ]);
-    const options = () =>
-      [
-        ...requiredElement(page.root, 'select[name="conversationSelection"]', HTMLSelectElement)
-          .options,
-      ].map((option) => [option.value, option.disabled]);
-    expect(options()).toEqual([
+
+    const options = () => [
+      ...requiredElement(page.root, 'select[name="conversationSelection"]', HTMLSelectElement)
+        .options,
+    ];
+
+    expect(options().map((option) => [option.value, option.disabled])).toEqual([
       ["original-interview-cascade", true],
       ["original-interview-realtime", false],
       ["goodbye-interview-cascade", true],
     ]);
-    // One hint names each key a disabled entry lacks, once, and says how to add them.
+
+    // Each disabled entry names the keys that would make it available, a part's alternatives
+    // together: any one of them serves the part, so parts with the same alternatives are one.
+    const keyGroups = (text: string | null) =>
+      (text ?? "").split(";").map((group) => group.match(/\w+_API_KEY/gu));
+
+    expect(options().map((option) => keyGroups(option.textContent))).toEqual([
+      [["SONIOX_API_KEY", "SECOND_TTS_API_KEY"]],
+      [null],
+      [
+        ["SONIOX_API_KEY", "SECOND_STT_API_KEY"],
+        ["OPENAI_API_KEY"],
+        ["SONIOX_API_KEY", "SECOND_TTS_API_KEY"],
+      ],
+    ]);
+    expect(options()[0]?.textContent).toMatch(/SONIOX_API_KEY or SECOND_TTS_API_KEY/u);
+
+    // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
     const hint =
       requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement).textContent ?? "";
+
     expect(hint).toContain(addMissingKeys);
-    expect(hint.replace(addMissingKeys, "").match(/\w+_API_KEY/gu)).toEqual([
-      "SONIOX_API_KEY",
-      "CEREBRAS_API_KEY",
+    expect(keyGroups(hint.replace(addMissingKeys, ""))).toEqual([
+      ["SONIOX_API_KEY", "SECOND_TTS_API_KEY"],
+      ["SONIOX_API_KEY", "SECOND_STT_API_KEY"],
+      ["OPENAI_API_KEY"],
     ]);
     // The first entry it can start is selected, and choosing one it cannot start changes nothing.
     await page.choose("goodbye-interview-cascade");
@@ -1277,16 +1328,14 @@ describe("Interview Lab editors and execution panels", () => {
 
   it("offers no Start when Runtime can start none of the entries", async () => {
     const page = await mountCombinations([
-      {
-        ...catalogEntry("original", "realtime"),
-        availability: { credentials: ["OPENAI_API_KEY"], missingCredentials: ["OPENAI_API_KEY"] },
-      },
+      { ...catalogEntry("original", "realtime"), availability: realtimeHolding(false) },
     ]);
+
     expect(page.startButton().disabled).toBe(true);
   });
 
   it.each(["realtime", "cascade"] as const)(
-    "edits Original on %s: its instructions and finish description, checked by its builder",
+    "edits Original on %s: its instructions, finish description and maximum closing duration, checked by its builder",
     async (execution) => {
       const page = await mountCombinations();
       const { realtime, cascade } = page;
@@ -1296,8 +1345,12 @@ describe("Interview Lab editors and execution panels", () => {
         "Sample prompt",
       );
       expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
-      expect(page.root.querySelector('[data-testid="maximum-goodbye-duration"]')).toBeNull();
       expect(page.root.querySelector("#live-question-0")).toBeNull();
+      expect(
+        requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
+          .value,
+      ).toBe("45");
+      await page.fill('[data-testid="maximum-closing-duration"]', "20");
       await page.fill("#live-prompt-editor", " ");
       expect(page.startButton().disabled).toBe(true);
       await page.fill("#live-prompt-editor", "Edited instructions");
@@ -1311,6 +1364,7 @@ describe("Interview Lab editors and execution panels", () => {
         instructions: "Edited instructions",
         finishInterviewDescription: "Edited finish description",
         maxDurationMs: 300_000,
+        maximumClosingDurationMs: 20_000,
         selection: catalogEntry("original", execution).selection,
       });
       expect(config).not.toHaveProperty("closingSentence");
@@ -1341,10 +1395,10 @@ describe("Interview Lab editors and execution panels", () => {
         exactGoodbye,
       );
       expect(
-        requiredElement(page.root, '[data-testid="maximum-goodbye-duration"]', HTMLInputElement)
+        requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
           .value,
       ).toBe("45");
-      await page.fill('[data-testid="maximum-goodbye-duration"]', "12");
+      await page.fill('[data-testid="maximum-closing-duration"]', "12");
       await page.start();
       expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
         maxDurationMs: 300_000,
@@ -1373,7 +1427,7 @@ describe("Interview Lab editors and execution panels", () => {
       await page.fill("#live-next-question-description", " ");
       expect(page.startButton().disabled).toBe(true);
       await page.fill("#live-next-question-description", nextQuestionDescription);
-      expect(page.root.querySelector('[data-testid="maximum-goodbye-duration"]')).not.toBeNull();
+      expect(page.root.querySelector('[data-testid="maximum-closing-duration"]')).not.toBeNull();
       await page.start();
       expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
         instructions: questionPromptPresets[0],
@@ -1389,11 +1443,14 @@ describe("Interview Lab editors and execution panels", () => {
 
   it("shows the Realtime panel's settings for every Conversation and starts with them", async () => {
     const page = await mountCombinations();
+
     for (const conversation of ["original", "goodbye", "questions"]) {
       await page.choose(`${conversation}-interview-realtime`);
       expect(page.settingNames()).toEqual([
         "conversationSelection",
         "maxDurationMs",
+        "interruption",
+        "language",
         "realtimeModel",
         "reasoningEffort",
         "voice",
@@ -1403,6 +1460,7 @@ describe("Interview Lab editors and execution panels", () => {
         "truncation",
       ]);
     }
+
     await page.fill("#output-token-cap", "0");
     expect(page.startButton().disabled).toBe(true);
     await page.fill("#output-token-cap", "512");
@@ -1411,19 +1469,29 @@ describe("Interview Lab editors and execution panels", () => {
     const config = page.realtime.startRequests[0]?.runtimeConfig;
     expect(config).toMatchObject({
       reasoningEffort: "low",
-      realtimeSettings: { model: "gpt-realtime-2.1", maxOutputTokens: 512 },
+      // Not allowed, English and low eagerness unless the run chooses otherwise.
+      interruption: "not_allowed",
+      language: "en",
+      realtimeSettings: {
+        model: "gpt-realtime-2.1",
+        semanticVadEagerness: "low",
+        maxOutputTokens: 512,
+      },
     });
     expect(config).not.toHaveProperty("cascadeSettings");
   });
 
-  it("offers Cascade's providers for every Conversation and starts with today's sending no settings", async () => {
+  it("offers Cascade's providers for every Conversation and starts naming each preselected one", async () => {
     const page = await mountCombinations();
     await page.fill("#output-token-cap", "0");
+
     for (const conversation of ["original", "goodbye", "questions"]) {
       await page.choose(`${conversation}-interview-cascade`);
       expect(page.settingNames()).toEqual([
         "conversationSelection",
         "maxDurationMs",
+        "interruption",
+        "language",
         "cascade.speechInput.provider",
         "cascade.speechInput.model",
         "cascade.languageModel.provider",
@@ -1434,6 +1502,7 @@ describe("Interview Lab editors and execution panels", () => {
       ]);
       expect(page.root.querySelector('select[name="promptId"]')).toBeNull();
     }
+
     expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["soniox", "second-tts"]);
     expect(page.settingValue("cascade.speechOutput.voice")).toBe("Adrian");
     // A Realtime output limit left invalid does not hold back a Cascade start.
@@ -1445,7 +1514,40 @@ describe("Interview Lab editors and execution panels", () => {
       selection: catalogEntry("questions", "cascade").selection,
     });
     expect(config).not.toHaveProperty("realtimeSettings");
-    expect(config?.cascadeSettings).toBeUndefined();
+    // Runtime chooses no provider: the Start names each component's, with its defaults.
+    expect(config?.cascadeSettings).toEqual({
+      speechInput: { provider: "soniox", model: "stt-rt-v5" },
+      languageModel: { provider: "openai", model: "gpt-mini" },
+      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
+    });
+  });
+
+  it("lists only the providers whose key Runtime holds and preselects the first of them", async () => {
+    const page = await mountCombinations([
+      {
+        ...catalogEntry("original", "cascade"),
+        availability: cascadeHolding(["second-stt", "openai", "second-tts"]),
+      },
+    ]);
+
+    expect(page.settingValues("cascade.speechInput.provider")).toEqual(["second-stt"]);
+    expect(page.settingValues("cascade.languageModel.provider")).toEqual(["openai"]);
+    expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["second-tts"]);
+    await page.start();
+    expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
+      speechInput: { provider: "second-stt", turnHorizon: 2, turnThreshold: 0.5, turnSteps: 3 },
+      languageModel: { provider: "openai", model: "gpt-mini" },
+      speechOutput: { provider: "second-tts", voice: "Bass" },
+    });
+  });
+
+  it("lists every provider when Runtime places no requirement on Cascade, as on stand-ins", async () => {
+    const page = await mountCombinations([
+      { ...catalogEntry("original", "cascade"), availability: { parts: [] } },
+    ]);
+
+    expect(page.settingValues("cascade.speechInput.provider")).toEqual(["soniox", "second-stt"]);
+    expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["soniox", "second-tts"]);
   });
 
   it("starts Cascade with the chosen providers, each new provider from its own defaults", async () => {
@@ -1461,7 +1563,50 @@ describe("Interview Lab editors and execution panels", () => {
     await page.start();
     expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
       speechInput: { provider: "soniox", model: "stt-rt-v6" },
+      languageModel: { provider: "openai", model: "gpt-mini" },
       speechOutput: { provider: "second-tts", voice: "Alto" },
+    });
+  });
+
+  it("offers the voices of the chosen language where a speech output's voices each speak one, and starts with that language's", async () => {
+    const [soniox, second] = cascadeProviders.speechOutput;
+
+    if (soniox === undefined || second === undefined) throw new Error("Missing speech output");
+
+    // The second speech output's voices each speak one language, as Gradium's do.
+    const byLanguage = {
+      ...second,
+      lists: {
+        voice: {
+          values: ["Alto", "Bass"],
+          default: "Bass",
+          languages: {
+            en: { values: ["Bass"], default: "Bass" },
+            fr: { values: ["Alto"], default: "Alto" },
+          },
+        },
+      },
+    };
+
+    const page = await mountCombinations(sixCombinations, async () => ({
+      ...cascadeProviders,
+      speechOutput: [soniox, byLanguage],
+    }));
+
+    await page.choose("original-interview-cascade");
+    // Soniox's voices name no language: it offers them all in French.
+    await page.set("language", "fr");
+    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Adrian", "Nina"]);
+    await page.set("language", "en");
+    await page.set("cascade.speechOutput.provider", "second-tts");
+    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Bass"]);
+    // The English voice chosen gives way to the French one when the language changes.
+    await page.set("language", "fr");
+    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Alto"]);
+    await page.start();
+    expect(page.cascade.startRequests[0]?.runtimeConfig).toMatchObject({
+      language: "fr",
+      cascadeSettings: { speechOutput: { provider: "second-tts", voice: "Alto" } },
     });
   });
 
@@ -1469,7 +1614,7 @@ describe("Interview Lab editors and execution panels", () => {
     const page = await mountCombinations();
     await page.choose("original-interview-cascade");
     await page.set("cascade.speechInput.provider", "second-stt");
-    expect(page.settingNames().slice(2, 6)).toEqual([
+    expect(page.settingNames().slice(4, 8)).toEqual([
       "cascade.speechInput.provider",
       "cascade.speechInput.turnHorizon",
       "cascade.speechInput.turnThreshold",
@@ -1482,10 +1627,12 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.settingValues("cascade.speechInput.turnSteps")).toEqual(
       Array.from({ length: 10 }, (_, index) => String(index + 1)),
     );
+
     const turnValues = () =>
       ["turnHorizon", "turnThreshold", "turnSteps"].map((setting) =>
         page.settingValue(`cascade.speechInput.${setting}`),
       );
+
     expect(turnValues()).toEqual(["2", "0.5", "3"]);
     await page.set("cascade.speechInput.turnHorizon", "0.5");
     await page.set("cascade.speechInput.turnThreshold", "0.75");
@@ -1501,6 +1648,8 @@ describe("Interview Lab editors and execution panels", () => {
     await page.start();
     expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
       speechInput: { provider: "second-stt", turnHorizon: 2, turnThreshold: 0.9, turnSteps: 1 },
+      languageModel: { provider: "openai", model: "gpt-mini" },
+      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
     });
   });
 
@@ -1509,15 +1658,22 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.providerLoads).not.toHaveBeenCalled();
   });
 
-  it("starts Cascade with today's providers when its providers cannot load", async () => {
+  it("offers no Cascade Start when its providers cannot load, since a Start names them", async () => {
     const page = await mountCombinations(sixCombinations, async () => {
       throw new Error("Interview Lab Worker request failed with status 503.");
     });
+
     await page.choose("original-interview-cascade");
-    expect(page.settingNames()).toEqual(["conversationSelection", "maxDurationMs"]);
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+    ]);
     expect(page.root.querySelector('.run-settings [role="alert"]')).not.toBeNull();
+    expect(page.startButton().disabled).toBe(true);
     await page.start();
-    expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toBeUndefined();
+    expect(page.cascade.startRequests).toEqual([]);
   });
 
   it("shows the credential a Start was refused for", async () => {
@@ -1551,31 +1707,37 @@ describe("Interview Lab runtime behavior contract", () => {
     });
     await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
     vi.useFakeTimers();
+
     try {
       vi.setSystemTime(100_000);
-      const publish = async (state: string, deadlineAt: number | null) =>
+
+      const publish = async (step: string | null, deadlineAt: number | null) =>
         runInAct(() =>
           emitStatus({
             phase: "live",
             label: "Live",
             detail: "",
-            conversation: { state, deadlineAt },
+            conversation:
+              step === null
+                ? { phase: "closing", farewell: true, deadlineAt }
+                : { phase: "live", step, deadlineAt },
           }),
         );
-      await publish("question-one", 160_000);
+
+      await publish("question-1", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "60 seconds remaining",
       );
       await runInAct(async () => {
         await vi.advanceTimersByTimeAsync(10_000);
       });
-      await publish("question-two", 160_000);
+      await publish("question-2", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "50 seconds remaining",
       );
       await publish("untimed", null);
       expect(root.querySelector('[data-testid="interview-countdown"]')).toBeNull();
-      await publish("goodbye", 155_000);
+      await publish(null, 155_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "45 seconds remaining",
       );
@@ -1585,7 +1747,11 @@ describe("Interview Lab runtime behavior contract", () => {
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "0 seconds remaining",
       );
-      expect(root.querySelector('[data-testid="conversation-state"]')?.textContent).toBe("goodbye");
+      const shown = root.querySelector('[data-testid="conversation-state"]');
+      expect({ text: shown?.textContent, farewell: shown?.getAttribute("data-farewell") }).toEqual({
+        text: "closing",
+        farewell: "true",
+      });
       expect(
         requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).disabled,
       ).toBe(false);
@@ -1601,7 +1767,6 @@ describe("Interview Lab runtime behavior contract", () => {
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -1636,7 +1801,6 @@ describe("Interview Lab runtime behavior contract", () => {
       await mountLab({
         appRoot: root,
         labRunStore,
-        runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
         labRealtimeClient: runtime,
         liveInterviewPrompts: createLabPromptOptions(),
       });
@@ -1678,7 +1842,6 @@ describe("Interview Lab runtime behavior contract", () => {
       await mountLab({
         appRoot: root,
         labRunStore,
-        runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
         labRealtimeClient: runtime,
         liveInterviewPrompts: createLabPromptOptions(),
       });
@@ -1724,11 +1887,13 @@ describe("Interview Lab runtime behavior contract", () => {
     const root = document.createElement("div");
     const first = createDeferredLiveLabRealtimeClient();
     const start = vi.fn(first.runtime.start.bind(first.runtime));
+
     const dependencies = {
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       liveInterviewPrompts: createLabPromptOptions(),
     };
+
     await mountLab({ ...dependencies, labRealtimeClient: { start } });
     const replacement = createDeferredLiveLabRealtimeClient();
     await runInAct(() => {
@@ -1745,9 +1910,11 @@ describe("Interview Lab runtime behavior contract", () => {
   it("ignores an old setup failure after its storage reply arrives in a replacement view", async () => {
     const root = document.createElement("div");
     let release = () => {};
+
     const storageReply = new Promise<void>((resolve) => {
       release = resolve;
     });
+
     const recordSetupFailureEnd = vi.fn(async () => storageReply);
     await mountLab({
       appRoot: root,
@@ -1799,26 +1966,33 @@ describe("Interview Lab runtime behavior contract", () => {
       const root = document.createElement("div");
       const first = createDeferredLiveLabRealtimeClient();
       let release = () => {};
+
       const ending = new Promise<void>((resolve) => {
         release = resolve;
       });
+
       const delayedRuntime: LabRealtimeClient = {
         async start(request) {
           const session = await first.runtime.start(request);
           const complete = session.complete.bind(session);
           session.complete = async (reason) => {
             await ending;
+
             if (disposition === "rejected") throw new Error("lost End reply");
+
             return complete(reason);
           };
+
           return session;
         },
       };
+
       const dependencies = {
         appRoot: root,
         labRunStore: createFakeLabRunStore(),
         liveInterviewPrompts: createLabPromptOptions(),
       };
+
       await mountLab({ ...dependencies, labRealtimeClient: delayedRuntime });
       await runInAct(() =>
         root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click(),
@@ -1858,11 +2032,14 @@ describe("Interview Lab runtime behavior contract", () => {
   it("opens Transcript review after manual stop completes with transcript evidence", async () => {
     const root = document.createElement("div");
     const interview = createReadableTranscriptInterview();
+
     const listLabRuns = vi
       .fn<LabRunStore["listLabRuns"]>()
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([interview]);
+
     const getLabRun = vi.fn<LabRunStore["getLabRun"]>().mockResolvedValue(interview);
+
     const { emitStatus, runtime } = createDeferredLiveLabRealtimeClient({
       completeTurnCount: 1,
     });
@@ -1874,7 +2051,6 @@ describe("Interview Lab runtime behavior contract", () => {
         listLabRuns,
         getLabRun,
       },
-      runtimeDiagnosticsStore: createFakeRuntimeDiagnosticsStore(),
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
@@ -1966,47 +2142,60 @@ function createDelayedTranscriptReads() {
     runId: "run-a",
     transcript: { turns: [{ role: "participant", text: "Transcript from run A." }] },
   };
+
   const runB: LabRunDetail = {
     ...createReadableTranscriptInterview(),
     runId: "run-b",
     transcript: { turns: [{ role: "participant", text: "Transcript from run B." }] },
   };
+
   const list = [runA, runB].map(({ runId, startedAt, transcriptTurnCount }) => ({
     runId,
     startedAt,
     transcriptTurnCount,
   }));
+
   let delayList = false;
   let delayDetails = false;
+
   let resolveList: (response: Response) => void = () => {
     throw new Error("Expected the Transcript list request to be pending.");
   };
+
   let resolveFirst: (response: Response) => void = () => {
     throw new Error("Expected the first Transcript request to be pending.");
   };
+
   let resolveSecond: (response: Response) => void = () => {
     throw new Error("Expected the second Transcript request to be pending.");
   };
+
   const store = createWorkerLabRunStore("https://lab.example", {
     fetchImpl: async (input) => {
       const path = new URL(input instanceof Request ? input.url : input).pathname;
+
       if (path === "/_api/runs") {
         if (!delayList) return Response.json(list);
+
         return await new Promise<Response>((resolve) => {
           resolveList = resolve;
         });
       }
+
       if (path === "/_api/runs/run-a") {
         if (!delayDetails) return Response.json(runA);
+
         return await new Promise<Response>((resolve) => {
           resolveFirst = resolve;
         });
       }
+
       if (path === "/_api/runs/run-b") {
         return await new Promise<Response>((resolve) => {
           resolveSecond = resolve;
         });
       }
+
       throw new Error(`Unexpected Lab request: ${path}`);
     },
   });
@@ -2047,21 +2236,6 @@ function createFakeLabRunStore(): LabRunStore {
   };
 }
 
-function createFakeRuntimeDiagnosticsStore(): RuntimeDiagnosticsStore {
-  return {
-    recordProviderCall: vi.fn().mockResolvedValue(undefined),
-    recordSetupFailure: vi.fn().mockResolvedValue(undefined),
-    recordSettingsSummary: vi.fn().mockResolvedValue(undefined),
-    recordCompletionDiagnostics: vi.fn().mockResolvedValue(undefined),
-    recordLiveDegradation: vi.fn().mockResolvedValue(undefined),
-    recordEndingStarted: vi.fn().mockResolvedValue(undefined),
-    recordFinalTurnFlushFinished: vi.fn().mockResolvedValue(undefined),
-    appendRuntimeEvents: vi.fn().mockResolvedValue(undefined),
-    getRunDiagnostics: vi.fn().mockResolvedValue(null),
-    listRuntimeEvents: vi.fn().mockResolvedValue([]),
-  };
-}
-
 function createPendingStartLabRealtimeClient(): LabRealtimeClient {
   return {
     start: vi.fn(() => new Promise<never>(() => {})),
@@ -2072,11 +2246,13 @@ function createControllableLabRealtimeClient<
   Config extends LabInterviewConfig = LabRealtimeClientConfig,
 >() {
   let statusListener: LabInterviewStartRequest<Config>["onStatus"];
+
   let currentStatus: LabInterviewStatus = {
     phase: "setup",
     label: "Ready",
     detail: "Start a local Interview when you are ready.",
   };
+
   const startRequests: LabInterviewStartRequest<Config>[] = [];
 
   const runtime: LabInterviewClient<Config> = {
@@ -2170,6 +2346,7 @@ function createControllableLabRealtimeClient<
 
 function createDeferredLiveLabRealtimeClient(options: { completeTurnCount?: number } = {}) {
   let statusListener: Parameters<LabRealtimeClient["start"]>[0]["onStatus"];
+
   let currentStatus: LabInterviewStatus = {
     phase: "setup",
     label: "Ready",
@@ -2269,6 +2446,8 @@ function requiredElement<T extends HTMLElement>(
   type: { new (): T },
 ): T {
   const element = root.querySelector(selector);
+
   if (!(element instanceof type)) throw new Error(`Missing ${selector}`);
+
   return element;
 }

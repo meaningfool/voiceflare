@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PreparedConversationNode } from "../../runtime/nodeContentContracts.ts";
-import type { ConversationCallbackJson } from "../../runtime/conversationContracts.ts";
+import type { ExecutionSettingsJson as ConversationCallbackJson } from "../../runtime/nativeContracts.ts";
 import type { RealtimeExecutionSettings } from "./settings.ts";
 import {
   composeRealtimeSession,
@@ -52,6 +52,7 @@ describe("PreparedModelSession", () => {
   it("owns only supported diagnostic session fields", () => {
     const config = summarizeRealtimeSessionConfig;
     const event = summarizeProviderRealtimeSessionEvent;
+
     const raw = {
       model: "native-model",
       audio: {
@@ -62,11 +63,13 @@ describe("PreparedModelSession", () => {
       },
       ignored: "excluded",
     };
+
     const expected = {
       model: "native-model",
       voice: "native-voice",
       turnDetection: { type: "semantic_vad", createResponse: true },
     };
+
     expect(config(raw)).toEqual(expected);
     expect(config({ model: 42, voice: [], audio: { input: { turn_detection: 42 } } })).toEqual({});
     expect(config(null)).toEqual({});
@@ -76,6 +79,60 @@ describe("PreparedModelSession", () => {
     expect(event({ type: "unrecognized", session: raw })).toBeNull();
     expect(config({ model: "native-model", __proto__: { ignored: "excluded" } })).toEqual({
       model: "native-model",
+    });
+  });
+
+  it("summarizes the participant's transcription a session event confirms, its model and language alone", () => {
+    const event = summarizeProviderRealtimeSessionEvent;
+
+    expect(
+      event({
+        type: "session.updated",
+        session: {
+          audio: {
+            input: {
+              transcription: { model: "gpt-4o-mini-transcribe", language: "fr", prompt: "<hint>" },
+            },
+          },
+        },
+      }),
+    ).toEqual({ transcription: { model: "gpt-4o-mini-transcribe", language: "fr" } });
+    // A malformed field is left out, and a session that names nothing else has no summary.
+    expect(
+      event({
+        type: "session.updated",
+        session: { audio: { input: { transcription: { model: 42, language: "fr" } } } },
+      }),
+    ).toEqual({ transcription: { language: "fr" } });
+    expect(
+      event({
+        type: "session.updated",
+        session: { audio: { input: { transcription: "gpt-4o-mini-transcribe" } } },
+      }),
+    ).toBeNull();
+    expect(
+      event({
+        type: "session.created",
+        session: { input_audio_transcription: { model: "whisper-1" } },
+      }),
+    ).toEqual({ transcription: { model: "whisper-1" } });
+  });
+
+  it("transcribes the participant in the Run's language, English when it names none", () => {
+    const transcription = (language?: "en" | "fr") =>
+      toProviderRealtimeSession(
+        composeRealtimeSession(
+          "run_language",
+          literalNode("Ask why"),
+          prepareRealtimeSettings(language === undefined ? {} : { language }),
+        ),
+      ).audio;
+
+    expect(transcription("fr")).toMatchObject({
+      input: { transcription: { model: "gpt-4o-mini-transcribe", language: "fr" } },
+    });
+    expect(transcription()).toMatchObject({
+      input: { transcription: { model: "gpt-4o-mini-transcribe", language: "en" } },
     });
   });
 
@@ -89,10 +146,12 @@ describe("PreparedModelSession", () => {
       maxOutputTokens: "inf",
       truncation: "disabled",
     } as const;
+
     const session = prepareAgentModelSession(
       { runId: "lab_1", reasoningEffort: "none", labRealtimeSettings },
       literalNode("Ask why"),
     );
+
     const payload = toProviderRealtimeSession(session);
     expect(payload).toMatchObject({
       model: "gpt-realtime-2.1",
@@ -138,12 +197,15 @@ describe("PreparedModelSession", () => {
       maxOutputTokens: "inf",
       truncation: "disabled",
     } as const;
+
     const prepare = (requested: ConversationCallbackJson) => () =>
       prepareRealtimeSettings({ reasoningEffort: null, requested });
+
     expect(prepare(settings)).not.toThrow();
     const { model, ...inherited } = settings;
     Object.setPrototypeOf(inherited, { model });
     expect(prepare(inherited)).toThrow("invalid_execution_settings");
+
     for (const change of [
       { speed: 0.2 },
       { speed: 1.6 },
@@ -162,6 +224,7 @@ describe("PreparedModelSession", () => {
   it("reads back only the settings it prepared, as Runtime stored them", () => {
     const prepared = prepareRealtimeSettings({ reasoningEffort: "low" });
     expect(decodeRealtimeSessionSettings(JSON.parse(JSON.stringify(prepared)))).toEqual(prepared);
+
     for (const invalid of [
       { ...prepared, model: "" },
       { ...prepared, extra: true },
@@ -197,7 +260,7 @@ describe("PreparedModelSession", () => {
         transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
         turnDetection: {
           type: "semantic_vad",
-          eagerness: "medium",
+          eagerness: "low",
           createResponse: true,
           interruptResponse: false,
         },
@@ -237,7 +300,7 @@ describe("PreparedModelSession", () => {
           transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
           turn_detection: {
             type: "semantic_vad",
-            eagerness: "medium",
+            eagerness: "low",
             create_response: true,
             interrupt_response: false,
           },
@@ -287,7 +350,7 @@ describe("PreparedModelSession", () => {
       inputNoiseReduction: { type: "far_field" },
       turnDetection: {
         type: "semantic_vad",
-        eagerness: "medium",
+        eagerness: "low",
         createResponse: true,
         interruptResponse: false,
       },

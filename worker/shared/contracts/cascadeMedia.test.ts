@@ -46,6 +46,7 @@ describe("Cascade media protocol decoders", () => {
       input: { encoding: "pcm_s16le", sampleRate: 16_000, channels: 1 },
     },
   };
+
   it("returns an accepted Start's output format, excluding Runtime's diagnostics", () => {
     expect(
       decodeCascadeMediaStartReply({ ...reply, diagnostics: { sessionId: "cascade_x" } }),

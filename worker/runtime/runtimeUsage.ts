@@ -1,10 +1,6 @@
-import { z } from "zod";
-
-import { boundary } from "../../tools/boundary-contracts/boundary-contracts.mjs";
-import {
-  runtimeUsageObservationsSchema,
-  type RuntimeUsageAggregate,
-  type RuntimeUsageObservation,
+import type {
+  RuntimeUsageAggregate,
+  RuntimeUsageObservation,
 } from "../shared/contracts/runtimeTerminalResult.ts";
 
 /** An operation an execution said will report usage: its component and its key. */
@@ -29,6 +25,7 @@ type UsageOperationIdentity = Readonly<{
   key: string;
   pendingKey?: string;
 }>;
+
 /**
  * What an execution reports of its usage, attached to its observations:
  *
@@ -55,66 +52,8 @@ export type RuntimeUsageNormalization =
   | Readonly<{ status: "valid"; observations: readonly RuntimeUsageObservation[] }>
   | Readonly<{ status: "invalid" }>;
 
-const nonBlank = z.string().trim().min(1);
-export const runtimeUsageAccountingSchema = z
-  .strictObject({
-    pending: z
-      .array(
-        z
-          .strictObject({
-            componentRole: nonBlank,
-            key: nonBlank,
-          })
-          .readonly(),
-      )
-      .readonly(),
-    processedKeys: z.array(nonBlank).readonly(),
-    observations: runtimeUsageObservationsSchema,
-    incomplete: z.boolean(),
-  })
-  .readonly()
-  .superRefine((state, context) => {
-    const pendingKeys = state.pending.map(({ key }) => key);
-    if (new Set(pendingKeys).size !== pendingKeys.length) {
-      context.addIssue({ code: "custom", message: "Pending operation keys must be unique." });
-    }
-    if (new Set(state.processedKeys).size !== state.processedKeys.length) {
-      context.addIssue({ code: "custom", message: "Processed operation keys must be unique." });
-    }
-    if (pendingKeys.some((key) => state.processedKeys.includes(key))) {
-      context.addIssue({
-        code: "custom",
-        message: "An operation cannot be pending and processed.",
-      });
-    }
-  });
-
 export function createRuntimeUsageAccounting(): RuntimeUsageAccountingState {
   return { pending: [], processedKeys: [], observations: [], incomplete: false };
-}
-
-export function isRuntimeUsageAccountingState<Value>(
-  value: Value,
-): value is Value & RuntimeUsageAccountingState {
-  return runtimeUsageAccountingSchema.safeParse(value).success;
-}
-
-const runtimeUsageAccountingBoundary = boundary({
-  schema: z.preprocess((value) => {
-    const serialized = typeof value === "string" ? value : JSON.stringify(value);
-    return serialized === undefined ? undefined : z.unknown().parse(JSON.parse(serialized));
-  }, runtimeUsageAccountingSchema),
-  convert: (value): RuntimeUsageAccountingState => structuredClone(value),
-});
-
-export function parseRuntimeUsageAccountingState<Value>(
-  value: Value,
-): RuntimeUsageAccountingState | null {
-  try {
-    return runtimeUsageAccountingBoundary(value);
-  } catch {
-    return null;
-  }
 }
 
 export function admitRuntimeUsageOperation(
@@ -127,6 +66,7 @@ export function admitRuntimeUsageOperation(
   ) {
     return state;
   }
+
   return { ...state, pending: [...state.pending, operation] };
 }
 
@@ -142,10 +82,12 @@ export function settleRuntimeUsageOperation(
   if (state.processedKeys.includes(input.key)) return state;
   const pendingKey = input.pendingKey ?? input.key;
   const pending = state.pending.filter((operation) => operation.key !== pendingKey);
+
   const observations =
     input.usage.status === "valid"
       ? addObservations(state.observations, input.usage.observations)
       : state.observations;
+
   return {
     ...state,
     pending,
@@ -173,13 +115,16 @@ function addObservations(
   added: readonly RuntimeUsageObservation[],
 ): readonly RuntimeUsageObservation[] | null {
   const sums = new Map(current.map((item) => [observationKey(item), item]));
+
   for (const item of added) {
     const key = observationKey(item);
     const existing = sums.get(key);
     const quantity = (existing?.quantity ?? 0) + item.quantity;
+
     if (!Number.isSafeInteger(quantity)) return null;
     sums.set(key, existing === undefined ? item : { ...existing, quantity });
   }
+
   return [...sums.values()].sort(compareObservations);
 }
 
@@ -193,6 +138,7 @@ function compareObservations(
 ): number {
   const leftKey = observationKey(left);
   const rightKey = observationKey(right);
+
   return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
 }
 

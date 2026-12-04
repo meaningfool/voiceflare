@@ -1,0 +1,1510 @@
+/**
+ * One Run as the host holds it, whatever its execution: the core in memory, its stored state in
+ * the Durable Object, its execution's drivers (`execution.ts`) and the browser's event stream.
+ * Every event, from the browser, a driver, the alarm or a restart, enters the core's inbox and is
+ * handled one pass at a time (R1, R2).
+ *
+ * Each pass, its write, the alarm and the driver commands run as one synchronous step: the host
+ * runs the pass, writes what it changed as one transaction, and only once that write has
+ * committed adopts the pass's state and sends its commands (D31). A write that throws latches:
+ * nothing of that pass goes out, its state is not adopted, and the object is reset, so that its
+ * next wake, by the alarm or a browser request, ends the Run from the last stored state through
+ * the restart path as `runtime_failed`.
+ *
+ * The tasks a pass starts run in the task runner (`tasks.ts`) once that pass's write has
+ * committed, and their results enter the inbox like any other event (D10, R1).
+ *
+ * A Durable Object that wakes with a Run in storage has lost the Run's memory: it handles a
+ * restart first (D14, D21), which a fresh Performer answers from the stored execution handle
+ * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
+ * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30).
+ *
+ * A Stop carries the end reason package 7 gives the request that asked for it (D12): `/complete`
+ * names it, and Product's required stop gives `runtime_failed`; `runtime.ending` names the source
+ * package 7 gives each cause. As in package 7, `/complete` before the Run is live changes nothing:
+ * the Run goes on to start or fails at its starting bound. A required stop or an acceptance query
+ * for a Run never accepted here stores package 7's fence, so no later Start is accepted.
+ *
+ * The frozen result is delivered to whoever started the Run (D27): each attempt the Lifecycle
+ * records goes out after the pass's write, in package 7's formats (`result.ts`, `delivery.ts`),
+ * and its outcome comes back to the inbox naming the attempt. The alarm waits for the attempts it
+ * started, so a failed attempt is caught and answered, and the alarm never throws for it: the
+ * Lifecycle's `DeliveryRetry` timer is the only retry schedule. Each change of the transcript
+ * goes out as a live revision, best effort. Every diagnostic is of a kind the catalog declares
+ * (`diagnosticCatalog.ts`), under package 7's names wherever the core holds the same fact. The Run's
+ * log opens with what ran (`interview.started`), and each pass has a record naming the provider
+ * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
+ * only took in a fragment of a provider message has none. Diagnostics stay in the Run's log: the
+ * browser's event stream carries only the declared live events (`liveEventNames` in
+ * `outward.ts`), and no application is told the startup stages
+ * (`docs/plans/runtime-diagnostics.md`, slice 4). Each failure the `/connection` operation
+ * answers, a refusal or a defect, is recorded as package 7's `runtime.start_failed`; a Start that
+ * failed before its Run was created keeps that record in the object's log (#1243).
+ *
+ * Piece: host
+ * Implements: R1, R2, R12, D10, D12, D13, D14, D20, D21, D26, D27, D30, D31, E0, E6
+ * I/O: the Run's storage, alarm, delivery callbacks, browser event stream and tasks.
+ * Plan: ../../../docs/plans/runtime-target-design.md#rules
+ */
+import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
+import { decodeApplicationStartupDisposition } from "../../shared/contracts/applicationStartup.ts";
+import { decodeRetainedDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
+import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
+import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import type { StartupObservation } from "../../shared/contracts/startupDiagnostics.ts";
+import type {
+  ConversationPosition,
+  ConversationTransitionEnd,
+} from "../../shared/contracts/conversationRecords.ts";
+import { untilDeadline } from "../../shared/deadline.ts";
+import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
+import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
+import { sanitizeDiagnosticPayload } from "../../shared/diagnosticPayload.ts";
+import { redactSecrets, type RedactableData } from "../../shared/http.ts";
+import {
+  closingOutputId,
+  deliveryAttemptMs,
+  deliveryLimitMs,
+  type LifecycleState,
+} from "../lifecycle/lifecycle.ts";
+import { beforeEnded, type Phase } from "../lifecycle/phases.ts";
+import { nextDueAt } from "../run/clock.ts";
+import type { OutsideEvent } from "../run/events.ts";
+import { enqueue } from "../run/inbox.ts";
+import { runNextPass, type Act, type PassResult, type Run } from "../run/pass.ts";
+import type { RecordFact, RecordInput } from "../record/record.ts";
+import { resumeAfterRestart } from "../run/start.ts";
+import { RunAlarm } from "./alarm.ts";
+import type { DiagnosticKind, DiagnosticPayload, FiledEntry } from "./diagnosticCatalog.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { deliverResult, deliverSnapshot, type AttemptOutcome } from "./delivery.ts";
+import {
+  DeliveryRefused,
+  RequestConflict,
+  RequestInvalid,
+  RunNotStarted,
+  isDeliveryRefusal,
+  type RequestFailure,
+} from "./errors.ts";
+import type { Degradation, ExecutionHosting, HostedContext, StartFailure } from "./execution.ts";
+import {
+  completion,
+  controllerState,
+  conversationState,
+  endingPayload,
+  failedCompletion,
+  failedControllerState,
+  failedEndingPayload,
+  conversationPosition,
+  hasBegunEnding,
+  type Completion,
+  type ControllerState,
+  type LiveEventName,
+} from "./outward.ts";
+import { emptyLedger, ledgerOf, nextLedger, terminalResult, transcriptTurns } from "./result.ts";
+import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./services.ts";
+import { RunStore, type Loaded, type RunStoreService, type Undecodable } from "./store.ts";
+import { createRunSummary } from "./runSummary.ts";
+import type { StoredDiagnosticsContext, StoredFailure, StoredStart } from "./storedState.ts";
+import { HostTaskKinds, taskRunner } from "./tasks.ts";
+
+/** A pass's storage write threw: the write latches. */
+class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly cause: unknown }> {}
+
+/** The delivery host's authorization of the Start's target did not succeed. */
+class AuthorizationFailed extends Data.TaggedError("AuthorizationFailed")<{
+  readonly cause: unknown;
+}> {}
+
+/** Package 7's envelope: the event's name, when it was observed, the Run and its session. */
+type BrowserEventEnvelope = {
+  event: string;
+  observedAt: string;
+  runId?: string;
+  sessionId?: string;
+};
+
+/** One browser event, in package 7's envelope. */
+export type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
+
+/**
+ * A browser event's data as package 7 streams it (`#recordControllerEventRaw` in
+ * `worker/runtime/interviewFinalizationRepository.ts`, measured at 87e5b04c, #1160): every string
+ * in it, however deep, has its secrets redacted (`redactSecrets`), such as a transcript, an id or
+ * a Stop's source; the envelope's own fields are not.
+ */
+function streamedData<Data extends object>(data: Data): Readonly<Record<string, RedactableData>> {
+  const redacted = redactSecrets(data);
+
+  return typeof redacted === "object" && redacted !== null && !Array.isArray(redacted)
+    ? redacted
+    : {};
+}
+
+/**
+ * Whether package 7 counts the Run as live for a degradation: while live or ending, as live and
+ * closing both are there.
+ */
+function degradable(phase: Phase): boolean {
+  return phase === "live" || phase === "closing" || phase === "ending";
+}
+
+/**
+ * Where the interview stands, as `conversation.transition` names it (#1257), and the question it
+ * is at, or was at when the closing began.
+ */
+type Position = Readonly<{ at: ConversationPosition; questionIndex: number | null }>;
+
+/** Whether two positions name the same place: the same live step, or the same closing. */
+function samePosition(left: ConversationPosition | null, right: ConversationPosition | null) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+type ClosingLimitation = DiagnosticPayload<"conversation.closing_assessment">["warnings"][number];
+
+/** The closing limitations a Conversation's closing assessment keeps (`goodbyeInterview.ts`). */
+const closingLimitations: readonly ClosingLimitation[] = [
+  "closing_response_failed",
+  "closing_cutoff_exhausted",
+  "closing_recovery_uncertain",
+  "closing_interrupted",
+];
+
+function isClosingLimitation(warning: string): warning is ClosingLimitation {
+  return closingLimitations.some((limitation) => limitation === warning);
+}
+
+/** What a Stop answers, as package 7's `/complete` does. */
+export type StopAnswer = Readonly<{
+  accepted: boolean;
+  ending: boolean;
+  idempotent: boolean;
+  conflict: boolean;
+  state: ControllerState | null;
+  completion?: Completion;
+}>;
+
+/**
+ * A failure the `/connection` operation answered, which the Run records as package 7's
+ * `runtime.start_failed` (`#recordStartFailure` in `worker/runtime/interviewRuntimeController.ts`,
+ * deleted with package 7 in e98006c9): the code and status answered, whether it was a refusal or
+ * a defect, the acceptance answered, and a defect's message.
+ */
+export type ConnectionFailure = Readonly<{
+  runId: string;
+  exchangeId: string;
+  /** The Start answered, or null for a repeated exchange or a Start that did not parse. */
+  start: RuntimeStartRequest | null;
+  error: string;
+  status: number;
+  failure: "refusal" | "defect";
+  /** The acceptance answered; a defect's answer names none. */
+  acceptance: StartFailure["acceptance"] | null;
+  /**
+   * A defect's message, or why an application gave its authorization no answer; any other
+   * refusal's code says all there is.
+   */
+  message: string | null;
+}>;
+
+/** Whom a record belongs to: the Run, or a Start that failed before its Run was created. */
+type RecordOwner = Readonly<{ runId: string }>;
+
+/** The host's services one Run uses, whatever its execution. */
+type HostedServices = Readonly<{
+  ctx: HostPlatform["Service"]["ctx"];
+  store: RunStoreService;
+  alarm: RunAlarm["Service"];
+  diagnosticLog: RunDiagnosticLog["Service"];
+  catalog: HostCatalog["Service"];
+  delivery: HostDelivery["Service"];
+  credentials: HostCredentials["Service"];
+  taskKinds: HostTaskKinds["Service"];
+}>;
+
+export type HostedRun = Readonly<{
+  /** Whether a Start created the Run here, or a restart found it. */
+  started(): boolean;
+  /** The Durable Object woke with this Run in storage: it restarted. */
+  restore(loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void>;
+  start(request: RuntimeStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
+  exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
+  stop(
+    runId: string,
+    endReason: RuntimeEndReason,
+    source: string | null,
+  ): Effect.Effect<StopAnswer, RequestFailure>;
+  presence(
+    runId: string,
+    mediaPresent: boolean,
+  ): Effect.Effect<Readonly<{ accepted: boolean; state: ControllerState | null }>, RequestFailure>;
+  mediaReady(runId: string): Effect.Effect<void, RequestFailure>;
+  attach(runId: string, request: Request): Effect.Effect<Response, RequestFailure>;
+  requiredStop(
+    runId: string,
+  ): Effect.Effect<Readonly<{ acceptance: "accepted" | "not_accepted" }>, RequestConflict>;
+  acceptance(runId: string): Effect.Effect<"accepted" | "not_accepted", RequestConflict>;
+  wake: Effect.Effect<void>;
+  state(runId: string | null): Effect.Effect<ControllerState | null, RequestFailure>;
+  events(
+    runId: string,
+    sessionId: string | null,
+    durationMs: number,
+  ): Effect.Effect<ReadableStream<Uint8Array>, RequestFailure>;
+  /**
+   * Records a failure `/connection` answered as `runtime.start_failed`. A Start that failed
+   * before its Run was created keeps the record in the object's log, under the Start's run id.
+   */
+  connectionFailed(failed: ConnectionFailure): Effect.Effect<void>;
+}>;
+
+/** How long readiness waits for its receipt, as package 7 waits (`deliverInterviewReadiness`). */
+const readinessBoundMs = 4_000;
+
+/** The diagnostics context's fields, in the order the Start contract declares them. */
+const diagnosticsContextFields = [
+  "surface",
+  "environment",
+  "appResourceKind",
+  "appResourceId",
+] as const;
+
+/** The Start's diagnostics context as the Run keeps it: each field the Start named (#1156). */
+function diagnosticsContextOf(request: RuntimeStartRequest): StoredDiagnosticsContext {
+  const context: Partial<Record<(typeof diagnosticsContextFields)[number], string>> = {};
+
+  for (const field of diagnosticsContextFields) {
+    const value = request.diagnosticsContext?.[field];
+
+    if (value !== undefined) context[field] = value;
+  }
+
+  return context;
+}
+
+/** Package 7's bound on one record's payload, in bytes of its JSON. */
+const payloadBytes = 4_000;
+
+/**
+ * A record's payload JSON as package 7 keeps it (`#record` in `worker/runtime/runtimeEvents.ts`,
+ * measured at 87e5b04c, #1158): the whole payload, context included, goes through package 7's
+ * sanitizer (`sanitizeDiagnosticPayload`: secrets redacted, every string's whitespace collapsed
+ * and cut at 500 characters, arrays cut at 8 items, sensitive fields such as `text`, `transcript`
+ * or `instructions` dropped), and a payload whose JSON still exceeds 4,000 bytes is replaced by
+ * `{ diagnosticOmitted: true, reason: "payload_size" }`.
+ */
+function keptPayloadJson<Payload>(payload: Payload): string {
+  const json = JSON.stringify(sanitizeDiagnosticPayload(payload));
+
+  return new TextEncoder().encode(json).byteLength > payloadBytes
+    ? JSON.stringify({ diagnosticOmitted: true, reason: "payload_size" })
+    : json;
+}
+
+/** The id a fact filed in the Record names, if it names one. */
+function factId(fact: RecordFact): string | null {
+  switch (fact.kind) {
+    case "participant_commit":
+    case "participant_text":
+    case "final_input":
+      return fact.commitId;
+    case "interviewer_words":
+    case "interviewer_text":
+      return fact.outputId;
+    case "tool_call":
+      return fact.callId;
+    case "usage":
+    case "restart":
+      return null;
+  }
+}
+
+/** What a pass filed in the Record, by kind and id, without any text. */
+function filedOf(change: RecordInput | null): FiledEntry[] {
+  if (change === null) return [];
+  const filed: FiledEntry[] = [];
+
+  if (change.fact !== null) filed.push({ kind: change.fact.kind, id: factId(change.fact) });
+
+  for (const cut of change.cut) filed.push({ kind: "cut", id: cut.outputId });
+
+  for (const warning of change.warnings) filed.push({ kind: "warning", id: warning });
+
+  if (change.diagnostic !== null) filed.push({ kind: "design_fault", id: change.diagnostic.stage });
+
+  if (change.ended !== null) filed.push({ kind: "ended", id: change.ended.reason });
+
+  return filed;
+}
+
+/** The SHA-256 of a text, in hexadecimal: the text's fingerprint, never the text. */
+const fingerprintOf = (text: string) =>
+  Effect.map(
+    Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+    (digest) =>
+      `sha256:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+  );
+
+/**
+ * What became of a tool call, in `runtime.tool_call_handled`'s terms (`toolCallRecord.ts`): heard
+ * by the interview, it moved it when its position changed, to another step or into the closing,
+ * else it kept its position; a tool the call's reply was not offered was not accepted; a call from
+ * a cut reply belongs to an earlier step; and outside the live interview it was not interpreted.
+ */
+function toolOutcome(
+  disposition: "to_design" | "not_offered" | "cut_output" | "not_live",
+  before: ConversationPosition | null,
+  after: ConversationPosition | null,
+) {
+  switch (disposition) {
+    case "to_design":
+      return !samePosition(before, after)
+        ? { outcome: "transitioned" as const, to: after }
+        : { outcome: "ignored" as const, reason: "no_transition" as const };
+    case "not_offered":
+      return { outcome: "ignored" as const, reason: "not_accepted" as const };
+    case "cut_output":
+      return { outcome: "ignored" as const, reason: "out_of_scope" as const };
+    case "not_live":
+      return { outcome: "ignored" as const, reason: "not_interpreted" as const };
+  }
+}
+
+/**
+ * Makes each Run the host holds, on the execution its Start or its stored Start chose: a Start
+ * refused before its Run was created leaves room for another in the same object.
+ */
+export class HostedRuns extends Context.Service<
+  HostedRuns,
+  Readonly<{
+    on<Raw, Command>(hosting: ExecutionHosting<Raw, Command>): Effect.Effect<HostedRun>;
+  }>
+>()("interview/host/HostedRuns") {
+  static readonly make = Effect.gen(function* () {
+    const services: HostedServices = {
+      ctx: (yield* HostPlatform).ctx,
+      store: yield* RunStore,
+      alarm: yield* RunAlarm,
+      diagnosticLog: yield* RunDiagnosticLog,
+      catalog: yield* HostCatalog,
+      delivery: yield* HostDelivery,
+      credentials: yield* HostCredentials,
+      taskKinds: yield* HostTaskKinds,
+    };
+
+    return HostedRuns.of({ on: (hosting) => runOn(services, hosting) });
+  });
+
+  static readonly layer = Layer.effect(HostedRuns, HostedRuns.make);
+}
+
+/** One Run on the execution `hosting` serves. */
+function runOn<Raw, Command>(
+  services: HostedServices,
+  hosting: ExecutionHosting<Raw, Command>,
+): Effect.Effect<HostedRun> {
+  return Effect.gen(function* () {
+    const { ctx, store, alarm, diagnosticLog, catalog, delivery, credentials, taskKinds } =
+      services;
+
+    const runtime = yield* Effect.context<never>();
+
+    // In memory only (R12): lost with the Durable Object, which is what a restart is.
+    let start: StoredStart | null = null;
+    let run: Run<Raw, Command> | null = null;
+    let failed: StoredFailure | null = null;
+    /** A Start that failed before its Run was created, whose failure is recorded under it. */
+    let refused: RecordOwner | null = null;
+    let latched = false;
+    let draining = false;
+    const pending: Raw[] = [];
+    const events: BrowserEvent[] = [];
+
+    /** The open event streams: each hears every new event, and the end of the Run. */
+    const listeners = new Set<
+      Readonly<{ write: (event: BrowserEvent) => void; end: () => void }>
+    >();
+
+    let terminal = false;
+    /**
+     * The browser events the execution's part publishes after the pass while that pass's commands
+     * go out (`publishAfterPass`), sent once the pass's own events are; null outside a pass's
+     * commands.
+     */
+    let held: (() => void)[] | null = null;
+    let lastConversation: string | null = null;
+    let endingPublished = false;
+    let completedPublished = false;
+
+    /** The transcript's revision and transcribed commits, as package 7 tells them (`result.ts`). */
+    let ledger = emptyLedger;
+    /** The source the last Stop's request named, for `runtime.ending` (D12). */
+    let stopSource: string | null = null;
+    let presenceSeen = false;
+    let lastQuestionIndex: number | null = null;
+    let lastDeliveryError: string | null = null;
+    /** The delivery attempts in flight: the alarm waits for the ones it started. */
+    const attempts = new Set<Fiber.Fiber<void>>();
+    /** What the Run cost in saves, recorded once its result froze (D13). */
+    const summary = createRunSummary();
+
+    const now = Clock.currentTimeMillis;
+
+    /** Whom the records belong to: the Run, else a Start that failed before creating it. */
+    const owner = (): RecordOwner | null => (start === null ? refused : { runId: start.runId });
+
+    // The Run's durable log keeps the payload as the catalog declares it, written with the Run's
+    // next state write. Nothing else sees it: the event stream carries live events only.
+    const record = <Kind extends DiagnosticKind>(
+      kind: Kind,
+      observedAt: number,
+      payload: DiagnosticPayload<Kind>,
+    ) => {
+      if (owner() === null) return;
+      diagnosticLog.record({ at: observedAt, kind, payload: keptPayloadJson(payload) });
+    };
+
+    const publish = <Data extends object>(name: LiveEventName, at: number, data: Data) => {
+      const envelope: BrowserEventEnvelope = {
+        event: name,
+        // oxlint-disable-next-line effecttsgo/global-date -- Formats a time already read from the Clock; it reads no time.
+        observedAt: new Date(at).toISOString(),
+      };
+
+      if (start !== null) envelope.runId = start.runId;
+      const sessionId = execution.sessionId();
+
+      if (sessionId !== null) envelope.sessionId = sessionId;
+      const event: BrowserEvent = { name, payload: { ...envelope, ...streamedData(data) } };
+      events.push(event);
+
+      for (const listener of listeners) listener.write(event);
+    };
+
+    const finishStream = () => {
+      terminal = true;
+
+      for (const listener of listeners) listener.end();
+    };
+
+    // Driver I/O: forked by the execution's part, bounded by its own deadlines; its answers come
+    // back to the inbox.
+
+    const deliver = (raw: Raw): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        pending.push(raw);
+
+        return drain;
+      });
+
+    /** A startup stage, recorded in the Run's log; no application is told it. */
+    const startup = (observation: StartupObservation) =>
+      Effect.sync(() => record("runtime.startup", observation.at, observation));
+
+    const context: HostedContext<Raw> = {
+      deliver,
+      queue: (raw) => {
+        pending.push(raw);
+      },
+      record,
+      publish,
+      publishAfterPass: (name, at, data) => {
+        if (held === null) publish(name, at, data);
+        else held.push(() => publish(name, at, data));
+      },
+      startup,
+      lifecycle: () => run?.stored.lifecycle ?? null,
+      completed: () => completedPublished,
+      procedureCommand: (procedure, at) =>
+        summary.procedureCommand(procedure, at, store.saved().saves),
+      degrade: (named, at) => {
+        const lifecycle = run?.stored.lifecycle;
+
+        if (lifecycle === undefined) return;
+        // Package 7's Realtime Run counts as live once its side connection opens, before the
+        // browser's audio is ready (measured at 87e5b04c, #1160); the core goes live only once
+        // both are in (D20), so what the execution observes counts from its connection on.
+        const connected = lifecycle.phase === "starting" && lifecycle.readiness.execution;
+
+        if (connected || degradable(lifecycle.phase)) liveDegraded(named, at);
+      },
+    };
+
+    const execution = hosting(context);
+
+    const stepLabel = () => run?.memory.design?.view.stepLabel ?? null;
+
+    const stateOf = (): ControllerState | null => {
+      if (start === null) return null;
+
+      if (run === null) return failedControllerState(start.runId, start.createdAt);
+
+      return controllerState({
+        runId: start.runId,
+        createdAt: start.createdAt,
+        sessionId: execution.sessionId(),
+        lifecycle: run.stored.lifecycle,
+        stepLabel: stepLabel(),
+        result: run.stored.record.result,
+      });
+    };
+
+    /**
+     * The first startup stage the Run does not show as reached, as package 7's
+     * `runtime.start_failed` names it (`startFailureStage`): `runtimeAccepted` with no Run, then
+     * `providerCreated` until the execution names its session, `liveAt` until the Run went live.
+     */
+    const unreachedStage = () => {
+      if (start === null || run === null) return "runtimeAccepted";
+
+      if (execution.sessionId() === null) return "providerCreated";
+
+      return run.stored.lifecycle.liveAt === null ? "liveAt" : "connectionReplyReceived";
+    };
+
+    const requireRun = (runId: string) =>
+      Effect.gen(function* () {
+        if (start === null)
+          return yield* new RunNotStarted({ code: "runtime_controller_not_started" });
+
+        if (start.runId !== runId)
+          return yield* new RequestConflict({ code: "runtime_controller_run_mismatch" });
+
+        return start;
+      });
+
+    // A task's result is an event for the inbox; a task that delivers none leaves a diagnostic.
+    const tasks = taskRunner(taskKinds, {
+      result: (event) => send(event),
+      failed: (failure) =>
+        Effect.flatMap(now, (at) =>
+          Effect.sync(() => record("interview.task_failed", at, failure)),
+        ),
+    });
+
+    const act = (done: Act<Command>) =>
+      Effect.gen(function* () {
+        for (const sent of done.commands) yield* execution.command(sent);
+        yield* tasks.carryOut(done.tasks);
+        const attempt = run?.stored.lifecycle.delivery?.attempts;
+
+        if (done.deliver !== null && attempt !== undefined) {
+          const fiber = yield* Effect.forkDetach(deliverAttempt(attempt));
+          attempts.add(fiber);
+          fiber.addObserver(() => attempts.delete(fiber));
+        }
+      });
+
+    // Delivery (D27).
+
+    const targetOf = (kept: StoredStart) =>
+      kept.deliveryTarget === null
+        ? null
+        : decodeRetainedDeliveryTarget(JSON.stringify(kept.deliveryTarget));
+
+    const snapshotOf = (record_: Run<Raw, Command>["stored"]["record"], revision_: number) =>
+      Effect.promise(() =>
+        createRuntimeTranscriptSnapshot(revision_, { turns: transcriptTurns(record_) }),
+      );
+
+    /** One attempt, recorded by the pass before it goes out; its outcome names it. */
+    const deliverAttempt = (attempt: number) =>
+      Effect.gen(function* () {
+        const kept = start;
+        const current = run;
+        const delivery_ = current?.stored.lifecycle.delivery;
+
+        if (kept === null || current === null || delivery_ === null || delivery_ === undefined)
+          return;
+        const { lifecycle, record: frozen } = current.stored;
+        const snapshot = yield* snapshotOf(frozen, ledger.revision);
+
+        const result = terminalResult(
+          kept.runId,
+          lifecycle,
+          frozen,
+          { revision: snapshot.revision, digest: snapshot.digest, turnCount: snapshot.turnCount },
+          kept.workerVersion,
+        );
+
+        if (result === null) return;
+        const at = yield* now;
+
+        const outcome: AttemptOutcome = yield* deliverResult(
+          delivery,
+          {
+            runId: kept.runId,
+            target: targetOf(kept),
+            snapshot: lifecycle.liveAt === null ? null : snapshot,
+            result,
+          },
+          Math.min(at + deliveryAttemptMs, delivery_.frozenAt + deliveryLimitMs),
+        );
+
+        lastDeliveryError = outcome.error;
+
+        if (outcome.outcome === "permanent_refusal")
+          record("runtime.publication_blocked", yield* now, {
+            disposition: "blocked_nonretryable_callback",
+            error: outcome.error,
+            source: "runtime_controller",
+          });
+        yield* send({
+          source: "runtime",
+          kind: "delivery_outcome",
+          attempt,
+          outcome: outcome.outcome,
+        });
+      });
+
+    /** A live transcript revision, best effort: its outcome changes nothing (package 7's). */
+    const deliverRevision = (record_: Run<Raw, Command>["stored"]["record"], revision_: number) =>
+      Effect.gen(function* () {
+        const kept = start;
+
+        if (kept === null || kept.deliveryTarget === null) return;
+        const snapshot = yield* snapshotOf(record_, revision_);
+        const at = yield* now;
+        yield* deliverSnapshot(
+          delivery,
+          kept.runId,
+          targetOf(kept),
+          snapshot,
+          at + deliveryAttemptMs,
+        );
+      });
+
+    /** Goodbye and Questions assess their closing and record their transitions (package 7's). */
+    const assessesClosing = () => {
+      const contract = start?.contract ?? "";
+
+      return (
+        contract.startsWith("goodbye-interview-input/") ||
+        contract.startsWith("questions-interview-input/")
+      );
+    };
+
+    /**
+     * Where a Goodbye or Questions Run is, and its question; none otherwise. Its closing counts
+     * once it speaks the farewell.
+     */
+    const positionOf = (lifecycle: LifecycleState, stepLabel_: string | null): Position | null => {
+      if (!assessesClosing()) return null;
+      const questions = (start?.contract ?? "").startsWith("questions-interview-input/");
+
+      if (lifecycle.phase === "live" && stepLabel_ !== null) {
+        const index = questions ? Number(stepLabel_.replace("question-", "")) - 1 : null;
+
+        return { at: { phase: "live", step: stepLabel_ }, questionIndex: index };
+      }
+
+      if (lifecycle.phase === "closing" && lifecycle.finalOutput?.outputId === closingOutputId)
+        return { at: { phase: "closing", farewell: true }, questionIndex: lastQuestionIndex };
+
+      return null;
+    };
+
+    /** The degradation kinds already recorded: package 7 records each once per Run. */
+    const degraded = new Set<string>();
+
+    /**
+     * A failure as package 7's `runtime.live_degraded` names it (`recordLiveDegradation` in
+     * `worker/runtime/runtimeEvents.ts`), once per kind. Its callers record it only while package
+     * 7's Run is live (`degradable`). Its text is kept as package 7 keeps a diagnostic's, as every
+     * record's payload is (`diagnostics.ts`).
+     */
+    const liveDegraded = (named: Degradation, at: number) => {
+      if (degraded.has(named.kind)) return;
+      degraded.add(named.kind);
+      const failure = { source: named.source, errorText: named.errorText };
+
+      const payload =
+        named.code === undefined
+          ? { ...failure, degradationKind: named.kind }
+          : { ...failure, code: named.code, degradationKind: named.kind };
+
+      const sessionId = execution.sessionId();
+      record("runtime.live_degraded", at, sessionId === null ? payload : { ...payload, sessionId });
+    };
+
+    /**
+     * A provider failure the Run heard, as its execution names it (`degradation`): never the
+     * failure of a closing that says a farewell, which Goodbye's closing reports itself, on both
+     * executions (#1154).
+     */
+    const degrade = (code: string | null, was: LifecycleState, at: number) => {
+      const farewell = was.phase === "closing" && was.finalOutput?.outputId === closingOutputId;
+      const named = farewell ? null : execution.degradation(code, was.phase);
+
+      if (named !== null && degradable(was.phase)) liveDegraded(named, at);
+    };
+
+    const transition = (
+      from: Position,
+      to: ConversationTransitionEnd,
+      questionIndex: number | null,
+      at: number,
+    ) =>
+      record(
+        "conversation.transition",
+        at,
+        questionIndex === null ? { from: from.at, to } : { from: from.at, to, questionIndex },
+      );
+
+    // The pass loop.
+
+    const passes = (
+      before: Run<Raw, Command>,
+      result: PassResult<Raw, Command>,
+      at: number,
+      revisionChanged: boolean,
+    ) =>
+      Effect.gen(function* () {
+        const lifecycle = result.run.stored.lifecycle;
+        const was = before.stored.lifecycle;
+
+        if (result.report.event === "execution_connected" && was.phase === "starting") {
+          publish("session.connected", at, {});
+          yield* startup({ stage: "sessionConnected", at });
+        }
+
+        const stepBefore = before.memory.design?.view.stepLabel ?? null;
+        const from = positionOf(was, stepBefore);
+        const to = positionOf(lifecycle, stepLabel());
+
+        if (to?.questionIndex !== null && to?.questionIndex !== undefined)
+          lastQuestionIndex = to.questionIndex;
+
+        if (from !== null && to !== null && from.at.phase === "live" && to.at.phase === "live") {
+          // A Questions Run moved to another question.
+          if (!samePosition(from.at, to.at)) transition(from, to.at, to.questionIndex, at);
+        } else if (from !== null && to?.at.phase === "closing") {
+          if (from.at.phase !== "closing") transition(from, to.at, from.questionIndex, at);
+        } else if (from !== null && to === null && hasBegunEnding(lifecycle)) {
+          // The participant's Stop ends the interview; the closing ends when it was heard or cut.
+          const event = result.report.event;
+
+          const completes =
+            from.at.phase === "closing"
+              ? event === "stop" ||
+                event === "timer_fired:lifecycle:MarginEnd" ||
+                event === "timer_fired:lifecycle:ClosingCutoff"
+              : event === "stop" && lifecycle.end?.reason === "participant_stopped";
+
+          if (completes) transition(from, { phase: "ending" }, from.questionIndex, at);
+        }
+
+        const failure = result.report.failure;
+
+        if (failure !== null) degrade(failure.code, was, at);
+        const fact = result.recordChange?.fact;
+
+        // A commit spoken over the interviewer in a Run that does not allow interruption (D9).
+        if (
+          fact?.kind === "participant_commit" &&
+          fact.ignored &&
+          result.report.event === "participant_turn_ended"
+        )
+          record("interview.participant_speech_ignored", at, {
+            commitId: fact.commitId,
+            step: fact.step,
+          });
+
+        if (fact?.kind === "tool_call") {
+          const call = execution.toolCall(fact.callId);
+          const before = conversationPosition(was, stepBefore);
+          record("runtime.tool_call_handled", at, {
+            toolName: fact.name,
+            toolCallId: fact.callId,
+            responseId: call?.responseId ?? null,
+            argumentsBytes: call?.bytes ?? null,
+            state: before,
+            ...toolOutcome(fact.disposition, before, conversationPosition(lifecycle, stepLabel())),
+          });
+        }
+
+        const conversation = conversationState(lifecycle, stepLabel());
+        const key = conversation === null ? null : JSON.stringify(conversation);
+
+        if (conversation !== null && key !== lastConversation) {
+          lastConversation = key;
+          publish("runtime.conversation_state", at, conversation);
+        }
+
+        if (was.phase === "starting" && lifecycle.phase === "live") {
+          yield* startup({ stage: "liveAt", at: lifecycle.liveAt ?? at });
+          yield* Effect.forkDetach(readiness(at));
+        }
+
+        if (hasBegunEnding(lifecycle) && !endingPublished) {
+          endingPublished = true;
+          publish("runtime.ending", at, endingPayload(lifecycle, at, stopSource));
+        }
+
+        const frozen = result.run.stored.record;
+
+        if (frozen.result === null && frozen !== before.stored.record && revisionChanged)
+          yield* Effect.forkDetach(deliverRevision(frozen, ledger.revision));
+        const status = lifecycle.delivery?.status;
+
+        if (status === "expired" && was.delivery?.status === "pending")
+          record("runtime.publication_expired", at, {
+            cutoffAt: (lifecycle.delivery?.frozenAt ?? at) + deliveryLimitMs,
+            attemptCount: lifecycle.delivery?.attempts ?? 0,
+            lastError: lastDeliveryError,
+            source: "runtime_controller",
+          });
+        const result_ = frozen.result;
+
+        if (result_ !== null && !completedPublished && start !== null) {
+          completedPublished = true;
+          // The log's rows so far are written first, so the summary counts them; the log is kept
+          // for 30 days from the result's freeze.
+          diagnosticLog.write();
+          diagnosticLog.retainFrom(lifecycle.delivery?.frozenAt ?? at);
+          record(
+            "interview.run_summary",
+            at,
+            summary.payload(
+              store.saved(),
+              alarm.requests(),
+              diagnosticLog.tally(),
+              execution.unclosedFragments(),
+            ),
+          );
+          yield* execution.close;
+
+          if (assessesClosing())
+            record("conversation.closing_assessment", at, {
+              warnings: result_.warnings.filter(isClosingLimitation),
+              finalizedAt: lifecycle.delivery?.frozenAt ?? at,
+              endReason: result_.endReason,
+            });
+          publish("session.closed", at, {});
+          publish("runtime.controller_completed", at, {
+            completion: completion(start.runId, result_),
+          });
+          finishStream();
+        }
+      });
+
+    const latch = (message: string, at: number) =>
+      Effect.gen(function* () {
+        latched = true;
+        record("interview.write_failed", at, { message });
+        diagnosticLog.write();
+        yield* execution.close;
+        // The next wake handles the Run from its last stored state, through the restart path.
+        ctx.abort("interview_write_failed");
+      });
+
+    // One pass, its write and its commands are never cut short (D31): a driver's fiber that
+    // delivered the event may be one a command of the pass interrupts, once the passes are done.
+    const drain: Effect.Effect<void> = Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (draining || latched || run === null) return;
+        draining = true;
+        yield* Effect.gen(function* () {
+          for (;;) {
+            const current: Run<Raw, Command> | null = run;
+
+            if (current === null) return;
+            const at = yield* now;
+            let inbox = current.memory.inbox;
+            const taken = pending.splice(0);
+            summary.took(taken.length);
+
+            for (const raw of taken) inbox = enqueue(inbox, { kind: "raw", raw });
+            const ready: Run<Raw, Command> = { ...current, memory: { ...current.memory, inbox } };
+            const result = runNextPass(ready, at);
+
+            if (result === null) {
+              run = ready;
+
+              return;
+            }
+
+            summary.pass();
+            let bytes = 0;
+
+            if (result.write !== null) {
+              const lifecycle = result.run.stored.lifecycle;
+
+              const written = yield* Effect.exit(
+                Effect.try({
+                  try: () =>
+                    store.writePass({
+                      lifecycle: lifecycle === current.stored.lifecycle ? null : lifecycle,
+                      recordChange: result.recordChange,
+                    }),
+                  catch: (cause) => new WriteFailed({ cause }),
+                }),
+              );
+
+              if (Exit.isFailure(written)) {
+                const failure = Cause.squash(written.cause);
+                const cause = failure instanceof WriteFailed ? failure.cause : failure;
+                yield* latch(cause instanceof Error ? cause.message : String(cause), at);
+
+                return;
+              }
+
+              bytes = written.value;
+            }
+
+            run = result.run;
+            const revisionBefore = ledger.revision;
+            ledger = nextLedger(
+              ledger,
+              current.stored.record,
+              result.run.stored.record,
+              result.recordChange,
+            );
+
+            const handled =
+              result.message === null ? null : execution.providerMessage(result.message);
+
+            const acted =
+              result.write !== null ||
+              result.act.commands.length > 0 ||
+              result.act.tasks.length > 0 ||
+              result.act.deliver !== null;
+
+            // A pass that only took in a fragment of a provider message, and did nothing else,
+            // leaves no record: the message that closes it carries its fragments.
+            if (handled?.fragment !== true || acted)
+              record("interview.pass", at, {
+                event: result.report.event,
+                eventId: handled?.eventId ?? null,
+                stages: [...result.report.stages],
+                wrote: result.write !== null,
+                bytes,
+                commands: result.act.commands.map(execution.describe),
+                filed: filedOf(result.recordChange),
+                phase: result.run.stored.lifecycle.phase,
+                phaseChanged: result.run.stored.lifecycle.phase !== current.stored.lifecycle.phase,
+              });
+            const acting: (() => void)[] = [];
+            held = acting;
+            yield* act(result.act).pipe(Effect.ensuring(Effect.sync(() => (held = null))));
+            yield* passes(ready, result, at, ledger.revision !== revisionBefore);
+
+            for (const publishHeld of acting) publishHeld();
+
+            // The pass's records go out in the same synchronous step as its state write, so one
+            // wait for durable storage covers both.
+            if (result.write !== null) diagnosticLog.write();
+          }
+        }).pipe(Effect.ensuring(Effect.sync(() => (draining = false))));
+
+        if (latched || run === null) return;
+        yield* alarm.arm(nextDueAt(run.memory.clock, run.stored.lifecycle.timers));
+      }),
+    );
+
+    const send = (event: OutsideEvent) =>
+      Effect.suspend(() => {
+        if (run === null) return Effect.void;
+        run = {
+          ...run,
+          memory: { ...run.memory, inbox: enqueue(run.memory.inbox, { kind: "event", event }) },
+        };
+
+        return drain;
+      });
+
+    // The readiness callback (package 7's `deliverInterviewReadiness`): a failed Product start
+    // stops the Run.
+    const readiness = (liveAt: number) =>
+      Effect.gen(function* () {
+        const kept = start;
+
+        // Only a Run with a delivery target gets the readiness callback (#1104).
+        if (kept === null || kept.deliveryTarget === null) return;
+        const target = targetOf(kept);
+        const requested = yield* now;
+
+        const disposition = yield* delivery
+          .deliver(target, "reportReadiness", { runId: kept.runId, liveAt })
+          .pipe(
+            Effect.flatMap((answer) =>
+              Effect.try(() => decodeApplicationStartupDisposition(answer)),
+            ),
+            untilDeadline(Math.min(kept.startupExpiresAt, requested + readinessBoundMs), () =>
+              Effect.succeed(null),
+            ),
+            // A refusal, no answer, or an answer that breaks the disposition's contract decides
+            // nothing.
+            Effect.catch(() => Effect.succeed(null)),
+          );
+
+        // Package 7 answers a failed Product start with its required stop: `runtime_failed`.
+        if (disposition?.runId === kept.runId && disposition.disposition === "failed") {
+          stopSource = "application_startup_failed";
+          yield* send({ source: "browser", kind: "stop", cause: "runtime_failed" });
+        }
+      });
+
+    // Restart, and stored state that no longer decodes.
+
+    const endUndecodable = (
+      undecodable: Undecodable,
+      kept: StoredStart | null,
+      lateCall: Extract<Loaded, { kind: "undecodable" }>["call"],
+    ) =>
+      Effect.gen(function* () {
+        const at = yield* now;
+        const failure: StoredFailure = { ...undecodable, at };
+        store.keepFailure(failure);
+        failed = failure;
+        start = kept;
+        record("interview.stored_state_undecodable", at, undecodable);
+        diagnosticLog.retainFrom(at);
+        diagnosticLog.write();
+        publish("runtime.ending", at, failedEndingPayload(at));
+
+        if (kept !== null)
+          publish("runtime.controller_completed", at, { completion: failedCompletion(kept.runId) });
+        finishStream();
+        yield* alarm.arm(null);
+
+        if (lateCall !== null) yield* execution.releaseLate(lateCall);
+      });
+
+    const restore = (loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        switch (loaded.kind) {
+          case "failed":
+            start = loaded.start;
+            failed = loaded.failure;
+            terminal = true;
+
+            return;
+          case "undecodable":
+            return yield* endUndecodable(loaded.undecodable, loaded.start, loaded.call);
+          case "run": {
+            start = loaded.start;
+            const handle = loaded.stored.lifecycle.executionHandle;
+            const at = yield* now;
+            record("interview.restarted", at, {
+              phase: loaded.stored.lifecycle.phase,
+              workerVersion: credentials.workerVersion,
+            });
+            yield* execution.restore(loaded.start, handle, loaded.call, loaded.stored.lifecycle);
+            lastConversation = null;
+            ledger = ledgerOf(loaded.changes);
+            endingPublished = hasBegunEnding(loaded.stored.lifecycle);
+            completedPublished = loaded.stored.record.result !== null;
+            terminal = completedPublished;
+            run = resumeAfterRestart(loaded.stored, execution.executionOf(loaded.start));
+
+            // A call created before the execution connected has no handle to be released by.
+            const lateCall =
+              handle === null && beforeEnded(loaded.stored.lifecycle.phase) ? loaded.call : null;
+
+            yield* drain;
+
+            if (lateCall !== null) yield* execution.releaseLate(lateCall);
+
+            return;
+          }
+        }
+      });
+
+    /**
+     * Whether this Run was accepted, as package 7's `resolveProductAcceptance` answers it. With
+     * no Run here, the answer is final: the fence is stored at once, in the same synchronous step,
+     * so no later Start for this run id is accepted (`applicationStartup.ts`, `runtimeAcceptance.ts`).
+     */
+    const resolveAcceptance = (runId: string) =>
+      Effect.gen(function* () {
+        if (start === null) {
+          store.keepFence({ runId });
+
+          return "not_accepted" as const;
+        }
+
+        if (start.runId !== runId)
+          return yield* new RequestConflict({ code: "runtime_controller_run_mismatch" });
+
+        return "accepted" as const;
+      });
+
+    // Start.
+
+    const refuse = (failure: RequestFailure) =>
+      Effect.fail<StartFailure>({ failure, acceptance: "not_accepted" });
+
+    const replay = (
+      kept: StoredStart,
+      exchangeId: string,
+    ): Effect.Effect<RuntimeConnectionResult, StartFailure> => {
+      if (kept.exchangeId !== exchangeId)
+        return Effect.fail({
+          failure: new RequestConflict({ code: "connection_exchange_conflict" }),
+          acceptance: "accepted",
+        });
+      const replayed = execution.replay(kept);
+
+      if (replayed === null)
+        return Effect.fail({
+          failure: new RequestConflict({ code: "runtime_controller_start_in_progress" }),
+          acceptance: "accepted",
+        });
+
+      return Effect.succeed({ runId: kept.runId, exchangeId, acceptance: "accepted", ...replayed });
+    };
+
+    const startRun = (
+      request: RuntimeStartRequest,
+    ): Effect.Effect<RuntimeConnectionResult, StartFailure> =>
+      Effect.gen(function* () {
+        if (start !== null) return yield* replay(start, request.connection.exchangeId);
+        const prepared = yield* execution.prepare(request);
+        const target = request.deliveryTarget ?? null;
+
+        if (target !== null) {
+          const authorized = yield* Effect.exit(
+            delivery
+              .authorize(target, request.runId, request.startupExpiresAt)
+              .pipe(Effect.mapError((cause) => new AuthorizationFailed({ cause }))),
+          );
+
+          if (Exit.isFailure(authorized)) {
+            const reason = authorized.cause.reasons.find(Cause.isFailReason);
+            const error = reason?.error.cause;
+            const refusal = error instanceof Error ? error.message : undefined;
+
+            // An application that gave no answer is unavailable, and its record names why.
+            if (refusal === "runtime_delivery_unavailable") {
+              const why = error instanceof Error ? error.cause : undefined;
+
+              const failure = new DeliveryRefused({
+                code: refusal,
+                reason: why instanceof Error ? why.message : String(why),
+              });
+
+              yield* Effect.logWarning(
+                "The application gave the Start's authorization no answer",
+                failure.reason,
+              );
+
+              return yield* refuse(failure);
+            }
+
+            // The host refuses with a code its contract names; anything else is a defect, whose
+            // cause is the authorization's own error, so its log and record name it.
+            if (refusal !== undefined && isDeliveryRefusal(refusal))
+              return yield* refuse(new DeliveryRefused({ code: refusal }));
+
+            return yield* Effect.die(reason === undefined ? authorized.cause : error);
+          }
+        }
+
+        const at = yield* now;
+        const { conversation } = request.selection;
+        const contract = `${conversation.id}-input/v${String(conversation.version)}`;
+
+        const started = catalog.start(
+          prepared.execution,
+          contract,
+          request.execution.agentInput,
+          at,
+        );
+
+        if (started.kind === "refused")
+          return yield* refuse(
+            started.cause === "input"
+              ? new RequestInvalid({ code: "invalid_conversation_input" })
+              : new RequestConflict({ code: "conversation_selection_unavailable" }),
+          );
+
+        // A fingerprint of the opening instructions, for the Run's opening record.
+        const instructions = started.run.memory.design?.view.instructions;
+        const fingerprint = instructions === undefined ? null : yield* fingerprintOf(instructions);
+
+        // Start already refused one only when the input or the pairing was refused, and another
+        // Start may have been answered while the fingerprint was taken.
+        if (start !== null) return yield* replay(start, request.connection.exchangeId);
+
+        // A run id already answered "not accepted" is never created; checked in the same
+        // synchronous step as the creation, so a fence and a Start cannot interleave.
+        if (store.fenced())
+          return yield* refuse(new RequestConflict({ code: "runtime_start_not_accepted" }));
+
+        const kept: StoredStart = {
+          runId: request.runId,
+          exchangeId: request.connection.exchangeId,
+          selection: request.selection,
+          contract,
+          input: request.execution.agentInput,
+          settings: prepared.settings,
+          interruption: prepared.execution.interruption,
+          deliveryTarget: target,
+          startupExpiresAt: request.startupExpiresAt,
+          createdAt: at,
+          reply: null,
+          workerVersion: credentials.workerVersion,
+          diagnosticsContext: diagnosticsContextOf(request),
+        };
+
+        const bytes = store.create(kept, started.write, started.recordChange);
+        start = kept;
+        run = started.run;
+        // A Start refused earlier in this object no longer ends the log: this Run's result does.
+        diagnosticLog.keep();
+        record("interview.started", at, {
+          combination: {
+            conversation: { id: conversation.id, version: conversation.version },
+            execution: {
+              id: request.selection.execution.id,
+              version: request.selection.execution.version,
+            },
+          },
+          contract,
+          requested: {
+            reasoningEffort: request.reasoningEffort ?? null,
+            interruption: request.interruption ?? null,
+            language: request.language ?? null,
+            executionSettings: request.executionSettings ?? null,
+          },
+          limits: {
+            timeLimitMs: started.run.stored.lifecycle.limits.timeLimitMs,
+            closingAllowanceMs: started.run.stored.lifecycle.limits.closingAllowanceMs,
+            startupExpiresAt: request.startupExpiresAt,
+          },
+          runtimeVersion: credentials.workerVersion,
+          instructionsFingerprint: fingerprint,
+          application: diagnosticsContextOf(request),
+          bytes,
+        });
+        yield* startup({ stage: "runtimeAccepted", at });
+        yield* startup({ stage: "modelPrepared", at });
+        diagnosticLog.write();
+        yield* act(started.act);
+        yield* drain;
+        const connected = yield* execution.connect(kept, request, started.act);
+        start = connected.kept;
+
+        return {
+          runId: kept.runId,
+          exchangeId: kept.exchangeId,
+          acceptance: "accepted",
+          reply: connected.reply,
+          diagnostics: connected.diagnostics,
+        } satisfies RuntimeConnectionResult;
+      });
+
+    return {
+      started: () => start !== null,
+      restore,
+      start: startRun,
+      exchange: (runId, exchangeId) =>
+        Effect.gen(function* () {
+          if (start === null || start.runId !== runId)
+            return yield* Effect.fail<StartFailure>({
+              failure: new RunNotStarted({ code: "runtime_controller_not_started" }),
+              acceptance: "not_accepted",
+            });
+
+          return yield* replay(start, exchangeId);
+        }),
+      stop: (runId, endReason, source) =>
+        Effect.gen(function* () {
+          yield* requireRun(runId);
+          const before = run?.stored.lifecycle.phase ?? null;
+
+          // Before the Run is live, package 7's `/complete` changes nothing: the Run goes on to
+          // start or fails at its starting bound.
+          if (before === "starting")
+            return {
+              accepted: false,
+              ending: false,
+              idempotent: false,
+              conflict: false,
+              state: stateOf(),
+            };
+          // Package 7 ignores an outside request to end as the agent before the interviewer side
+          // has closed; once closing, the closing's own reason is kept whatever the Stop names.
+          const ignored = endReason === "agent_requested_end" && before === "live";
+
+          if (!ignored) {
+            stopSource = source ?? "browser_request";
+            yield* send({
+              source: "browser",
+              kind: "stop",
+              cause: endReason === "agent_requested_end" ? "participant_stopped" : endReason,
+            });
+          }
+
+          const lifecycle = run?.stored.lifecycle ?? null;
+          const current = lifecycle?.end?.reason ?? (failed === null ? null : "runtime_failed");
+          const accepted = !ignored && (before === "live" || before === "closing");
+          const result = run?.stored.record.result ?? null;
+
+          const answer: StopAnswer = {
+            accepted,
+            ending: lifecycle?.phase === "ending",
+            idempotent: !accepted && current === endReason,
+            conflict: current !== null && current !== endReason,
+            state: stateOf(),
+          };
+
+          return result === null || start === null
+            ? answer
+            : { ...answer, completion: completion(start.runId, result) };
+        }),
+      presence: (runId, mediaPresent) =>
+        Effect.gen(function* () {
+          yield* requireRun(runId);
+          const phase = run?.stored.lifecycle.phase;
+
+          if (phase !== "live" && phase !== "closing") return { accepted: false, state: stateOf() };
+          yield* send({ source: "browser", kind: "browser_presence_report", mediaPresent });
+
+          if (!presenceSeen) {
+            presenceSeen = true;
+            yield* startup({ stage: "firstPresence", at: yield* now });
+          }
+
+          return { accepted: true, state: stateOf() };
+        }),
+      mediaReady: (runId) =>
+        Effect.gen(function* () {
+          yield* requireRun(runId);
+
+          if (run?.stored.lifecycle.phase === "starting")
+            yield* send({ source: "browser", kind: "browser_audio_ready" });
+        }),
+      attach: (runId, request) =>
+        Effect.gen(function* () {
+          yield* requireRun(runId);
+
+          return yield* execution.attach(request);
+        }),
+      requiredStop: (runId) =>
+        Effect.gen(function* () {
+          const acceptance = yield* resolveAcceptance(runId);
+
+          // Product's required stop ends an accepted Run as package 7 ends it: `runtime_failed`.
+          if (acceptance === "accepted") {
+            stopSource = "application_startup_failed";
+            yield* send({ source: "browser", kind: "stop", cause: "runtime_failed" });
+          }
+
+          return { acceptance };
+        }),
+      acceptance: resolveAcceptance,
+      wake: Effect.gen(function* () {
+        yield* drain;
+        // The alarm waits for the attempts it started: each failure is caught and answered.
+        yield* Fiber.awaitAll([...attempts]);
+      }),
+      state: (runId) =>
+        Effect.gen(function* () {
+          if (start === null) return null;
+
+          if (runId !== null && start.runId !== runId)
+            return yield* new RequestConflict({ code: "runtime_controller_run_mismatch" });
+
+          return stateOf();
+        }),
+      events: (runId, sessionId, durationMs) =>
+        Effect.gen(function* () {
+          yield* requireRun(runId);
+          const current = execution.sessionId();
+
+          if (sessionId !== null && current !== null && sessionId !== current)
+            return yield* new RequestConflict({ code: "session_mismatch" });
+          const encoder = new TextEncoder();
+          let close: () => void = () => undefined;
+          // The stream's bound, released when the stream closes first.
+          let release: () => void = () => undefined;
+
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              const write = (event: BrowserEvent) => {
+                controller.enqueue(encoder.encode(`event: ${event.name}\n`));
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify(event.payload)}\n\n`));
+              };
+
+              const listener = { write, end: () => close() };
+              close = () => {
+                release();
+                listeners.delete(listener);
+
+                try {
+                  controller.close();
+                } catch {
+                  // Already closed by its reader.
+                }
+              };
+
+              for (const event of events) write(event);
+
+              if (terminal) {
+                close();
+
+                return;
+              }
+
+              listeners.add(listener);
+            },
+            cancel() {
+              close();
+            },
+          });
+
+          // The stream is served from memory and bounded by its requested duration.
+          const bound = yield* Effect.forkDetach(
+            Effect.andThen(
+              Effect.sleep(durationMs),
+              Effect.sync(() => close()),
+            ),
+          );
+
+          release = () => {
+            Effect.runForkWith(runtime)(Fiber.interrupt(bound));
+          };
+
+          if (terminal) release();
+
+          return body;
+        }),
+      connectionFailed: (answered) =>
+        Effect.gen(function* () {
+          const at = yield* now;
+
+          // A failure before any Run is recorded under the Start that failed; with neither, as for
+          // a repeated exchange, there is nothing to record it under.
+          if (start === null) {
+            if (answered.start === null) return;
+            refused = { runId: answered.runId };
+          }
+
+          const payload: DiagnosticPayload<"runtime.start_failed"> = {
+            source: "runtime_controller",
+            runId: answered.runId,
+            operation: "connection",
+            exchangeId: answered.exchangeId,
+            error: answered.error,
+            status: answered.status,
+            failure: answered.failure,
+            acceptance: answered.acceptance ?? (start === null ? "not_accepted" : "accepted"),
+            stage: unreachedStage(),
+          };
+
+          // A defect's record names its message, and an unanswered authorization's its reason.
+          if (answered.message === null) record("runtime.start_failed", at, payload);
+          else record("runtime.start_failed", at, { ...payload, message: answered.message });
+
+          // A refused Start leaves its records, kept for 30 days unless a Run is created after it.
+          if (start === null && refused !== null) {
+            diagnosticLog.retainFrom(at);
+            diagnosticLog.write();
+            yield* alarm.arm(null);
+          }
+        }),
+    };
+  });
+}

@@ -1,34 +1,19 @@
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
   runtimeUsageObservationSchema,
   type RuntimeUsageObservation,
-  type UsageDeclaration,
 } from "../shared/contracts/runtimeTerminalResult.ts";
-import { admitDeclaredUsage, observeConversationUsage } from "./conversationUsage.ts";
-import type {
-  FinalizationObservation,
-  InterviewFinalizationStage,
-} from "./interviewFinalizationModel.ts";
 import {
   admitRuntimeUsageOperation,
   applyRuntimeUsageEvidence,
   createRuntimeUsageAccounting,
   markRuntimeUsageIncomplete,
-  parseRuntimeUsageAccountingState,
   sealRuntimeUsage,
   settleRuntimeUsageOperation,
   type ConversationUsageEvidence,
-  type RuntimeUsageAccountingState,
 } from "./runtimeUsage.ts";
-
-function applyRuntimeUsageObservation(
-  state: RuntimeUsageAccountingState,
-  observation: FinalizationObservation,
-  stage: InterviewFinalizationStage | "setup",
-) {
-  return applyRuntimeUsageEvidence(state, observeConversationUsage(observation, stage, state));
-}
 
 /** Runtime accounts the entries an execution reports; each names its own model. */
 describe("Runtime usage accounting", () => {
@@ -37,40 +22,30 @@ describe("Runtime usage accounting", () => {
       componentRole: "language_model",
       key: "zero",
     });
+
     const settled = settleRuntimeUsageOperation(expected, {
       componentRole: "language_model",
       key: "zero",
       usage: { status: "valid", observations: [] },
     });
+
     expect(sealRuntimeUsage(settled)).toEqual({ completeness: "complete", observations: [] });
     expect(settled.processedKeys).toEqual(["zero"]);
   });
 
-  it("retains settled entries through recovery and replay", () => {
-    const admission = {
-      kind: "session_activity_observed" as const,
-      at: 1,
-      generation: 1,
-      sequence: 1,
-      usage: [expected("speech_to_text", "input_1")],
-    };
-    const terminal = {
-      kind: "session_activity_observed" as const,
-      at: 2,
-      generation: 1,
-      sequence: 2,
-      usage: [
-        satisfied("speech_to_text", "input_1:0", [entry("speech_to_text", "input_audio", 38)], {
-          pendingKey: "speech_to_text:input_1",
-        }),
-      ],
-    };
-    let state = applyRuntimeUsageObservation(createRuntimeUsageAccounting(), admission, "live");
-    state = applyRuntimeUsageObservation(state, terminal, "live");
-    const restored = parseRuntimeUsageAccountingState(JSON.stringify(state));
-    if (restored === null) throw new Error("Expected persisted usage");
-    state = applyRuntimeUsageObservation(restored, admission, "live");
-    state = applyRuntimeUsageObservation(state, terminal, "live");
+  it("sums a replayed operation once", () => {
+    const admission = [expected("speech_to_text", "input_1")];
+
+    const terminal = [
+      satisfied("speech_to_text", "input_1:0", [entry("speech_to_text", "input_audio", 38)], {
+        pendingKey: "speech_to_text:input_1",
+      }),
+    ];
+
+    let state = applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), admission);
+    state = applyRuntimeUsageEvidence(state, terminal);
+    state = applyRuntimeUsageEvidence(state, admission);
+    state = applyRuntimeUsageEvidence(state, terminal);
     expect(sealRuntimeUsage(state)).toEqual({
       completeness: "complete",
       observations: [entry("speech_to_text", "input_audio", 38)],
@@ -83,12 +58,14 @@ describe("Runtime usage accounting", () => {
       entry("language_model", "input_text", 7),
       entry("language_model", "output_text", 2),
     ];
+
     const state = applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), [
       expected("language_model", "output_1"),
       satisfied("language_model", "output_1", usage),
       satisfied("language_model", "output_1", usage),
       { status: "unavailable", componentRole: "language_model", key: "language_model:output_2" },
     ]);
+
     expect(sealRuntimeUsage(state)).toEqual({ completeness: "incomplete", observations: usage });
   });
 
@@ -97,10 +74,12 @@ describe("Runtime usage accounting", () => {
       ...entry("speech_to_text", "input_audio", quantity),
       model,
     });
+
     const state = applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), [
       satisfied("speech_to_text", "first", [named("first-model", 2), named("second-model", 3)]),
       satisfied("speech_to_text", "second", [named("first-model", 4)]),
     ]);
+
     expect(sealRuntimeUsage(state).observations).toEqual([
       named("first-model", 6),
       named("second-model", 3),
@@ -136,6 +115,7 @@ describe("Runtime usage accounting", () => {
         entry("text_to_speech", "input_text", 36, "character"),
       ]),
     ]);
+
     expect(sealRuntimeUsage(state)).toEqual({
       completeness: "complete",
       observations: [
@@ -154,121 +134,11 @@ describe("Runtime usage accounting", () => {
       ]),
       satisfied("speech_to_text", "second", [entry("speech_to_text", "input_audio", 1)]),
     ]);
+
     expect(sealRuntimeUsage(state)).toEqual({
       completeness: "incomplete",
       observations: [entry("speech_to_text", "input_audio", Number.MAX_SAFE_INTEGER)],
     });
-  });
-
-  it("retains usage that settles after Transcript proof but before the usage seal", () => {
-    let state = applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), [
-      expected("language_model", "late_usage"),
-    ]);
-    state = applyRuntimeUsageObservation(
-      state,
-      {
-        kind: "transcript_digest_computed",
-        revision: 1,
-        digest: `sha256:${"a".repeat(64)}`,
-      },
-      "finalizing",
-    );
-    state = applyRuntimeUsageObservation(
-      state,
-      {
-        kind: "session_activity_observed",
-        at: 1,
-        generation: 1,
-        sequence: 2,
-        usage: [
-          satisfied("language_model", "late_usage", [entry("language_model", "output_text", 3)]),
-        ],
-      },
-      "finalizing",
-    );
-    expect(sealRuntimeUsage(state)).toEqual({
-      completeness: "complete",
-      observations: [entry("language_model", "output_text", 3)],
-    });
-  });
-
-  it("adds uncertainty when the execution's session closes while Live", () => {
-    const state = applyRuntimeUsageObservation(
-      createRuntimeUsageAccounting(),
-      {
-        kind: "session_closed_observed",
-        at: 1,
-        generation: 1,
-        sequence: 1,
-      },
-      "live",
-    );
-    expect(sealRuntimeUsage(state).completeness).toBe("incomplete");
-  });
-
-  it("reconstructs only an owned durable state", () => {
-    const state = createRuntimeUsageAccounting();
-    expect(parseRuntimeUsageAccountingState(JSON.stringify(state))).toEqual(state);
-    expect(parseRuntimeUsageAccountingState({ ...state, extra: true })).toBeNull();
-    expect(parseRuntimeUsageAccountingState(Object.create(state))).toBeNull();
-    expect(
-      parseRuntimeUsageAccountingState({
-        ...state,
-        pending: [
-          { componentRole: "language_model", key: "same" },
-          { componentRole: "text_to_speech", key: "same" },
-        ],
-      }),
-    ).toBeNull();
-    expect(
-      parseRuntimeUsageAccountingState({
-        ...state,
-        pending: [{ componentRole: " ", key: "blank_component" }],
-      }),
-    ).toBeNull();
-  });
-});
-
-/** Runtime publishes only the usage the Run's combination declares. */
-describe("Runtime's check of declared usage", () => {
-  const declarations: readonly UsageDeclaration[] = [
-    { componentRole: "language_model", provider: "openai", measure: "input_text", unit: "token" },
-    { componentRole: "language_model", provider: "openai", measure: "output_text", unit: "token" },
-  ];
-
-  it("passes evidence whose entries the combination declares", () => {
-    const evidence = [
-      expected("language_model", "output_1"),
-      satisfied("language_model", "output_1", [entry("language_model", "input_text", 40)]),
-    ];
-    const admitted = admitDeclaredUsage(evidence, declarations);
-    expect(admitted).toBe(evidence);
-    expect(
-      sealRuntimeUsage(applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), admitted)),
-    ).toEqual({
-      completeness: "complete",
-      observations: [entry("language_model", "input_text", 40)],
-    });
-  });
-
-  it.each([
-    ["measure", { measure: "reasoning" }],
-    ["unit", { unit: "character" as const }],
-    ["provider", { provider: "other" }],
-    ["component", { componentRole: "speech_to_text" }],
-  ])("publishes no entry of an undeclared %s, and the usage as incomplete", (_, change) => {
-    const declared = entry("language_model", "input_text", 40);
-    const undeclared = { ...entry("language_model", "output_text", 12), ...change };
-    const admitted = admitDeclaredUsage(
-      [
-        expected("language_model", "output_1"),
-        satisfied("language_model", "output_1", [declared, undeclared]),
-      ],
-      declarations,
-    );
-    expect(
-      sealRuntimeUsage(applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), admitted)),
-    ).toEqual({ completeness: "incomplete", observations: [declared] });
   });
 });
 
@@ -297,7 +167,7 @@ function entry(
   quantity: number,
   unit: RuntimeUsageObservation["unit"] = "token",
 ): RuntimeUsageObservation {
-  return runtimeUsageObservationSchema.parse({
+  return Schema.decodeUnknownSync(runtimeUsageObservationSchema)({
     componentRole,
     provider: componentRole === "language_model" ? "openai" : "soniox",
     model: `${componentRole}-model`,

@@ -13,6 +13,7 @@ import {
 
 describe("Local Runtime interview script for the Cascade stand-ins", () => {
   const prompt = ["Ask only these questions:", "1. First?", "2. Second?"].join("\n");
+
   const request = (
     history: LanguageModelRequest["history"],
     text = prompt,
@@ -25,6 +26,7 @@ describe("Local Runtime interview script for the Cascade stand-ins", () => {
     maxOutputTokens: "inf",
     reasoning: null,
   });
+
   const interviewer = { role: "interviewer", text: "Question" } as const;
 
   it("asks each numbered question, then closes and finishes after the last answer", () => {
@@ -41,6 +43,7 @@ describe("Local Runtime interview script for the Cascade stand-ins", () => {
       interviewer,
       { role: "participant", text: "Please End the interview now." },
     ] as const;
+
     expect(standInInterviewResponse(request(stop))).toBe(standInClosing);
     const answered = [interviewer, { role: "participant", text: "Clear talks." }] as const;
     expect(standInInterviewResponse(request(answered, "Ask about the event."))).toBe(
@@ -58,16 +61,19 @@ describe("Local Runtime interview script for the Cascade stand-ins", () => {
 
   it("asks a Questions prompt's question, then calls its tool without speech after the answer", () => {
     const [first, last] = questionPromptPresets;
+
     if (first === undefined || last === undefined) throw new Error("Missing Questions presets");
     // Question 1 of 2 of the substitute content set: the welcome and the question, then
     // next_question.
     expect(standInInterviewResponse(request([], first))).toEqual({
       text: ["Welcome. ", "What worked well?"],
     });
+
     const firstAsked = {
       role: "interviewer",
       text: "Welcome. What worked well?",
     } as const;
+
     const answered = [firstAsked, { role: "participant", text: "Clear talks." }] as const;
     expect(standInInterviewResponse(request(answered, first))).toEqual({
       text: [],
@@ -78,11 +84,13 @@ describe("Local Runtime interview script for the Cascade stand-ins", () => {
     expect(standInInterviewResponse(request(answered, last))).toEqual({
       text: ["What could improve?"],
     });
+
     const lastAnswered = [
       ...answered,
       { role: "interviewer", text: "What could improve?" },
       { role: "participant", text: "More breaks." },
     ] as const;
+
     expect(standInInterviewResponse(request(lastAnswered, last))).toEqual({
       text: [],
       toolCalls: [{ name: "finish_interview", arguments: "{}" }],

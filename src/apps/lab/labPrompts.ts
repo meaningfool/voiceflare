@@ -1,7 +1,4 @@
-import { z } from "zod";
-
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
-import { createLabWorkerClient, type LabWorkerFetch } from "./data/labWorkerClient";
+import { requestLab, type LabFetch } from "./data/labApiClient";
 import {
   createInterviewPromptProvenance,
   type InterviewPromptProvenance,
@@ -14,39 +11,37 @@ export type LabPromptOption = {
   provenance: InterviewPromptProvenance;
 };
 
-const labPromptSchema = z.strictObject({
-  id: z.string().min(1),
-  fileName: z.string().min(1),
-  content: z.string(),
-});
-const decodeLabPrompts = boundary({
-  schema: z.array(labPromptSchema),
-  convert: (prompts) =>
-    prompts.map(({ id, fileName, content }) => ({
-      id,
-      fileName,
-      content,
-      provenance: createInterviewPromptProvenance({ promptId: id, content }),
-    })),
-});
-const decodeLabPrompt = boundary({
-  schema: labPromptSchema,
-  convert: ({ id, fileName, content }) => ({
-    id,
-    fileName,
-    content,
-    provenance: createInterviewPromptProvenance({ promptId: id, content }),
-  }),
+type LabPrompt = Readonly<{ id: string; fileName: string; content: string }>;
+
+const toOption = ({ id, fileName, content }: LabPrompt): LabPromptOption => ({
+  id,
+  fileName,
+  content,
+  provenance: createInterviewPromptProvenance({ promptId: id, content }),
 });
 
-export function createLabPromptStore(baseUrl: string, fetchImpl?: LabWorkerFetch) {
-  const client = createLabWorkerClient(baseUrl, fetchImpl);
+export function createLabPromptStore(baseUrl: string, fetchImpl?: LabFetch) {
+  const options = { fetchImpl };
+
   return {
-    listLabPrompts: () => client.get("/_api/prompts", decodeLabPrompts),
+    listLabPrompts: () =>
+      requestLab(baseUrl, "GET /_api/prompts", (lab) => lab.storage.listPrompts(), options).then(
+        (prompts) => prompts.map(toOption),
+      ),
     createLabPrompt: (name: string, content: string) =>
-      client.post("/_api/prompts", { name, content }, decodeLabPrompt),
+      requestLab(
+        baseUrl,
+        "POST /_api/prompts",
+        (lab) => lab.storage.createPrompt({ payload: { name, content } }),
+        options,
+      ).then(toOption),
     updateLabPrompt: (id: string, content: string) =>
-      client.patch(`/_api/prompts/${encodeURIComponent(id)}`, { content }, decodeLabPrompt),
+      requestLab(
+        baseUrl,
+        "PATCH /_api/prompts/:promptId",
+        (lab) => lab.storage.updatePrompt({ params: { promptId: id }, payload: { content } }),
+        options,
+      ).then(toOption),
   };
 }
 

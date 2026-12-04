@@ -19,6 +19,7 @@ function reportedUsage(eventJson: string, usageModels: typeof models | undefined
     observeAllProviderEvents: false,
     usageModels,
   });
+
   return observation !== null && "usage" in observation ? observation.usage : undefined;
 }
 
@@ -46,12 +47,14 @@ describe("Realtime usage entries", () => {
     ).toEqual([
       { status: "expected", componentRole: "speech_to_speech", key: "speech_to_speech:response_1" },
     ]);
+
     const done = reportedUsage(
       JSON.stringify({
         type: "response.done",
         response: { id: "response_1", status: "completed", output: [], usage: realtimeUsage() },
       }),
     );
+
     expect(done).toEqual([
       {
         status: "satisfied",
@@ -77,6 +80,7 @@ describe("Realtime usage entries", () => {
     ).toEqual([
       { status: "expected", componentRole: "speech_to_text", key: "speech_to_text:input_1" },
     ]);
+
     const completed = reportedUsage(
       JSON.stringify({
         type: "conversation.item.input_audio_transcription.completed",
@@ -92,6 +96,7 @@ describe("Realtime usage entries", () => {
         },
       }),
     );
+
     expect(completed).toEqual([
       {
         status: "satisfied",
@@ -129,6 +134,7 @@ describe("Realtime usage entries", () => {
       type: "response.done",
       response: { id: "response_1", status: "completed", output: [], usage: realtimeUsage() },
     };
+
     expect(
       openAiDriverOver().normalizeRuntimeObservation(JSON.stringify(response), {
         sequence: 1,

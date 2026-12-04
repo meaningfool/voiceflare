@@ -1,21 +1,18 @@
 import { act } from "react";
 import { afterEach, beforeEach } from "vitest";
-import { z } from "zod";
+import { Predicate, Schema } from "effect";
 
 type VitestAsymmetricMatcher = Readonly<{
   asymmetricMatch(value: unknown): boolean;
 }>;
 
-const vitestAsymmetricMatcherSchema = z.custom<VitestAsymmetricMatcher>(
-  (value) =>
-    typeof value === "object" &&
-    value !== null &&
-    "asymmetricMatch" in value &&
-    typeof value.asymmetricMatch === "function",
+const vitestAsymmetricMatcherSchema = Schema.declare(
+  (value): value is VitestAsymmetricMatcher =>
+    Predicate.hasProperty(value, "asymmetricMatch") && Predicate.isFunction(value.asymmetricMatch),
 );
 
 export function readVitestAsymmetricMatcher<Value>(value: Value): VitestAsymmetricMatcher {
-  return vitestAsymmetricMatcherSchema.parse(value);
+  return Schema.decodeUnknownSync(vitestAsymmetricMatcherSchema)(value);
 }
 
 declare global {
@@ -23,7 +20,9 @@ declare global {
 }
 
 const hasDom = typeof document !== "undefined";
+
 type ConsoleMethod = (...data: unknown[]) => void;
+
 type CapturedConsoleCall = {
   method: "console.error" | "console.warn";
   data: unknown[];
@@ -40,6 +39,7 @@ if (hasDom) {
 export async function runInAct(callback: () => void | Promise<void>): Promise<void> {
   await act(async () => {
     await callback();
+
     // Keep promise continuations started by the interaction inside the owner boundary.
     for (let index = 0; index < 10; index += 1) {
       await Promise.resolve();
@@ -58,6 +58,7 @@ beforeEach(() => {
   console.error = (...data) => {
     capturedCalls.push({ method: "console.error", data });
   };
+
   console.warn = (...data) => {
     capturedCalls.push({ method: "console.warn", data });
   };
@@ -78,6 +79,7 @@ afterEach(() => {
   if (restoreError !== undefined) {
     console.error = restoreError;
   }
+
   if (restoreWarn !== undefined) {
     console.warn = restoreWarn;
   }
@@ -89,6 +91,7 @@ afterEach(() => {
 
 function formatUnexpectedConsoleCalls(calls: CapturedConsoleCall[]): string {
   const uniqueCalls = new Map<string, CapturedConsoleCall>();
+
   for (const call of calls) {
     const key = `${call.method}:${call.data.map(formatConsoleValue).join(" ")}`;
     uniqueCalls.set(key, call);
@@ -106,15 +109,19 @@ function formatConsoleValue<Value>(value: Value): string {
   if (typeof value === "string") {
     return value;
   }
+
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     return value.toString();
   }
+
   if (value === null) {
     return "null";
   }
+
   if (value === undefined) {
     return "undefined";
   }
+
   if (value instanceof Error) {
     return `${value.name}: ${value.message}`;
   }

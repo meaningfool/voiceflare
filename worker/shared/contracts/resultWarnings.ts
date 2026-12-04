@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { Schema } from "effect";
 
 /**
  * Runtime's own result warnings: the fixed list Runtime adds to a Run's result on every
@@ -24,6 +24,7 @@ export const runtimeWarnings = Object.freeze([
   "closing_recovery_uncertain",
   "closing_interrupted",
 ] as const);
+
 export type RuntimeWarning = (typeof runtimeWarnings)[number];
 
 /**
@@ -31,5 +32,8 @@ export type RuntimeWarning = (typeof runtimeWarnings)[number];
  * its shape, a lower-case snake_case name, and keep no list of their own; Runtime publishes only
  * its own warnings and those the Run's combination declares.
  */
-export const resultWarningSchema = z.string().regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u);
-export type ResultWarning = z.output<typeof resultWarningSchema>;
+export const resultWarningSchema = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u),
+);
+
+export type ResultWarning = typeof resultWarningSchema.Type;

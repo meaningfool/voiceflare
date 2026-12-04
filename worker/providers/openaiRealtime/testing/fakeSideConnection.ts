@@ -17,6 +17,8 @@ export type FakeRealtimeSideConnection = Readonly<{
   commands: readonly unknown[];
   /** Abrupt process loss: Runtime's listeners receive nothing from the provider any more. */
   sever(): void;
+  /** An error event on Runtime's end, with no close: the connection stays open. */
+  raiseError(): void;
 }>;
 
 export function createFakeRealtimeSideConnection(): FakeRealtimeSideConnection {
@@ -26,10 +28,12 @@ export function createFakeRealtimeSideConnection(): FakeRealtimeSideConnection {
   native.accept();
   const commands: unknown[] = [];
   let severed = false;
+
   const guarded = new Map<
     (event: ProviderSocketEvent) => void,
     (event: MessageEvent | CloseEvent | ErrorEvent) => void
   >();
+
   const connection: ProviderWebSocket = {
     get readyState() {
       return native.readyState;
@@ -49,20 +53,26 @@ export function createFakeRealtimeSideConnection(): FakeRealtimeSideConnection {
         // An error event carries neither data nor a close code.
         if (!severed) listener("data" in event || "code" in event ? event : {});
       };
+
       guarded.set(listener, deliver);
       native.addEventListener(type, deliver);
     },
     removeEventListener(type, listener) {
       const deliver = guarded.get(listener);
+
       if (deliver !== undefined) native.removeEventListener(type, deliver);
     },
   };
+
   return {
     connection,
     provider,
     commands,
     sever() {
       severed = true;
+    },
+    raiseError() {
+      native.dispatchEvent(new Event("error"));
     },
   };
 }
@@ -75,5 +85,6 @@ export function serveFakeRealtimeSideConnection() {
   const pair = new WebSocketPair();
   const provider = pair[1];
   provider.accept();
+
   return { response: new Response(null, { status: 101, webSocket: pair[0] }), provider };
 }

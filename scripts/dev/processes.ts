@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { z } from "zod";
+import { Schema } from "effect";
 
 /** A command this project installs, such as `wrangler`. */
 export function bin(root: string, name: string): string {
@@ -41,8 +41,11 @@ export class OwnedProcesses {
       detached: true,
       stdio: ["ignore", "inherit", "inherit"],
     });
+
     const group = child.pid;
+
     if (group !== undefined) this.#groups.add(group);
+
     return new Promise<number>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) => {
@@ -57,28 +60,36 @@ export class OwnedProcesses {
   /** Runs a process to its end, and fails when it fails. */
   async run(command: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<void> {
     const code = await this.start(command, args, env);
+
     if (code !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${code}.`);
   }
 
   /** Ends every group: SIGTERM first, SIGKILL after ten seconds. Safe to call again. */
   stop(): Promise<void> {
     this.#stopping ??= this.#stopGroups();
+
     return this.#stopping;
   }
 
   async #stopGroups(): Promise<void> {
     for (const group of this.#groups) signalGroup(group, "SIGTERM");
+
     if (await this.#allGone(10_000)) return;
+
     for (const group of this.#groups) signalGroup(group, "SIGKILL");
+
     if (await this.#allGone(2_000)) return;
     console.error(`Processes remain in groups ${[...this.#groups].join(", ")}.`);
   }
 
   async #allGone(timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
+
     for (;;) {
       for (const group of this.#groups) if (!signalGroup(group, 0)) this.#groups.delete(group);
+
       if (this.#groups.size === 0) return true;
+
       if (Date.now() > deadline) return false;
       await delay(100);
     }
@@ -89,6 +100,7 @@ export class OwnedProcesses {
 function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(-group, signal);
+
     return true;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
@@ -106,17 +118,20 @@ export function runOwning(owned: OwnedProcesses, work: () => Promise<number>): v
     await owned.stop();
     process.exit(code);
   };
+
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.on(signal, () => {
       void finish(signalCode(signal));
     });
   void (async () => {
     let code = 1;
+
     try {
       code = await work();
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
     }
+
     await finish(code);
   })();
 }
@@ -130,20 +145,25 @@ export async function freePort(): Promise<number> {
   });
   const address = server.address();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+
   if (address === null || typeof address === "string") throw new Error("No free port");
+
   return address.port;
 }
 
-const labHealthSchema = z.object({ service: z.literal("lab") });
-
-/** The exit code of the process serving the Lab, once it has exited. */
+/** The exit code of the process serving a Worker, once it has exited. */
 type ServingExit = { code?: number };
 
 /**
- * Waits until the Lab Worker at `origin` answers its health check, for at most two minutes, and
- * fails as soon as the process serving it exits.
+ * Waits until the Worker at `origin` answers its health check as `service`, for at most two
+ * minutes, and fails as soon as the process serving it exits.
  */
-export async function waitForLab(origin: string, serving: Promise<number>): Promise<void> {
+export async function waitForWorker(
+  origin: string,
+  service: "lab" | "runtime",
+  serving: Promise<number>,
+): Promise<void> {
+  const isHealthy = Schema.is(Schema.Struct({ service: Schema.Literal(service) }));
   const exit: ServingExit = {};
   void serving.then(
     (code) => {
@@ -154,16 +174,23 @@ export async function waitForLab(origin: string, serving: Promise<number>): Prom
     },
   );
   const deadline = Date.now() + 120_000;
+
   while (Date.now() < deadline) {
     if (exit.code !== undefined)
-      throw new Error(`Runtime and Lab stopped with ${exit.code} before they were ready.`);
+      throw new Error(
+        `The process serving ${origin} stopped with ${exit.code} before it answered.`,
+      );
+
     try {
       const response = await fetch(new URL("/health", origin));
-      if (response.ok && labHealthSchema.safeParse(await response.json()).success) return;
+
+      if (response.ok && isHealthy(await response.json())) return;
     } catch {
       // Not listening yet.
     }
+
     await delay(250);
   }
-  throw new Error(`The Lab did not answer at ${origin} within two minutes.`);
+
+  throw new Error(`No ${service} Worker answered at ${origin} within two minutes.`);
 }

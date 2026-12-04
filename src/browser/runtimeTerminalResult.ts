@@ -1,5 +1,5 @@
-import { z } from "zod";
-import { boundary } from "../../tools/boundary-contracts/boundary-contracts.mjs";
+import { Option, Schema } from "effect";
+import { serialized } from "../../worker/shared/structs.ts";
 
 /**
  * The units a usage entry may count in: a closed list, so a new unit is a deliberate change of
@@ -7,271 +7,277 @@ import { boundary } from "../../tools/boundary-contracts/boundary-contracts.mjs"
  * the ones it reports, and Runtime publishes only entries the Run's combination declares.
  */
 export const runtimeUsageUnits = ["token", "character", "audio_millisecond"] as const;
+
 export type RuntimeUsageUnit = (typeof runtimeUsageUnits)[number];
-const usageName = z.string().trim().min(1);
-export const runtimeUsageObservationSchema = z.strictObject({
+
+const usageName = Schema.Trim.check(Schema.isNonEmpty());
+
+/** The result formats refuse a field they do not name. */
+const strict = { onExcessProperty: "error" } as const;
+
+const usageDeclarationFields = {
   componentRole: usageName,
   provider: usageName,
-  model: usageName,
   measure: usageName,
-  unit: z.enum(runtimeUsageUnits),
-  quantity: z.number().int().safe().positive(),
+  unit: Schema.Literals(runtimeUsageUnits),
+};
+
+export const runtimeUsageObservationSchema = Schema.Struct({
+  ...usageDeclarationFields,
+  model: usageName,
+  quantity: Schema.Int.check(Schema.isGreaterThan(0)),
 });
-export type RuntimeUsageObservation = Readonly<z.output<typeof runtimeUsageObservationSchema>>;
+
+export type RuntimeUsageObservation = typeof runtimeUsageObservationSchema.Type;
+
 /**
  * One kind of usage entry a provider reports, which a combination publishes: its component,
  * provider, measure and unit. The model is not declared: each entry names the model that served
  * it.
  */
-export const usageDeclarationSchema = runtimeUsageObservationSchema.omit({
-  model: true,
-  quantity: true,
-});
-export type UsageDeclaration = Readonly<z.output<typeof usageDeclarationSchema>>;
-export const runtimeUsageObservationsSchema = z
-  .array(runtimeUsageObservationSchema)
-  .readonly()
-  .superRefine((observations, context) => {
-    const keys = observations.map((item) =>
-      [item.componentRole, item.provider, item.model, item.measure, item.unit].join(":"),
-    );
-    if (
-      keys.some((key, index) => {
+export const usageDeclarationSchema = Schema.Struct(usageDeclarationFields);
+
+export type UsageDeclaration = typeof usageDeclarationSchema.Type;
+
+export const runtimeUsageObservationsSchema = Schema.Array(runtimeUsageObservationSchema).check(
+  Schema.makeFilter(
+    (observations) => {
+      const keys = observations.map((item) =>
+        [item.componentRole, item.provider, item.model, item.measure, item.unit].join(":"),
+      );
+
+      return keys.every((key, index) => {
         const previousKey = keys[index - 1];
-        return previousKey !== undefined && key <= previousKey;
-      })
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: "Runtime usage observations must be unique and deterministically ordered.",
+
+        return previousKey === undefined || key > previousKey;
       });
-    }
-  });
-export const runtimeUsageAggregateSchema = z.strictObject({
-  completeness: z.enum(["complete", "incomplete"]),
+    },
+    { message: "Runtime usage observations must be unique and deterministically ordered." },
+  ),
+);
+
+export const runtimeUsageAggregateSchema = Schema.Struct({
+  completeness: Schema.Literals(["complete", "incomplete"]),
   observations: runtimeUsageObservationsSchema,
 });
-export type RuntimeUsageAggregate = Readonly<z.output<typeof runtimeUsageAggregateSchema>>;
+
+export type RuntimeUsageAggregate = typeof runtimeUsageAggregateSchema.Type;
 
 export const completeEmptyRuntimeUsage: RuntimeUsageAggregate = {
   completeness: "complete",
   observations: [],
 };
 
-export const failedToStartResultSchema = z.strictObject({
-  runId: z.string().trim().min(1),
-  outcome: z.literal("failed_to_start"),
-  endedAt: z.number().int().nonnegative().refine(Number.isSafeInteger),
+/**
+ * The version of the Runtime that accepted the Run, null when the platform named none (#1273).
+ * A Runtime released before #1273 sends no version, and results stored before it hold none.
+ */
+const runtimeVersionSchema = Schema.optional(Schema.NullOr(Schema.String));
+
+const runId = Schema.Trim.check(Schema.isNonEmpty());
+
+const terminalTimeSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const failedToStartResultSchema = Schema.Struct({
+  runId,
+  outcome: Schema.Literal("failed_to_start"),
+  endedAt: terminalTimeSchema,
   runtimeUsage: runtimeUsageAggregateSchema,
-});
-export type FailedToStartResult = Readonly<z.output<typeof failedToStartResultSchema>>;
-const failedToStartResultBoundary = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-    failedToStartResultSchema,
-  ),
-  convert: (result) => result,
+  runtimeVersion: runtimeVersionSchema,
 });
 
-interface FailedToStartParser {
-  (value: unknown): FailedToStartResult | null;
-}
-export const parseFailedToStartResult: FailedToStartParser = (value) => {
-  try {
-    return failedToStartResultBoundary(value);
-  } catch {
-    return null;
-  }
-};
+export type FailedToStartResult = typeof failedToStartResultSchema.Type;
 
-const runtimeStartFailureSchema = z.strictObject({
-  error: z.string().min(1),
-  acceptance: z.enum(["accepted", "not_accepted"]),
-});
-export type RuntimeStartFailure = Readonly<z.output<typeof runtimeStartFailureSchema>>;
-const runtimeStartFailureBoundary = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-    runtimeStartFailureSchema,
-  ),
-  convert: (failure) => failure,
+const decodeFailedToStartResult = Schema.decodeUnknownOption(
+  serialized(failedToStartResultSchema),
+  strict,
+);
+
+export const parseFailedToStartResult = (value: unknown): FailedToStartResult | null =>
+  Option.getOrNull(decodeFailedToStartResult(value));
+
+const runtimeStartFailureSchema = Schema.Struct({
+  error: Schema.NonEmptyString,
+  acceptance: Schema.Literals(["accepted", "not_accepted"]),
 });
 
-interface RuntimeStartFailureParser {
-  (value: unknown): RuntimeStartFailure | null;
-}
-export const parseRuntimeStartFailure: RuntimeStartFailureParser = (value) => {
-  try {
-    return runtimeStartFailureBoundary(value);
-  } catch {
-    return null;
-  }
-};
+export type RuntimeStartFailure = typeof runtimeStartFailureSchema.Type;
 
-const terminalTimeSchema = z.number().int().nonnegative().refine(Number.isSafeInteger);
-export const transcriptIncompleteReasonSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("eligible_transcript_item_pending"),
-    itemId: z.string().trim().min(1),
-    role: z.enum(["participant", "conversationAgent"]),
+const decodeRuntimeStartFailure = Schema.decodeUnknownOption(
+  serialized(runtimeStartFailureSchema),
+  strict,
+);
+
+export const parseRuntimeStartFailure = (value: unknown): RuntimeStartFailure | null =>
+  Option.getOrNull(decodeRuntimeStartFailure(value));
+
+const transcriptItemRole = Schema.Literals(["participant", "conversationAgent"]);
+
+export const transcriptIncompleteReasonSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("eligible_transcript_item_pending"),
+    itemId: Schema.Trim.check(Schema.isNonEmpty()),
+    role: transcriptItemRole,
   }),
-  z.strictObject({
-    kind: z.literal("eligible_transcript_item_failed"),
-    itemId: z.string().trim().min(1),
-    role: z.enum(["participant", "conversationAgent"]),
+  Schema.Struct({
+    kind: Schema.Literal("eligible_transcript_item_failed"),
+    itemId: Schema.Trim.check(Schema.isNonEmpty()),
+    role: transcriptItemRole,
   }),
-  z.strictObject({ kind: z.literal("final_input_unresolved") }),
-  z.strictObject({ kind: z.literal("conversation_evidence_gap") }),
-  z.strictObject({
-    kind: z.literal("closing_response_inventory_unresolved"),
-    responseId: z.string().trim().min(1),
+  Schema.Struct({ kind: Schema.Literal("final_input_unresolved") }),
+  Schema.Struct({ kind: Schema.Literal("conversation_evidence_gap") }),
+  Schema.Struct({
+    kind: Schema.Literal("closing_response_inventory_unresolved"),
+    responseId: Schema.Trim.check(Schema.isNonEmpty()),
   }),
 ]);
-export type TranscriptIncompleteReason = Readonly<
-  z.output<typeof transcriptIncompleteReasonSchema>
->;
+
+export type TranscriptIncompleteReason = typeof transcriptIncompleteReasonSchema.Type;
+
 const liveTerminalResultBaseFields = {
-  runId: z.string().trim().min(1),
+  runId,
   liveAt: terminalTimeSchema,
   endedAt: terminalTimeSchema,
-  transcriptSnapshot: z.strictObject({
+  transcriptSnapshot: Schema.Struct({
     revision: terminalTimeSchema,
-    digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    digest: Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/)),
     turnCount: terminalTimeSchema,
   }),
-  transcriptCompleteness: z.enum(["complete", "incomplete"]),
+  transcriptCompleteness: Schema.Literals(["complete", "incomplete"]),
   runtimeUsage: runtimeUsageAggregateSchema,
+  runtimeVersion: runtimeVersionSchema,
 };
+
 const currentLiveTerminalResultFields = {
   ...liveTerminalResultBaseFields,
-  transcriptIncompleteReasons: z.array(transcriptIncompleteReasonSchema).readonly(),
+  transcriptIncompleteReasons: Schema.Array(transcriptIncompleteReasonSchema),
 };
+
 const storedLiveTerminalResultFields = {
   ...liveTerminalResultBaseFields,
   // Compatibility is confined to application records written before the current callback contract.
-  transcriptIncompleteReasons: z.array(transcriptIncompleteReasonSchema).readonly().optional(),
+  transcriptIncompleteReasons: Schema.optional(Schema.Array(transcriptIncompleteReasonSchema)),
 };
-function validateTranscriptCompleteness(
-  result: Readonly<{
-    transcriptCompleteness: "complete" | "incomplete";
-    transcriptIncompleteReasons?: readonly TranscriptIncompleteReason[] | undefined;
-  }>,
-  context: z.RefinementCtx,
-): void {
+
+type LiveResultChecked = Readonly<{
+  liveAt: number;
+  endedAt: number;
+  transcriptCompleteness: "complete" | "incomplete";
+  transcriptIncompleteReasons?: readonly TranscriptIncompleteReason[] | undefined;
+}>;
+
+/**
+ * A complete Transcript carries no incomplete reason and an incomplete one at least one, and a
+ * live result does not end before it went live.
+ */
+const liveResultChecks = Schema.makeFilter((result: LiveResultChecked) => {
   const reasons = result.transcriptIncompleteReasons;
-  if (reasons === undefined) return;
-  if (result.transcriptCompleteness === "complete" && reasons.length > 0) {
-    context.addIssue({
-      code: "custom",
+  const issues: Array<{ path: ReadonlyArray<PropertyKey>; issue: string }> = [];
+
+  if (result.transcriptCompleteness === "complete" && reasons !== undefined && reasons.length > 0)
+    issues.push({
       path: ["transcriptIncompleteReasons"],
-      message: "A complete Transcript cannot carry incomplete reasons.",
+      issue: "A complete Transcript cannot carry incomplete reasons.",
     });
-  }
-  if (result.transcriptCompleteness === "incomplete" && reasons.length === 0) {
-    context.addIssue({
-      code: "custom",
+
+  if (
+    result.transcriptCompleteness === "incomplete" &&
+    reasons !== undefined &&
+    reasons.length === 0
+  )
+    issues.push({
       path: ["transcriptIncompleteReasons"],
-      message: "An incomplete Transcript must carry at least one reason.",
+      issue: "An incomplete Transcript must carry at least one reason.",
     });
-  }
-}
-export const interruptedResultSchema = z
-  .strictObject({
-    ...currentLiveTerminalResultFields,
-    outcome: z.literal("interrupted"),
-  })
-  .superRefine(validateTranscriptCompleteness)
-  .refine((result) => result.endedAt >= result.liveAt);
-export type InterruptedResult = Readonly<z.output<typeof interruptedResultSchema>>;
-export const completedResultSchema = z
-  .strictObject({
-    ...currentLiveTerminalResultFields,
-    outcome: z.literal("completed"),
-    reason: z.enum(["participant_stopped", "timebox_reached", "agent_requested_end"]),
-  })
-  .superRefine(validateTranscriptCompleteness)
-  .refine((result) => result.endedAt >= result.liveAt);
-export type CompletedResult = Readonly<z.output<typeof completedResultSchema>>;
-export const liveTerminalResultSchema = z.union([interruptedResultSchema, completedResultSchema]);
+
+  if (result.endedAt < result.liveAt)
+    issues.push({ path: ["endedAt"], issue: "A live result cannot end before it went live." });
+
+  return issues;
+});
+
+const completedReason = Schema.Literals([
+  "participant_stopped",
+  "timebox_reached",
+  "agent_requested_end",
+]);
+
+export const interruptedResultSchema = Schema.Struct({
+  ...currentLiveTerminalResultFields,
+  outcome: Schema.Literal("interrupted"),
+}).check(liveResultChecks);
+
+export type InterruptedResult = typeof interruptedResultSchema.Type;
+
+export const completedResultSchema = Schema.Struct({
+  ...currentLiveTerminalResultFields,
+  outcome: Schema.Literal("completed"),
+  reason: completedReason,
+}).check(liveResultChecks);
+
+export type CompletedResult = typeof completedResultSchema.Type;
+
+export const liveTerminalResultSchema = Schema.Union([
+  interruptedResultSchema,
+  completedResultSchema,
+]);
+
 export type LiveTerminalResult = InterruptedResult | CompletedResult;
-export const runtimeTerminalResultSchema = z.union([
+
+export const runtimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
   interruptedResultSchema,
   completedResultSchema,
 ]);
-export type RuntimeTerminalResult = Readonly<z.output<typeof runtimeTerminalResultSchema>>;
-const runtimeTerminalResultBoundary = boundary({
-  schema: z.preprocess(
-    (value) => z.json().parse(JSON.parse(JSON.stringify(value))),
-    runtimeTerminalResultSchema,
-  ),
-  convert: (result) => result,
-});
-interface RuntimeTerminalResultParser {
-  (value: unknown): RuntimeTerminalResult | null;
-}
-export const parseRuntimeTerminalResult: RuntimeTerminalResultParser = (value) => {
-  try {
-    return runtimeTerminalResultBoundary(value);
-  } catch {
-    return null;
-  }
-};
 
-const storedInterruptedResultSchema = z
-  .strictObject({
-    ...storedLiveTerminalResultFields,
-    outcome: z.literal("interrupted"),
-  })
-  .superRefine(validateTranscriptCompleteness)
-  .refine((result) => result.endedAt >= result.liveAt);
-const storedCompletedResultSchema = z
-  .strictObject({
-    ...storedLiveTerminalResultFields,
-    outcome: z.literal("completed"),
-    reason: z.enum(["participant_stopped", "timebox_reached", "agent_requested_end"]),
-  })
-  .superRefine(validateTranscriptCompleteness)
-  .refine((result) => result.endedAt >= result.liveAt);
-const storedRuntimeTerminalResultSchema = z.union([
+export type RuntimeTerminalResult = typeof runtimeTerminalResultSchema.Type;
+
+const decodeRuntimeTerminalResult = Schema.decodeUnknownOption(
+  serialized(runtimeTerminalResultSchema),
+  strict,
+);
+
+export const parseRuntimeTerminalResult = (value: unknown): RuntimeTerminalResult | null =>
+  Option.getOrNull(decodeRuntimeTerminalResult(value));
+
+const storedRuntimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
-  storedInterruptedResultSchema,
-  storedCompletedResultSchema,
+  Schema.Struct({
+    ...storedLiveTerminalResultFields,
+    outcome: Schema.Literal("interrupted"),
+  }).check(liveResultChecks),
+  Schema.Struct({
+    ...storedLiveTerminalResultFields,
+    outcome: Schema.Literal("completed"),
+    reason: completedReason,
+  }).check(liveResultChecks),
 ]);
-export type StoredRuntimeTerminalResult = Readonly<
-  z.output<typeof storedRuntimeTerminalResultSchema>
->;
-interface StoredRuntimeTerminalResultParser {
-  (value: unknown): StoredRuntimeTerminalResult | null;
-}
-export const parseStoredRuntimeTerminalResult: StoredRuntimeTerminalResultParser = (value) => {
-  try {
-    const ownedJson = z.json().parse(JSON.parse(JSON.stringify(value)));
-    const result = storedRuntimeTerminalResultSchema.safeParse(ownedJson);
-    return result.success ? result.data : null;
-  } catch {
-    return null;
-  }
-};
-interface InterruptedResultParser {
-  (value: unknown): InterruptedResult | null;
-}
-export const parseInterruptedResult: InterruptedResultParser = (value) => {
-  const result = parseRuntimeTerminalResult(value);
-  return result?.outcome === "interrupted" ? result : null;
-};
 
-interface LiveTerminalResultParser {
-  (value: unknown): LiveTerminalResult | null;
-}
-export const parseLiveTerminalResult: LiveTerminalResultParser = (value) => {
-  const result = parseRuntimeTerminalResult(value);
-  return result?.outcome === "interrupted" || result?.outcome === "completed" ? result : null;
-};
-interface CompletedResultParser {
-  (value: unknown): CompletedResult | null;
-}
-export const parseCompletedResult: CompletedResultParser = (value) => {
-  const result = parseRuntimeTerminalResult(value);
-  return result?.outcome === "completed" ? result : null;
-};
+export type StoredRuntimeTerminalResult = typeof storedRuntimeTerminalResultSchema.Type;
+
+const decodeStoredRuntimeTerminalResult = Schema.decodeUnknownOption(
+  serialized(storedRuntimeTerminalResultSchema),
+  strict,
+);
+
+export const parseStoredRuntimeTerminalResult = (
+  value: unknown,
+): StoredRuntimeTerminalResult | null => Option.getOrNull(decodeStoredRuntimeTerminalResult(value));
+
+const isInterrupted = (result: RuntimeTerminalResult): result is InterruptedResult =>
+  result.outcome === "interrupted";
+
+const isCompleted = (result: RuntimeTerminalResult): result is CompletedResult =>
+  result.outcome === "completed";
+
+const isLive = (result: RuntimeTerminalResult): result is LiveTerminalResult =>
+  isInterrupted(result) || isCompleted(result);
+
+export const parseInterruptedResult = (value: unknown): InterruptedResult | null =>
+  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isInterrupted));
+
+export const parseLiveTerminalResult = (value: unknown): LiveTerminalResult | null =>
+  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isLive));
+
+export const parseCompletedResult = (value: unknown): CompletedResult | null =>
+  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isCompleted));

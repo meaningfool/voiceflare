@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
-import { parseWorkerCompatibility } from "./worker-compatibility-contract.ts";
+import ts from "@typescript/typescript6";
+import { describeStack } from "../stack/description.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const javascriptExtensions = new Set([".cjs", ".js", ".jsx", ".mjs"]);
@@ -13,23 +13,42 @@ const expectErrorContractPaths = new Set(["worker/runtime/openaiRealtimeDriver.t
 const typePolicyFixtureDirectory = resolve(repositoryRoot, "tooling/type-policy-fixtures");
 const lintTypePolicyFixtureDirectory = resolve(typePolicyFixtureDirectory, "lint");
 
-/** What the check covers: the source roots, the generated TypeScript and the Worker configurations. */
+/** One Worker's compatibility settings, with where they are declared. */
+export type WorkerCompatibility = Readonly<{
+  source: string;
+  compatibilityDate: string;
+  compatibilityFlags: readonly string[];
+}>;
+
+/** What the check covers: the source roots, the generated TypeScript and the Workers' settings. */
 export type TypeScriptFoundation = Readonly<{
   maintainedRoots: readonly string[];
   generatedTypeScriptPaths: readonly string[];
-  wranglerConfigs: readonly string[];
+  workerCompatibility: () => Promise<readonly WorkerCompatibility[]>;
 }>;
 
-/** The Runtime and Lab code's own roots, generated declarations and Worker configurations. */
+/**
+ * The compatibility settings of the Workers the stack declares (alchemy.run.ts), as Alchemy plans
+ * them on a stage of the check's own, with nothing deployed.
+ */
+async function stackCompatibility(): Promise<readonly WorkerCompatibility[]> {
+  return Object.entries(await describeStack("foundation")).map(([id, worker]) => ({
+    source: `alchemy.run.ts (${id})`,
+    compatibilityDate: worker.compatibility.date,
+    compatibilityFlags: worker.compatibility.flags,
+  }));
+}
+
+/** The project's own roots, its generated declarations and its Workers' settings. */
 export const typeScriptFoundation: TypeScriptFoundation = {
-  maintainedRoots: ["src", "worker", "scripts", "tooling"],
+  maintainedRoots: ["src", "worker", "scripts", "tooling", "stack", "tests"],
   generatedTypeScriptPaths: ["worker/generated"],
-  wranglerConfigs: ["wrangler.lab.jsonc", "wrangler.runtime.jsonc"],
+  workerCompatibility: stackCompatibility,
 };
 
 export async function checkTypeScriptFoundation(foundation: TypeScriptFoundation): Promise<void> {
   await checkNoMaintainedJavaScript(foundation.maintainedRoots);
-  await checkWranglerRuntimeAlignment(foundation.wranglerConfigs);
+  await checkWorkerRuntimeAlignment(await foundation.workerCompatibility());
   await checkTypePolicyFixtures();
   await checkAuthorTypeScriptPolicy(foundation);
 
@@ -51,9 +70,11 @@ async function checkNoMaintainedJavaScript(maintainedRoots: readonly string[]): 
 
 async function collectMaintainedJavaScript(maintainedRoots: readonly string[]): Promise<string[]> {
   const rootEntries = await readdir(repositoryRoot, { withFileTypes: true });
+
   const rootJavaScript = rootEntries
     .filter((entry) => entry.isFile() && hasJavaScriptExtension(entry.name))
     .map((entry) => entry.name);
+
   const nestedJavaScript = await Promise.all(
     maintainedRoots.map((root) => collectJavaScript(resolve(repositoryRoot, root))),
   );
@@ -74,6 +95,7 @@ async function collectJavaScript(directory: string): Promise<string[]> {
       if (!ignoredDirectories.has(entry.name)) {
         paths.push(...(await collectJavaScript(absolutePath)));
       }
+
       continue;
     }
 
@@ -87,10 +109,12 @@ async function collectJavaScript(directory: string): Promise<string[]> {
 
 async function checkAuthorTypeScriptPolicy(foundation: TypeScriptFoundation): Promise<void> {
   const paths = await collectAuthorTypeScript(foundation);
+
   const violations = (
     await Promise.all(
       paths.map(async (path) => {
         const contents = await readFile(resolve(repositoryRoot, path), "utf8");
+
         return findTypePolicyViolations(contents, path);
       }),
     )
@@ -106,9 +130,11 @@ async function checkAuthorTypeScriptPolicy(foundation: TypeScriptFoundation): Pr
 
 async function collectAuthorTypeScript(foundation: TypeScriptFoundation): Promise<string[]> {
   const rootEntries = await readdir(repositoryRoot, { withFileTypes: true });
+
   const rootTypeScript = rootEntries
     .filter((entry) => entry.isFile() && isTypeScriptPath(entry.name))
     .map((entry) => entry.name);
+
   const nestedTypeScript = await Promise.all(
     foundation.maintainedRoots.map((root) => collectTypeScript(resolve(repositoryRoot, root))),
   );
@@ -132,6 +158,7 @@ async function collectTypeScript(directory: string): Promise<string[]> {
       if (!ignoredDirectories.has(entry.name)) {
         paths.push(...(await collectTypeScript(absolutePath)));
       }
+
       continue;
     }
 
@@ -158,6 +185,7 @@ function findTypePolicyViolations(contents: string, path: string): TypePolicyVio
     true,
     path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+
   const violations: TypePolicyViolation[] = [];
 
   const addViolation = (node: ts.Node, kind: TypePolicyViolation["kind"], message: string) => {
@@ -203,11 +231,13 @@ function findTypePolicyViolations(contents: string, path: string): TypePolicyVio
 
     for (const directive of comment.text.matchAll(directivePattern)) {
       const directiveName = directive[1];
+
       if (directiveName === undefined) {
         continue;
       }
 
       const explanation = directive[2]?.trim() ?? "";
+
       const allowedExpectError =
         directiveName === "expect-error" &&
         explanation.length > 0 &&
@@ -246,8 +276,10 @@ function collectComments(sourceFile: ts.SourceFile): SourceComment[] {
     // JSDoc text stays in the leading trivia of the next token. The end-of-file
     // token's only children are its JSDoc, so it must remain a token.
     const children = node.getChildren(sourceFile).filter((child) => !ts.isJSDoc(child));
+
     if (children.length === 0) {
       tokens.push(node);
+
       return;
     }
 
@@ -259,6 +291,7 @@ function collectComments(sourceFile: ts.SourceFile): SourceComment[] {
   collectTokens(sourceFile);
 
   const comments = new Map<number, SourceComment>();
+
   const addRanges = (ranges: readonly ts.CommentRange[] | undefined): void => {
     for (const range of ranges ?? []) {
       comments.set(range.pos, { pos: range.pos, text: contents.slice(range.pos, range.end) });
@@ -274,6 +307,7 @@ function collectComments(sourceFile: ts.SourceFile): SourceComment[] {
     addRanges(ts.getLeadingCommentRanges(contents, token.pos));
 
     const next = tokens[index + 1];
+
     if (next === undefined || !ts.isJsxText(next)) {
       addRanges(ts.getTrailingCommentRanges(contents, token.end));
     }
@@ -293,6 +327,7 @@ async function checkTypePolicyFixtures(): Promise<void> {
     ["ts-ignore.fixture", "suppression"],
     ["ts-nocheck.fixture", "suppression"],
   ]);
+
   const actualFixtures = (await readdir(typePolicyFixtureDirectory, { withFileTypes: true }))
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
@@ -305,10 +340,12 @@ async function checkTypePolicyFixtures(): Promise<void> {
 
   for (const [fixture, expectedKind] of expectedFixtures) {
     const contents = await readFile(resolve(typePolicyFixtureDirectory, fixture), "utf8");
+
     const violations = findTypePolicyViolations(
       contents,
       `tooling/type-policy-fixtures/${fixture}`,
     );
+
     assert(
       violations.some(({ kind }) => kind === expectedKind),
       `${fixture} must demonstrate a ${expectedKind} policy failure.`,
@@ -330,6 +367,7 @@ async function checkTypeAwareLintFixtures(): Promise<void> {
     ["unsafe-return.lint.ts", "no-unsafe-return"],
     ["unsafe-type-assertion.lint.ts", "no-unsafe-type-assertion"],
   ]);
+
   const actualFixtures = (await readdir(lintTypePolicyFixtureDirectory))
     .filter((path) => path.endsWith(".ts"))
     .sort();
@@ -342,6 +380,7 @@ async function checkTypeAwareLintFixtures(): Promise<void> {
   const fixturePaths = actualFixtures.map((fixture) =>
     resolve(lintTypePolicyFixtureDirectory, fixture),
   );
+
   const result = await runOxlintForFixtures(fixturePaths);
 
   assert(
@@ -350,6 +389,7 @@ async function checkTypeAwareLintFixtures(): Promise<void> {
   );
 
   const diagnostics = result.output.split("\n");
+
   for (const [fixture, expectedRule] of expectedFixtures) {
     assert(
       diagnostics.some(
@@ -371,7 +411,9 @@ async function runOxlintForFixtures(fixturePaths: readonly string[]): Promise<Li
   const temporaryFixtureDirectory = await mkdtemp(
     resolve(repositoryRoot, "type-policy-lint-fixtures-"),
   );
-  const oxlintCli = resolve(repositoryRoot, "node_modules/oxlint/bin/oxlint");
+
+  // Stock oxlint cannot read the policy's effecttsgo plugin; effect-tsgo runs the installed oxlint.
+  const effectTsgoCli = resolve(repositoryRoot, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs");
 
   try {
     await Promise.all(
@@ -384,9 +426,14 @@ async function runOxlintForFixtures(fixturePaths: readonly string[]): Promise<Li
     );
 
     return await new Promise<LintProcessResult>((resolveProcess, rejectProcess) => {
-      const child = spawn(process.execPath, [oxlintCli, "--quiet", "--format=unix", "."], {
-        cwd: repositoryRoot,
-      });
+      const child = spawn(
+        process.execPath,
+        [effectTsgoCli, "oxlint", "--quiet", "--format=unix", "."],
+        {
+          cwd: repositoryRoot,
+        },
+      );
+
       let stdout = "";
       let stderr = "";
 
@@ -412,9 +459,11 @@ function isAssertionExpression(node: ts.Node): node is ts.AsExpression | ts.Type
 
 function unwrapParentheses(node: ts.Expression): ts.Expression {
   let expression = node;
+
   while (ts.isParenthesizedExpression(expression)) {
     expression = expression.expression;
   }
+
   return expression;
 }
 
@@ -432,34 +481,29 @@ function isWithinIgnoredRoot(path: string, ignoredRoots: ReadonlySet<string>): b
   );
 }
 
-async function checkWranglerRuntimeAlignment(wranglerConfigs: readonly string[]): Promise<void> {
-  const contracts = await Promise.all(
-    wranglerConfigs.map(async (path) => {
-      const contents = await readFile(resolve(repositoryRoot, path), "utf8");
-      const config = parseWorkerCompatibility(contents, path);
-      return {
-        path,
-        compatibilityDate: config.compatibility_date,
-        compatibilityFlags: config.compatibility_flags.sort(),
-        // Incoming disconnect notification does not change platform declarations:
-        // the pinned workerd generator emits the same body with or without this flag.
-        // All other flags remain subject to exact alignment.
-        runtimeTypeFlags: config.compatibility_flags
-          .filter((flag) => flag !== "enable_request_signal")
-          .sort(),
-      };
-    }),
-  );
+async function checkWorkerRuntimeAlignment(workers: readonly WorkerCompatibility[]): Promise<void> {
+  const contracts = workers.map((worker) => ({
+    path: worker.source,
+    compatibilityDate: worker.compatibilityDate,
+    compatibilityFlags: [...worker.compatibilityFlags].sort(),
+    // Incoming disconnect notification does not change platform declarations:
+    // the pinned workerd generator emits the same body with or without this flag.
+    // All other flags remain subject to exact alignment.
+    runtimeTypeFlags: worker.compatibilityFlags
+      .filter((flag) => flag !== "enable_request_signal")
+      .sort(),
+  }));
+
   const expected = contracts[0];
 
-  assert(expected !== undefined, "At least one Wrangler configuration is required.");
+  assert(expected !== undefined, "At least one Worker's compatibility settings are required.");
 
   for (const contract of contracts.slice(1)) {
     assert(
       contract.compatibilityDate === expected.compatibilityDate &&
         arraysEqual(contract.runtimeTypeFlags, expected.runtimeTypeFlags),
       [
-        "All Worker configurations must share compatibility_date and every compatibility flag except enable_request_signal while worker/generated/runtime.d.ts is shared.",
+        "All Workers must share compatibility_date and every compatibility flag except enable_request_signal while worker/generated/runtime.d.ts is shared.",
         `${expected.path}: ${expected.compatibilityDate} ${JSON.stringify(expected.compatibilityFlags)}`,
         `${contract.path}: ${contract.compatibilityDate} ${JSON.stringify(contract.compatibilityFlags)}`,
         "Generate a separate runtime declaration per Worker before intentionally diverging the remaining settings.",
@@ -470,6 +514,7 @@ async function checkWranglerRuntimeAlignment(wranglerConfigs: readonly string[])
 
 function hasJavaScriptExtension(path: string): boolean {
   const extension = path.slice(path.lastIndexOf("."));
+
   return javascriptExtensions.has(extension);
 }
 

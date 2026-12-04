@@ -39,27 +39,28 @@ pnpm install
 pnpm dev
 ```
 
-pnpm says that it ignored the build scripts of esbuild, sharp and workerd. voiceflare runs without
-them, so there is nothing to approve.
+pnpm says that it ignored the build scripts of esbuild and workerd. voiceflare runs without them,
+so there is nothing to approve.
 
 `pnpm dev` first asks for each provider key it has not saved yet, in the order of the table above.
 Type or paste a key, or press Enter to skip it; input is hidden. The keys are saved in `.dev.vars`,
 which git ignores, and a skipped key is not asked for again. Runtime reads its keys only from
 `.dev.vars`, not from your shell's environment.
 
-Then `pnpm dev` prepares the Lab's local database, builds the Lab page and starts Runtime and the
-Lab together. Along the way, Wrangler answers its own question about applying the migration, names
-the Workers `eventpulse-lab` and `eventpulse-runtime`, and shows their bindings to each other as
-`[not connected]` until both have started. These messages and the warnings around them are
-expected. When `pnpm dev` prints `Lab: http://127.0.0.1:8795`, open that address. Ctrl-C in the
-terminal stops both Workers. `pnpm dev --port <port>` uses another port.
+Then `pnpm dev` builds the Lab page and starts Runtime and the Lab together with
+[Alchemy](https://alchemy.run)'s `alchemy dev`, on the stage `local`, in Cloudflare's Workers
+runtime on your machine. The Workers are named `voiceflare-runtime` and `voiceflare-lab`, and the
+Lab's database `voiceflare-lab`. Nothing is deployed and nothing reaches a Cloudflare account: the
+stack runs only locally and refuses a deployment. When `pnpm dev` prints `Lab: http://localhost:8795`,
+open that address. Ctrl-C in the terminal stops both Workers. `pnpm dev --port <port>` uses
+another port.
 
 `pnpm keys` changes the saved keys, and `pnpm keys SONIOX_API_KEY` changes only that one. Press
 Enter to keep a key as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
 
-The Lab's database and Runtime's state live in `.wrangler/`, and the built page in `dist/`; git
-ignores both. To start again with an empty Lab, stop `pnpm dev` and delete `.wrangler/`. The keys
-in `.dev.vars` stay.
+The Lab's database, Runtime's state and Alchemy's records live in `.alchemy/`, and the built page
+in `dist/`; git ignores both. To start again with an empty Lab, stop `pnpm dev` and delete
+`.alchemy/`. The keys in `.dev.vars` stay.
 
 ## A first interview
 
@@ -95,22 +96,28 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 
 ## Checks
 
-`pnpm check` runs the format, lint, structure and type checks, builds the Lab page, dry-runs both
-Workers' deployment and runs the tests. It needs no provider key.
+`pnpm check` runs the format, lint, structure and type checks, builds the Lab page and runs the
+tests: the unit tests, then the stack tests, which start Runtime and the Lab locally with Alchemy
+and run interviews through them with Runtime's stand-ins for the Cascade providers. It needs no
+provider key and no Cloudflare account.
 
-Two browser checks run the Lab in Chromium with Playwright. They need no key either: no check
-reaches a provider. Install the browser once with `pnpm exec playwright install chromium`.
-
-- `pnpm test:lab-session` runs the Lab page against a stubbed Lab Worker.
-- `pnpm test:lab-runtime-session` runs the Lab page, the Lab Worker and Runtime together. Only
-  OpenAI's side of the call and the browser's microphone and peer connection are controlled.
+`pnpm test:lab-smoke` runs the Lab in Chromium with Playwright. It builds the Lab page, starts
+Runtime and the Lab on a stage of their own with the Cascade stand-ins and no provider key, and
+checks that the Lab page loads Runtime's combinations, shows Realtime as missing its key, and runs a
+Cascade interview on the stand-ins, with Chromium's fake microphone, to its result in Transcripts.
+It reaches no provider. Install the browser once with `pnpm exec playwright install chromium`.
 
 ## How it is built
 
-- [Architecture](docs/architecture.md): the parts, and how an interview goes from its start to a
-  delivered result.
-- [Adding a combination](docs/adding-a-combination.md): how to add a Conversation, an execution or
-  a combination.
+- `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
+  database and the local stages.
+- `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the interview engine in
+  `worker/interview/`, with the providers' clients in `worker/providers/`.
+- `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
+  stores what they deliver. Its database schema is in `worker/migrations/`.
+- `src/apps/lab/`: the Lab page.
+- [Runtime target design](docs/plans/runtime-target-design.md): the design of the interview
+  engine, inherited from EventPulse.
 
 ## License
 

@@ -1,104 +1,67 @@
 /**
- * The private callbacks every application Runtime delivers to implements, on the service binding
- * the Runtime Worker's configuration declares for it. Runtime calls each method directly; a
- * request's URL names no destination and carries no authority.
+ * The deliveries every application Runtime delivers to answers, over the RPC methods of the
+ * Worker Runtime binds for it (`worker/runtimeApplicationDelivery.ts`): typed values both ways,
+ * with the application's refusal and a call it never answered as typed failures. No deadline
+ * crosses a call: Runtime's delivery bounds its own wait (`worker/interview/host/delivery.ts`).
  */
-export type ApplicationCallbacks = Readonly<{
-  /** Confirms before setup acceptance that the application holds the Run its `runId` names. */
-  authorizeDelivery(request: Request): Promise<Response>;
-  readiness(request: Request): Promise<Response>;
-  transcript(request: Request): Promise<Response>;
-  /** Every terminal result, a failed start included. */
-  completion(request: Request): Promise<Response>;
-  /** Runtime's startup timings, best effort. An application may keep nothing. */
-  startupDiagnostic(request: Request): Promise<Response>;
-}>;
-
-/** A callback that carries one of a Run's messages to its application. */
-export type ApplicationCallback = Exclude<keyof ApplicationCallbacks, "authorizeDelivery">;
-
-/** A callback request's address. It names the callback and carries nothing else. */
-export function applicationCallbackUrl(callback: ApplicationCallback): string {
-  return `https://application-delivery.internal/${callback}`;
-}
+import { Data, type Effect } from "effect";
+import type { ApplicationStartupDisposition } from "../shared/contracts/applicationStartup.ts";
+import type {
+  FailedStartAcknowledgement,
+  LabReceipt,
+  RunAdmission,
+  RuntimeReadinessCallback,
+} from "../shared/contracts/lab.ts";
+import type { RuntimeTerminalResult } from "../shared/contracts/runtimeTerminalResult.ts";
+import type {
+  CompletionReceipt,
+  RuntimeTranscriptUpdatedCallback,
+  SnapshotReceipt,
+} from "../shared/runtimeControllerCallback.ts";
 
 /**
- * One bounded callback. Request.signal bounds local HTTP work; named RPC has no remote abort
- * contract. A lost or timed-out acknowledgement can follow a committed receiver transaction.
+ * The application refused the delivery, with the status Runtime's delivery classifies it by and
+ * its error code when it named one.
  */
-export async function deliverBoundedCallback(
-  dispatch: (request: Request) => Promise<Response>,
-  request: Request,
-  signal: AbortSignal = request.signal,
-): Promise<Response> {
-  signal.throwIfAborted();
-  // Explicit AbortSignals cannot cross production RPC. Keep cancellation local.
-  const callbackRequest = new Request(request, { signal: null });
-  const call = dispatch(callbackRequest);
-  let rejectAbort: (reason: unknown) => void = () => {};
-  const aborted = new Promise<never>((_resolve, reject) => {
-    rejectAbort = reject;
-  });
-  let disposed = false;
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    disposeCallbackCall(call);
-  };
-  const onAbort = () => {
-    rejectAbort(signal.reason);
-    dispose();
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) onAbort();
-  try {
-    // Keep the local deadline active until the acknowledgement body is received.
-    const buffered = Promise.resolve(call).then((response) =>
-      bufferCallbackResponse(response, signal),
-    );
-    return await Promise.race([buffered, aborted]);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    dispose();
-  }
-}
+export class ApplicationRefused extends Data.TaggedError("ApplicationRefused")<{
+  readonly status: number;
+  readonly error?: string;
+}> {}
 
-async function bufferCallbackResponse(response: Response, signal: AbortSignal): Promise<Response> {
-  const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = response.body?.getReader();
-  if (reader === undefined) return new Response(null, response);
-  const onAbort = () => {
-    void reader.cancel(signal.reason).catch(() => {});
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) onAbort();
-  try {
-    signal.throwIfAborted();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      chunks.push(chunk.value);
-      size += chunk.value.byteLength;
-    }
-    signal.throwIfAborted();
-    const body = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      body.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return new Response(size === 0 ? null : body, response);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
-}
+/**
+ * The application gave no answer: the call failed as the platform raised it, or the delivery had
+ * nowhere to go. The cause is what Runtime's delivery classifies (`decodeTransportFailure`).
+ */
+export class ApplicationUnanswered extends Data.TaggedError("ApplicationUnanswered")<{
+  readonly cause: unknown;
+}> {}
 
-function disposeCallbackCall(call: Promise<Response>): void {
-  // Workerd RPC thenables own their eventual result, including response streams.
-  // Disposal releases those resources; it cannot undo a receiver's durable write.
-  if (!(Symbol.dispose in call)) return;
-  const dispose = call[Symbol.dispose];
-  if (typeof dispose === "function") dispose.call(call);
-}
+type Delivered<Value> = Effect.Effect<Value, ApplicationRefused | ApplicationUnanswered>;
+
+/** A version 2 receipt, as an application writes it. */
+export type ApplicationReceipt = SnapshotReceipt | CompletionReceipt | LabReceipt;
+
+/** One application's deliveries, as Runtime's Run controller calls them. */
+export type ApplicationCallbacks = Readonly<{
+  /** Confirms before setup acceptance that the application holds the Run. */
+  confirmRun(runId: string): Delivered<RunAdmission>;
+  reportReadiness(callback: RuntimeReadinessCallback): Delivered<ApplicationStartupDisposition>;
+  recordTranscript(callback: RuntimeTranscriptUpdatedCallback): Delivered<ApplicationReceipt>;
+  /** Every terminal result, a failed start included. */
+  completeRun(
+    result: RuntimeTerminalResult,
+  ): Delivered<ApplicationReceipt | FailedStartAcknowledgement>;
+}>;
+
+/** A delivery that carries one of a Run's messages to its application. */
+export type ApplicationCallback = Exclude<keyof ApplicationCallbacks, "confirmRun">;
+
+/** What each delivery carries. */
+export type ApplicationDelivery<Callback extends ApplicationCallback> = Parameters<
+  ApplicationCallbacks[Callback]
+>[0];
+
+/** What the application answers each delivery with. */
+export type ApplicationAnswer<Callback extends ApplicationCallback> = Effect.Success<
+  ReturnType<ApplicationCallbacks[Callback]>
+>;

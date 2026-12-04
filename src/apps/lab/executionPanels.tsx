@@ -52,7 +52,10 @@ export function cascadeExecutionPanel(props: CascadeSettingsProps): LabExecution
 }
 
 export type CascadeSettingsProps = Readonly<{
-  /** The providers Cascade declares, once Lab's Worker answered; null while loading or failed. */
+  /**
+   * The providers the panel offers, those Runtime can run each component on, once Lab's Worker
+   * answered; null while loading, or when loading failed or a component has none.
+   */
   options: LabCascadeProviderOptions | null;
   optionsError: string | null;
   choices: LabCascadeChoices | null;
@@ -75,8 +78,7 @@ const cascadeNumberSettingLabels = {
 /**
  * One provider choice per component, then the chosen provider's model and voice where it
  * declares a list, and its numeric settings the page offers, such as Gradium speech input's turn
- * rule, each a choice among valid values. Until the providers load, a Start uses today's
- * providers.
+ * rule, each a choice among valid values. No Start can begin until the providers load.
  */
 function CascadeSettings({
   options,
@@ -91,12 +93,14 @@ function CascadeSettings({
     ) : (
       <p role="alert">{optionsError}</p>
     );
+
   return (
     <>
       {labCascadeComponents.map((component) => {
         const label = cascadeComponentLabels[component];
         const choice = choices[component];
         const chosen = options[component].find((option) => option.provider === choice.provider);
+
         return (
           <Fragment key={component}>
             <LabSelectField
@@ -112,6 +116,7 @@ function CascadeSettings({
             />
             {labCascadeListedSettings.map((setting) => {
               const list = chosen?.lists[setting];
+
               return list === undefined ? null : (
                 <LabSelectField
                   key={setting}
@@ -126,6 +131,7 @@ function CascadeSettings({
             })}
             {labCascadeNumberSettings.map((setting) => {
               const number = chosen?.numbers[setting];
+
               return number === undefined ? null : (
                 <LabSelectField
                   key={setting}
@@ -176,7 +182,7 @@ export function createRealtimeRunSettings(): RealtimeRunSettings {
       voice: "marin",
       speed: 1,
       inputNoiseReduction: "far_field",
-      semanticVadEagerness: "medium",
+      semanticVadEagerness: "low",
       maxOutputTokens: 700,
       truncation: "auto",
     },
@@ -201,10 +207,12 @@ const reasoningEfforts = [
   "high",
   "xhigh",
 ] as const satisfies readonly LabReasoningEffort[];
+
 const realtimeModels = [
   "gpt-realtime-2",
   "gpt-realtime-2.1",
 ] as const satisfies readonly LabRealtimeSettings["model"][];
+
 const voices = [
   "alloy",
   "ash",
@@ -217,11 +225,13 @@ const voices = [
   "marin",
   "cedar",
 ] as const satisfies readonly LabRealtimeSettings["voice"][];
+
 const noiseReductions = [
   "off",
   "near_field",
   "far_field",
 ] as const satisfies readonly LabRealtimeSettings["inputNoiseReduction"][];
+
 const vadEagernesses = [
   "low",
   "medium",
@@ -241,45 +251,61 @@ export function applyRealtimeSettingsChange(
     ...current,
     settings: { ...current.settings, ...next },
   });
+
   switch (change.setting) {
     case "model": {
       const model = choose(realtimeModels, change.value);
+
       return model === undefined ? current : withSetting({ model });
     }
+
     case "voice": {
       const voice = choose(voices, change.value);
+
       return voice === undefined ? current : withSetting({ voice });
     }
+
     case "inputNoiseReduction": {
       const inputNoiseReduction = choose(noiseReductions, change.value);
+
       return inputNoiseReduction === undefined ? current : withSetting({ inputNoiseReduction });
     }
+
     case "semanticVadEagerness": {
       const semanticVadEagerness = choose(vadEagernesses, change.value);
+
       return semanticVadEagerness === undefined ? current : withSetting({ semanticVadEagerness });
     }
+
     case "reasoningEffort": {
       const reasoningEffort = choose(reasoningEfforts, change.value);
+
       return reasoningEffort === undefined ? current : { ...current, reasoningEffort };
     }
+
     case "speed":
       return Number.isFinite(change.value) && change.value >= 0.25 && change.value <= 1.5
         ? withSetting({ speed: change.value })
         : current;
     case "outputCapMode": {
       if (change.value === "inf") return withSetting({ maxOutputTokens: "inf" });
+
       if (change.value !== "finite") return current;
       const parsed = Number(current.outputCapInput);
+
       return isValidOutputCap(parsed)
         ? withSetting({ maxOutputTokens: parsed })
         : { ...withSetting({ maxOutputTokens: 700 }), outputCapInput: "700" };
     }
+
     case "outputCapInput": {
       const parsed = Number(change.value);
+
       return isValidOutputCap(parsed)
         ? { ...withSetting({ maxOutputTokens: parsed }), outputCapInput: change.value }
         : { ...current, outputCapInput: change.value };
     }
+
     case "truncation":
       return change.value === "auto" || change.value === "disabled"
         ? withSetting({ truncation: change.value })
@@ -309,6 +335,7 @@ export type RealtimeSettingsProps = Readonly<{
 
 function RealtimeSettings({ values, outputSettingsDisabled, onChange }: RealtimeSettingsProps) {
   const { settings, reasoningEffort, outputCapInput } = values;
+
   return (
     <>
       <LabSelectField

@@ -8,13 +8,19 @@ describe("Cloudflare sideband Runtime Events", () => {
       type: "response.done",
       response: { id: "resp_42", usage: { output_tokens: 87 } },
     });
+
     expect(payload).toMatchObject({ responseId: "resp_42", response: { outputTokens: 87 } });
     expect(JSON.stringify(payload)).not.toContain("input_tokens");
+    // The payload's JSON, as the Run's log keeps it.
     expect(
-      compactRealtimeEventPayload({
-        type: "response.done",
-        response: { id: "resp_43", usage: { output_tokens: -1 } },
-      }),
+      JSON.parse(
+        JSON.stringify(
+          compactRealtimeEventPayload({
+            type: "response.done",
+            response: { id: "resp_43", usage: { output_tokens: -1 } },
+          }),
+        ),
+      ),
     ).not.toHaveProperty("response.outputTokens");
   });
   it("omits transcript and audio deltas from Runtime Event diagnostics", () => {
@@ -26,8 +32,6 @@ describe("Cloudflare sideband Runtime Events", () => {
       }),
     ).toEqual({
       providerEventType: "conversation.item.input_audio_transcription.delta",
-      source: "provider",
-      provider: "openai_realtime",
       itemId: "item_participant_1",
     });
 
@@ -39,8 +43,6 @@ describe("Cloudflare sideband Runtime Events", () => {
       }),
     ).toEqual({
       providerEventType: "response.audio.delta",
-      source: "provider",
-      provider: "openai_realtime",
       itemId: "item_agent_1",
     });
   });
@@ -65,6 +67,7 @@ describe("Cloudflare sideband Runtime Events", () => {
                 create_response: true,
                 interrupt_response: false,
               },
+              transcription: { model: "gpt-4o-mini-transcribe", language: "fr", prompt: "hint" },
             },
             output: {
               voice: "marin",
@@ -74,8 +77,6 @@ describe("Cloudflare sideband Runtime Events", () => {
       }),
     ).toEqual({
       providerEventType: "session.updated",
-      source: "provider",
-      provider: "openai_realtime",
       session: {
         model: "gpt-realtime-2",
         voice: "marin",
@@ -89,7 +90,35 @@ describe("Cloudflare sideband Runtime Events", () => {
           createResponse: true,
           interruptResponse: false,
         },
+        transcription: { model: "gpt-4o-mini-transcribe", language: "fr" },
       },
+    });
+  });
+
+  it("keeps where in the input audio OpenAI heard speech start and stop", () => {
+    expect(
+      compactRealtimeEventPayload({
+        type: "input_audio_buffer.speech_started",
+        event_id: "event_1",
+        item_id: "item_1",
+        audio_start_ms: 1_240,
+      }),
+    ).toEqual({
+      providerEventType: "input_audio_buffer.speech_started",
+      eventId: "event_1",
+      itemId: "item_1",
+      audioStartMs: 1_240,
+    });
+    expect(
+      compactRealtimeEventPayload({
+        type: "input_audio_buffer.speech_stopped",
+        item_id: "item_1",
+        audio_end_ms: 3_900,
+      }),
+    ).toEqual({
+      providerEventType: "input_audio_buffer.speech_stopped",
+      itemId: "item_1",
+      audioEndMs: 3_900,
     });
   });
 

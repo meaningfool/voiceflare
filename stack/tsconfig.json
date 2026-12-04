@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "types": ["node"]
+  },
+  "include": [
+    "../alchemy.run.ts",
+    "**/*.ts",
+    "../worker/runtime/testing/interviewConversationPreset.ts",
+    "../worker/shared/structs.ts"
+  ],
+  "references": [
+    { "path": "../worker/tsconfig.lab.json" },
+    { "path": "../worker/tsconfig.runtime.json" }
+  ]
+}

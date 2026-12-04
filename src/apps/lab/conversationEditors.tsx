@@ -106,8 +106,9 @@ const originalEditor: LabConversationEditor = {
   config: (fields) => ({
     instructions: readyPrompt(fields),
     finishInterviewDescription: fields.finishInterviewDescription,
+    maximumClosingDurationMs: fields.maximumClosingDurationMs,
   }),
-  Settings: null,
+  Settings: ClosingDurationField,
   Prompt: (props) => (
     <>
       <InstructionsField label="Working prompt" {...props} />
@@ -185,6 +186,7 @@ export function isLabConversationComplete(
 ): boolean {
   try {
     editor.builder.build({ ...editor.config(fields), maxDurationMs });
+
     return true;
   } catch {
     return false;
@@ -201,6 +203,7 @@ function InstructionsField({
   const { livePrompt } = fields;
   // The saved prompts explain why no prompt is loaded.
   const showsUnavailable = savedPrompts !== undefined && livePrompt.status === "unavailable";
+
   return (
     <>
       {savedPrompts}
@@ -260,14 +263,14 @@ function ClosingSentenceField({ fields, onFieldsChange, disabled }: LabConversat
   );
 }
 
-/** The Goodbye's own maximum duration, which follows interviewing time. */
+/** The closing's own maximum duration, which follows interviewing time, for every Conversation. */
 function ClosingDurationField({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
   return (
     <Field>
-      <FieldLabel htmlFor="maximum-goodbye-duration">Maximum Goodbye duration (seconds)</FieldLabel>
+      <FieldLabel htmlFor="maximum-closing-duration">Maximum closing duration (seconds)</FieldLabel>
       <input
-        id="maximum-goodbye-duration"
-        data-testid="maximum-goodbye-duration"
+        id="maximum-closing-duration"
+        data-testid="maximum-closing-duration"
         type="number"
         min={1}
         max={3600}
@@ -276,6 +279,7 @@ function ClosingDurationField({ fields, onFieldsChange, disabled }: LabConversat
         disabled={disabled}
         onChange={(event) => {
           const value = Number(event.currentTarget.value);
+
           if (Number.isSafeInteger(value) && value > 0 && value <= 3600)
             onFieldsChange({ maximumClosingDurationMs: value * 1000 });
         }}
@@ -287,6 +291,7 @@ function ClosingDurationField({ fields, onFieldsChange, disabled }: LabConversat
 /** Each question's full instructions and the `next_question` tool description. */
 function QuestionPromptFields({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
   const { questionPrompts } = fields;
+
   return (
     <>
       {questionPrompts.map((prompt, index) => (

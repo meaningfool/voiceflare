@@ -1,447 +1,179 @@
-import { recoverRuntimeDiagnostics } from "../../shared/runtimeDiagnosticRecovery.ts";
-import { appendLabRuntimeDiagnosticRecords } from "../persistence/labD1.ts";
+// Lab's own records under `/_api` (#1328, #1376): its prompt library and its Runs, each endpoint of
+// the API's `storage` group answered from Lab's database, which every one needs first. The API
+// decodes each body (worker/lab/labRequests.ts); each route answers as Lab always answered it.
+import * as Effect from "effect/Effect";
 
 import { promptLibrarySeed } from "../../../src/apps/lab/content/promptLibrary.ts";
+import { safeString } from "../../shared/http.ts";
+import {
+  labJson,
+  labStatements,
+  refused,
+  refusingFailure,
+  type LabStatementsRunner,
+} from "../labAnswers.ts";
+import {
+  createLabRun,
+  getLabRun,
+  getLabStartRequest,
+  listLabRuns,
+  recordLabRunSetupFailureEnd,
+  type PromptProvenance,
+} from "../persistence/labD1.ts";
 import {
   createLabPrompt,
   fillEmptyLabPromptLibrary,
   listLabPrompts,
   updateLabPrompt,
 } from "../persistence/labPromptsD1.ts";
-import { jsonResponse, safeString } from "../../shared/http.ts";
-import {
-  appendRuntimeEvents,
-  createLabRun,
-  getLabDatabase,
-  getLabRun,
-  getLabStartRequest,
-  getRunDiagnostics,
-  labRunExists,
-  listRuntimeEvents,
-  listLabRuns,
-  recordCompletionDiagnostics,
-  recordLabRunSetupFailureEnd,
-  recordProviderCall,
-  recordSettingsSummary,
-  recordSetupFailure,
-  type LabRuntimeEventInput,
-  type PromptProvenance,
-} from "../persistence/labD1.ts";
-import {
-  readDiagnosticsEnvironment,
-  type D1DatabaseCapability,
-} from "../../shared/persistence/runDiagnosticsD1.ts";
 import type { LabEnvironmentCapabilities } from "../types.ts";
 
-type JsonObjectResult =
-  | Readonly<{ ok: true; value: Readonly<Record<string, unknown>> }>
-  | Readonly<{ ok: false }>;
+/** Lab's answer to a path under `/_api` that no record route names. */
+export const labStorageNotFound = refused(404, { error: "not_found" });
 
-type LabDatabaseResult =
-  | Readonly<{ ok: true; db: D1DatabaseCapability }>
-  | Readonly<{ ok: false; response: Response }>;
+/**
+ * A Run named in the path, trimmed, or Lab's refusal of a name that holds only spaces. An empty
+ * segment names no Run: its path is another route's, which the caller answers.
+ */
+export const storedRunId = (param: string) => {
+  const runId = safeString(param, "");
 
-type SetupFailure = Readonly<{
-  errorText: string;
-  failureKind: string;
-  source: string;
-  code?: string;
-}>;
-
-type SetupFailureRecordInput = {
-  runId: string;
-  errorText: string;
-  failureKind: string;
-  source: string;
-  code?: string;
+  return runId.length === 0
+    ? Effect.fail(refused(400, { error: "missing_run_id" }))
+    : Effect.succeed(runId);
 };
 
-type CompletionDiagnosticsRecordInput = {
-  runId: string;
-  completionStatus: string;
-  completionDebugText: string;
-  completionReviewStatus?: string;
-};
+/** The library's prompts, filled with Lab's seed when it holds none. */
+export const listPrompts = (env: LabEnvironmentCapabilities) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
+    const unavailable = refusingFailure(refused(500, { error: "lab_prompts_unavailable" }));
+    const prompts = yield* unavailable(statements(listLabPrompts()));
 
-export async function handleLabStorageRoute(
-  request: Request,
-  env: LabEnvironmentCapabilities,
-): Promise<Response | null> {
-  const url = new URL(request.url);
-  const segments = url.pathname.split("/").filter(Boolean);
+    if (prompts.length > 0) return yield* labJson(env, prompts);
+    yield* unavailable(statements(fillEmptyLabPromptLibrary(promptLibrarySeed)));
 
-  if (segments[0] !== "_api") {
-    return null;
-  }
-
-  const dbResult = getDbResponse(request, env);
-  if (!dbResult.ok) {
-    return dbResult.response;
-  }
-
-  const db = dbResult.db;
-
-  if (segments[1] === "prompts" && segments.length === 2 && request.method === "GET") {
-    try {
-      const prompts = await listLabPrompts(db);
-      if (prompts.length > 0) return jsonResponse(request, env, prompts);
-      await fillEmptyLabPromptLibrary(db, promptLibrarySeed);
-      return jsonResponse(request, env, await listLabPrompts(db));
-    } catch {
-      return jsonResponse(request, env, { error: "lab_prompts_unavailable" }, 500);
-    }
-  }
-
-  if (segments[1] === "prompts" && segments.length === 2 && request.method === "POST") {
-    const payload = await readJsonObject(request);
-    if (
-      !payload.ok ||
-      typeof payload.value.name !== "string" ||
-      typeof payload.value.content !== "string"
-    )
-      return jsonResponse(request, env, { error: "invalid_lab_prompt_request" }, 400);
-    const name = payload.value.name.trim();
-    if (name.length === 0 || name.length > 120 || name.includes("/") || name.includes("\\"))
-      return jsonResponse(request, env, { error: "invalid_lab_prompt_name" }, 400);
-    try {
-      const prompt = await createLabPrompt(db, name, payload.value.content);
-      return prompt === null
-        ? jsonResponse(request, env, { error: "lab_prompt_name_taken" }, 409)
-        : jsonResponse(request, env, prompt, 201);
-    } catch {
-      return jsonResponse(request, env, { error: "lab_prompt_save_failed" }, 500);
-    }
-  }
-
-  if (segments[1] === "prompts" && segments.length === 3 && request.method === "PATCH") {
-    const payload = await readJsonObject(request);
-    if (!payload.ok || typeof payload.value.content !== "string")
-      return jsonResponse(request, env, { error: "invalid_lab_prompt_request" }, 400);
-    try {
-      const prompt = await updateLabPrompt(
-        db,
-        decodeURIComponent(segments[2] ?? ""),
-        payload.value.content,
-      );
-      return prompt === null
-        ? jsonResponse(request, env, { error: "lab_prompt_not_found" }, 404)
-        : jsonResponse(request, env, prompt);
-    } catch {
-      return jsonResponse(request, env, { error: "lab_prompt_save_failed" }, 500);
-    }
-  }
-
-  if (segments[1] === "runs" && segments.length === 2) {
-    if (request.method === "POST") {
-      return handleCreateLabRun(request, env, db);
-    }
-
-    if (request.method === "GET") {
-      return jsonResponse(request, env, await listLabRuns(db));
-    }
-  }
-
-  if (segments[1] === "runs" && segments.length >= 3) {
-    const runId = safeString(decodeURIComponent(segments[2] ?? ""), "");
-
-    if (runId.length === 0) {
-      return jsonResponse(request, env, { error: "missing_run_id" }, 400);
-    }
-
-    if (segments.length === 3 && request.method === "GET") {
-      if (await labRunExists(db, runId))
-        await recoverRuntimeDiagnostics({
-          db,
-          runtime: env.RUNTIME_WORKER,
-          runId,
-          signal: request.signal,
-          persist: (records) => appendLabRuntimeDiagnosticRecords(db, runId, records),
-        });
-      const run = await getLabRun(db, runId);
-      return run === null
-        ? jsonResponse(request, env, { error: "lab_run_not_found" }, 404)
-        : jsonResponse(request, env, run);
-    }
-
-    if (segments.length === 4 && segments[3] === "start-request" && request.method === "GET") {
-      try {
-        const startRequest = await getLabStartRequest(db, runId);
-        return startRequest === null
-          ? jsonResponse(request, env, { error: "lab_start_request_not_found" }, 404)
-          : jsonResponse(request, env, startRequest);
-      } catch {
-        return jsonResponse(request, env, { error: "lab_start_request_unavailable" }, 500);
-      }
-    }
-
-    if (segments.length === 4 && segments[3] === "setup-failure" && request.method === "PATCH") {
-      return handleRecordLabRunSetupFailure(request, env, db, runId);
-    }
-
-    if (segments.length === 4 && segments[3] === "diagnostics") {
-      if (request.method === "GET") {
-        const diagnostics = await getRunDiagnostics(db, runId);
-        return diagnostics === null
-          ? jsonResponse(request, env, { error: "lab_run_not_found" }, 404)
-          : jsonResponse(request, env, diagnostics);
-      }
-
-      if (request.method === "PATCH") {
-        return handlePatchDiagnostics(request, env, db, runId);
-      }
-    }
-
-    if (segments.length === 4 && segments[3] === "runtime-events") {
-      if (request.method === "GET") {
-        if (!(await labRunExists(db, runId))) {
-          return jsonResponse(request, env, { error: "lab_run_not_found" }, 404);
-        }
-
-        if (await labRunExists(db, runId))
-          await recoverRuntimeDiagnostics({
-            db,
-            runtime: env.RUNTIME_WORKER,
-            runId,
-            signal: request.signal,
-            persist: (records) => appendLabRuntimeDiagnosticRecords(db, runId, records),
-          });
-        return jsonResponse(request, env, await listRuntimeEvents(db, runId));
-      }
-
-      if (request.method === "POST") {
-        return handleAppendRuntimeEvents(request, env, db, runId);
-      }
-    }
-  }
-
-  return null;
-}
-
-async function handleCreateLabRun(
-  request: Request,
-  env: LabEnvironmentCapabilities,
-  db: D1DatabaseCapability,
-): Promise<Response> {
-  const payload = await readOptionalJsonObject(request);
-
-  if (!payload.ok) {
-    return jsonResponse(request, env, { error: "invalid_lab_run_request" }, 400);
-  }
-
-  const promptProvenance = payload.value.promptProvenance;
-
-  if (promptProvenance !== undefined && !isPromptProvenance(promptProvenance)) {
-    return jsonResponse(request, env, { error: "invalid_prompt_provenance" }, 400);
-  }
-
-  return jsonResponse(
-    request,
-    env,
-    await createLabRun(db, {
-      promptProvenance,
-      diagnosticsEnvironment: readDiagnosticsEnvironment(env),
-    }),
-    201,
-  );
-}
-
-async function handleRecordLabRunSetupFailure(
-  request: Request,
-  env: LabEnvironmentCapabilities,
-  db: D1DatabaseCapability,
-  runId: string,
-): Promise<Response> {
-  const payload = await readJsonObject(request);
-
-  if (
-    !payload.ok ||
-    typeof payload.value.endedAt !== "number" ||
-    !Number.isFinite(payload.value.endedAt)
-  ) {
-    return jsonResponse(request, env, { error: "invalid_lab_run_setup_failure_request" }, 400);
-  }
-
-  const updated = await recordLabRunSetupFailureEnd(db, {
-    runId,
-    endedAt: payload.value.endedAt,
+    return yield* labJson(env, yield* unavailable(statements(listLabPrompts())));
   });
 
-  return updated
-    ? jsonResponse(request, env, { ok: true })
-    : jsonResponse(request, env, { error: "lab_run_not_found" }, 404);
-}
-
-async function handlePatchDiagnostics(
-  request: Request,
+/** A new prompt, named by a trimmed name of at most 120 characters that names no folder. */
+export const createPrompt = (
   env: LabEnvironmentCapabilities,
-  db: D1DatabaseCapability,
-  runId: string,
-): Promise<Response> {
-  const payload = await readJsonObject(request);
+  input: Readonly<{ name: string; content: string }>,
+) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
+    const name = input.name.trim();
 
-  if (!payload.ok) {
-    return jsonResponse(request, env, { error: "invalid_diagnostics_request" }, 400);
-  }
+    if (name.length === 0 || name.length > 120 || name.includes("/") || name.includes("\\"))
+      return yield* refused(400, { error: "invalid_lab_prompt_name" });
 
-  if (!(await labRunExists(db, runId))) {
-    return jsonResponse(request, env, { error: "lab_run_not_found" }, 404);
-  }
+    const prompt = yield* refusingFailure(refused(500, { error: "lab_prompt_save_failed" }))(
+      statements(createLabPrompt(name, input.content)),
+    );
 
-  const value = payload.value;
+    return prompt === null
+      ? yield* refused(409, { error: "lab_prompt_name_taken" })
+      : yield* labJson(env, prompt, 201);
+  });
 
-  if (value.sessionId !== undefined) {
-    if (typeof value.sessionId !== "string" || value.sessionId.trim().length === 0) {
-      return jsonResponse(request, env, { error: "invalid_session_id" }, 400);
-    }
+/** A prompt's new content. A path without the prompt's ID names no route. */
+export const updatePrompt = (env: LabEnvironmentCapabilities, promptId: string, content: string) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
 
-    await recordProviderCall(db, {
-      runId,
-      sessionId: value.sessionId.trim(),
-    });
-  }
+    if (promptId === "") return yield* labStorageNotFound;
 
-  if (value.setupFailure !== undefined) {
-    if (!isSetupFailure(value.setupFailure)) {
-      return jsonResponse(request, env, { error: "invalid_setup_failure" }, 400);
-    }
+    const prompt = yield* refusingFailure(refused(500, { error: "lab_prompt_save_failed" }))(
+      statements(updateLabPrompt(promptId, content)),
+    );
 
-    const setupFailure: SetupFailureRecordInput = {
-      runId,
-      errorText: value.setupFailure.errorText,
-      failureKind: value.setupFailure.failureKind,
-      source: value.setupFailure.source,
-    };
-    if (value.setupFailure.code !== undefined) setupFailure.code = value.setupFailure.code;
-    await recordSetupFailure(db, setupFailure);
-  }
+    return prompt === null
+      ? yield* refused(404, { error: "lab_prompt_not_found" })
+      : yield* labJson(env, prompt);
+  });
 
-  if (value.settingsSummary !== undefined) {
-    if (!isRecord(value.settingsSummary)) {
-      return jsonResponse(request, env, { error: "invalid_settings_summary" }, 400);
-    }
+const runs = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner) =>
+  Effect.flatMap(Effect.orDie(statements(listLabRuns())), (listed) => labJson(env, listed));
 
-    await recordSettingsSummary(db, {
-      runId,
-      settingsSummary: value.settingsSummary,
-    });
-  }
+/** Lab's stored Runs. */
+export const listRuns = (env: LabEnvironmentCapabilities) =>
+  Effect.flatMap(labStatements(env), (statements) => runs(env, statements));
 
-  if (value.completionStatus !== undefined || value.completionDebugText !== undefined) {
-    if (
-      typeof value.completionStatus !== "string" ||
-      typeof value.completionDebugText !== "string" ||
-      (value.completionReviewStatus !== undefined &&
-        typeof value.completionReviewStatus !== "string")
-    ) {
-      return jsonResponse(request, env, { error: "invalid_completion_diagnostics" }, 400);
-    }
-
-    const completionDiagnostics: CompletionDiagnosticsRecordInput = {
-      runId,
-      completionStatus: value.completionStatus,
-      completionDebugText: value.completionDebugText,
-    };
-    if (value.completionReviewStatus !== undefined) {
-      completionDiagnostics.completionReviewStatus = value.completionReviewStatus;
-    }
-    await recordCompletionDiagnostics(db, completionDiagnostics);
-  }
-
-  return jsonResponse(request, env, { ok: true });
-}
-
-async function handleAppendRuntimeEvents(
-  request: Request,
+/** A new Run, with the prompt it came from when the page names one. */
+export const createRun = (
   env: LabEnvironmentCapabilities,
-  db: D1DatabaseCapability,
-  runId: string,
-): Promise<Response> {
-  const payload = await readJsonObject(request);
+  { promptProvenance }: Readonly<{ promptProvenance?: unknown }>,
+) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
 
-  if (
-    !payload.ok ||
-    !Array.isArray(payload.value.records) ||
-    !payload.value.records.every(isRuntimeEventRecord) ||
-    payload.value.records.some(isReservedLabDiagnostic)
-  ) {
-    return jsonResponse(request, env, { error: "invalid_runtime_event_request" }, 400);
-  }
+    if (promptProvenance !== undefined && !isPromptProvenance(promptProvenance))
+      return yield* refused(400, { error: "invalid_prompt_provenance" });
 
-  if (!(await labRunExists(db, runId))) {
-    return jsonResponse(request, env, { error: "lab_run_not_found" }, 404);
-  }
+    const created = yield* Effect.orDie(
+      statements(createLabRun(promptProvenance === undefined ? {} : { promptProvenance })),
+    );
 
-  return jsonResponse(
-    request,
-    env,
-    await appendRuntimeEvents(db, {
-      runId,
-      records: payload.value.records,
-    }),
-    201,
+    return yield* labJson(env, created, 201);
+  });
+
+const run = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner, param: string) =>
+  Effect.gen(function* () {
+    const runId = yield* storedRunId(param);
+    const stored = yield* Effect.orDie(statements(getLabRun(runId)));
+
+    return stored === null
+      ? yield* refused(404, { error: "lab_run_not_found" })
+      : yield* labJson(env, stored);
+  });
+
+/** A stored Run. `/_api/runs/`, whose Run is empty, lists Lab's Runs. */
+export const getRun = (env: LabEnvironmentCapabilities, param: string) =>
+  Effect.flatMap(labStatements(env), (statements) =>
+    param === "" ? runs(env, statements) : run(env, statements, param),
   );
-}
 
-function isReservedLabDiagnostic(record: LabRuntimeEventInput): boolean {
-  return (
-    // The Realtime kit's own records are Runtime's too, under its own name since #982.
-    /^(?:runtime|realtime|conversation|execution)\./u.test(record.type) ||
-    record.type === "lab.closing_review" ||
-    "recordId" in record ||
-    "runtimeRecord" in record
-  );
-}
+/** The Start a retried Run's start keeps. `/_api/runs//start-request` names the Run `start-request`. */
+export const getStartRequest = (env: LabEnvironmentCapabilities, param: string) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
 
-function getDbResponse(request: Request, env: LabEnvironmentCapabilities): LabDatabaseResult {
-  try {
-    return {
-      ok: true,
-      db: getLabDatabase(env),
-    };
-  } catch {
-    return {
-      ok: false,
-      response: jsonResponse(request, env, { error: "missing_lab_database" }, 500),
-    };
-  }
-}
+    if (param === "") return yield* run(env, statements, "start-request");
+    const runId = yield* storedRunId(param);
 
-async function readOptionalJsonObject(request: Request): Promise<JsonObjectResult> {
-  if (request.headers.get("Content-Length") === "0" || request.body === null) {
-    return {
-      ok: true,
-      value: {},
-    };
-  }
+    const startRequest = yield* refusingFailure(
+      refused(500, { error: "lab_start_request_unavailable" }),
+    )(statements(getLabStartRequest(runId)));
 
-  return readJsonObject(request);
-}
+    return startRequest === null
+      ? yield* refused(404, { error: "lab_start_request_not_found" })
+      : yield* labJson(env, startRequest);
+  });
 
-async function readJsonObject(request: Request): Promise<JsonObjectResult> {
-  try {
-    const value = await request.json();
+/** A Run that ended before it started, at `endedAt`. A path without the Run names no route. */
+export const recordSetupFailure = (
+  env: LabEnvironmentCapabilities,
+  param: string,
+  endedAt: number,
+) =>
+  Effect.gen(function* () {
+    const statements = yield* labStatements(env);
 
-    if (!isRecord(value)) {
-      return {
-        ok: false,
-      };
-    }
+    if (param === "") return yield* labStorageNotFound;
 
-    return {
-      ok: true,
-      value,
-    };
-  } catch {
-    return {
-      ok: false,
-    };
-  }
-}
+    const runId = yield* storedRunId(param);
 
-function isRecord<Value>(value: Value): value is Value & Readonly<Record<string, unknown>> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+    const updated = yield* Effect.orDie(
+      statements(recordLabRunSetupFailureEnd({ runId, endedAt })),
+    );
 
+    return updated
+      ? yield* labJson(env, { ok: true })
+      : yield* refused(404, { error: "lab_run_not_found" });
+  });
+
+/** A prompt's provenance as Lab keeps it: its prompt, its file's name if any, and its hash. */
 function isPromptProvenance<Value>(value: Value): value is Value & PromptProvenance {
   return (
     isRecord(value) &&
@@ -451,47 +183,6 @@ function isPromptProvenance<Value>(value: Value): value is Value & PromptProvena
   );
 }
 
-function isSetupFailure<Value>(value: Value): value is Value & SetupFailure {
-  return (
-    isRecord(value) &&
-    typeof value.errorText === "string" &&
-    value.errorText.length > 0 &&
-    isSetupFailureKind(value.failureKind) &&
-    isDiagnosticSource(value.source) &&
-    (value.code === undefined || typeof value.code === "string")
-  );
-}
-
-function isRuntimeEventRecord<Value>(value: Value): value is Value & LabRuntimeEventInput {
-  return (
-    isRecord(value) &&
-    (value.observedAt === undefined ||
-      (typeof value.observedAt === "number" && Number.isFinite(value.observedAt))) &&
-    (value.sequence === undefined ||
-      (typeof value.sequence === "number" && Number.isFinite(value.sequence))) &&
-    (value.elapsedMs === undefined ||
-      (typeof value.elapsedMs === "number" && Number.isFinite(value.elapsedMs))) &&
-    typeof value.type === "string" &&
-    (typeof value.payloadJson === "string" || isRecord(value.payload))
-  );
-}
-
-function isSetupFailureKind<Value>(value: Value): value is Value & string {
-  return (
-    value === "browser_media" ||
-    value === "browser_peer" ||
-    value === "provider_signaling" ||
-    value === "runtime_worker_unavailable" ||
-    value === "session_setup" ||
-    value === "browser_runtime_event_stream"
-  );
-}
-
-function isDiagnosticSource<Value>(value: Value): value is Value & string {
-  return (
-    value === "browser" ||
-    value === "lab_worker" ||
-    value === "runtime_controller" ||
-    value === "provider"
-  );
+function isRecord<Value>(value: Value): value is Value & Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

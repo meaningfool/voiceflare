@@ -1,0 +1,53 @@
+// Lab's props on a local stage (#1328). Lab's entry module (worker/lab.ts) declares the Worker with
+// these: Alchemy builds the Worker, and Lab serves its page's built files (`pnpm build`). Alchemy
+// evaluates a Worker's props when it plans and again when the Worker starts; a started Worker
+// reads none of them, and has no file to resolve a path against, so each path here is resolved
+// only where its module is a file.
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import { Runtime } from "../worker/runtimeController.ts";
+import { labDevPort } from "./devPorts.ts";
+import { inPlan } from "./inPlan.ts";
+import { physicalName } from "./stages.ts";
+
+/** Today's flags, on the new module registry (#1341). */
+const compatibility = { date: "2026-06-05", flags: ["nodejs_compat", "new_module_registry"] };
+
+/** Workers Logs, with every invocation. */
+const observability = {
+  enabled: true,
+  headSamplingRate: 1,
+  logs: { enabled: true, headSamplingRate: 1, persist: true, invocationLogs: true },
+  traces: { enabled: false },
+};
+
+/**
+ * A path of the checkout, in the plan; none in a started Worker, which reads no path of its props.
+ */
+const checkoutPath = (path: string): string | undefined =>
+  inPlan ? decodeURIComponent(new URL(`../${path}`, import.meta.url).pathname) : undefined;
+
+/** Lab's props on the stage, from its entry module `main`. */
+export const labProps = (main: string) =>
+  Effect.gen(function* () {
+    const stage = yield* Alchemy.Stage;
+
+    return {
+      name: physicalName(stage, "lab"),
+      main,
+      workersDev: false,
+      compatibility,
+      observability,
+      ...(yield* labDevPort),
+      // Lab calls Runtime's RPC methods for Lab and forwards a Run's media upgrade over this
+      // binding; Runtime binds Lab back (worker/runtimeHost.ts).
+      env: { RUNTIME_WORKER: Runtime },
+      // Wrangler's rule adds `fallthrough: true`; Alchemy's rules have no such option.
+      rules: [{ type: "Text" as const, globs: ["**/*.md"] }],
+      assets: {
+        directory: checkoutPath("dist/lab/client") ?? "dist/lab/client",
+        notFoundHandling: "single-page-application" as const,
+        runWorkerFirst: ["/*", "!/assets/*"],
+      },
+    };
+  });

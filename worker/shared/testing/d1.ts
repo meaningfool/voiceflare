@@ -45,6 +45,7 @@ export function createTestD1Database(
 ): TestD1DatabaseHandle {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
+
   for (const migrationSql of migrationSqlStatements) {
     sqlite.exec(migrationSql);
   }
@@ -107,6 +108,10 @@ class TestD1PreparedStatement implements D1PreparedStatementCapability {
   }
 
   async all(): Promise<D1RowsResultCapability> {
+    // Effect SQL runs every statement with `all()`, writes with `RETURNING` included.
+    if (!/^\s*(?:SELECT|WITH)\b/iu.test(this.sql))
+      await this.beforeRun?.({ params: this.params, sql: this.sql });
+
     return {
       results: this.sqlite.prepare(this.sql).all(...readSqliteInputValues(this.params)),
       success: true,

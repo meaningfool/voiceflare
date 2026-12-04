@@ -1,93 +1,72 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectEffectEdgeViolations,
-  collectEffectScopeViolations,
-  collectEffectStyleViolations,
-  collectRuntimeGlobalViolations,
-  runEffectDiagnostics,
+  collectEffectRuleCatalogViolations,
+  collectRuntimeClockViolations,
 } from "./check-effect-diagnostics.ts";
 
 const temporary: string[] = [];
+
 afterEach(async () => {
   await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
+
 async function write(root: string, file: string, source: string) {
   await mkdir(dirname(join(root, file)), { recursive: true });
   await writeFile(join(root, file), source);
 }
+
 async function temporaryRoot() {
   const root = await mkdtemp(join(tmpdir(), "effect-scope-"));
   temporary.push(root);
+
   return root;
 }
 
-/**
- * Each style of Effect code the project uses, with one `Date.now()` in it. `seen` marks the
- * styles in which the Effect language service itself recognizes Effect code.
- */
+/** Each style of Effect code the project uses, with one `READ` in it. */
 const styles = [
-  { style: "Effect.gen", seen: true, code: "Effect.gen(function* () { return READ; })" },
+  { style: "Effect.gen", code: "Effect.gen(function* () { return READ; })" },
   {
     style: "instance alias with Effect.gen",
-    seen: true,
     code: "new (class { value = 1; read() { const self = this; return Effect.gen(function* () { return READ + self.value; }); } })().read()",
   },
-  { style: "Effect.sync", seen: true, code: "Effect.sync(() => READ)" },
-  { style: "Effect.suspend", seen: true, code: "Effect.suspend(() => Effect.succeed(READ))" },
-  { style: "Effect.promise", seen: true, code: "Effect.promise(async () => READ)" },
+  { style: "Effect.sync", code: "Effect.sync(() => READ)" },
+  { style: "Effect.suspend", code: "Effect.suspend(() => Effect.succeed(READ))" },
+  { style: "Effect.promise", code: "Effect.promise(async () => READ)" },
   {
     style: "Effect.tryPromise",
-    seen: true,
     code: "Effect.tryPromise({ try: async () => READ, catch: () => new Error() })",
   },
-  {
-    style: "Effect.try",
-    seen: true,
-    code: "Effect.try({ try: () => READ, catch: () => new Error() })",
-  },
-  { style: "pipe with Effect.map", seen: false, code: "Effect.void.pipe(Effect.map(() => READ))" },
+  { style: "Effect.try", code: "Effect.try({ try: () => READ, catch: () => new Error() })" },
+  { style: "pipe with Effect.map", code: "Effect.void.pipe(Effect.map(() => READ))" },
   {
     style: "pipe with Effect.flatMap",
-    seen: false,
     code: "pipe(Effect.void, Effect.flatMap(() => Effect.succeed(READ)))",
   },
-  {
-    style: "Effect.andThen",
-    seen: false,
-    code: "Effect.andThen(Effect.void, () => Effect.succeed(READ))",
-  },
-  {
-    style: "Effect.tap",
-    seen: false,
-    code: "Effect.void.pipe(Effect.tap(() => Effect.succeed(READ)))",
-  },
+  { style: "Effect.andThen", code: "Effect.andThen(Effect.void, () => Effect.succeed(READ))" },
+  { style: "Effect.tap", code: "Effect.void.pipe(Effect.tap(() => Effect.succeed(READ)))" },
   {
     style: "Effect.catch",
-    seen: false,
     code: "Effect.fail(new Error()).pipe(Effect.catch(() => Effect.succeed(READ)))",
   },
   {
     style: "Effect.acquireUseRelease",
-    seen: false,
     code: "Effect.acquireUseRelease(Effect.void, () => Effect.succeed(READ), () => Effect.void)",
   },
-  { style: "Effect.clockWith", seen: false, code: "Effect.clockWith(() => Effect.succeed(READ))" },
+  { style: "Effect.clockWith", code: "Effect.clockWith(() => Effect.succeed(READ))" },
   {
     style: "Stream.mapEffect",
-    seen: false,
     code: "Stream.succeed(1).pipe(Stream.mapEffect(() => Effect.succeed(READ)))",
   },
   {
     style: "Stream.runForEach",
-    seen: false,
     code: "Stream.runForEach(Stream.succeed(1), () => Effect.succeed(READ))",
   },
   {
     style: "Layer.effect",
-    seen: true,
     code: "Layer.effect(Probe, Effect.gen(function* () { return READ; }))",
   },
 ] as const;
@@ -104,144 +83,96 @@ function probe(read: string) {
     "",
   ].join("\n");
 }
+
 const styleLine = (index: number) => index + 4;
 const outsideLine = styles.length + 5;
 
-describe("Effect diagnostic scope guard", () => {
-  it("requires the scope to list every Effect owner and nothing else", async () => {
-    const root = await temporaryRoot();
-    const owner = 'import { Effect } from "effect";\nexport const owned = Effect.void;';
-    await write(root, "worker/listedOwner.ts", owner);
-    await write(root, "worker/unlistedOwner.ts", 'import type { Layer } from "effect/Layer";');
-    await write(root, "worker/testing/support.ts", owner);
-    await write(root, "worker/plainContract.ts", "export type Contract = { id: string };");
-    await write(
-      root,
-      "tsconfig.effect.json",
-      JSON.stringify({ include: ["worker/listedOwner.ts", "worker/plainContract.ts"] }),
-    );
+describe("Effect rule catalog", () => {
+  it("requires a severity for every shipped rule, and a reason for every rule turned off", () => {
+    expect(
+      collectEffectRuleCatalogViolations({
+        configured: {
+          "typescript/no-explicit-any": "error",
+          "effecttsgo/floating-effect": "error",
+          "effecttsgo/async-function": "off",
+          "effecttsgo/global-date": "off",
+          "effecttsgo/flat-map-to-map": "warn",
+          "effecttsgo/retired-rule": "warn",
+        },
+        shipped: [
+          "effecttsgo/async-function",
+          "effecttsgo/flat-map-to-map",
+          "effecttsgo/floating-effect",
+          "effecttsgo/global-date",
+          "effecttsgo/new-rule",
+        ],
+        reasons: {
+          "effecttsgo/async-function": "Worker entries are async.",
+          "effecttsgo/flat-map-to-map": "A stale reason.",
+        },
+      }),
+    ).toEqual([
+      "effecttsgo/new-rule ships with @effect/tsgo, but the lint policy names no severity.",
+      "effecttsgo/retired-rule is in the lint policy, but @effect/tsgo no longer ships it.",
+      "effecttsgo/global-date is off without a reason in effectRulesOff.",
+      "effectRulesOff gives a reason for effecttsgo/flat-map-to-map, which the lint policy keeps on.",
+    ]);
+  });
 
-    expect(collectEffectScopeViolations({ root })).toEqual([
-      "Effect owner missing from tsconfig.effect.json: worker/unlistedOwner.ts",
-      "tsconfig.effect.json lists a file that imports no Effect: worker/plainContract.ts",
+  it("refuses a schema it cannot read any rules from", () => {
+    expect(
+      collectEffectRuleCatalogViolations({
+        configured: { "effecttsgo/floating-effect": "error" },
+        shipped: [],
+        reasons: {},
+      }),
+    ).toEqual([
+      "The @effect/tsgo oxlint schema lists no effecttsgo rules; its layout has changed.",
     ]);
   });
 });
 
-describe("Effect code style", () => {
-  it("refuses a generator passed to Effect.gen with options", async () => {
+describe("Runtime clock reads that lint does not see", () => {
+  it("reports each in Runtime code and leaves the reads lint reports to it", async () => {
     const root = await temporaryRoot();
-    await write(
-      root,
-      "worker/lab/owner.ts",
+
+    const source = [
+      "export const reads = () => [",
+      "  Date(),",
+      "  globalThis.Date(),",
+      "  performance.now(),",
+      "  globalThis.performance.now(),",
+      "  Date.now,",
+      "  performance.now,",
+      "  Date.now(),",
+      "  new Date(),",
+      '  new Date("2026-11-01T00:00:00Z"),',
+      "];",
+      "export const later = (now = Date.now) => now();",
+    ].join("\n");
+
+    await write(root, "worker/providers/cascade/probe.ts", source);
+    await write(root, "worker/interview/host/probe.ts", source);
+    await write(root, "worker/lab/probe.ts", source);
+    await write(root, "worker/providers/cascade/probe.test.ts", source);
+    await write(root, "worker/providers/cascade/testing/probe.ts", source);
+
+    const reported = (file: string) => [
+      `${file}:2 (reads) calls Date(); Runtime code reads the time from Effect's Clock.`,
+      `${file}:3 (reads) calls Date(); Runtime code reads the time from Effect's Clock.`,
+      `${file}:4 (reads) calls performance.now(); Runtime code reads the time from Effect's Clock.`,
+      `${file}:5 (reads) calls performance.now(); Runtime code reads the time from Effect's Clock.`,
+      `${file}:6 (reads) passes Date.now as a value; Runtime code reads the time from Effect's Clock.`,
+      `${file}:7 (reads) passes performance.now as a value; Runtime code reads the time from Effect's Clock.`,
+      `${file}:12 (later) passes Date.now as a value; Runtime code reads the time from Effect's Clock.`,
+    ];
+
+    expect(collectRuntimeClockViolations({ root }).toSorted()).toEqual(
       [
-        'import { Effect } from "effect";',
-        "export class Owner {",
-        "  value = 1;",
-        "  hidden() {",
-        "    return Effect.gen({ self: this }, function* () { return this.value; });",
-        "  }",
-        "  seen() {",
-        "    const self = this;",
-        "    return Effect.gen(function* () { return self.value; });",
-        "  }",
-        "}",
-      ].join("\n"),
+        ...reported("worker/interview/host/probe.ts"),
+        ...reported("worker/providers/cascade/probe.ts"),
+      ].toSorted(),
     );
-
-    expect(collectEffectStyleViolations({ root })).toEqual([
-      "worker/lab/owner.ts:5 passes options to Effect.gen, whose generator the Effect " +
-        "diagnostics then do not inspect; alias the instance (`const self = this;`) and pass " +
-        "the generator alone.",
-    ]);
-  });
-});
-
-describe("Runtime and kit globals", () => {
-  it("reports a clock read in every style of Effect code and outside it, in Runtime code only", async () => {
-    const root = await temporaryRoot();
-    await write(root, "worker/runtime/probe.ts", probe("Date.now()"));
-    await write(root, "worker/lab/probe.ts", probe("Date.now()"));
-
-    expect(collectRuntimeGlobalViolations({ root, exemptions: [] })).toEqual([
-      ...styles.map(
-        (_, index) =>
-          `worker/runtime/probe.ts:${styleLine(index)} (probes) calls Date.now(); Runtime and kit code uses Effect's Clock.`,
-      ),
-      `worker/runtime/probe.ts:${outsideLine} (outside) calls Date.now(); Runtime and kit code uses Effect's Clock.`,
-    ]);
-  });
-
-  it("reports every way of reading the time, a timer and fetch in kit code", async () => {
-    const root = await temporaryRoot();
-    await write(
-      root,
-      "worker/providers/cascade/probe.ts",
-      [
-        "export const reads = () => [",
-        "  new Date(),",
-        "  Date(),",
-        "  globalThis.Date.now(),",
-        "  performance.now(),",
-        '  new Date("2026-11-01T00:00:00Z"),',
-        "  setTimeout(() => undefined, 1),",
-        "  globalThis.setInterval(() => undefined, 1),",
-        '  fetch("https://provider.test"),',
-        "  Date.now,",
-        "];",
-      ].join("\n"),
-    );
-
-    expect(collectRuntimeGlobalViolations({ root, exemptions: [] })).toEqual([
-      "worker/providers/cascade/probe.ts:2 (reads) calls new Date(); Runtime and kit code uses Effect's Clock.",
-      "worker/providers/cascade/probe.ts:3 (reads) calls Date(); Runtime and kit code uses Effect's Clock.",
-      "worker/providers/cascade/probe.ts:4 (reads) calls Date.now(); Runtime and kit code uses Effect's Clock.",
-      "worker/providers/cascade/probe.ts:5 (reads) calls performance.now(); Runtime and kit code uses Effect's Clock.",
-      "worker/providers/cascade/probe.ts:7 (reads) calls setTimeout(); Runtime and kit code uses Effect timers.",
-      "worker/providers/cascade/probe.ts:8 (reads) calls setInterval(); Runtime and kit code uses Effect timers.",
-      "worker/providers/cascade/probe.ts:9 (reads) calls fetch(); Runtime and kit code uses an injected transport.",
-      "worker/providers/cascade/probe.ts:10 (reads) passes Date.now as a value; Runtime and kit code uses Effect's Clock.",
-    ]);
-  });
-
-  it("leaves out exactly the reads an exemption names", async () => {
-    const root = await temporaryRoot();
-    await write(
-      root,
-      "worker/runtime/events.ts",
-      [
-        "export class Events {",
-        "  record(at = Date.now()) { return at; }",
-        "  expire() { return [Date.now(), Date.now()]; }",
-        "}",
-      ].join("\n"),
-    );
-    const exemption = (within: string, reads: number) => ({
-      file: "worker/runtime/events.ts",
-      within,
-      global: "clock" as const,
-      reads,
-      reason: "Synchronous storage time.",
-    });
-
-    expect(
-      collectRuntimeGlobalViolations({
-        root,
-        exemptions: [exemption("Events.record", 1), exemption("Events.expire", 1)],
-      }),
-    ).toEqual([
-      "worker/runtime/events.ts (Events.expire) is exempt for 1 clock read(s) but has 2 at line 3, 3.",
-    ]);
-    expect(
-      collectRuntimeGlobalViolations({
-        root,
-        exemptions: [exemption("Events.record", 1), exemption("Events.removed", 1)],
-      }),
-    ).toEqual([
-      "worker/runtime/events.ts (Events.removed) is exempt for 1 clock read(s) but has 0.",
-      "worker/runtime/events.ts:3 (Events.expire) calls Date.now(); Runtime and kit code uses Effect's Clock.",
-      "worker/runtime/events.ts:3 (Events.expire) calls Date.now(); Runtime and kit code uses Effect's Clock.",
-    ]);
   });
 });
 
@@ -288,6 +219,7 @@ function crossingProbe(crossing: string) {
     `export const outside = () => ${crossing};`,
   );
 }
+
 const crossingReport = (file: string, line: number, within: string, text: string) =>
   `${file}:${line} (${within}) ${text}; Runtime and kit code crosses between promises and ` +
   "Effect only at a listed edge (effectEdges).";
@@ -413,37 +345,4 @@ describe("Runtime and kit Effect edge", () => {
       "worker/runtime/edge.ts (write) is listed for promise crossings but makes none; remove it from the list.",
     ]);
   });
-});
-
-describe("Effect language service", () => {
-  it(
-    "reports a clock read in each style it recognizes as Runtime Effect code",
-    { timeout: 120_000 },
-    async () => {
-      const root = await temporaryRoot();
-      await symlink(resolve("node_modules"), join(root, "node_modules"), "dir");
-      await write(
-        root,
-        "tsconfig.json",
-        JSON.stringify({
-          extends: resolve("tsconfig.base.json"),
-          compilerOptions: { lib: ["ES2023", "DOM"], noUnusedLocals: false },
-          include: ["worker/**/*.ts"],
-        }),
-      );
-      await write(root, "worker/runtime/probe.ts", probe("Date.now()"));
-
-      const { output, failed } = runEffectDiagnostics({
-        root,
-        files: [join(root, "worker/runtime/probe.ts")],
-      });
-      const reported = [
-        ...output.matchAll(/probe\.ts\((\d+),\d+\): error effect\(globalDateInEffect\)/gu),
-      ].map((match) => Number(match[1]));
-
-      expect(failed).toBe(true);
-      for (const [index, { style, seen }] of styles.entries())
-        if (seen) expect(reported, style).toContain(styleLine(index));
-    },
-  );
 });

@@ -1,56 +1,48 @@
+import type { ProviderEventFields } from "./diagnostics.ts";
 import { summarizeProviderRealtimeSessionEvent } from "./preparedModelSession.ts";
 import type { ParsedProviderEvent, ProviderEventRecord } from "./providerEvents.ts";
 
 const maxStringLength = 500;
 const maxArrayItems = 8;
 
-type RuntimeDiagnosticValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | RuntimeDiagnosticValue[]
-  | RuntimeDiagnosticData;
-
-type RuntimeDiagnosticData = { [key: string]: RuntimeDiagnosticValue };
-
+/**
+ * An OpenAI server event's record payload (`realtime.provider_event_observed`): its type, ids,
+ * audio offsets, status, items and session settings, and an error's code and message, without
+ * its content. Every string is redacted of secrets; the record's kind names its source.
+ */
 export function compactRealtimeEventPayload(
   event: ParsedProviderEvent,
   type = asOptionalString(asRecord(event)?.type),
-): Record<string, unknown> {
+): ProviderEventFields {
   const value = asRecord(event);
   const item = compactProviderItem(value?.item);
   const response = compactProviderResponse(value?.response, type === "response.done");
-  const session = summarizeProviderRealtimeSessionEvent(event) ?? undefined;
-  const statusDetails = compactStatusDetails(value?.status_details);
 
-  const redacted = redactSecrets({
-    eventId: asOptionalString(value?.event_id),
-    providerEventType: asOptionalString(type) ?? "unknown",
-    source: "provider",
-    provider: "openai_realtime",
-    itemId: asOptionalString(value?.item_id ?? item?.id),
-    responseId: asOptionalString(value?.response_id ?? response?.id),
-    previousItemId: asOptionalString(value?.previous_item_id),
+  return {
+    eventId: redactedString(value?.event_id),
+    providerEventType: redactedString(type) ?? "unknown",
+    itemId: redactedString(value?.item_id) ?? item?.id,
+    responseId: redactedString(value?.response_id) ?? response?.id,
+    previousItemId: redactedString(value?.previous_item_id),
     outputIndex: asOptionalNumber(value?.output_index),
     contentIndex: asOptionalNumber(value?.content_index),
+    audioStartMs: asOptionalNumber(value?.audio_start_ms),
     audioEndMs: asOptionalNumber(value?.audio_end_ms),
-    status: asOptionalString(value?.status),
-    statusDetails,
+    status: redactedString(value?.status),
+    statusDetails: compactStatusDetails(value?.status_details),
     item,
     response,
-    session,
+    session: summarizeProviderRealtimeSessionEvent(event) ?? undefined,
     error: compactProviderError(value?.error),
-  });
-
-  return isRecord(redacted) ? withoutUndefined(redacted) : {};
+  };
 }
+
+type Item = NonNullable<ProviderEventFields["item"]>;
 
 function compactProviderResponse(
   value: ParsedProviderEvent | undefined,
   includeOutputUsage: boolean,
-): RuntimeDiagnosticData | undefined {
+): ProviderEventFields["response"] {
   const record = asRecord(value);
 
   if (record === undefined) {
@@ -58,9 +50,15 @@ function compactProviderResponse(
   }
 
   const output = Array.isArray(record.output)
-    ? record.output.slice(0, maxArrayItems).map(compactProviderItem).filter(isRecord)
+    ? record.output.slice(0, maxArrayItems).flatMap((candidate): Item[] => {
+        const compact = compactProviderItem(candidate);
+
+        return compact === undefined ? [] : [compact];
+      })
     : undefined;
+
   const reportedOutputTokens = asRecord(record.usage)?.output_tokens;
+
   const outputTokens =
     includeOutputUsage &&
     typeof reportedOutputTokens === "number" &&
@@ -69,65 +67,58 @@ function compactProviderResponse(
       ? reportedOutputTokens
       : undefined;
 
-  return withoutUndefined({
-    id: asOptionalString(record.id),
-    status: asOptionalString(record.status),
+  return {
+    id: redactedString(record.id),
+    status: redactedString(record.status),
     statusDetails: compactStatusDetails(record.status_details),
     output: output === undefined || output.length === 0 ? undefined : output,
     outputTokens,
-  });
+  };
 }
 
-function compactProviderItem(
-  value: ParsedProviderEvent | undefined,
-): RuntimeDiagnosticData | undefined {
+function compactProviderItem(value: ParsedProviderEvent | undefined): Item | undefined {
   const record = asRecord(value);
 
   if (record === undefined) {
     return undefined;
   }
 
-  return withoutUndefined({
-    id: asOptionalString(record.id),
-    type: asOptionalString(record.type),
-    role: asOptionalString(record.role),
-    status: asOptionalString(record.status),
-  });
+  return {
+    id: redactedString(record.id),
+    type: redactedString(record.type),
+    role: redactedString(record.role),
+    status: redactedString(record.status),
+  };
 }
 
 function compactProviderError(
   value: ParsedProviderEvent | undefined,
-): RuntimeDiagnosticData | undefined {
+): ProviderEventFields["error"] {
   const record = asRecord(value);
 
   if (record === undefined) {
     return undefined;
   }
 
-  const redacted = redactSecrets({
-    type: asOptionalString(record.type),
-    code: asOptionalString(record.code),
-    message: boundedString(record.message),
-    param: asOptionalString(record.param),
-    eventId: asOptionalString(record.event_id),
-  });
-
-  return isRecord(redacted) ? withoutUndefined(redacted) : {};
+  return {
+    type: redactedString(record.type),
+    code: redactedString(record.code),
+    message: redactSecrets(boundedString(record.message)),
+    param: redactedString(record.param),
+    eventId: redactedString(record.event_id),
+  };
 }
 
 function compactStatusDetails(
   value: ParsedProviderEvent | undefined,
-): RuntimeDiagnosticData | undefined {
+): ProviderEventFields["statusDetails"] {
   const record = asRecord(value);
 
   if (record === undefined) {
     return undefined;
   }
 
-  return withoutUndefined({
-    type: asOptionalString(record.type),
-    reason: asOptionalString(record.reason),
-  });
+  return { type: redactedString(record.type), reason: redactedString(record.reason) };
 }
 
 function boundedString<Value>(value: Value): string | undefined {
@@ -155,48 +146,16 @@ function asOptionalNumber<Value>(value: Value): number | undefined {
 }
 
 function asRecord(value: ParsedProviderEvent | undefined): ProviderEventRecord | undefined {
-  return isRecord(value) ? value : undefined;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 
-function isRecord(value: RuntimeDiagnosticValue): value is RuntimeDiagnosticData;
-function isRecord(value: ParsedProviderEvent | undefined): value is ProviderEventRecord;
-function isRecord(
-  value: RuntimeDiagnosticValue | ParsedProviderEvent,
-): value is RuntimeDiagnosticData | ProviderEventRecord {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+/** A non-empty string, with anything that looks like an OpenAI key redacted. */
+function redactedString<Value>(value: Value): string | undefined {
+  return redactSecrets(asOptionalString(value));
 }
 
-function redactSecrets<Value>(value: Value): RuntimeDiagnosticValue {
-  if (typeof value === "string") {
-    return value
-      .replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
-      .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item));
-  }
-
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, redactSecrets(item)]),
-    );
-  }
-
-  if (typeof value === "number" || typeof value === "boolean") {
-    return value;
-  }
-
-  if (value === null) return null;
-
-  return undefined;
-}
-
-function withoutUndefined<Value extends RuntimeDiagnosticData>(value: Value) {
-  const result: RuntimeDiagnosticData = {};
-  for (const key of Object.keys(value)) {
-    const item = value[key];
-    if (item !== undefined) result[key] = item;
-  }
-  return result;
+function redactSecrets(value: string | undefined): string | undefined {
+  return value
+    ?.replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
+    .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
 }

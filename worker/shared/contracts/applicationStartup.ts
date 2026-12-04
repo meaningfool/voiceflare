@@ -1,56 +1,52 @@
-import { z } from "zod";
+import { Schema } from "effect";
 
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
+import { serialized } from "../structs.ts";
 
-const runId = z.string().trim().min(1);
-const timestamp = z.number().int().safe().nonnegative();
-const ownedJson = <Schema extends z.ZodType>(schema: Schema) =>
-  z.preprocess((value) => z.json().parse(JSON.parse(JSON.stringify(value))), schema);
+const runId = Schema.Trim.check(Schema.isNonEmpty());
+const timestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const strict = { onExcessProperty: "error" } as const;
 
 export const applicationStartupStatuses = ["pending", "succeeded", "failed"] as const;
+
 export type ApplicationStartupStatus = (typeof applicationStartupStatuses)[number];
 
-export const decodeRuntimeReadinessCallback = boundary({
-  schema: ownedJson(z.strictObject({ runId, liveAt: timestamp })),
-  convert: (value) => value,
-});
+export const decodeRuntimeReadinessCallback = Schema.decodeUnknownSync(
+  serialized(Schema.Struct({ runId, liveAt: timestamp })),
+  strict,
+);
 
-export const decodeApplicationStartupDisposition = boundary({
-  schema: ownedJson(
-    z.strictObject({
+export const decodeApplicationStartupDisposition = Schema.decodeUnknownSync(
+  serialized(
+    Schema.Struct({
       runId,
-      disposition: z.enum(applicationStartupStatuses),
-      decidedAt: timestamp.nullable(),
-      reason: z.string().trim().min(1).nullable(),
-      stopRequired: z.boolean(),
+      disposition: Schema.Literals(applicationStartupStatuses),
+      decidedAt: Schema.NullOr(timestamp),
+      reason: Schema.NullOr(Schema.Trim.check(Schema.isNonEmpty())),
+      stopRequired: Schema.Boolean,
     }),
   ),
-  convert: (value) => value,
-});
+  strict,
+);
 
-export const decodeRuntimeRequiredStopRequest = boundary({
-  schema: ownedJson(
-    z.strictObject({
-      runId,
-      reason: z.literal("application_startup_failed"),
-    }),
-  ),
-  convert: (value) => value,
-});
+export const decodeRuntimeRequiredStopRequest = Schema.decodeUnknownSync(
+  serialized(Schema.Struct({ runId, reason: Schema.Literal("application_startup_failed") })),
+  strict,
+);
 
 /**
  * Runtime accepts every required stop. `acceptance` says whether Runtime ever accepted the Run:
  * `not_accepted` means Runtime fenced a Run it never accepted, so no Runtime result will follow.
  */
-export const decodeRuntimeRequiredStopAcknowledgement = boundary({
-  schema: ownedJson(
-    z.strictObject({
+export const decodeRuntimeRequiredStopAcknowledgement = Schema.decodeUnknownSync(
+  serialized(
+    Schema.Struct({
       runId,
-      accepted: z.literal(true),
-      acceptance: z.enum(["accepted", "not_accepted"]),
+      accepted: Schema.Literal(true),
+      acceptance: Schema.Literals(["accepted", "not_accepted"]),
     }),
   ),
-  convert: (value) => value,
-});
+  strict,
+);
 
 export type ApplicationStartupDisposition = ReturnType<typeof decodeApplicationStartupDisposition>;

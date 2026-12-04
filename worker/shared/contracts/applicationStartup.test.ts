@@ -164,6 +164,7 @@ describe("Application startup consumer contracts", () => {
       reason: "readiness_confirmed",
       stopRequired: false,
     });
+
     expect(decodeApplicationStartupDisposition(disposition)).toEqual({
       runId: "run_1",
       disposition: "succeeded",

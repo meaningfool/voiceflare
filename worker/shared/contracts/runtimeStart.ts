@@ -1,15 +1,14 @@
+import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
+import { ownStruct } from "../structs.ts";
 import {
   conversationSelectionSchema,
   type ConversationSelection,
 } from "./conversationSelection.ts";
-import { z } from "zod";
 import { runtimeDeliveryTargetSchema, type RuntimeDeliveryTarget } from "./runtimeDelivery.ts";
 import {
   runtimeConnectionExchangeSchema,
   type RuntimeConnectionExchange,
 } from "./runtimeConnection.ts";
-
-import { boundary } from "../../../tools/boundary-contracts/boundary-contracts.mjs";
 
 export const runtimeReasoningEffortValues = Object.freeze([
   "none",
@@ -20,103 +19,129 @@ export const runtimeReasoningEffortValues = Object.freeze([
   "xhigh",
 ] as const);
 
-const nonBlankStringSchema = z.string().refine((value) => value.trim().length > 0, {
-  message: "must not be blank",
-});
+/**
+ * Whether the participant may interrupt the interviewer during this Run. Every execution reads
+ * it and honours it (the execution contract); a Start without it does not allow interruption.
+ */
+export const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);
 
-const trimmedNonBlankStringSchema = nonBlankStringSchema.transform((value) => value.trim());
+/** What a Start that names no interruption gets. */
+export const defaultRuntimeInterruption = "not_allowed" satisfies RuntimeInterruption;
 
-const safeIntegerSchema = z.number().refine(Number.isSafeInteger, {
-  message: "must be a safe integer",
-});
+/**
+ * The participant's language for the whole Run, which speech recognition uses and, on Cascade,
+ * speech output too. A Start without it gets English; one naming any other language is refused
+ * before any provider work.
+ */
+export const runtimeLanguageValues = Object.freeze(["en", "fr"] as const);
 
-const interviewQuestionSchema = z.strictObject({
+/** What a Start that names no language gets. */
+export const defaultRuntimeLanguage = "en" satisfies RuntimeLanguage;
+
+const nonBlankStringSchema = Schema.String.check(
+  Schema.makeFilter((value: string) => value.trim().length > 0, { message: "must not be blank" }),
+);
+
+const trimmedNonBlankStringSchema = Schema.Trim.check(Schema.isNonEmpty());
+
+/** A whole number within JavaScript's safe range (`Int` is bounded to safe integers). */
+const safeIntegerSchema = Schema.Int;
+
+/** The Start's formats refuse a field they do not name. */
+const strict = { onExcessProperty: "error" } as const;
+
+const interviewQuestionSchema = Schema.Struct({
   id: nonBlankStringSchema,
   text: nonBlankStringSchema,
-  maxFollowUps: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  maxFollowUps: Schema.Literals([0, 1, 2]),
 });
 
-export const interviewDefinitionSchema = z
-  .strictObject({
-    warmUp: nonBlankStringSchema,
-    followUpPolicy: z.strictObject({
-      enabled: z.boolean(),
-    }),
-    questions: z.array(interviewQuestionSchema),
-    closing: nonBlankStringSchema,
-  })
-  .superRefine((definition, context) => {
+export const interviewDefinitionSchema = Schema.Struct({
+  warmUp: nonBlankStringSchema,
+  followUpPolicy: Schema.Struct({ enabled: Schema.Boolean }),
+  questions: Schema.Array(interviewQuestionSchema),
+  closing: nonBlankStringSchema,
+}).check(
+  Schema.makeFilter((definition) => {
     const questionIds = new Set<string>();
 
-    definition.questions.forEach((question, index) => {
+    return definition.questions.flatMap((question, index) => {
       const normalizedId = question.id.trim();
-
-      if (questionIds.has(normalizedId)) {
-        context.addIssue({
-          code: "custom",
-          path: ["questions", index, "id"],
-          message: "duplicate_question_id",
-        });
-      }
+      const duplicate = questionIds.has(normalizedId);
 
       questionIds.add(normalizedId);
-    });
-  });
 
-const agentInputTransportSchema = z.json();
+      return duplicate
+        ? [{ path: ["questions", index, "id"], issue: "duplicate_question_id" }]
+        : [];
+    });
+  }),
+);
+
+const agentInputTransportSchema = Schema.MutableJson;
 
 // Runtime retains opaque agent-owned input; only the selected Agent interprets it.
-export const interviewExecutionSchema = z.strictObject({
+export const interviewExecutionSchema = Schema.Struct({
   agentInput: agentInputTransportSchema,
 });
 
-export const runtimeDiagnosticsContextSchema = z.strictObject({
-  surface: trimmedNonBlankStringSchema.optional(),
-  environment: trimmedNonBlankStringSchema.optional(),
-  appResourceKind: trimmedNonBlankStringSchema.optional(),
-  appResourceId: trimmedNonBlankStringSchema.optional(),
-  runtimeControllerVersion: trimmedNonBlankStringSchema.optional(),
+export const runtimeDiagnosticsContextSchema = Schema.Struct({
+  surface: Schema.optional(trimmedNonBlankStringSchema),
+  environment: Schema.optional(trimmedNonBlankStringSchema),
+  appResourceKind: Schema.optional(trimmedNonBlankStringSchema),
+  appResourceId: Schema.optional(trimmedNonBlankStringSchema),
 });
 
-const reasoningEffortSchema = z.enum(runtimeReasoningEffortValues);
+const reasoningEffortSchema = Schema.Literals(runtimeReasoningEffortValues);
+const interruptionSchema = Schema.Literals(runtimeInterruptionValues);
+
+const languageSchema = Schema.Literals(runtimeLanguageValues);
+
 /**
  * The selected execution's settings, carried as opaque JSON: only that execution interprets
  * them, and it refuses settings it cannot prepare before any provider work. Lab sends its
  * Realtime settings here; an application may send none.
  */
-const executionSettingsSchema = z.json();
+const executionSettingsSchema = Schema.MutableJson;
 
-export const runtimeStartRequestSchema = z.strictObject({
+export const runtimeStartRequestSchema = Schema.Struct({
   runId: trimmedNonBlankStringSchema,
   selection: conversationSelectionSchema,
   profile: trimmedNonBlankStringSchema,
   connection: runtimeConnectionExchangeSchema,
   execution: interviewExecutionSchema,
-  createdAt: safeIntegerSchema.optional(),
-  startupExpiresAt: safeIntegerSchema.nonnegative(),
-  reasoningEffort: reasoningEffortSchema.nullable().optional(),
-  executionSettings: executionSettingsSchema.optional(),
-  deliveryTarget: runtimeDeliveryTargetSchema.optional(),
-  diagnosticsContext: runtimeDiagnosticsContextSchema.optional(),
+  createdAt: Schema.optional(safeIntegerSchema),
+  startupExpiresAt: safeIntegerSchema.check(Schema.isGreaterThanOrEqualTo(0)),
+  reasoningEffort: Schema.optional(Schema.NullOr(reasoningEffortSchema)),
+  executionSettings: Schema.optional(executionSettingsSchema),
+  interruption: Schema.optional(interruptionSchema),
+  language: Schema.optional(languageSchema),
+  deliveryTarget: Schema.optional(runtimeDeliveryTargetSchema),
+  diagnosticsContext: Schema.optional(runtimeDiagnosticsContextSchema),
 });
 
-export type InterviewDefinition = z.output<typeof interviewDefinitionSchema>;
+export type InterviewDefinition = typeof interviewDefinitionSchema.Type;
 
-export type InterviewExecution = z.output<typeof interviewExecutionSchema>;
+export type InterviewExecution = typeof interviewExecutionSchema.Type;
 
-export type RuntimeReasoningEffort = z.output<typeof reasoningEffortSchema>;
-export type ExecutionSettings = z.output<typeof executionSettingsSchema>;
+export type RuntimeReasoningEffort = typeof reasoningEffortSchema.Type;
 
-export type RuntimeDiagnosticsContext = z.output<typeof runtimeDiagnosticsContextSchema>;
+export type ExecutionSettings = typeof executionSettingsSchema.Type;
 
-export type RuntimeStartRequest = z.output<typeof runtimeStartRequestSchema>;
+export type RuntimeInterruption = typeof interruptionSchema.Type;
+
+export type RuntimeLanguage = typeof languageSchema.Type;
+
+export type RuntimeDiagnosticsContext = typeof runtimeDiagnosticsContextSchema.Type;
+
+export type RuntimeStartRequest = typeof runtimeStartRequestSchema.Type;
 
 export type ApplicationRuntimeStartInput = Readonly<{
   runId: string;
   selection: ConversationSelection;
   profile: string;
   connection: RuntimeConnectionExchange;
-  agentInput: z.output<typeof agentInputTransportSchema>;
+  agentInput: typeof agentInputTransportSchema.Type;
   createdAt?: number;
   startupExpiresAt: number;
   reasoningEffort?: RuntimeReasoningEffort | null;
@@ -130,11 +155,13 @@ export type LabRuntimeStartInput = Readonly<{
   profile: string;
   connection: RuntimeConnectionExchange;
   instructions?: string;
-  agentInput: z.output<typeof agentInputTransportSchema>;
+  agentInput: typeof agentInputTransportSchema.Type;
   createdAt?: number;
   startupExpiresAt: number;
   reasoningEffort?: RuntimeReasoningEffort | null;
   executionSettings?: ExecutionSettings;
+  interruption?: RuntimeInterruption;
+  language?: RuntimeLanguage;
   deliveryTarget?: RuntimeDeliveryTarget;
   diagnosticsContext?: RuntimeDiagnosticsContext;
 }>;
@@ -162,83 +189,109 @@ export type RuntimeStartError =
   | "blank_raw_instructions"
   | "invalid_reasoning_effort"
   | "invalid_execution_settings"
+  | "invalid_interruption"
+  | RuntimeLanguageRefusal
   | "invalid_runtime_timestamp"
   | "invalid_startup_expiry"
   | "invalid_diagnostics_context";
 
-interface InterviewDefinitionParser {
-  (value: unknown): InterviewDefinition | null;
+/**
+ * The refusal of a Start's language: `unsupported_language:` and the language when the value is
+ * shaped as a language tag, such as `unsupported_language:de`; `invalid_language` otherwise.
+ */
+export type RuntimeLanguageRefusal = `unsupported_language:${string}` | "invalid_language";
+
+/** A language tag's shape: BCP 47's letters, digits and hyphens, at most 35 characters. */
+const languageTagPattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
+
+function languageRefusal<Value>(value: Value): RuntimeLanguageRefusal {
+  return typeof value === "string" && value.length <= 35 && languageTagPattern.test(value)
+    ? `unsupported_language:${value}`
+    : "invalid_language";
 }
 
-interface InterviewExecutionParser {
-  (value: unknown): InterviewExecution | null;
-}
+const decodeInterviewDefinition = Schema.decodeUnknownOption(interviewDefinitionSchema, strict);
 
-interface RuntimeStartRequestParser {
-  (value: unknown): RuntimeStartParseResult;
-}
+export const parseInterviewDefinition = (value: unknown): InterviewDefinition | null =>
+  Option.getOrNull(decodeInterviewDefinition(value));
 
-interface RuntimeReasoningEffortGuard {
-  (value: unknown): value is RuntimeReasoningEffort;
-}
+const decodeInterviewExecution = Schema.decodeUnknownOption(interviewExecutionSchema, strict);
 
-export const parseInterviewDefinition: InterviewDefinitionParser = (value) => {
-  const parsed = interviewDefinitionSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-};
+export const parseInterviewExecution = (value: unknown): InterviewExecution | null =>
+  Option.getOrNull(decodeInterviewExecution(value));
 
-export const parseInterviewExecution: InterviewExecutionParser = (value) => {
-  const parsed = interviewExecutionSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-};
+/**
+ * The Start's objects whose fields must be their own: an inherited field, named by the contract
+ * or not, is never part of a Start. Each is reported at its path, as the Start's decode would
+ * report the field.
+ */
+const ownRuntimeStartFields = Schema.makeFilter((start) => {
+  if (!Predicate.isObject(start)) return undefined;
 
-const ownRuntimeStartFieldsSchema = z.unknown().superRefine((value, context) => {
-  if (!isRecord(value)) return;
-  for (const [source, fields, path] of [
-    [value, runtimeStartRequestSchema.keyof().options, []],
-    [value.execution, ["agentInput"], ["execution"]],
-    [value.connection, ["exchangeId", "input"], ["connection"]],
-    [
-      value.diagnosticsContext,
-      runtimeDiagnosticsContextSchema.keyof().options,
-      ["diagnosticsContext"],
-    ],
-  ] as const) {
-    if (!isRecord(source)) continue;
-    for (const field of fields) {
-      if (field in source && !Object.hasOwn(source, field)) {
-        context.addIssue({
-          code: "custom",
-          path: [...path, field],
-          message: "must be an own property",
-        });
-      }
-    }
-  }
+  const nested = (field: string) =>
+    Predicate.hasProperty(start, field) ? [{ source: start[field], path: [field] }] : [];
+
+  return [
+    { source: start, path: [] },
+    ...nested("execution"),
+    ...nested("connection"),
+    ...nested("diagnosticsContext"),
+  ].flatMap(({ source, path }) => {
+    const inherited: { path: string[]; issue: string }[] = [];
+
+    if (Predicate.isObject(source))
+      for (const field in source)
+        if (!Object.hasOwn(source, field))
+          inherited.push({ path: [...path, field], issue: "must be an own property" });
+
+    return inherited;
+  });
 });
 
-const runtimeStartRequestBoundary = boundary({
-  schema: ownRuntimeStartFieldsSchema.pipe(runtimeStartRequestSchema),
-  convert: (request) => request,
+const decodeOwnRuntimeStartRequest = Schema.decodeUnknownResult(
+  Schema.Unknown.check(ownRuntimeStartFields).pipe(Schema.decodeTo(runtimeStartRequestSchema)),
+  strict,
+);
+
+/** Every issue of a Start that does not decode, each at its path, to name the refusal. */
+const decodeRuntimeStartRequestIssues = Schema.decodeUnknownResult(runtimeStartRequestSchema, {
+  ...strict,
+  errors: "all",
 });
 
-export const parseRuntimeStartRequest: RuntimeStartRequestParser = (value) => {
-  try {
-    return { ok: true, value: runtimeStartRequestBoundary(value) };
-  } catch {
-    const invalid = runtimeStartRequestSchema.safeParse(value);
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
-    return {
-      ok: false,
-      error: invalid.success
-        ? "invalid_runtime_start_request"
-        : mapRuntimeStartSchemaError(value, invalid.error.issues),
-    };
-  }
+/**
+ * The fields of a Start that does not decode that name its refusal: whether it has its own
+ * execution, and the language it asked for. None when the Start is not an object.
+ */
+const decodeRefusedStart = Schema.decodeUnknownOption(
+  ownStruct({
+    execution: Schema.optionalKey(Schema.Unknown),
+    language: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
+export const parseRuntimeStartRequest = (value: unknown): RuntimeStartParseResult => {
+  const decoded = decodeOwnRuntimeStartRequest(value);
+
+  if (Result.isSuccess(decoded)) return { ok: true, value: decoded.success };
+
+  const invalid = decodeRuntimeStartRequestIssues(value);
+
+  return {
+    ok: false,
+    error: Result.isSuccess(invalid)
+      ? "invalid_runtime_start_request"
+      : mapRuntimeStartSchemaError(
+          decodeRefusedStart(value),
+          formatIssues(invalid.failure.issue).issues,
+        ),
+  };
 };
 
 export type ConfiguredInterviewExecutionInput = Readonly<{
-  agentInput: z.output<typeof agentInputTransportSchema>;
+  agentInput: typeof agentInputTransportSchema.Type;
 }>;
 
 export function buildConfiguredInterviewExecution(
@@ -257,14 +310,16 @@ export function buildConfiguredInterviewExecution(
 
 export function buildRawInstructionsExecution(
   instructions: string,
-  agentInput?: z.output<typeof agentInputTransportSchema>,
+  agentInput?: typeof agentInputTransportSchema.Type,
 ): InterviewExecution {
   if (instructions.trim().length === 0) throw new Error("blank_raw_instructions");
+
   if (
     agentInput !== undefined &&
     (agentInput === null || typeof agentInput !== "object" || Array.isArray(agentInput))
   )
     throw new Error("invalid_execution");
+
   const parsed = parseInterviewExecution({
     agentInput: { ...agentInput, instructions },
   });
@@ -292,9 +347,8 @@ export function buildLabRuntimeStartRequest(input: LabRuntimeStartInput): Runtim
   });
 }
 
-export const isReasoningEffort: RuntimeReasoningEffortGuard = (
-  value,
-): value is RuntimeReasoningEffort => reasoningEffortSchema.safeParse(value).success;
+export const isReasoningEffort: (value: unknown) => value is RuntimeReasoningEffort =
+  Schema.is(reasoningEffortSchema);
 
 type RuntimeStartBuilderInput = Readonly<{
   runId: string;
@@ -306,6 +360,8 @@ type RuntimeStartBuilderInput = Readonly<{
   startupExpiresAt: number;
   reasoningEffort?: RuntimeReasoningEffort | null;
   executionSettings?: ExecutionSettings;
+  interruption?: RuntimeInterruption;
+  language?: RuntimeLanguage;
   deliveryTarget?: RuntimeDeliveryTarget;
   diagnosticsContext?: RuntimeDiagnosticsContext;
 }>;
@@ -325,10 +381,19 @@ function buildRuntimeStartRequest(input: RuntimeStartBuilderInput): RuntimeStart
   };
 
   if (input.createdAt !== undefined) candidate.createdAt = input.createdAt;
+
   if (input.startupExpiresAt !== undefined) candidate.startupExpiresAt = input.startupExpiresAt;
+
   if (input.reasoningEffort !== undefined) candidate.reasoningEffort = input.reasoningEffort;
+
   if (input.executionSettings !== undefined) candidate.executionSettings = input.executionSettings;
+
+  if (input.interruption !== undefined) candidate.interruption = input.interruption;
+
+  if (input.language !== undefined) candidate.language = input.language;
+
   if (input.deliveryTarget !== undefined) candidate.deliveryTarget = input.deliveryTarget;
+
   if (input.diagnosticsContext !== undefined) {
     candidate.diagnosticsContext = input.diagnosticsContext;
   }
@@ -343,19 +408,37 @@ function buildRuntimeStartRequest(input: RuntimeStartBuilderInput): RuntimeStart
 }
 
 type RuntimeStartSchemaIssue = Readonly<{
-  code: string;
-  path: readonly PropertyKey[];
+  path?: ReadonlyArray<PropertyKey | Readonly<{ key: PropertyKey }>> | undefined;
 }>;
 
-function mapRuntimeStartSchemaError<Value>(
-  value: Value,
+/** The Start's own fields: an issue under any other first key is a field the Start does not name. */
+const runtimeStartFields: ReadonlySet<PropertyKey> = new Set(
+  Object.keys(runtimeStartRequestSchema.fields),
+);
+
+function issueField(issue: RuntimeStartSchemaIssue): PropertyKey | undefined {
+  const [first] = issue.path ?? [];
+
+  return Predicate.isObject(first) ? first.key : first;
+}
+
+function mapRuntimeStartSchemaError(
+  refused: Option.Option<Readonly<{ execution?: unknown; language?: unknown }>>,
   issues: readonly RuntimeStartSchemaIssue[],
 ): RuntimeStartError {
-  if (!isRecord(value)) {
+  if (Option.isNone(refused)) {
     return "invalid_runtime_start_request";
   }
 
-  if (issues.some((issue) => issue.code === "unrecognized_keys" && issue.path.length === 0)) {
+  const start = refused.value;
+
+  if (
+    issues.some((issue) => {
+      const field = issueField(issue);
+
+      return field !== undefined && !runtimeStartFields.has(field);
+    })
+  ) {
     return "invalid_runtime_start_request";
   }
 
@@ -366,9 +449,14 @@ function mapRuntimeStartSchemaError<Value>(
   if (hasIssueAt(issues, "reasoningEffort")) {
     return "invalid_reasoning_effort";
   }
+
   if (hasIssueAt(issues, "executionSettings")) return "invalid_execution_settings";
 
-  if (!Object.hasOwn(value, "execution")) {
+  if (hasIssueAt(issues, "interruption")) return "invalid_interruption";
+
+  if (hasIssueAt(issues, "language")) return languageRefusal(start.language);
+
+  if (!Object.hasOwn(start, "execution")) {
     return "missing_execution";
   }
 
@@ -390,9 +478,5 @@ function mapRuntimeStartSchemaError<Value>(
 }
 
 function hasIssueAt(issues: readonly RuntimeStartSchemaIssue[], field: string): boolean {
-  return issues.some((issue) => issue.path[0] === field);
-}
-
-function isRecord<Value>(value: Value): value is Value & Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return issues.some((issue) => issueField(issue) === field);
 }

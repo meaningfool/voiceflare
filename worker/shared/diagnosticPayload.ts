@@ -1,6 +1,7 @@
 import { redactSecrets, withoutUndefined, type RedactableData } from "./http.ts";
 
 const maxDiagnosticStringLength = 500;
+
 const sensitiveDiagnosticKeys = new Set([
   "authorization",
   "cookie",

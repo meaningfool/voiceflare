@@ -74,12 +74,12 @@ export type StandInUtterance = Readonly<{
 
 /**
  * The model the stand-ins report in their usage accounts. Each stand-in reports in the
- * vocabulary of the provider it stands in for, today's provider of its component, so a run on
+ * vocabulary of the provider it stands in for, its component's first registered one, so a run on
  * them reports what the combination declares, naming this model.
  */
 export const standInModel = "cascade-stand-in";
 
-/** The provider of each component that the stand-ins stand in for: today's. */
+/** The provider of each component that the stand-ins stand in for: its first registered one. */
 const standsInFor = {
   speechInput: cascadeProviderDeclarations.speechInput[0].usage.provider,
   languageModel: cascadeProviderDeclarations.languageModel[0].usage.provider,
@@ -107,6 +107,7 @@ export function cascadeStandIns(
   const frameIntervalMs = options.frameIntervalMs ?? 50;
   // Scripted responses follow these stand-ins' requests, however often a session builds them.
   let requests = 0;
+
   const languageModel = Layer.sync(CascadeLanguageModel, () =>
     CascadeLanguageModel.of({
       usage: { provider: standsInFor.languageModel },
@@ -114,22 +115,23 @@ export function cascadeStandIns(
         Stream.suspend(() => {
           options.onRequest?.(structuredClone(request));
           const index = requests++;
+
           const response =
             typeof responses === "function"
               ? responses(request)
               : responses[Math.min(index, responses.length - 1)];
+
           if (response === undefined)
             return Stream.fail(new LanguageModelFailed({ code: "stand_in_response_unscripted" }));
+
           const events: LanguageModelEvent[] = [
             ...response.text.map((text): LanguageModelEvent => ({ kind: "text", text })),
-            ...(response.toolCalls ?? []).map(
-              (call, position): LanguageModelEvent => ({
-                kind: "tool_call",
-                callId: `call_stand_in_${String(index)}_${String(position)}`,
-                name: call.name,
-                arguments: call.arguments,
-              }),
-            ),
+            ...(response.toolCalls ?? []).map((call, position): LanguageModelEvent => ({
+              kind: "tool_call",
+              callId: `call_stand_in_${String(index)}_${String(position)}`,
+              name: call.name,
+              arguments: call.arguments,
+            })),
             // A scripted account: one input token per history turn, one output token per piece.
             {
               kind: "usage",
@@ -138,12 +140,14 @@ export function cascadeStandIns(
               outputTokens: response.text.length,
             },
           ];
+
           const ending =
             response.failure !== undefined
               ? Stream.fail(new LanguageModelFailed({ code: response.failure }))
               : response.hold === true
                 ? Stream.never
                 : Stream.empty;
+
           return Stream.fromIterable(events).pipe(
             Stream.mapEffect((event) =>
               Effect.as(Effect.sleep(Duration.millis(textIntervalMs)), event),
@@ -158,6 +162,7 @@ export function cascadeStandIns(
         }),
     }),
   );
+
   const speechOutput = Layer.sync(CascadeSpeechOutput, () =>
     CascadeSpeechOutput.of({
       usage: { provider: standsInFor.speechOutput, model: standInModel },
@@ -165,11 +170,14 @@ export function cascadeStandIns(
         let phase = 0;
         let delivered = 0;
         let failing: string | null = null;
+
         return text.pipe(
           Stream.flatMap((piece) => {
             options.onSynthesis?.(piece);
+
             if (piece === options.synthesisFailure?.text) failing = options.synthesisFailure.code;
             const frames = Math.max(1, Math.ceil((piece.length * audioPerCharacterMs) / frameMs));
+
             return Stream.range(1, frames).pipe(
               Stream.mapEffect(() =>
                 Effect.suspend(() => {
@@ -179,6 +187,7 @@ export function cascadeStandIns(
                   const frame = toneFrame(phase);
                   phase = frame.phase;
                   options.onAudio?.();
+
                   return Effect.succeed(frame.pcm);
                 }).pipe(Effect.delay(Duration.millis(frameIntervalMs))),
               ),
@@ -193,7 +202,9 @@ export function cascadeStandIns(
       },
     }),
   );
+
   const utterances = options.utterances ?? [];
+
   const speechInput = Layer.succeed(
     CascadeSpeechInput,
     CascadeSpeechInput.of({
@@ -201,15 +212,21 @@ export function cascadeStandIns(
       open: Effect.gen(function* () {
         const events = yield* Queue.unbounded<SpeechInputEvent, SpeechInputFailed | Cause.Done>();
         const detector = new StandInSpeechDetector(utterances);
+
         const report = (heard: HeardUtterance | null, settled: SpeechInputEvent) => {
           if (heard?.text === null)
             return Effect.fail(new SpeechInputFailed({ code: "stand_in_speech_unrecognized" }));
+
           if (heard !== null)
             Queue.offerUnsafe(events, { kind: "transcript", text: heard.text, final: true });
+
           if (heard !== null || settled.kind === "finalized") Queue.offerUnsafe(events, settled);
+
           return Effect.void;
         };
+
         yield* Effect.addFinalizer(() => Effect.sync(() => Queue.endUnsafe(events)));
+
         return {
           ingest: (audio: Uint8Array) =>
             Effect.suspend(() => report(detector.ingest(audio), { kind: "turn_ended" })),
@@ -222,6 +239,7 @@ export function cascadeStandIns(
       }),
     }),
   );
+
   return Layer.mergeAll(speechInput, languageModel, speechOutput);
 }
 
@@ -229,10 +247,13 @@ export function cascadeStandIns(
 type HeardUtterance = Readonly<{ text: string | null }>;
 
 const inputFrameSamples = cascadeMediaInputFormat.sampleRate / 100;
+
 /** A 10 ms frame is speech above this RMS level; the recorded clips' pauses stay below it. */
 const speechLevel = 0.01;
+
 /** This much silence after speech ends the turn: longer than any pause inside a clip. */
 const endSilenceSamples = (cascadeMediaInputFormat.sampleRate * 700) / 1000;
+
 /** The largest difference between heard speech and a known utterance's length. */
 const lengthToleranceSeconds = 0.14;
 
@@ -259,20 +280,26 @@ class StandInSpeechDetector {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let offset = 0;
     let heard: HeardUtterance | null = null;
+
     for (; offset + frameBytes <= bytes.length; offset += frameBytes) {
       let energy = 0;
+
       for (let index = 0; index < inputFrameSamples; index += 1) {
         const value = view.getInt16(offset + index * 2, true) / 0x8000;
         energy += value * value;
       }
+
       this.#sample += inputFrameSamples;
+
       if (Math.sqrt(energy / inputFrameSamples) > speechLevel) {
         this.#speechStart ??= this.#sample - inputFrameSamples;
         this.#speechEnd = this.#sample;
       } else if (this.#speechStart !== null && this.#sample - this.#speechEnd >= endSilenceSamples)
         heard ??= this.settle();
     }
+
     this.#carry = bytes.slice(offset);
+
     return heard;
   }
 
@@ -283,10 +310,12 @@ class StandInSpeechDetector {
    */
   settle(cut = false): HeardUtterance | null {
     const start = this.#speechStart;
+
     if (start === null) return null;
     this.#speechStart = null;
     const seconds = (this.#speechEnd - start) / cascadeMediaInputFormat.sampleRate;
     let match: StandInUtterance | null = null;
+
     for (const utterance of this.#utterances)
       if (
         Math.abs(utterance.durationSeconds - seconds) <= lengthToleranceSeconds &&
@@ -294,8 +323,10 @@ class StandInSpeechDetector {
           Math.abs(utterance.durationSeconds - seconds) < Math.abs(match.durationSeconds - seconds))
       )
         match = utterance;
+
     if (match !== null || !cut) return { text: match?.text ?? null };
     let longer: StandInUtterance | null = null;
+
     for (const utterance of this.#utterances)
       if (
         utterance.segments !== undefined &&
@@ -304,6 +335,7 @@ class StandInSpeechDetector {
         (longer === null || utterance.durationSeconds < longer.durationSeconds)
       )
         longer = utterance;
+
     return { text: longer?.segments === undefined ? null : spokenPrefix(longer.segments, seconds) };
   }
 }
@@ -314,25 +346,33 @@ class StandInSpeechDetector {
  */
 function spokenPrefix(segments: NonNullable<StandInUtterance["segments"]>, seconds: number) {
   const parts: string[] = [];
+
   for (const segment of segments) {
     if (seconds >= segment.endSeconds) {
       parts.push(segment.text);
       continue;
     }
+
     if (seconds > segment.startSeconds) {
       const budget =
         segment.text.length *
         ((seconds - segment.startSeconds) / (segment.endSeconds - segment.startSeconds));
+
       let prefix = "";
+
       for (const word of segment.text.split(/\s+/)) {
         const next = prefix.length === 0 ? word : `${prefix} ${word}`;
+
         if (next.length > budget) break;
         prefix = next;
       }
+
       if (prefix.length > 0) parts.push(prefix);
     }
+
     break;
   }
+
   return parts.join(" ");
 }
 
@@ -343,9 +383,11 @@ function toneFrame(phase: number) {
   const view = new DataView(pcm.buffer);
   const step = (2 * Math.PI * toneHz) / cascadeMediaOutputFormat.sampleRate;
   let next = phase;
+
   for (let sample = 0; sample < samples; sample += 1) {
     view.setInt16(sample * 2, Math.round(Math.sin(next) * toneAmplitude * 0x7fff), true);
     next = (next + step) % (2 * Math.PI);
   }
+
   return { pcm, phase: next };
 }

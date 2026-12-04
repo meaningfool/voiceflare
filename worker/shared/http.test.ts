@@ -16,6 +16,7 @@ describe("Shared HTTP helpers", () => {
     const environment = {
       ASSETS: "test-assets-binding",
     };
+
     const headers = corsHeaders(new Request("https://example.test/health"), environment);
 
     expect(headers.get("Access-Control-Allow-Origin")).toBe("*");
@@ -29,7 +30,9 @@ describe("Shared HTTP helpers", () => {
         get: (_target, property) => (property === "ALLOWED_ORIGIN" ? 42 : undefined),
       },
     );
+
     const headers = corsHeaders(new Request("https://example.test/health"), malformedEnvironment);
+
     const hiddenBindingHeaders = corsHeaders(
       new Request("https://example.test/health"),
       new Proxy(
@@ -46,11 +49,13 @@ describe("Shared HTTP helpers", () => {
 
   it("preserves configured CORS, JSON, cache, status, and redaction behavior", async () => {
     const origin = "https://product.example.test";
+
     const request = new Request("https://example.test/resource", {
       headers: {
         Origin: origin,
       },
     });
+
     const response = jsonResponse(
       request,
       { ALLOWED_ORIGIN: origin },
@@ -100,6 +105,7 @@ describe("Shared HTTP helpers", () => {
     const input: unknown = JSON.parse(
       '{"__proto__":{"token":"sk-secret"},"kept":true,"dropped":null}',
     );
+
     const defined = withoutUndefined({
       ...Object.fromEntries(Object.entries(input ?? {})),
       dropped: undefined,

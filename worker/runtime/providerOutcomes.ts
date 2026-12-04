@@ -57,5 +57,6 @@ export function providerFailure(
 export function providerFailureText(failure: ProviderFailureOutcome): string {
   const status = failure.providerStatus === undefined ? "" : ` status=${failure.providerStatus}`;
   const requestId = failure.requestId === undefined ? "" : ` requestId=${failure.requestId}`;
+
   return `${failure.stage}:${failure.code}${status}${requestId}`;
 }

@@ -1,4 +1,8 @@
-import type { SemanticReport } from "./executionContracts.ts";
+/**
+ * What a provider connection gives its model, as the interview host's executions prepare it:
+ * the instructions, the tools, and a tool call as the provider reports it. The rest of package
+ * 7's node contracts went with its runtime (#1080).
+ */
 export type PreparedInstructions =
   | Readonly<{ kind: "literal"; text: string }>
   | Readonly<{
@@ -9,12 +13,14 @@ export type PreparedInstructions =
         variables?: Readonly<Record<string, string | number | boolean>>;
       }>;
     }>;
+
 export type PreparedTool = Readonly<{
   type: "function";
   name: string;
   description: string;
   parameters: Readonly<Record<string, unknown>>;
 }>;
+
 export type ConversationToolInvocation = Readonly<{
   toolName: string;
   arguments?: unknown;
@@ -23,18 +29,9 @@ export type ConversationToolInvocation = Readonly<{
   responseId?: string;
   type?: string;
 }>;
-export type ConversationToolIntent = Readonly<{
-  kind: "conversation_event";
-  report?: SemanticReport<unknown>;
-}>;
+
 export type PreparedConversationNode = Readonly<{
   instructions: PreparedInstructions;
   operationalInstructions: string;
   tools: readonly PreparedTool[];
 }>;
-/**
- * A closing state's content: the one sentence the interviewer says to close, exactly as the
- * Conversation's input gives it. Nothing generates it or reasons about it; each kit's closing
- * says it as its provider allows.
- */
-export type PreparedClosing = Readonly<{ sentence: string }>;
