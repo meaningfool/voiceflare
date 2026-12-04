@@ -41,17 +41,7 @@ import {
   type ProviderOutcome,
   type ProviderFailureOutcome,
 } from "../../runtime/providerOutcomes.ts";
-import {
-  normalizeProviderRealtimeEvent,
-  normalizeProviderRuntimeObservation,
-  type NormalizedProviderEvent,
-} from "./providerEvents.ts";
 import type { RealtimeEndingCommand } from "./providerOperations.ts";
-import type { RealtimeUsageModels } from "./usage.ts";
-
-export { summarizeProviderMessageReceipt } from "./providerEvents.ts";
-
-import type { RealtimeObservation } from "./speech.ts";
 
 export const OPENAI_BASE = "https://api.openai.com/v1";
 export const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
@@ -193,23 +183,12 @@ export type RealtimeHangupRequest = Readonly<{
 }>;
 
 /**
- * The Realtime kit's access to OpenAI: provider events read into Runtime's vocabulary, the
- * call's creation, its side connection, commands on that connection and the call's hang-up.
+ * The Realtime kit's access to OpenAI: the call's creation, its side connection, commands on
+ * that connection and the call's hang-up.
  * The operations that wait on the provider are Effects that run on their caller's runtime, the
  * Run's, and end when it interrupts them; their outcomes, failures included, are values.
  */
 export type RealtimeProviderDriver = Readonly<{
-  normalizeEvent(data: unknown): NormalizedProviderEvent;
-  normalizeRuntimeObservation(
-    data: Parameters<typeof normalizeProviderRuntimeObservation>[0],
-    input: Readonly<{
-      sequence: number;
-      observedAt: number;
-      observeAllProviderEvents: boolean;
-      /** The models the session's settings name, which its usage entries carry. */
-      usageModels?: RealtimeUsageModels | undefined;
-    }>,
-  ): RealtimeObservation | null;
   createCall(input: RealtimeCallRequest): Effect.Effect<ProviderOutcome<ProviderCall>>;
   connectSideband(
     input: RealtimeSidebandRequest,
@@ -257,15 +236,6 @@ export function openAiRealtimeDriver(
     RealtimeDriver,
     Effect.map(providerHttpClient, (client) =>
       RealtimeDriver.of({
-        normalizeEvent: normalizeProviderRealtimeEvent,
-        normalizeRuntimeObservation: (data, input) =>
-          normalizeProviderRuntimeObservation(
-            data,
-            input.sequence,
-            input.observeAllProviderEvents,
-            input.observedAt,
-            input.usageModels,
-          ),
         createCall: (input) => createCall(client, input),
         connectSideband: (input) => connectSideband(transport, input),
         sendCommand: ({ socket, command }) => sendProviderCommand(socket, command),

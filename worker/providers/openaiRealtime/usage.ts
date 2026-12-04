@@ -1,11 +1,6 @@
 import { Option, Schema } from "effect";
 import { ownStruct } from "../../shared/structs.ts";
 import type {
-  ConversationUsageEvidence,
-  ExpectedUsageEvidence,
-  RuntimeUsageNormalization,
-} from "../../runtime/runtimeUsage.ts";
-import type {
   RuntimeUsageObservation,
   UsageDeclaration,
 } from "../../shared/contracts/runtimeTerminalResult.ts";
@@ -39,6 +34,11 @@ export const realtimeUsageDeclarations: readonly UsageDeclaration[] = Object.fre
     unit: "token" as const,
   })),
 ]);
+
+/** Usage a provider reported, as usage entries, or invalid when they could not be read. */
+export type RuntimeUsageNormalization =
+  | Readonly<{ status: "valid"; observations: readonly RuntimeUsageObservation[] }>
+  | Readonly<{ status: "invalid" }>;
 
 /** The models Realtime's usage entries name: its speech-to-speech and its transcription model. */
 export type RealtimeUsageModels = Readonly<{
@@ -207,76 +207,4 @@ function compact(
   measurements: readonly RealtimeUsageMeasurement[],
 ): readonly RealtimeUsageMeasurement[] {
   return measurements.filter((item) => item.quantity !== 0);
-}
-
-/** A response that started will report its usage when it is done. */
-export function expectedResponseUsage(responseId: string): readonly ConversationUsageEvidence[] {
-  return [{ status: "expected", componentRole: "speech_to_speech", key: responseKey(responseId) }];
-}
-
-/** A done or cancelled response settles its usage with its `response.done` usage. */
-export function settledResponseUsage(
-  responseId: string,
-  usage: RuntimeUsageNormalization,
-): readonly ConversationUsageEvidence[] {
-  return [settled({ componentRole: "speech_to_speech", key: responseKey(responseId) }, usage)];
-}
-
-/** A committed participant item will report the usage of its transcription. */
-export function expectedTranscriptionUsage(itemId: string): readonly ExpectedUsageEvidence[] {
-  return [{ status: "expected", componentRole: "speech_to_text", key: transcriptionKey(itemId) }];
-}
-
-/**
- * The item's transcription settles its usage: once per content part when it completed, with
- * its usage, and with unknown usage when it failed.
- */
-export function settledTranscriptionUsage(
-  itemId: string,
-  outcome:
-    | Readonly<{
-        kind: "completed";
-        contentIndex: number | undefined;
-        usage: RuntimeUsageNormalization;
-      }>
-    | Readonly<{ kind: "failed" }>,
-): readonly ConversationUsageEvidence[] {
-  const pendingKey = transcriptionKey(itemId);
-
-  return outcome.kind === "completed"
-    ? [
-        settled(
-          {
-            componentRole: "speech_to_text",
-            key: `${pendingKey}:${outcome.contentIndex ?? "unknown"}`,
-            pendingKey,
-          },
-          outcome.usage,
-        ),
-      ]
-    : [
-        {
-          status: "unavailable",
-          componentRole: "speech_to_text",
-          key: `${pendingKey}:failed`,
-          pendingKey,
-        },
-      ];
-}
-
-function responseKey(responseId: string): string {
-  return `speech_to_speech:${responseId}`;
-}
-
-function transcriptionKey(itemId: string): string {
-  return `speech_to_text:${itemId}`;
-}
-
-function settled(
-  identity: Readonly<{ componentRole: string; key: string; pendingKey?: string }>,
-  usage: RuntimeUsageNormalization,
-): ConversationUsageEvidence {
-  return usage.status === "valid"
-    ? { ...identity, status: "satisfied", measurements: usage.observations }
-    : { ...identity, status: "unavailable" };
 }

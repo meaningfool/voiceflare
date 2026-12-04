@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { openAiDriverOver } from "./testing/testDriver.ts";
 import {
   normalizeRealtimeUsage,
   normalizeTranscriptionUsage,
@@ -11,137 +10,32 @@ const models = {
   speechToText: "gpt-4o-mini-transcribe",
 } as const;
 
-/** The usage entries a Realtime event reports, as the kit's driver hands the event to Runtime. */
-function reportedUsage(eventJson: string, usageModels: typeof models | undefined = models) {
-  const observation = openAiDriverOver().normalizeRuntimeObservation(eventJson, {
-    sequence: 1,
-    observedAt: 1,
-    observeAllProviderEvents: false,
-    usageModels,
-  });
-
-  return observation !== null && "usage" in observation ? observation.usage : undefined;
-}
-
-/** The entries of the reported usage that Realtime does not declare. */
-function undeclared(usage: ReturnType<typeof reportedUsage>) {
-  return (usage ?? [])
-    .flatMap((item) => (item.status === "satisfied" ? item.measurements : []))
-    .filter(
-      (entry) =>
-        !realtimeUsageDeclarations.some(
-          (declared) =>
-            declared.componentRole === entry.componentRole &&
-            declared.provider === entry.provider &&
-            declared.measure === entry.measure &&
-            declared.unit === entry.unit,
-        ),
-    );
-}
-
 /** The Realtime kit turns OpenAI's usage into usage entries; Runtime only accounts them. */
 describe("Realtime usage entries", () => {
-  it("expects a response's usage when it starts and settles it with its entries when done", () => {
-    expect(
-      reportedUsage(JSON.stringify({ type: "response.created", response: { id: "response_1" } })),
-    ).toEqual([
-      { status: "expected", componentRole: "speech_to_speech", key: "speech_to_speech:response_1" },
-    ]);
-
-    const done = reportedUsage(
-      JSON.stringify({
-        type: "response.done",
-        response: { id: "response_1", status: "completed", output: [], usage: realtimeUsage() },
-      }),
-    );
-
-    expect(done).toEqual([
-      {
-        status: "satisfied",
-        componentRole: "speech_to_speech",
-        key: "speech_to_speech:response_1",
-        measurements: [
-          speech("uncached_input_text", 7),
-          speech("cached_input_text", 3),
-          speech("uncached_input_audio", 6),
-          speech("cached_input_audio", 4),
-          speech("output_text", 2),
-          speech("output_audio", 3),
-        ],
-      },
-    ]);
-    // Every entry Realtime reports is one it declares.
-    expect(undeclared(done)).toEqual([]);
-  });
-
-  it("expects a committed item's transcription and settles it per content part", () => {
-    expect(
-      reportedUsage(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "input_1" })),
-    ).toEqual([
-      { status: "expected", componentRole: "speech_to_text", key: "speech_to_text:input_1" },
-    ]);
-
-    const completed = reportedUsage(
-      JSON.stringify({
-        type: "conversation.item.input_audio_transcription.completed",
-        item_id: "input_1",
-        content_index: 0,
-        transcript: "Synthetic diagnostic sentence",
-        usage: {
-          type: "tokens",
-          total_tokens: 55,
-          input_tokens: 39,
-          input_token_details: { text_tokens: 1, audio_tokens: 38 },
-          output_tokens: 16,
-        },
-      }),
-    );
-
-    expect(completed).toEqual([
-      {
-        status: "satisfied",
-        componentRole: "speech_to_text",
-        key: "speech_to_text:input_1:0",
-        pendingKey: "speech_to_text:input_1",
-        measurements: [
-          transcription("input_audio", 38),
-          transcription("input_text", 1),
-          transcription("output_text", 16),
-        ],
-      },
-    ]);
-    expect(undeclared(completed)).toEqual([]);
-    expect(
-      reportedUsage(
-        JSON.stringify({
-          type: "conversation.item.input_audio_transcription.failed",
-          item_id: "input_1",
-          error: { code: "transcription_failed" },
-        }),
+  it("every entry Realtime reports is one it declares", () => {
+    const reported = [
+      normalizeRealtimeUsage(realtimeUsage(), models),
+      normalizeTranscriptionUsage(
+        { ...transcriptionUsage(), input_token_details: { audio_tokens: 4, text_tokens: 1 } },
+        models,
       ),
-    ).toEqual([
-      {
-        status: "unavailable",
-        componentRole: "speech_to_text",
-        key: "speech_to_text:input_1:failed",
-        pendingKey: "speech_to_text:input_1",
-      },
-    ]);
-  });
-
-  it("reports usage as invalid when the session's settings name no models", () => {
-    const response = {
-      type: "response.done",
-      response: { id: "response_1", status: "completed", output: [], usage: realtimeUsage() },
-    };
+    ].flatMap((usage) => (usage.status === "valid" ? usage.observations : []));
 
     expect(
-      openAiDriverOver().normalizeRuntimeObservation(JSON.stringify(response), {
-        sequence: 1,
-        observedAt: 1,
-        observeAllProviderEvents: false,
-      }),
-    ).toMatchObject({ usage: [{ status: "unavailable", key: "speech_to_speech:response_1" }] });
+      reported.map(({ componentRole, provider, measure, unit }) => ({
+        componentRole,
+        provider,
+        measure,
+        unit,
+      })),
+    ).toEqual(realtimeUsageDeclarations);
+  });
+
+  it("reports usage as invalid when the session's settings name no model for it", () => {
+    expect(normalizeRealtimeUsage(realtimeUsage(), undefined)).toEqual({ status: "invalid" });
+    expect(normalizeTranscriptionUsage(transcriptionUsage(), undefined)).toEqual({
+      status: "invalid",
+    });
   });
 
   it("normalizes cached Realtime input into non-overlapping exact measures", () => {
