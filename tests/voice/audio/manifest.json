@@ -1,0 +1,96 @@
+{
+  "provenance": "Synthetic speech, not a recording of a person: macOS say with its Samantha voice at 180 words per minute, from meaningfool/eventpulse tests/voice-interview/audio at 6b2b01a. long-answer keeps the first 14 of its 36 phrases.",
+  "voice": "Samantha",
+  "wordsPerMinute": 180,
+  "clips": [
+    {
+      "id": "normal-answer",
+      "text": "The talks were clear and the room was quiet.",
+      "durationSeconds": 2.0300416666666665,
+      "segments": [
+        {
+          "text": "The talks were clear and the room was quiet.",
+          "startSeconds": 0,
+          "endSeconds": 2.0300416666666665
+        }
+      ]
+    },
+    {
+      "id": "long-answer",
+      "text": "The morning started with a friendly welcome at reception. A helpful volunteer showed me the main meeting room. The signs made the building easy to move around. I found a comfortable seat near the front window. The first speaker explained the project in simple language. Her examples connected the ideas to ordinary working days. The slides were clear enough to read from anywhere. The microphone made every sentence easy for me to hear. A short demonstration showed how the new process worked. People asked thoughtful questions about using it at work. The speaker gave practical answers without rushing the discussion. I wrote several useful notes in my paper notebook. During the break I met people from another team. We compared the different problems our groups were solving.",
+      "durationSeconds": 39.729625,
+      "segments": [
+        {
+          "text": "The morning started with a friendly welcome at reception.",
+          "startSeconds": 0,
+          "endSeconds": 2.768875
+        },
+        {
+          "text": "A helpful volunteer showed me the main meeting room.",
+          "startSeconds": 2.808875,
+          "endSeconds": 5.421916666666666
+        },
+        {
+          "text": "The signs made the building easy to move around.",
+          "startSeconds": 5.461916666666666,
+          "endSeconds": 7.801
+        },
+        {
+          "text": "I found a comfortable seat near the front window.",
+          "startSeconds": 7.841,
+          "endSeconds": 10.315333333333333
+        },
+        {
+          "text": "The first speaker explained the project in simple language.",
+          "startSeconds": 10.355333333333334,
+          "endSeconds": 13.611375
+        },
+        {
+          "text": "Her examples connected the ideas to ordinary working days.",
+          "startSeconds": 13.651375,
+          "endSeconds": 17.079375
+        },
+        {
+          "text": "The slides were clear enough to read from anywhere.",
+          "startSeconds": 17.119375,
+          "endSeconds": 19.416416666666667
+        },
+        {
+          "text": "The microphone made every sentence easy for me to hear.",
+          "startSeconds": 19.456416666666666,
+          "endSeconds": 22.248333333333335
+        },
+        {
+          "text": "A short demonstration showed how the new process worked.",
+          "startSeconds": 22.288333333333334,
+          "endSeconds": 25.240375
+        },
+        {
+          "text": "People asked thoughtful questions about using it at work.",
+          "startSeconds": 25.280375,
+          "endSeconds": 28.239
+        },
+        {
+          "text": "The speaker gave practical answers without rushing the discussion.",
+          "startSeconds": 28.279,
+          "endSeconds": 31.711375
+        },
+        {
+          "text": "I wrote several useful notes in my paper notebook.",
+          "startSeconds": 31.751375,
+          "endSeconds": 34.50225
+        },
+        {
+          "text": "During the break I met people from another team.",
+          "startSeconds": 34.54225,
+          "endSeconds": 36.922583333333336
+        },
+        {
+          "text": "We compared the different problems our groups were solving.",
+          "startSeconds": 36.962583333333335,
+          "endSeconds": 39.729625
+        }
+      ]
+    }
+  ]
+}

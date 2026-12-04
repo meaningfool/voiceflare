@@ -1,6 +1,7 @@
 // Runs the checkout's Alchemy stack (alchemy.run.ts) under `alchemy dev` on a local stage, for
-// `pnpm dev` and the Lab smoke test: Lab's page is built first, since Lab serves its built files
-// (stack/lab.ts), and the stack is ready once Alchemy records its outputs, every Worker started.
+// `pnpm dev`, the Lab smoke test and the voice suite: Lab's page is built first, since Lab serves
+// its built files (stack/lab.ts), and the stack is ready once Alchemy records its outputs, every
+// Worker started.
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -42,21 +43,22 @@ export function buildLabPage(owned: OwnedProcesses, origin: string): Promise<voi
 
 /**
  * Starts `alchemy dev` on `stage`, with `options` as the stage's configuration
- * (stack/environment.ts), and waits until the stack reports its outputs. Answers its URLs and the
- * command line's exit code, once it exits.
+ * (stack/environment.ts), and waits until the stack reports its outputs. Answers its URLs, the
+ * command line's exit code, once it exits, and a stop that ends the stack alone. A stack that
+ * does not start is stopped.
  */
 export async function startStack(
   owned: OwnedProcesses,
   stage: string,
   options: LocalStageOptions,
-): Promise<Readonly<{ urls: StackUrls; exited: Promise<number> }>> {
+): Promise<Readonly<{ urls: StackUrls; exited: Promise<number>; stop: () => Promise<void> }>> {
   const env = localStageEnvironment(process.env, owned.root, options);
   env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${textModules}`].filter(Boolean).join(" ");
 
   const output = join(owned.root, ".alchemy/state", stackName, stage, "__stack_output__.json");
   const started = Date.now();
 
-  const exited = owned.start(
+  const { exited, stop } = owned.startStoppable(
     process.execPath,
     [alchemyCli, "dev", "--stage", stage, "--no-input"],
     env,
@@ -72,18 +74,23 @@ export async function startStack(
     },
   );
 
-  while (Date.now() < started + startDeadline) {
-    if (exit.code !== undefined)
-      throw new Error(`alchemy dev stopped with ${exit.code} before the stack started.`);
+  try {
+    while (Date.now() < started + startDeadline) {
+      if (exit.code !== undefined)
+        throw new Error(`alchemy dev stopped with ${exit.code} before the stack started.`);
 
-    const written = await stat(output).then(
-      (metadata) => metadata.mtimeMs >= started,
-      () => false,
-    );
+      const written = await stat(output).then(
+        (metadata) => metadata.mtimeMs >= started,
+        () => false,
+      );
 
-    if (written) return { urls: decodeStackUrls(await readFile(output, "utf8")), exited };
-    await delay(250);
+      if (written) return { urls: decodeStackUrls(await readFile(output, "utf8")), exited, stop };
+      await delay(250);
+    }
+
+    throw new Error("The stack did not start within 5 minutes.");
+  } catch (error) {
+    await stop();
+    throw error;
   }
-
-  throw new Error("The stack did not start within 5 minutes.");
 }

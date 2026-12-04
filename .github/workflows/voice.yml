@@ -1,9 +1,12 @@
 name: Voice
 
-# Paid live voice runs on OpenAI Realtime, with the repository secret OPENAI_API_KEY. Started by
-# hand only: there is no pull_request or pull_request_target trigger, so a pull request can neither
-# start a paid run nor read the secret. Start it on a reviewed branch, or name a reviewed commit.
-# `pnpm test:voice` is the live voice suite's runner; the suite itself lands with #5.
+# Paid live voice runs on OpenAI Realtime, with the repository secret OPENAI_API_KEY: the live voice
+# suite, `pnpm test:voice` (tests/voice/). Started by hand only: there is no pull_request or
+# pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
+# Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
+# on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
+# reaches the suite's step alone; the job that posts, the only one that may write comments, checks
+# nothing out and never sees the key.
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +14,15 @@ on:
         description: Full 40-character SHA of the reviewed commit to test (empty for the branch it starts on)
         required: false
         default: ""
+      pr:
+        description: Number of the pull request to post the results on (empty for none)
+        required: false
+        default: ""
+      known_gaps:
+        description: Also run the known gaps' tests, which fail until their issues are fixed
+        type: boolean
+        required: false
+        default: false
 
 # One paid run at a time; a newer dispatch waits for the running one.
 concurrency:
@@ -23,14 +35,21 @@ permissions:
 jobs:
   voice:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - name: Check the commit to test
+      - name: Check the inputs
         env:
           SHA: ${{ inputs.sha }}
+          PR: ${{ inputs.pr }}
         run: |
           if [ -n "$SHA" ] && ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::sha must be a full 40-character commit SHA"
+            exit 1
+          fi
+          if [ -n "$PR" ] && ! [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error::pr must be a pull request number"
             exit 1
           fi
 
@@ -55,8 +74,75 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      # The only step that sees the key.
+      # The only step that sees the key. The suite removes it from every text file it writes.
       - name: Run the live voice suite
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VOICE_KNOWN_GAPS: ${{ inputs.known_gaps && '1' || '' }}
         run: pnpm test:voice
+
+      - name: Summarize the results
+        if: always()
+        run: |
+          if [ -f test-results/voice/report.md ]; then
+            cat test-results/voice/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Each scenario's evidence.json and the page's recorded audio, and the report.
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-evidence
+          path: test-results/voice
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    needs: voice
+    if: always() && inputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Fetch the report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: voice-evidence
+          path: voice-evidence
+
+      - name: Post the results on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha || github.sha }}
+          RESULT: ${{ needs.voice.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+          {
+            echo "## Voice run: $RESULT"
+            echo
+            echo "Commit \`$SHA\`, [run]($RUN_URL)."
+            echo
+            if [ -f voice-evidence/report.md ]; then
+              cat voice-evidence/report.md
+            else
+              echo "No report: the suite stopped before writing one. See the run."
+            fi
+            echo
+            echo "Evidence: the run's \`voice-evidence\` artifact, kept 14 days."
+          } > "$RUNNER_TEMP/comment.md"
+          if grep -Eq 'sk-[A-Za-z0-9_-]{16,}|ek_[A-Za-z0-9_-]{16,}' "$RUNNER_TEMP/comment.md"; then
+            echo "::error::the report holds a key-shaped value; it is not posted"
+            exit 1
+          fi
+          gh api --method POST "repos/$REPOSITORY/issues/$PR/comments" \
+            -F "body=@$RUNNER_TEMP/comment.md" > /dev/null

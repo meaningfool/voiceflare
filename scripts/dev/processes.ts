@@ -35,6 +35,18 @@ export class OwnedProcesses {
    * its signal. It reads no input, so the terminal stays with this command.
    */
   start(command: string, args: readonly string[], env: NodeJS.ProcessEnv = process.env) {
+    return this.startStoppable(command, args, env).exited;
+  }
+
+  /**
+   * Starts a process as `start` does, with a stop of its own: it ends the process's group alone,
+   * as `stop` ends every group, so a command can run one stack after another.
+   */
+  startStoppable(
+    command: string,
+    args: readonly string[],
+    env: NodeJS.ProcessEnv = process.env,
+  ): Readonly<{ exited: Promise<number>; stop: () => Promise<void> }> {
     const child = spawn(command, args, {
       cwd: this.root,
       env,
@@ -46,7 +58,7 @@ export class OwnedProcesses {
 
     if (group !== undefined) this.#groups.add(group);
 
-    return new Promise<number>((resolve, reject) => {
+    const exited = new Promise<number>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) => {
         // A group with no process left is forgotten, so a later process given its number is
@@ -55,6 +67,16 @@ export class OwnedProcesses {
         resolve(code ?? (signal === null ? 1 : signalCode(signal)));
       });
     });
+
+    let stopping: Promise<void> | null = null;
+
+    const stop = () => {
+      stopping ??= this.#end(() => (group !== undefined && this.#groups.has(group) ? [group] : []));
+
+      return stopping;
+    };
+
+    return { exited, stop };
   }
 
   /** Runs a process to its end, and fails when it fails. */
@@ -66,29 +88,33 @@ export class OwnedProcesses {
 
   /** Ends every group: SIGTERM first, SIGKILL after ten seconds. Safe to call again. */
   stop(): Promise<void> {
-    this.#stopping ??= this.#stopGroups();
+    this.#stopping ??= this.#end(() => [...this.#groups]);
 
     return this.#stopping;
   }
 
-  async #stopGroups(): Promise<void> {
-    for (const group of this.#groups) signalGroup(group, "SIGTERM");
+  /**
+   * Ends the groups `remaining` names, each time it is asked, among those still running: SIGTERM
+   * first, SIGKILL after ten seconds.
+   */
+  async #end(remaining: () => number[]): Promise<void> {
+    for (const group of remaining()) signalGroup(group, "SIGTERM");
 
-    if (await this.#allGone(10_000)) return;
+    if (await this.#allGone(remaining, 10_000)) return;
 
-    for (const group of this.#groups) signalGroup(group, "SIGKILL");
+    for (const group of remaining()) signalGroup(group, "SIGKILL");
 
-    if (await this.#allGone(2_000)) return;
-    console.error(`Processes remain in groups ${[...this.#groups].join(", ")}.`);
+    if (await this.#allGone(remaining, 2_000)) return;
+    console.error(`Processes remain in groups ${remaining().join(", ")}.`);
   }
 
-  async #allGone(timeoutMs: number): Promise<boolean> {
+  async #allGone(remaining: () => number[], timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
-      for (const group of this.#groups) if (!signalGroup(group, 0)) this.#groups.delete(group);
+      for (const group of remaining()) if (!signalGroup(group, 0)) this.#groups.delete(group);
 
-      if (this.#groups.size === 0) return true;
+      if (remaining().length === 0) return true;
 
       if (Date.now() > deadline) return false;
       await delay(100);
