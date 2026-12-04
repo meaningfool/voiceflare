@@ -31,28 +31,6 @@ export const conversationInputSamples: Readonly<Record<string, InterviewExecutio
       },
       goodbye: { closingSentence: "Thank you. Goodbye." },
     },
-    "questions-interview-input/v1": {
-      contract: "questions-interview-input/v1",
-      interviewingDurationMs: 60_000,
-      maximumClosingDurationMs: 45_000,
-      questions: [
-        {
-          instructions: { kind: "literal", text: "Sample first question instructions." },
-          toolDescriptions: {
-            next_question: "Sample next question description.",
-            finish_interview: "Sample finish description.",
-          },
-        },
-        {
-          instructions: { kind: "literal", text: "Sample second question instructions." },
-          toolDescriptions: {
-            next_question: "Sample next question description.",
-            finish_interview: "Sample finish description.",
-          },
-        },
-      ],
-      goodbye: { closingSentence: "Thank you. Goodbye." },
-    },
   });
 
 /** One of package 7's input samples, by its contract. */

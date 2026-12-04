@@ -4,6 +4,5 @@
 export const stageVariables = {
   realtimeStandIn: "VOICEFLARE_REALTIME_STAND_IN",
   gateNoTools: "VOICEFLARE_GATE_NO_TOOLS",
-  gateSuppliedNextQuestion: "VOICEFLARE_GATE_SUPPLIED_NEXT_QUESTION",
   labPort: "VOICEFLARE_LAB_PORT",
 } as const;

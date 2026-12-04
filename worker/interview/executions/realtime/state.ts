@@ -68,10 +68,10 @@ export type RealtimeOutput = Readonly<{
 }>;
 
 /** What a procedure waits for: a condition on the state that the provider's answers make true. */
-export type Wait = "idle" | "updates_acknowledged" | "settled" | "created" | "input_settled";
+export type Wait = "idle" | "updates_acknowledged" | "created" | "input_settled";
 
-/** How a session update sets turn detection: the step's own, suppressed, or closed. */
-export type Turns = "current" | "suppressed" | "closed";
+/** How a session update sets turn detection: the step's own, or closed. */
+export type Turns = "current" | "closed";
 
 export type ProcedureStep =
   | Readonly<{ kind: "update"; turns: Turns }>
@@ -92,7 +92,6 @@ export type Procedure = Readonly<{
 
 /** A procedure waiting for its turn: built when it starts, from what is current then (X5). */
 export type Intent =
-  | Readonly<{ kind: "move" }>
   | Readonly<{ kind: "reply" }>
   | Readonly<{ kind: "closing"; farewell: Farewell }>;
 
@@ -154,13 +153,8 @@ export type RealtimeState = Readonly<{
   inputClosed: boolean;
   /** The Performer asked for a commit: the next committed item answers it. */
   committing: boolean;
-  /** A turn ended in an automatic step: OpenAI starts the reply on its own (X1). */
+  /** A turn ended while live: OpenAI starts the reply on its own (X1). */
   expectingAutomatic: boolean;
-  /**
-   * A move cut what was in flight before the automatic reply OpenAI is starting was reported:
-   * that reply is cut when it arrives (D17, X2).
-   */
-  cutAutomatic: boolean;
   running: Procedure | null;
   queued: readonly Intent[];
   procedures: number;
@@ -235,7 +229,6 @@ export function initialState(settings: RealtimeSettings): RealtimeState {
     inputClosed: false,
     committing: false,
     expectingAutomatic: false,
-    cutAutomatic: false,
     running: null,
     queued: [],
     procedures: 0,

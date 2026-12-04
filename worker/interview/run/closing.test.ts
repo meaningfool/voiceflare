@@ -2,24 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { goodbyeDesign } from "../designs/goodbye/design.ts";
 import { originalDesign } from "../designs/original/design.ts";
-import { questionsDesign } from "../designs/questions/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
 import type { DesignInput } from "../catalog.ts";
 import type { DeliveredResult } from "../record/result.ts";
 import { sample, sampleWithClosingCap } from "../designs/api/inputSamples.testing.ts";
 import { fakeOpenAi, goLive as goLiveOnRealtime, onRealtime } from "./realtime.testing.ts";
 
-const input = () => sample("questions-interview-input/v1");
+const input = () => sample("goodbye-interview-input/v1");
 
 const cutReply = {
   role: "interviewer",
-  step: "question-1",
+  step: "interviewing",
   text: "<follow-up, half>",
   cut: true,
 };
 
 test("D28 · X3 · a reply still being produced when the closing's cutoff ends the Run is cut there and stays filed under the step it was created in, with the text it had submitted", () => {
-  const realtime = onRealtime(questionsDesign, input());
+  const realtime = onRealtime(goodbyeDesign, input());
   const openai = fakeOpenAi(realtime);
   goLiveOnRealtime(realtime);
   openai.settle();
@@ -55,11 +54,6 @@ const designs = [
     contract: "goodbye-interview-input/v1",
     realtime: (given: DesignInput) => onRealtime(goodbyeDesign, given),
   },
-  {
-    name: "questions",
-    contract: "questions-interview-input/v1",
-    realtime: (given: DesignInput) => onRealtime(questionsDesign, given),
-  },
 ] as const;
 
 type DesignEntry = (typeof designs)[number];
@@ -86,12 +80,12 @@ function closingCaps(inputOf: (contract: string) => DesignInput): readonly numbe
 test("D5 · D6 · the closing's cap: every design, Original included, closes on the time limit; Original's is 45 s when its input sets none, and each design's is its input's maximum closing duration when it sets one", () => {
   assert.deepEqual(
     closingCaps(sample),
-    // Goodbye's and Questions' samples set 45 s, as Lab does by default; Original's sets none.
-    [45_000, 45_000, 45_000],
+    // Goodbye's sample sets 45 s, as Lab does by default; Original's sets none.
+    [45_000, 45_000],
   );
   assert.deepEqual(
     closingCaps((contract) => sampleWithClosingCap(contract, 12_000)),
-    [12_000, 12_000, 12_000],
+    [12_000, 12_000],
   );
 });
 
@@ -158,7 +152,7 @@ function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Endin
 test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: on every design, finish_interview and the time limit while the model speaks let its words finish, then the closing sentence plays if the design has one, and the end reason names the cause", () => {
   for (const entry of designs)
     for (const trigger of ["finish_interview", "time_limit"] as const) {
-      const step = entry.name === "questions" ? "question-1" : "interviewing";
+      const step = "interviewing";
 
       const expected: Ending = {
         endReason: trigger === "time_limit" ? "timebox_reached" : "agent_requested_end",

@@ -8,11 +8,11 @@
  * reference, piece by piece; the Record's change is what this pass filed in it, so a host can
  * append it instead of rewriting the whole Record (D13).
  * Stored: the Lifecycle and the Record. In memory: the Design, the Performer, the inbox and the
- * clock's timers (R12). When the Run leaves live the Design is dropped with its timers and its
- * running tasks (D4). A tool call reaches the Design only when the view its reply started from
- * offered the tool and its output was not cut (X4), and a participant commit only when the
- * execution did not ignore it as spoken over the interviewer (D9). Timers are routed by their owner and type,
- * and each owner sees only its own (D26). The pass writes the execution handle as the Performer
+ * clock's timers (R12). When the Run leaves live the Design is dropped with its timers (D4). A
+ * tool call reaches the Design only when the view its reply started from offered the tool and its
+ * output was not cut (X4), and a participant commit only when the execution did not ignore it as
+ * spoken over the interviewer (D9). Timers are routed by their owner and type, and each owner
+ * sees only its own (D26). The pass writes the execution handle as the Performer
  * now holds it (R12). The Record files the result warnings the execution reports with its
  * events and as it carries out directives (D22), the usage it reports (D29), how settling the
  * last answer came out, each output's first words, and its whole text when the execution knows
@@ -61,13 +61,6 @@ import {
   type ToolCallDisposition,
 } from "../record/record.ts";
 import type { DeliveredResult } from "../record/result.ts";
-import {
-  admitResult,
-  applyTaskOperations,
-  cancelAll,
-  type TaskBook,
-  type TaskOperation,
-} from "../tasks/runner.ts";
 import { clearTimer, setTimer, withoutOwner, type Clock } from "./clock.ts";
 import { routeKeyOf, type RouteKey, type RunEvent } from "./events.ts";
 import type { DesignFault, DesignHost, HostMove } from "./faultHarness.ts";
@@ -91,15 +84,13 @@ export type RunMemory<Raw, Command> = Readonly<{
   opening: readonly HostMove[];
   inbox: Inbox<Raw>;
   clock: Clock;
-  tasks: TaskBook;
 }>;
 
 export type Run<Raw, Command> = Readonly<{ stored: Stored; memory: RunMemory<Raw, Command> }>;
 
-/** What goes out after the write: driver commands, task operations, the result to deliver. */
+/** What goes out after the write: driver commands and the result to deliver. */
 export type Act<Command> = Readonly<{
   commands: readonly Command[];
-  tasks: readonly TaskOperation[];
   deliver: DeliveredResult | null;
 }>;
 
@@ -189,7 +180,7 @@ function runPass<Raw, Command>(
       message,
       write: null,
       recordChange: null,
-      act: { commands: [], tasks: [], deliver: null },
+      act: { commands: [], deliver: null },
       report: { event: null, stages: s1.visited ? ["S1"] : [], fault: null, failure: null },
     };
   }
@@ -225,7 +216,7 @@ function runPass<Raw, Command>(
     message,
     write: lifecycleChanged || recordChanged ? stored : null,
     recordChange: recordChanged ? s5.input : null,
-    act: { commands: s4.commands, tasks: s4.taskOperations, deliver },
+    act: { commands: s4.commands, deliver },
     report: {
       event: routeKeyOf(s1.event),
       stages,
@@ -340,20 +331,18 @@ function tracked<Raw, Command>(
 type S2 = Readonly<{
   visited: boolean;
   design: DesignHost | null;
-  tasks: TaskBook;
   proposal: ProposalOf<HostMove> | null;
   fault: DesignFault | null;
   disposition: ToolCallDisposition | null;
 }>;
 
 function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Phase): S2 {
-  const { design, tasks } = s1.memory;
+  const design = s1.memory.design;
   const event = s1.event;
 
   const quiet = (disposition: ToolCallDisposition | null): S2 => ({
     visited: false,
     design,
-    tasks,
     proposal: null,
     fault: null,
     disposition,
@@ -373,22 +362,12 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
       return quiet("not_offered");
   }
 
-  let admittedTasks = tasks;
-
-  if (heard.kind === "task_result") {
-    const admission = admitResult(tasks, heard.taskId);
-
-    if (!admission.delivered) return quiet(null);
-    admittedTasks = admission.book;
-  }
-
   const answer = design.on(heard);
 
   if (!answer.ok)
     return {
       visited: true,
       design,
-      tasks: admittedTasks,
       proposal: { kind: "request", request: { kind: "fail", cause: "design_fault" } },
       fault: answer.fault,
       disposition: "to_design",
@@ -397,7 +376,6 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
   return {
     visited: true,
     design: answer.value.host,
-    tasks: admittedTasks,
     proposal: answer.value.proposal,
     fault: null,
     disposition: "to_design",
@@ -417,7 +395,6 @@ function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
     case "tool_call":
     case "output_started":
     case "output_ended":
-    case "task_result":
       return event;
     case "timer_fired":
       if (event.timer.owner === "design")
@@ -521,7 +498,6 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
-    case "task_result":
     case "tool_call":
     case "usage_reported":
       return null;
@@ -529,13 +505,12 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
 }
 
 // S4 Carry out: the Performer carries out speech moves and directives; the run arms design
-// timers in memory (R11) and hands task operations to the task runner.
+// timers in memory (R11).
 
 type S4<Raw, Command> = Readonly<{
   visited: boolean;
   memory: RunMemory<Raw, Command>;
   commands: readonly Command[];
-  taskOperations: readonly TaskOperation[];
   cut: readonly CutOutput[];
   warnings: readonly ResultWarning[];
 }>;
@@ -550,29 +525,19 @@ function carryOutStage<Raw, Command>(
 ): S4<Raw, Command> {
   const lifecycle = s3.output.state;
   const designKept = lifecycle.phase === "starting" || lifecycle.phase === "live";
-  // The Design is dropped when the Run leaves live, with its timers and running tasks (D4);
-  // the opening moves once the Run leaves starting.
+  // The Design is dropped when the Run leaves live, with its timers (D4); the opening moves once
+  // the Run leaves starting.
   const dropped = s2.design !== null && !designKept;
 
   const memory: RunMemory<Raw, Command> = {
     ...s1.memory,
     design: designKept ? s2.design : null,
-    tasks: s2.tasks,
     clock: dropped ? withoutOwner(s1.memory.clock, "design") : s1.memory.clock,
     opening: lifecycle.phase === "starting" ? s1.memory.opening : [],
   };
 
-  const taskOperations: TaskOperation[] = dropped ? [...cancelAll(s2.tasks)] : [];
-
   if (route.carryOut === "–")
-    return {
-      visited: false,
-      memory: { ...memory, tasks: applyTaskOperations(memory.tasks, taskOperations) },
-      commands: [],
-      taskOperations,
-      cut: [],
-      warnings: [],
-    };
+    return { visited: false, memory, commands: [], cut: [], warnings: [] };
 
   const performer =
     route.carryOut === "fresh, if not yet ended"
@@ -606,16 +571,6 @@ function carryOutStage<Raw, Command>(
         });
 
       if (move.kind === "clear_timer") clock = clearTimer(clock, "design", move.timerId);
-
-      if (move.kind === "start_task")
-        taskOperations.push({
-          kind: "start",
-          taskId: move.taskId,
-          taskKind: move.taskKind,
-          input: move.input,
-        });
-
-      if (move.kind === "cancel_task") taskOperations.push({ kind: "cancel", taskId: move.taskId });
     }
 
   for (const request of carried?.clock ?? [])
@@ -626,14 +581,8 @@ function carryOutStage<Raw, Command>(
 
   return {
     visited: true,
-    memory: {
-      ...memory,
-      performer: carried?.performer ?? performer,
-      clock,
-      tasks: applyTaskOperations(memory.tasks, taskOperations),
-    },
+    memory: { ...memory, performer: carried?.performer ?? performer, clock },
     commands: carried?.commands ?? [],
-    taskOperations,
     cut: carried?.cut ?? [],
     warnings: carried?.warnings ?? [],
   };
@@ -755,7 +704,6 @@ function recordFactOf(
     case "participant_started_speaking":
     case "provider_failure":
     case "stop":
-    case "task_result":
     case "timer_fired":
       return null;
   }

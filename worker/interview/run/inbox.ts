@@ -1,6 +1,6 @@
 /**
  * The inbox, as an explicit queue (R1). Every event enters it: raw driver messages and events
- * from the browser, tasks and the Runtime wait in arrival order; the clock's due items are taken
+ * from the browser and the Runtime wait in arrival order; the clock's due items are taken
  * from the clock. One entry per pass. When one raw message held several events, the others wait
  * at the front and are taken first; then overdue timers, earliest first; then the
  * next outside event. A restart is the exception: it comes before any deadline that fell due

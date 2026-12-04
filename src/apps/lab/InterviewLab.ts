@@ -1,9 +1,4 @@
-import {
-  defaultFinishInterviewDescription,
-  defaultClosingSentence,
-  questionPromptPresets,
-  nextQuestionDescription,
-} from "./content/presets";
+import { defaultFinishInterviewDescription, defaultClosingSentence } from "./content/presets";
 import {
   canStartLabConversation,
   type LabConversationOption,
@@ -81,8 +76,6 @@ type AppState = {
   selectedConversationId: string | null;
   conversationError: string | null;
   finishInterviewDescription: string;
-  questionPrompts: readonly string[];
-  nextQuestionDescription: string;
   closingSentence: string;
   maximumClosingDurationMs: number;
   conversationDrafts: Record<
@@ -243,8 +236,6 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedConversationId: null,
     conversationError: null,
     finishInterviewDescription: defaultFinishInterviewDescription,
-    questionPrompts: [...questionPromptPresets],
-    nextQuestionDescription,
     closingSentence: defaultClosingSentence,
     maximumClosingDurationMs: 45_000,
     conversationDrafts: {},
@@ -444,8 +435,6 @@ function conversationFields(): LabConversationFields {
   return {
     livePrompt: state.livePrompt,
     finishInterviewDescription: state.finishInterviewDescription,
-    questionPrompts: state.questionPrompts,
-    nextQuestionDescription: state.nextQuestionDescription,
     closingSentence: state.closingSentence,
     maximumClosingDurationMs: state.maximumClosingDurationMs,
   };
@@ -954,7 +943,6 @@ function render(): void {
             selectedPromptId: state.selectedPromptId,
             onPromptChange: selectLivePrompt,
             canSavePrompt:
-              selectedEditor().instructions !== "none" &&
               labPromptStore !== null &&
               state.livePrompt.status === "ready" &&
               state.livePrompt.prompt !== getSelectedLivePromptOption()?.content,

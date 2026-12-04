@@ -1,6 +1,6 @@
 /**
  * Test support: the output-exhaustive pass harness. A scenario test claims what the Run sent out:
- * the commands, the task operations, the results delivered and the writes, each kind in the
+ * the commands, the results delivered and the writes, each kind in the
  * order it was sent. A claim takes everything of its kind sent since the last claim of that kind
  * and compares it with what the test expects, so an output the test did not expect fails the
  * next claim of its kind; and when the test finishes, anything sent and never claimed fails it.
@@ -16,7 +16,6 @@
 import assert from "node:assert/strict";
 import { onTestFinished } from "vitest";
 import type { DeliveredResult } from "../record/result.ts";
-import type { TaskOperation } from "../tasks/runner.ts";
 import type { SimulatedOutput, Simulation } from "./simulation.testing.ts";
 
 export interface Claims {
@@ -27,8 +26,6 @@ export interface Claims {
    * that made it (`start` for the Run's creation).
    */
   writes(expected: readonly string[]): void;
-  /** Claims the task operations sent since the last such claim, in order. */
-  tasks(expected: readonly TaskOperation[]): void;
   /** Claims the results delivered since the last such claim, in order, through a view of each. */
   deliveries<View>(view: (result: DeliveredResult) => View, expected: readonly View[]): void;
   /** Fails if anything sent has not been claimed yet. */
@@ -47,7 +44,7 @@ export function repeated<Item>(item: Item, count: number): readonly Item[] {
 
 type Kind = SimulatedOutput<unknown>["kind"];
 
-const kinds: readonly Kind[] = ["write", "command", "task", "delivery"];
+const kinds: readonly Kind[] = ["write", "command", "delivery"];
 
 /**
  * Starts claiming the Run's outputs, from its creation on; each command is claimed by the label
@@ -57,7 +54,7 @@ export function claim<Raw, Command>(
   sim: Simulation<Raw, Command>,
   label: (command: Command) => string,
 ): Claims {
-  const claimed = { write: 0, command: 0, task: 0, delivery: 0 } satisfies Record<Kind, number>;
+  const claimed = { write: 0, command: 0, delivery: 0 } satisfies Record<Kind, number>;
 
   const unclaimed = <K extends Kind>(kind: K) => {
     const all = sim
@@ -85,13 +82,6 @@ export function claim<Raw, Command>(
         unclaimed("write").map(({ source }) => String(source)),
         expected,
         "the writes since the last claim, by the event of their pass",
-      );
-    },
-    tasks(expected) {
-      assert.deepEqual(
-        unclaimed("task").map(({ operation }) => operation),
-        expected,
-        "the task operations sent since the last claim",
       );
     },
     deliveries(view, expected) {
@@ -129,8 +119,6 @@ function describe<Command>(
       return `write in the ${String(output.source)} pass`;
     case "command":
       return `command ${label(output.command)}`;
-    case "task":
-      return `task ${output.operation.kind} ${output.operation.taskId}`;
     case "delivery":
       return `delivery ${output.result.outcome}/${output.result.endReason}`;
   }

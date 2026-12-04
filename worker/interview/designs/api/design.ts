@@ -1,36 +1,27 @@
 /**
  * The Design API: what one interview design provides. An input contract (versioned and strict;
- * model-facing wording arrives only through it), declarations (the capabilities it requires,
- * imported from their modules, its task kinds, its timer type, where the time limit and closing
- * allowance come from), and three pure functions over a private state. The input is frozen and
- * passed read-only (D11). A Design hears conversation events not tied to cut outputs, its own
- * timers, its tasks' results and the time-limit notice; never a lifecycle event (R5). The API
- * holds no storage and no I/O.
+ * model-facing wording arrives only through it), declarations (its timer type, where the time
+ * limit and closing allowance come from), and three pure functions over a private state. The
+ * input is frozen and passed read-only (D11). A Design hears conversation events not tied to cut
+ * outputs, its own timers and the time-limit notice; never a lifecycle event (R5). The API holds
+ * no storage and no I/O.
  *
- * Its view has the two base fields and the fields of the capabilities it requires, and no other:
- * its types allow a capability's fields only when it requires that capability (D7, D25). Its
- * `speak` sources are the model's reply and those its capabilities add. Its timers carry a body
- * of its declared timer type, an Effect `Schema` tagged union it matches by type and id (D26).
+ * Its view is what the model should have now: the step label, the instructions and the tools it
+ * offers, and nothing else (D7). Every reply is automatic: the model replies when the
+ * participant's turn ends. Its timers carry a body of its declared timer type, an Effect
+ * `Schema` tagged union it matches by type and id (D26).
  *
  * The API declares every type a design consumes and produces; run/ hands values across and the
  * compiler checks that they fit the execution contract and the Lifecycle. Designs import only
- * this folder and capabilities/, so what they need is exported here.
+ * this folder, so what they need is exported here.
  *
  * Piece: designs/api
- * Implements: D4, D11, R5, R6, D7, D25, D26
+ * Implements: D4, D11, R5, R6, D7, D26, X10
  * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
 import { Schema } from "effect";
-import {
-  speakSourceSchemasOf,
-  viewFieldSchemasOf,
-  type AnyCapability,
-  type SpeakSourceOf,
-  type ViewFieldSchemas,
-  type ViewFieldsOf,
-} from "../../capabilities/capability.ts";
-import type { ForbiddenViewFieldsOf } from "../../capabilities/registry.ts";
-import type { DesignTimer, MoveOf, ProposalOf, ProposalRules, TaskValue } from "./proposal.ts";
+import type { DesignTimer, MoveOf, ProposalOf, ProposalRules } from "./proposal.ts";
+import { strictProblems } from "./strict.ts";
 
 export { Schema };
 
@@ -47,28 +38,22 @@ export {
   requestFail,
   type DesignTimer,
   type Farewell,
-  type InFlight,
-  type ModelSource,
   type Request,
-  type TaskValue,
 } from "./proposal.ts";
 
-/** The base view: the step label, and the instructions with notes folded in (D7). */
-export type BaseView = Readonly<{ stepLabel: string; instructions: string }>;
+/** A tool the view offers the model: its name, and its description from the design's input. */
+export type ToolOffer = Readonly<{ name: string; description: string }>;
 
-/** What the model should have now: the base fields and the required capabilities' fields. */
-export type View<Caps extends readonly AnyCapability[]> = BaseView &
-  ViewFieldsOf<Caps> &
-  ForbiddenViewFieldsOf<Caps>;
+/** What the model should have now: the step label, the instructions and the tools (D7). */
+export type View = Readonly<{
+  stepLabel: string;
+  instructions: string;
+  tools: readonly ToolOffer[];
+}>;
 
-export type Move<Caps extends readonly AnyCapability[], Timer = never> = MoveOf<
-  SpeakSourceOf<Caps>,
-  Timer
->;
+export type Move<Timer = never> = MoveOf<Timer>;
 
-export type Proposal<Caps extends readonly AnyCapability[], Timer = never> = ProposalOf<
-  Move<Caps, Timer>
->;
+export type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
 
 /** The events a Design may hear (R5); lifecycle events are not among them. */
 export type DesignEvent<Timer = never> =
@@ -101,8 +86,7 @@ export type DesignEvent<Timer = never> =
       source: "clock";
       kind: "timer_fired";
       timer: DesignTimer<Timer> & Readonly<{ owner: "design" }>;
-    }>
-  | Readonly<{ source: "task"; kind: "task_result"; taskId: string; result: TaskValue }>;
+    }>;
 
 /** Deeply read-only: what a Design receives as its input (D11). */
 export type Frozen<Value> = Value extends readonly (infer Item)[]
@@ -123,50 +107,59 @@ export type InputContract<Input> = Readonly<{
 /** A design that sets no timers declares this as its timer type. */
 export const noTimers: Schema.Codec<never> = Schema.Never;
 
-export type DesignDeclarations<Input, Caps extends readonly AnyCapability[], Timer> = Readonly<{
-  /** The capabilities it requires, imported from their modules (D25). */
-  requires: Caps;
-  taskKinds: readonly string[];
+export type DesignDeclarations<Input, Timer> = Readonly<{
   /** Its timer type: an Effect `Schema` tagged union, or `noTimers` (D26). */
   timers: Schema.Codec<Timer, unknown>;
   timeLimitMs: (input: Frozen<Input>) => number;
   closingAllowanceMs: (input: Frozen<Input>) => number;
 }>;
 
-export type DesignStart<State, Caps extends readonly AnyCapability[], Timer> = Readonly<{
+export type DesignStart<State, Timer> = Readonly<{
   state: State;
-  opening: readonly Move<Caps, Timer>[];
+  opening: readonly Move<Timer>[];
 }>;
 
-export type DesignStep<State, Caps extends readonly AnyCapability[], Timer> = Readonly<{
-  state: State;
-  proposal: Proposal<Caps, Timer>;
-}>;
+export type DesignStep<State, Timer> = Readonly<{ state: State; proposal: Proposal<Timer> }>;
 
-export interface Design<State, Input, Caps extends readonly AnyCapability[], Timer = never> {
+export interface Design<State, Input, Timer = never> {
   readonly name: string;
   readonly input: InputContract<Input>;
-  readonly declarations: DesignDeclarations<Input, Caps, Timer>;
+  readonly declarations: DesignDeclarations<Input, Timer>;
   /** The first state and the opening moves, applied when the Run goes live (D4). */
-  start(input: Frozen<Input>): DesignStart<State, Caps, Timer>;
-  on(state: State, event: DesignEvent<Timer>, input: Frozen<Input>): DesignStep<State, Caps, Timer>;
-  view(state: State, input: Frozen<Input>): View<Caps>;
+  start(input: Frozen<Input>): DesignStart<State, Timer>;
+  on(state: State, event: DesignEvent<Timer>, input: Frozen<Input>): DesignStep<State, Timer>;
+  view(state: State, input: Frozen<Input>): View;
 }
 
-/** What the Run checks a design's proposals and views against at run time (X10). */
-export type DesignRules = Readonly<{ proposals: ProposalRules; viewFields: ViewFieldSchemas }>;
+/** What the Run checks a design's proposals against at run time (X10). */
+export function rulesOf<Input, Timer>(
+  declarations: DesignDeclarations<Input, Timer>,
+): ProposalRules {
+  return { timers: declarations.timers };
+}
 
-export function rulesOf<Input, Caps extends readonly AnyCapability[], Timer>(
-  declarations: DesignDeclarations<Input, Caps, Timer>,
-): DesignRules {
-  return {
-    proposals: {
-      taskKinds: declarations.taskKinds,
-      sources: speakSourceSchemasOf(declarations.requires),
-      timers: declarations.timers,
-    },
-    viewFields: viewFieldSchemasOf(declarations.requires),
-  };
+const toolOffer = Schema.Struct({
+  name: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/u)),
+  description: Schema.String,
+});
+
+const viewSchema = Schema.Struct({
+  stepLabel: Schema.NonEmptyString,
+  instructions: Schema.String,
+  tools: Schema.Array(toolOffer).check(
+    Schema.makeFilter(
+      (offers) =>
+        new Set(offers.map((tool) => tool.name)).size === offers.length || "duplicate_tool_name",
+    ),
+  ),
+});
+
+/**
+ * The problems with a view, checked strictly: a view carrying anything else, or tools without
+ * valid, distinct names, is a fault in custom code and fails the Run (X10). Empty when valid.
+ */
+export function viewProblems(view: View): readonly string[] {
+  return strictProblems(viewSchema, view, "view");
 }
 
 /**

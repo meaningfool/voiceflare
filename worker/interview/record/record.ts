@@ -21,7 +21,7 @@
  * Record are stored, not every provider message (D15). When the Lifecycle says the Run has ended,
  * the Record freezes into the delivered result.
  *
- * The Record declares its own input: it imports nothing from executions/, tasks/ or designs/.
+ * The Record declares its own input: it imports nothing from executions/ or designs/.
  *
  * Piece: record
  * Implements: S5, D12, D14, D15, D22, D29, X7, X10, D9

@@ -87,7 +87,6 @@ test("D4 · the first view sets up the call when the Run is created", () => {
         stepLabel: "step-1",
         instructions: "<step 1>",
         tools: [{ name: "next_question", description: "<tool>" }],
-        replyMode: "automatic",
       },
     },
   ]);
@@ -119,8 +118,8 @@ test("D4 · the Design is dropped when the Run leaves live: later conversation e
   assert.equal(sim.stored().record.toolCalls.at(-1)?.disposition, "not_live");
 });
 
-test("D4 · when the Design is dropped, its timers are cleared and its running tasks cancelled", () => {
-  const sim = scenario({ nudgeAfterMs: 5_000, taskOnTurn: true });
+test("D4 · when the Design is dropped, its timers are cleared", () => {
+  const sim = scenario({ nudgeAfterMs: 5_000 });
   goLive(sim);
   sim.raw({ type: "turn_ended" });
   // The turn's automatic reply is out-2; its move to step 2 is out-3, which closes.
@@ -128,10 +127,6 @@ test("D4 · when the Design is dropped, its timers are cleared and its running t
   sim.raw({ type: "tool_call", callId: "call-2", name: "next_question", outputId: "out-3" });
   sim.advance(5_000);
 
-  assert.deepEqual(sim.taskOperations(), [
-    { kind: "start", taskId: "check-1", taskKind: "check", input: "commit-1" },
-    { kind: "cancel", taskId: "check-1" },
-  ]);
   assert.equal(
     sim.passes().some((pass) => pass.report.event === "timer_fired:design"),
     false,

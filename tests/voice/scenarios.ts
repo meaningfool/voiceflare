@@ -8,7 +8,7 @@ import type { GateTestOptions } from "../../worker/shared/contracts/gateTestOpti
  */
 export const runtimes: Readonly<Record<"tools" | "gate", Readonly<{ gate?: GateTestOptions }>>> = {
   tools: {},
-  gate: { gate: { noTools: true, suppliedNextQuestion: false } },
+  gate: { gate: { noTools: true } },
 };
 
 export type RuntimeName = keyof typeof runtimes;

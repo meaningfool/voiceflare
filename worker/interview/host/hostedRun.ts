@@ -11,9 +11,6 @@
  * next wake, by the alarm or a browser request, ends the Run from the last stored state through
  * the restart path as `runtime_failed`.
  *
- * The tasks a pass starts run in the task runner (`tasks.ts`) once that pass's write has
- * committed, and their results enter the inbox like any other event (D10, R1).
- *
  * A Durable Object that wakes with a Run in storage has lost the Run's memory: it handles a
  * restart first (D14, D21), which a fresh Performer answers from the stored execution handle
  * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
@@ -42,8 +39,8 @@
  * failed before its Run was created keeps that record in the object's log (#1243).
  *
  * Piece: host
- * Implements: R1, R2, R12, D10, D12, D13, D14, D20, D21, D26, D27, D30, D31, E0, E6
- * I/O: the Run's storage, alarm, delivery callbacks, browser event stream and tasks.
+ * Implements: R1, R2, R12, D12, D13, D14, D20, D21, D26, D27, D30, D31, E0, E6
+ * I/O: the Run's storage, alarm, delivery callbacks and browser event stream.
  * Plan: ../../../docs/plans/runtime-target-design.md#rules
  */
 import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
@@ -106,7 +103,6 @@ import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./serv
 import { RunStore, type Loaded, type RunStoreService, type Undecodable } from "./store.ts";
 import { createRunSummary } from "./runSummary.ts";
 import type { StoredDiagnosticsContext, StoredFailure, StoredStart } from "./storedState.ts";
-import { HostTaskKinds, taskRunner } from "./tasks.ts";
 
 /** A pass's storage write threw: the write latches. */
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly cause: unknown }> {}
@@ -148,12 +144,6 @@ function streamedData<Data extends object>(data: Data): Readonly<Record<string, 
 function degradable(phase: Phase): boolean {
   return phase === "live" || phase === "closing" || phase === "ending";
 }
-
-/**
- * Where the interview stands, as `conversation.transition` names it (#1257), and the question it
- * is at, or was at when the closing began.
- */
-type Position = Readonly<{ at: ConversationPosition; questionIndex: number | null }>;
 
 /** Whether two positions name the same place: the same live step, or the same closing. */
 function samePosition(left: ConversationPosition | null, right: ConversationPosition | null) {
@@ -219,7 +209,6 @@ type HostedServices = Readonly<{
   catalog: HostCatalog["Service"];
   delivery: HostDelivery["Service"];
   credentials: HostCredentials["Service"];
-  taskKinds: HostTaskKinds["Service"];
 }>;
 
 export type HostedRun = Readonly<{
@@ -389,7 +378,6 @@ export class HostedRuns extends Context.Service<
       catalog: yield* HostCatalog,
       delivery: yield* HostDelivery,
       credentials: yield* HostCredentials,
-      taskKinds: yield* HostTaskKinds,
     };
 
     return HostedRuns.of({ on: (hosting) => runOn(services, hosting) });
@@ -404,8 +392,7 @@ function runOn<Raw, Command>(
   hosting: ExecutionHosting<Raw, Command>,
 ): Effect.Effect<HostedRun> {
   return Effect.gen(function* () {
-    const { ctx, store, alarm, diagnosticLog, catalog, delivery, credentials, taskKinds } =
-      services;
+    const { ctx, store, alarm, diagnosticLog, catalog, delivery, credentials } = services;
 
     const runtime = yield* Effect.context<never>();
 
@@ -441,7 +428,6 @@ function runOn<Raw, Command>(
     /** The source the last Stop's request named, for `runtime.ending` (D12). */
     let stopSource: string | null = null;
     let presenceSeen = false;
-    let lastQuestionIndex: number | null = null;
     let lastDeliveryError: string | null = null;
     /** The delivery attempts in flight: the alarm waits for the ones it started. */
     const attempts = new Set<Fiber.Fiber<void>>();
@@ -573,19 +559,9 @@ function runOn<Raw, Command>(
         return start;
       });
 
-    // A task's result is an event for the inbox; a task that delivers none leaves a diagnostic.
-    const tasks = taskRunner(taskKinds, {
-      result: (event) => send(event),
-      failed: (failure) =>
-        Effect.flatMap(now, (at) =>
-          Effect.sync(() => record("interview.task_failed", at, failure)),
-        ),
-    });
-
     const act = (done: Act<Command>) =>
       Effect.gen(function* () {
         for (const sent of done.commands) yield* execution.command(sent);
-        yield* tasks.carryOut(done.tasks);
         const attempt = run?.stored.lifecycle.delivery?.attempts;
 
         if (done.deliver !== null && attempt !== undefined) {
@@ -674,32 +650,24 @@ function runOn<Raw, Command>(
         );
       });
 
-    /** Goodbye and Questions assess their closing and record their transitions (package 7's). */
-    const assessesClosing = () => {
-      const contract = start?.contract ?? "";
-
-      return (
-        contract.startsWith("goodbye-interview-input/") ||
-        contract.startsWith("questions-interview-input/")
-      );
-    };
+    /** Goodbye assesses its closing and records its transitions (package 7's). */
+    const assessesClosing = () => (start?.contract ?? "").startsWith("goodbye-interview-input/");
 
     /**
-     * Where a Goodbye or Questions Run is, and its question; none otherwise. Its closing counts
+     * Where the interview stands (#1257), for a Goodbye Run; none otherwise. Its closing counts
      * once it speaks the farewell.
      */
-    const positionOf = (lifecycle: LifecycleState, stepLabel_: string | null): Position | null => {
+    const positionOf = (
+      lifecycle: LifecycleState,
+      stepLabel_: string | null,
+    ): ConversationPosition | null => {
       if (!assessesClosing()) return null;
-      const questions = (start?.contract ?? "").startsWith("questions-interview-input/");
 
-      if (lifecycle.phase === "live" && stepLabel_ !== null) {
-        const index = questions ? Number(stepLabel_.replace("question-", "")) - 1 : null;
-
-        return { at: { phase: "live", step: stepLabel_ }, questionIndex: index };
-      }
+      if (lifecycle.phase === "live" && stepLabel_ !== null)
+        return { phase: "live", step: stepLabel_ };
 
       if (lifecycle.phase === "closing" && lifecycle.finalOutput?.outputId === closingOutputId)
-        return { at: { phase: "closing", farewell: true }, questionIndex: lastQuestionIndex };
+        return { phase: "closing", farewell: true };
 
       return null;
     };
@@ -739,17 +707,8 @@ function runOn<Raw, Command>(
       if (named !== null && degradable(was.phase)) liveDegraded(named, at);
     };
 
-    const transition = (
-      from: Position,
-      to: ConversationTransitionEnd,
-      questionIndex: number | null,
-      at: number,
-    ) =>
-      record(
-        "conversation.transition",
-        at,
-        questionIndex === null ? { from: from.at, to } : { from: from.at, to, questionIndex },
-      );
+    const transition = (from: ConversationPosition, to: ConversationTransitionEnd, at: number) =>
+      record("conversation.transition", at, { from, to });
 
     // The pass loop.
 
@@ -772,26 +731,23 @@ function runOn<Raw, Command>(
         const from = positionOf(was, stepBefore);
         const to = positionOf(lifecycle, stepLabel());
 
-        if (to?.questionIndex !== null && to?.questionIndex !== undefined)
-          lastQuestionIndex = to.questionIndex;
-
-        if (from !== null && to !== null && from.at.phase === "live" && to.at.phase === "live") {
-          // A Questions Run moved to another question.
-          if (!samePosition(from.at, to.at)) transition(from, to.at, to.questionIndex, at);
-        } else if (from !== null && to?.at.phase === "closing") {
-          if (from.at.phase !== "closing") transition(from, to.at, from.questionIndex, at);
+        if (from !== null && to !== null && from.phase === "live" && to.phase === "live") {
+          // The Run moved to another step.
+          if (!samePosition(from, to)) transition(from, to, at);
+        } else if (from !== null && to?.phase === "closing") {
+          if (from.phase !== "closing") transition(from, to, at);
         } else if (from !== null && to === null && hasBegunEnding(lifecycle)) {
           // The participant's Stop ends the interview; the closing ends when it was heard or cut.
           const event = result.report.event;
 
           const completes =
-            from.at.phase === "closing"
+            from.phase === "closing"
               ? event === "stop" ||
                 event === "timer_fired:lifecycle:MarginEnd" ||
                 event === "timer_fired:lifecycle:ClosingCutoff"
               : event === "stop" && lifecycle.end?.reason === "participant_stopped";
 
-          if (completes) transition(from, { phase: "ending" }, from.questionIndex, at);
+          if (completes) transition(from, { phase: "ending" }, at);
         }
 
         const failure = result.report.failure;
@@ -967,7 +923,6 @@ function runOn<Raw, Command>(
             const acted =
               result.write !== null ||
               result.act.commands.length > 0 ||
-              result.act.tasks.length > 0 ||
               result.act.deliver !== null;
 
             // A pass that only took in a fragment of a provider message, and did nothing else,

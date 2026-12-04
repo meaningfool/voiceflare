@@ -32,8 +32,8 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { phases } from "./phases.ts";', []],
       ['import type { Callback } from "../../shared/runtimeControllerCallback.ts";', []],
       ['import { margin } from "../../shared/contracts/interviewLifecyclePolicy.ts";', []],
-      // lifecycle/ imports nothing from capabilities/, executions/, tasks/ or designs/.
-      ['import { automaticReply } from "../capabilities/automaticReply.ts";', [imports]],
+      // lifecycle/ imports nothing from executions/ or designs/.
+      ['import { original } from "../designs/original/design.ts";', [imports]],
       // The core does no I/O: not through host/, a driver, a package other than effect or Cloudflare.
       ['import { store } from "../host/store.ts";', [imports]],
       ['import { hangUpCall } from "../executions/realtime/driver.ts";', [imports]],
@@ -45,7 +45,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { fakeClock } from "../run/clock.testing.ts";', [imports]],
       ["export let passes = 0;", [state]],
       ["export const now = () => Date.now();", [globals]],
-      ["export const all = [Effect, phases, margin, automaticReply, store, hangUpCall];", []],
+      ["export const all = [Effect, phases, margin, original, store, hangUpCall];", []],
       ["export const more = [Schema, env, withDeadline, fakeClock];", []],
       ["export type Types = Callback | LabRun;", []],
     ],
@@ -53,29 +53,8 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   [
     "worker/interview/record/record.ts",
     [
-      ['import { runTasks } from "../tasks/runner.ts";', [imports]],
-      ["export const record = runTasks;", []],
-    ],
-  ],
-  [
-    "worker/interview/capabilities/automaticReply.ts",
-    [
-      ['import { pass } from "../run/pass.ts";', []],
-      // capabilities/ imports neither designs nor executions, types included.
-      ['import { design } from "../designs/api/design.ts";', [imports]],
-      ['import type { Events } from "../executions/contract/events.ts";', [imports]],
-      ["export const automaticReply = [pass, design];", []],
-      ["export type Reply = Events;", []],
-    ],
-  ],
-  [
-    "worker/interview/tasks/runner.ts",
-    [
-      ['import type { Design } from "../designs/api/design.ts";', []],
-      ['import { phases } from "../lifecycle/phases.ts";', [imports]],
-      ['import { questions } from "../designs/questions/design.ts";', [imports]],
-      ["export const runTasks = [phases, questions];", []],
-      ["export type Task = Design;", []],
+      ['import { carryOut } from "../executions/realtime/carryOut.ts";', [imports]],
+      ["export const record = carryOut;", []],
     ],
   ],
   [
@@ -103,17 +82,13 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   [
     "worker/interview/designs/original/design.ts",
     [
-      // A design imports only designs/api/ and capabilities/.
+      // A design imports only designs/api/.
       ['import { proposal } from "../api/proposal.ts";', []],
-      ['import { automaticReply } from "../../capabilities/automaticReply.ts";', []],
       ['import { goodbye } from "../goodbye/design.ts";', [imports]],
       ['import { realtimeExecution } from "../../executions/realtime/performer.ts";', [imports]],
       ['import { Effect } from "effect";', [imports]],
       ['import type { RuntimeStart } from "../../../shared/contracts/runtimeStart.ts";', [imports]],
-      [
-        "export const original = [proposal, automaticReply, goodbye, realtimeExecution, Effect];",
-        [],
-      ],
+      ["export const original = [proposal, goodbye, realtimeExecution, Effect];", []],
       ["export type Start = RuntimeStart;", []],
     ],
   ],
@@ -122,24 +97,23 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     [
       ['import { Effect } from "effect";', []],
       ['import { margin } from "../../../shared/contracts/interviewLifecyclePolicy.ts";', []],
-      ['import { questions } from "../questions/design.ts";', [imports]],
+      ['import { goodbye } from "../goodbye/design.ts";', [imports]],
       ['import { original } from "../../designs/original/design.ts";', [imports]],
-      ["export const design = [Effect, margin, questions, original];", []],
+      ["export const design = [Effect, margin, goodbye, original];", []],
     ],
   ],
   [
     "worker/interview/executions/realtime/carryOut.ts",
     [
-      // An execution imports its contract and capabilities/; only its driver reaches providers.
+      // An execution imports only its contract; only its driver reaches providers.
       ['import type { Events } from "../contract/events.ts";', []],
-      ['import { automaticReply } from "../../capabilities/automaticReply.ts";', []],
       ['import { translate } from "./translate.ts";', []],
       // Nor does it import another execution.
       ['import { otherState } from "../other/state.ts";', [imports]],
       ['import { phases } from "../../lifecycle/phases.ts";', [imports]],
       ['import { startRealtime } from "./driver.ts";', [imports]],
       ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', [imports]],
-      ["export const carryOut = [automaticReply, translate, otherState, phases];", []],
+      ["export const carryOut = [translate, otherState, phases];", []],
       ["export const more = [startRealtime, connect];", []],
       ["export type Carried = Events;", []],
     ],
@@ -166,10 +140,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { deliver } from "../../runtimeHostDelivery.ts";', []],
       ['import { connect } from "../../providers/openaiRealtime/connection.ts";', []],
       ['import { controller } from "../../runtimeController.ts";', [imports]],
-      ['import { questions } from "../designs/questions/design.ts";', [imports]],
+      ['import { goodbye } from "../designs/goodbye/design.ts";', [imports]],
       ['import { fakeDrivers } from "../executions/realtime/fakeDrivers.testing.ts";', [imports]],
       ["export let cache = 0;", []],
-      ["export const store = [lifecycle, catalog, deliver, connect, controller, questions];", []],
+      ["export const store = [lifecycle, catalog, deliver, connect, controller, goodbye];", []],
       ["export const more = [fakeDrivers, Date.now()];", []],
     ],
   ],

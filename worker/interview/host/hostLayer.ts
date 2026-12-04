@@ -34,7 +34,6 @@ import {
   type HostEnvironment,
 } from "./services.ts";
 import { RunStore } from "./store.ts";
-import { HostTaskKinds } from "./tasks.ts";
 
 /**
  * The Layers a Runtime's entry or a test may replace; each other one is production's. Only a
@@ -51,7 +50,6 @@ export type HostLayers = Partial<
     driver: RealtimeDriverLayer;
     delivery: Layer.Layer<HostDelivery, never, HostPlatform>;
     catalog: Layer.Layer<HostCatalog>;
-    tasks: Layer.Layer<HostTaskKinds>;
     gate: Layer.Layer<HostGate>;
   }>
 >;
@@ -94,7 +92,6 @@ export function hostLayer(
         services,
         Layer.succeed(HostExecutions, declaration.executions),
         layers.catalog ?? HostCatalog.offering(declaration.offers),
-        layers.tasks ?? HostTaskKinds.layer,
         layers.gate ?? HostGate.none,
         layers.driver ?? openAiRealtimeDriver(),
       ),

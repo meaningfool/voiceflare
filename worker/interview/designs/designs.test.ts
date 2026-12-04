@@ -3,14 +3,13 @@ import { test } from "vitest";
 import { conversationInputSamples } from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
 import { defaultRealtime } from "../executions/realtime/performer.ts";
-import { strictProblems, type AnyCapability } from "../capabilities/capability.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
 import { startRun } from "../run/start.ts";
 import type { Design, DesignEvent } from "./api/design.ts";
 import { designHarness } from "./api/harness.testing.ts";
+import { strictProblems } from "./api/strict.ts";
 import { goodbyeDesign } from "./goodbye/design.ts";
 import { originalDesign } from "./original/design.ts";
-import { questionsDesign } from "./questions/design.ts";
 
 type Json = DesignInput;
 
@@ -24,7 +23,6 @@ function sampleOf(contract: string): Json {
 
 const original = sampleOf("original-interview-input/v1");
 const goodbye = sampleOf("goodbye-interview-input/v1");
-const questions = sampleOf("questions-interview-input/v1");
 
 /** A copy of a JSON object with the value at a path set, or removed when the value is absent. */
 function edited(value: Json, path: readonly string[], replacement?: Json): Json {
@@ -59,28 +57,6 @@ function variants(valid: Json): readonly Json[] {
   ];
 }
 
-function questionsVariants(): readonly Json[] {
-  const question: Json = {
-    instructions: { kind: "literal", text: "<question>" },
-    toolDescriptions: { next_question: "<next>", finish_interview: "<finish>" },
-  };
-
-  return [
-    edited(questions, ["questions"], []),
-    edited(
-      questions,
-      ["questions"],
-      Array.from({ length: 16 }, () => question),
-    ),
-    edited(
-      questions,
-      ["questions"],
-      Array.from({ length: 17 }, () => question),
-    ),
-    edited(questions, ["questions"], [edited(question, ["toolDescriptions", "finish_interview"])]),
-  ];
-}
-
 function originalVariants(): readonly Json[] {
   const prompt = (reference: Json, supplementalText: Json): Json =>
     edited(original, ["interviewing", "instructions"], {
@@ -100,30 +76,11 @@ function originalVariants(): readonly Json[] {
 
 /**
  * Which of the variants above package 7's input decoders accepted
- * (`decodeGoodbyeInterviewInput`, `decodeQuestionsInterviewInput` and
- * `decodeOriginalInterviewInput` in `worker/conversations/`), in order: read from the decoders
- * before the switch-over deleted them (#1080).
+ * (`decodeGoodbyeInterviewInput` and `decodeOriginalInterviewInput` in `worker/conversations/`),
+ * in order: read from the decoders before the switch-over deleted them (#1080).
  */
 const package7Accepted = {
   goodbye: [true, false, false, false, false, false, false, false, false, false, false, false],
-  questions: [
-    true,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-  ],
   originalLiteral: [
     true,
     false,
@@ -141,36 +98,20 @@ const package7Accepted = {
   originalPrompts: [true, true, false, false, false],
 } as const;
 
-function acceptedByDesign<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function acceptedByDesign<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   inputs: readonly Json[],
 ): boolean[] {
   return inputs.map((input) => strictProblems(design.input.schema, input, "input").length === 0);
 }
 
-test("D11 · Goodbye's and Questions' input contracts accept exactly what package 7's decoders accept", () => {
-  const goodbyeInputs = variants(goodbye);
-  const questionsInputs = [...variants(questions), ...questionsVariants()];
+test("D11 · Goodbye's input contract accepts exactly what package 7's decoder accepts", () => {
+  const theirs = package7Accepted.goodbye;
 
-  const cases = [
-    {
-      name: "goodbye",
-      ours: acceptedByDesign(goodbyeDesign, goodbyeInputs),
-      theirs: package7Accepted.goodbye,
-    },
-    {
-      name: "questions",
-      ours: acceptedByDesign(questionsDesign, questionsInputs),
-      theirs: package7Accepted.questions,
-    },
-  ];
-
-  for (const { name, ours, theirs } of cases) {
-    assert.deepEqual(ours, theirs, name);
-    // The samples are accepted, and the variants include refusals.
-    assert.equal(theirs[0], true);
-    assert.equal(theirs.includes(false), true);
-  }
+  assert.deepEqual(acceptedByDesign(goodbyeDesign, variants(goodbye)), theirs);
+  // The sample is accepted, and the variants include refusals.
+  assert.equal(theirs[0], true);
+  assert.equal(theirs.includes(false), true);
 });
 
 function toolCall(name: string): DesignEvent {
@@ -179,28 +120,10 @@ function toolCall(name: string): DesignEvent {
 
 const timeLimit: DesignEvent = { source: "clock", kind: "time_limit" };
 
-test("D17 · Questions: next_question moves on and the move wins; on the last question it moves nowhere and the reply carries on", () => {
-  const harness = designHarness(questionsDesign, questions);
-  assert.equal(harness.view().stepLabel, "question-1");
-  const moved = harness.on(toolCall("next_question"));
-  const atLast = harness.on(toolCall("next_question"));
-
-  assert.deepEqual(moved.proposal, {
-    kind: "moves",
-    moves: [{ kind: "speak", source: { kind: "model" }, inFlight: "cut" }],
-  });
-  assert.deepEqual(
-    [moved.view.stepLabel, moved.view.instructions],
-    ["question-2", "Sample second question instructions."],
-  );
-  assert.deepEqual(atLast, { proposal: { kind: "moves", moves: [] }, view: moved.view });
-});
-
-test("D6 · the time limit: Original closes with no farewell; Goodbye and Questions close with the closing sentence", () => {
+test("D6 · the time limit: Original closes with no farewell; Goodbye closes with the closing sentence", () => {
   const answers = [
     designHarness(originalDesign, original).on(timeLimit).proposal,
     designHarness(goodbyeDesign, goodbye).on(timeLimit).proposal,
-    designHarness(questionsDesign, questions).on(timeLimit).proposal,
   ];
 
   const sentence = { kind: "sentence", text: "Thank you. Goodbye." };
@@ -208,15 +131,13 @@ test("D6 · the time limit: Original closes with no farewell; Goodbye and Questi
   assert.deepEqual(answers, [
     { kind: "request", request: { kind: "close", farewell: { kind: "none" } } },
     { kind: "request", request: { kind: "close", farewell: sentence } },
-    { kind: "request", request: { kind: "close", farewell: sentence } },
   ]);
 });
 
-test("D5 · finish_interview: Original closes with no farewell; Goodbye and Questions close with the sentence", () => {
+test("D5 · finish_interview: Original closes with no farewell; Goodbye closes with the sentence", () => {
   const answers = [
     designHarness(originalDesign, original).on(toolCall("finish_interview")).proposal,
     designHarness(goodbyeDesign, goodbye).on(toolCall("finish_interview")).proposal,
-    designHarness(questionsDesign, questions).on(toolCall("finish_interview")).proposal,
   ];
 
   const sentence = { kind: "sentence", text: "Thank you. Goodbye." };
@@ -225,7 +146,6 @@ test("D5 · finish_interview: Original closes with no farewell; Goodbye and Ques
     answers.map((answer) => (answer.kind === "request" ? answer.request : answer)),
     [
       { kind: "close", farewell: { kind: "none" } },
-      { kind: "close", farewell: sentence },
       { kind: "close", farewell: sentence },
     ],
   );
@@ -269,11 +189,21 @@ test("D24 · Original takes literal instructions only: package 7's literal input
 });
 
 test("D11 · the catalog starts a design by its input's contract, only on an execution it lists", () => {
-  const onListed = startFromCatalog(defaultRealtime, "questions-interview-input/v1", questions, 0);
-  const onUnlisted = startFromCatalog(fakeExecution, "questions-interview-input/v1", questions, 0);
+  const onListed = startFromCatalog(defaultRealtime, "goodbye-interview-input/v1", goodbye, 0);
+  const onUnlisted = startFromCatalog(fakeExecution, "goodbye-interview-input/v1", goodbye, 0);
 
   assert.equal(onListed.kind, "started");
   assert.deepEqual(onUnlisted, {
+    kind: "refused",
+    cause: "catalog",
+    contract: "goodbye-interview-input/v1",
+  });
+});
+
+test("the catalog holds Original and Goodbye only: Questions' retired contract is refused", () => {
+  const retired = { contract: "questions-interview-input/v1", questions: [] };
+
+  assert.deepEqual(startFromCatalog(defaultRealtime, "questions-interview-input/v1", retired, 0), {
     kind: "refused",
     cause: "catalog",
     contract: "questions-interview-input/v1",

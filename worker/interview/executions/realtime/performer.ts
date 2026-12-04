@@ -1,22 +1,17 @@
 /**
  * The Realtime execution: Performers that hold the Realtime state in memory and expose its two
  * faces, Translate and Carry out (R12). An execution is built from its settings, which choose its
- * turn detection; whatever they are, it offers automatic replies, held replies (OpenAI's turn
- * detection with `create_response` off, as package 7's conversing entry suspends automatic
- * replies, then a reply the Performer asks for) and tool calls, and no verbatim sentence: OpenAI
- * speaks only through its model (D25). It may report package 7's Realtime result warnings
+ * turn detection and whether the participant may interrupt; OpenAI speaks only through its model.
+ * It may report package 7's Realtime result warnings
  * (`worker/providers/openaiRealtime/warnings.ts`) under the same names, and the one package 7's
  * Runtime gives when the session closes with an answer awaiting its transcript, or when the
  * closing's farewell reply fails after its audio began (D22). A fresh
  * Performer after a restart knows only what the stored handle keeps (R12).
  *
  * Piece: executions/realtime
- * Implements: R12, D25, D22
+ * Implements: R12, D22
  * Plan: ../../../../docs/plans/runtime-target-design.md#stages
  */
-import { automaticReply } from "../../capabilities/automaticReply.ts";
-import { heldReply } from "../../capabilities/heldReply.ts";
-import { toolCalls } from "../../capabilities/toolCalls.ts";
 import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";
 import type { RealtimeCommand, RealtimeRaw } from "./messages.ts";
@@ -37,7 +32,6 @@ export function realtimeExecution(
   return {
     name: "realtime",
     interruption: settings.interruption,
-    capabilities: [automaticReply, heldReply, toolCalls],
     resultWarnings: [...realtimeResultWarnings, closedWithPendingInput, closingLeaked],
     create: () => performerOf(initialState(settings)),
     fresh: (handle) => performerOf(restoredState(settings, handle)),

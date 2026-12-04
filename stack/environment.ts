@@ -45,7 +45,6 @@ export interface LocalStageEnvironment {
 export type RuntimeDefines = Readonly<{
   LOCAL_REALTIME_STAND_IN?: "true";
   LOCAL_GATE_NO_TOOLS?: "true";
-  LOCAL_GATE_SUPPLIED_NEXT_QUESTION?: "true";
 }>;
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
@@ -82,9 +81,6 @@ export function localStageEnvironment(
 
   if (options.gate?.noTools === true) local[stageVariables.gateNoTools] = "true";
 
-  if (options.gate?.suppliedNextQuestion === true)
-    local[stageVariables.gateSuppliedNextQuestion] = "true";
-
   if (options.labPort !== undefined) local[stageVariables.labPort] = String(options.labPort);
 
   for (const [name, value] of Object.entries(options.secrets ?? {}))
@@ -105,9 +101,6 @@ export function runtimeDefines(
   if (configuration.realtimeStandIn) defines.LOCAL_REALTIME_STAND_IN = "true";
 
   if (configuration.gate?.noTools === true) defines.LOCAL_GATE_NO_TOOLS = "true";
-
-  if (configuration.gate?.suppliedNextQuestion === true)
-    defines.LOCAL_GATE_SUPPLIED_NEXT_QUESTION = "true";
 
   return defines;
 }

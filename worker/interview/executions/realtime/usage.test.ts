@@ -11,15 +11,13 @@ import {
   sealRuntimeUsage,
   type ConversationUsageEvidence,
 } from "../../../runtime/runtimeUsage.ts";
-import { questionsDesign } from "../../designs/questions/design.ts";
 import { sealUsage } from "../../record/usage.ts";
-import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
   feed,
   goLive,
   label,
-  onRealtime,
+  onSteps,
   recorded,
   releaseCommands,
 } from "../../run/realtime.testing.ts";
@@ -142,7 +140,7 @@ function package7Usage(events: readonly OpenAiEvent[]) {
  * its own, so nothing more goes out; each pass that changed the Lifecycle or the Record writes.
  */
 function liveWith(events: readonly OpenAiEvent[], writes: readonly string[]) {
-  const sim = onRealtime(questionsDesign, sample("questions-interview-input/v1"));
+  const sim = onSteps();
   const claims = claim(sim, label);
   goLive(sim);
   claims.commands(["call create", "respond reply-1.3"]);

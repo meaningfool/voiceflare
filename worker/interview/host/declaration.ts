@@ -81,7 +81,6 @@ export class HostExecutions extends Context.Service<
 export const conversations = [
   { id: "original-interview", name: "Original interview", contract: "original-interview-input/v1" },
   { id: "goodbye-interview", name: "Dedicated Goodbye", contract: "goodbye-interview-input/v1" },
-  { id: "questions-interview", name: "Questions", contract: "questions-interview-input/v1" },
 ] as const;
 
 export type Conversation = (typeof conversations)[number];

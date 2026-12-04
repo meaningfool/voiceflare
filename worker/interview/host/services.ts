@@ -23,7 +23,7 @@ import {
   type Offer,
 } from "../catalog.ts";
 import type { Execution } from "../executions/contract/performer.ts";
-import type { ClientEvent, RealtimeRaw } from "../executions/realtime/messages.ts";
+import type { ClientEvent } from "../executions/realtime/messages.ts";
 
 /** What the host reads of its Worker's environment. */
 export type HostEnvironment = ApplicationBindings &
@@ -102,27 +102,18 @@ export class HostCredentials extends Context.Service<
   );
 }
 
-/** What the Realtime edge does with each message under a Run's Gate options. */
+/** What the Realtime edge does with each client message under a Run's Gate options. */
 export type RealtimeGate = Readonly<{
   /** The session the call is created with. */
   callSession(session: PreparedModelSession): PreparedModelSession;
-  /** A client event as OpenAI gets it, or null when OpenAI gets none. */
-  outgoing(event: ClientEvent): ClientEvent | null;
-  /**
-   * A server event, then the supplied reply when it answers that event, with the reply's id
-   * and tool for the record.
-   */
-  incoming(raw: RealtimeRaw): Readonly<{
-    raws: readonly RealtimeRaw[];
-    supplied: Readonly<{ responseId: string; toolName: string }> | null;
-  }>;
+  /** A client event as OpenAI gets it. */
+  outgoing(event: ClientEvent): ClientEvent;
 }>;
 
 /** No Gate options: every Realtime message passes as it is. */
 export const openRealtime: RealtimeGate = {
   callSession: (session) => session,
   outgoing: (event) => event,
-  incoming: (raw) => ({ raws: [raw], supplied: null }),
 };
 
 /** The Gate's options one Run applies at its providers' edges. */
@@ -134,11 +125,10 @@ export type GateSession = Readonly<{
 }>;
 
 /**
- * The voice Gate's test options (#1059) for a Run of the input contract given, or null when it
- * applies none. Only a local build plugs them in (`gate.ts`); any other Runtime applies none and
- * holds none of their code.
+ * The voice Gate's test options (#1059) a Run applies, or null when it applies none. Only a local
+ * build plugs them in (`gate.ts`); any other Runtime applies none and holds none of their code.
  */
-export class HostGate extends Context.Service<HostGate, (contract: string) => GateSession | null>()(
+export class HostGate extends Context.Service<HostGate, () => GateSession | null>()(
   "interview/host/HostGate",
 ) {
   static readonly none = Layer.succeed(HostGate, () => null);

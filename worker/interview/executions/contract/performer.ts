@@ -12,17 +12,14 @@
  * Carry out reports the result warnings that carrying out a directive gives rise to, such as
  * what the release cannot observe, in the pass that starts it (D22).
  *
- * An execution says which capabilities it offers, given its settings; Start checks them against
- * what the design requires (D25). What every execution implements whatever the design (its
- * Performer, the playback state, the closing directive, Ending's operations) is the execution
- * contract, not a capability. So is the Run's interruption setting, which every execution
- * honours (D9, `interruption.ts`).
+ * Every execution implements the whole contract whatever the design: its Performer, automatic
+ * replies, tool calls, the playback state, the closing directive and Ending's operations. So is
+ * the Run's interruption setting, which every execution honours (D9, `interruption.ts`).
  *
  * Piece: executions/contract
- * Implements: R12, S4, D25, D22, D9
+ * Implements: R12, S4, D22, D9
  * Plan: ../../../../docs/plans/runtime-target-design.md#stages
  */
-import type { AnyCapability } from "../../capabilities/capability.ts";
 import type { Directive } from "./directives.ts";
 import type { DriverEvent, ResultWarning } from "./events.ts";
 import type { Interruption } from "./interruption.ts";
@@ -83,13 +80,11 @@ export interface Performer<Raw, Command> {
   carryOut(input: CarryOutInput): CarryOut<Raw, Command>;
 }
 
-/** One execution, configured by its settings: makes Performers, and says what it offers. */
+/** One execution, configured by its settings: makes Performers. */
 export interface Execution<Raw, Command> {
   readonly name: string;
   /** Whether the Run lets the participant interrupt the interviewer, which it honours (D9). */
   readonly interruption: Interruption;
-  /** The capabilities it offers, given its settings (D25). */
-  readonly capabilities: readonly AnyCapability[];
   /** The result warnings it may report: package 7's for this execution, by name (D22). */
   readonly resultWarnings: readonly ResultWarning[];
   create(): Performer<Raw, Command>;

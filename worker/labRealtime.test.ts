@@ -2,13 +2,10 @@ import { Schema } from "effect";
 import { originalRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
 import {
-  createQuestionsConversationInput,
   createInterviewConversationInput,
   createGoodbyeConversationInput,
 } from "../src/apps/lab/data/conversationPresets.ts";
 import {
-  questionPromptPresets,
-  nextQuestionDescription,
   goodbyeFinishDescription,
   defaultClosingSentence,
   defaultFinishInterviewDescription,
@@ -167,13 +164,12 @@ describe("Lab connection start boundary", () => {
 });
 
 describe("Lab Worker routes", () => {
-  it("dispatches the exact Questions native configuration through the full Lab Start route", async () => {
+  it("dispatches the exact Goodbye native configuration through the full Lab Start route", async () => {
     const database = createTestLabD1Database();
     const dispatched: unknown[] = [];
 
-    const accepted = createQuestionsConversationInput(
-      questionPromptPresets,
-      nextQuestionDescription,
+    const accepted = createGoodbyeConversationInput(
+      goodbyeInterviewInstructions,
       goodbyeFinishDescription,
       defaultClosingSentence,
       180_000,
@@ -188,9 +184,9 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             attemptId: "93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
             profile: "realtime-v1",
-            connection: { exchangeId: "questions-start", input: { sdp: "controlled-offer" } },
+            connection: { exchangeId: "goodbye-start", input: { sdp: "controlled-offer" } },
             selection: {
-              conversation: { id: "questions-interview", version: 1 },
+              conversation: { id: "goodbye-interview", version: 1 },
               execution: { id: "realtime", version: 1 },
             },
             agentInput: accepted,
@@ -216,7 +212,7 @@ describe("Lab Worker routes", () => {
 
             return Response.json({
               runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
-              exchangeId: "questions-start",
+              exchangeId: "goodbye-start",
               acceptance: "accepted",
               reply: { sdp: "controlled-answer" },
             });
@@ -228,7 +224,7 @@ describe("Lab Worker routes", () => {
         status: 200,
         body: {
           runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
-          exchangeId: "questions-start",
+          exchangeId: "goodbye-start",
           acceptance: "accepted",
           reply: { sdp: "controlled-answer" },
         },
@@ -237,7 +233,7 @@ describe("Lab Worker routes", () => {
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]).toMatchObject({
         selection: {
-          conversation: { id: "questions-interview", version: 1 },
+          conversation: { id: "goodbye-interview", version: 1 },
           execution: { id: "realtime", version: 1 },
         },
         execution: { agentInput: accepted },
@@ -258,7 +254,7 @@ describe("Lab Worker routes", () => {
         body: {
           profile: "realtime-v1",
           selection: {
-            conversation: { id: "questions-interview", version: 1 },
+            conversation: { id: "goodbye-interview", version: 1 },
             execution: { id: "realtime", version: 1 },
           },
           agentInput: accepted,
@@ -1102,17 +1098,13 @@ describe("Lab Worker routes", () => {
       error: "The boundary schema rejected the input",
     },
     {
-      name: "Goodbye input for Questions",
+      name: "the retired Questions Conversation",
       selection: {
         conversation: { id: "questions-interview", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createGoodbyeConversationInput(
-        goodbyeInterviewInstructions,
-        goodbyeFinishDescription,
-        defaultClosingSentence,
-      ),
-      error: "The boundary schema rejected the input",
+      agentInput: { contract: "questions-interview-input/v1", questions: [] },
+      error: "conversation_selection_unavailable",
     },
     {
       name: "an unknown Conversation",

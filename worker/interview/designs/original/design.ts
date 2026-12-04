@@ -3,8 +3,7 @@
  * `finish_interview`. The interviewer speaks first. `finish_interview` and the time limit both
  * close with no farewell: the interviewer's words in flight finish and are the closing's last
  * output (D5, D6, #1227). The closing allowance is the input's optional maximum closing
- * duration, 45 s when the input does not set it, as Product's inputs do not. It requires
- * automatic replies and tool calls.
+ * duration, 45 s when the input does not set it, as Product's inputs do not.
  *
  * Its input contract takes literal instructions only (D24): package 7's provider prompt
  * reference is not carried over, since nothing sends one and a reference has no place in the
@@ -14,8 +13,6 @@
  * Implements: D4, D5, D6, D11, D24, E5
  * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
-import { automaticReply } from "../../capabilities/automaticReply.ts";
-import { toolCalls } from "../../capabilities/toolCalls.ts";
 import {
   defaultMaximumClosingDurationMs,
   noTimers,
@@ -40,14 +37,10 @@ const originalInput = Schema.Struct({
 
 export type OriginalInput = typeof originalInput.Type;
 
-const requires = [automaticReply, toolCalls] as const;
-
-export const originalDesign: Design<null, OriginalInput, typeof requires> = {
+export const originalDesign: Design<null, OriginalInput> = {
   name: "original",
   input: { version: "original-interview-input/v1", schema: originalInput },
   declarations: {
-    requires,
-    taskKinds: [],
     timers: noTimers,
     timeLimitMs: (input) => input.interviewingDurationMs,
     closingAllowanceMs: (input) =>
@@ -55,7 +48,7 @@ export const originalDesign: Design<null, OriginalInput, typeof requires> = {
   },
   start: () => ({
     state: null,
-    opening: [{ kind: "speak", source: { kind: "model" }, inFlight: "finish" }],
+    opening: [{ kind: "speak" }],
   }),
   on: (state, event) =>
     event.kind === "time_limit" || (event.kind === "tool_call" && event.name === "finish_interview")
@@ -70,6 +63,5 @@ export const originalDesign: Design<null, OriginalInput, typeof requires> = {
         description: input.interviewing.toolDescriptions.finish_interview,
       },
     ],
-    replyMode: "automatic",
   }),
 };

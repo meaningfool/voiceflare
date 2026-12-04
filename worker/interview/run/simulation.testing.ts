@@ -15,9 +15,7 @@
  * Implements: none
  * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
-import type { AnyCapability } from "../capabilities/capability.ts";
 import type { DeliveredResult } from "../record/result.ts";
-import type { TaskOperation } from "../tasks/runner.ts";
 import { nextDueAt } from "./clock.ts";
 import type { OutsideEvent, RouteKey } from "./events.ts";
 import { enqueue, type InboxItem } from "./inbox.ts";
@@ -25,15 +23,14 @@ import { runNextPass, type Act, type PassReport, type Run, type Stored } from ".
 import { resumeAfterRestart, startRun, type Refusal, type StartSpec } from "./start.ts";
 
 /**
- * One thing the host sent out, in the order it sends them: a pass's write, then its commands, its
- * task operations and the result it delivers (R2). `source` is the event of the pass that sent
+ * One thing the host sent out, in the order it sends them: a pass's write, then its commands and
+ * the result it delivers (R2). `source` is the event of the pass that sent
  * it, `start` for the Run's creation, or null for a pass whose raw message held no event.
  */
 export type SimulatedOutput<Command> = Readonly<{ source: OutputSource }> &
   (
     | Readonly<{ kind: "write"; stored: Stored }>
     | Readonly<{ kind: "command"; command: Command }>
-    | Readonly<{ kind: "task"; operation: TaskOperation }>
     | Readonly<{ kind: "delivery"; result: DeliveredResult }>
   );
 
@@ -59,7 +56,6 @@ export interface Simulation<Raw, Command> {
   passes(): readonly SimulatedPass<Command>[];
   /** Every command sent, creation's included, in order. */
   commands(): readonly Command[];
-  taskOperations(): readonly TaskOperation[];
   deliveries(): readonly DeliveredResult[];
   /** Everything sent out, creation's included, in the order the host sent it. */
   outputs(): readonly SimulatedOutput<Command>[];
@@ -86,18 +82,11 @@ const presenceReportEveryMs = 5_000;
 const passLimit = 1_000;
 
 function refusalDetail(refusal: Refusal): string {
-  switch (refusal.cause) {
-    case "reply_mode":
-      return "the design requires no reply mode";
-    case "capabilities":
-      return refusal.missing.join(", ");
-    case "input":
-      return refusal.problems.join("; ");
-  }
+  return refusal.problems.join("; ");
 }
 
-export function simulate<State, Input, Caps extends readonly AnyCapability[], Timer, Raw, Command>(
-  spec: StartSpec<State, Input, Caps, Timer, Raw, Command>,
+export function simulate<State, Input, Timer, Raw, Command>(
+  spec: StartSpec<State, Input, Timer, Raw, Command>,
 ): Simulation<Raw, Command> {
   const started = startRun(spec);
 
@@ -109,7 +98,6 @@ export function simulate<State, Input, Caps extends readonly AnyCapability[], Ti
   const writes: Stored[] = [started.write];
   const passes: SimulatedPass<Command>[] = [];
   const commands: Command[] = [...started.act.commands];
-  const taskOperations: TaskOperation[] = [...started.act.tasks];
   const deliveries: DeliveredResult[] = started.act.deliver === null ? [] : [started.act.deliver];
   const outputs: SimulatedOutput<Command>[] = sentOut("start", started.write, started.act);
   let reporting: Readonly<{ mediaPresent: boolean }> | null = { mediaPresent: true };
@@ -128,7 +116,6 @@ export function simulate<State, Input, Caps extends readonly AnyCapability[], Ti
       }
 
       commands.push(...result.act.commands);
-      taskOperations.push(...result.act.tasks);
 
       if (result.act.deliver !== null) deliveries.push(result.act.deliver);
       const sent = sentOut(result.report.event, result.write, result.act);
@@ -158,7 +145,6 @@ export function simulate<State, Input, Caps extends readonly AnyCapability[], Ti
     writes: () => writes,
     passes: () => passes,
     commands: () => commands,
-    taskOperations: () => taskOperations,
     deliveries: () => deliveries,
     outputs: () => outputs,
     enqueue: put,
@@ -229,7 +215,6 @@ function sentOut<Command>(
   return [
     ...(write === null ? [] : [{ source, kind: "write" as const, stored: write }]),
     ...act.commands.map((command) => ({ source, kind: "command" as const, command })),
-    ...act.tasks.map((operation) => ({ source, kind: "task" as const, operation })),
     ...(act.deliver === null ? [] : [{ source, kind: "delivery" as const, result: act.deliver }]),
   ];
 }

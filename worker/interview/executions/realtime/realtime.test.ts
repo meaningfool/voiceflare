@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { automaticReply } from "../../capabilities/automaticReply.ts";
-import { toolCalls } from "../../capabilities/toolCalls.ts";
-import { heldDesign, perTurnDesign, toolDesign } from "../../capabilities/designs.testing.ts";
 import { noTimers, propose, Schema, type Design } from "../../designs/api/design.ts";
-import { toolViewsDesign, toolViewsInput } from "../../designs/api/toolViews.testing.ts";
 import { goodbyeDesign } from "../../designs/goodbye/design.ts";
-import { questionsDesign } from "../../designs/questions/design.ts";
 import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
 import {
@@ -16,6 +11,7 @@ import {
   label,
   labelsSince,
   onRealtime,
+  onSteps,
   openingWrites,
   recorded,
   releaseCommands,
@@ -26,18 +22,42 @@ import {
 import { closingInstruction } from "./closing.ts";
 
 const goodbye = () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
-const questions = () => onRealtime(questionsDesign, sample("questions-interview-input/v1"));
+
+const stepped = () => onSteps();
 
 /** The same designs on a Run that allows interruption (D9). */
 const interruptible = {
   goodbye: () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"), "allowed"),
-  questions: () => onRealtime(questionsDesign, sample("questions-interview-input/v1"), "allowed"),
+  stepped: () => onSteps("allowed"),
 };
 
-const steps = {
-  steps: ["<step 1>", "<step 2>", "<step 3>"],
-  toolDescription: "<tool>",
-  sentence: "<s>",
+type Steps = Readonly<{ steps: readonly string[] }>;
+
+const stepsSchema = Schema.Struct({ steps: Schema.Array(Schema.String) });
+
+const steps = { steps: ["<step 1>", "<step 2>", "<step 3>"] };
+
+const declarations = {
+  timers: noTimers,
+  timeLimitMs: () => 600_000,
+  closingAllowanceMs: () => 10_000,
+};
+
+/** Each turn's end moves to the next step, without asking for anything: OpenAI replies alone. */
+const perTurnDesign: Design<number, Steps> = {
+  name: "per-turn",
+  input: { version: "per-turn/test", schema: stepsSchema },
+  declarations,
+  start: () => ({ state: 0, opening: [] }),
+  on: (step, event) => ({
+    state: event.kind === "participant_turn_ended" ? step + 1 : step,
+    proposal: propose(),
+  }),
+  view: (step, input) => ({
+    stepLabel: `step-${String(step + 1)}`,
+    instructions: input.steps[step] ?? "<after>",
+    tools: [],
+  }),
 };
 
 /** The Run goes live and the opening is asked for, spoken and played. */
@@ -77,7 +97,7 @@ test("X6 · Realtime · the closing instruction is package 7's approved wording,
 });
 
 test("S1 · X7 · Realtime · a committed input item is the commit, under the step current then; its transcript arrives later under the same id and fills the commit's place", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -93,18 +113,12 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
     "usage_reported",
   ]);
   const reply = openai.latest();
-  // The reply moves on before the answer's transcript arrives.
+  // The reply moves on before the answer's transcript arrives: the move's reply waits for it.
   openai.call(reply, "next_question");
+  openai.finish(reply);
   openai.settle();
-  claims.commands([
-    "answer call-1",
-    `cancel ${reply}`,
-    `clear output clear.${reply}`,
-    "update move-2.0: Sample second question instructions., held",
-    "respond move-2.3",
-    "update move-2.5: Sample second question instructions., automatic",
-  ]);
-  claims.writes(["tool_call", ...repeated("usage_reported", 2)]);
+  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
+  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
   openai.transcribe(item, "<answer 1>");
   claims.commands([]);
   claims.writes(["usage_reported", "participant_text_final"]);
@@ -116,42 +130,31 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
   assert.deepEqual(
     sim.stored().record.transcript.map((entry) => ({ role: entry.role, step: entry.step })),
     [
-      { role: "interviewer", step: "question-1" },
-      { role: "participant", step: "question-1" },
-      { role: "interviewer", step: "question-1" },
+      { role: "interviewer", step: "step-1" },
+      { role: "participant", step: "step-1" },
+      { role: "interviewer", step: "step-1" },
     ],
   );
   assert.deepEqual(sim.stored().record.transcript[1], {
     role: "participant",
     commitId: item,
-    step: "question-1",
+    step: "step-1",
     text: "<answer 1>",
     ignored: false,
   });
 });
 
-const automatic = [automaticReply] as const;
-
-/** An automatic step that also asks for a reply, letting the output finish, at a turn's end. */
-const speaksAtTurnEnd: Design<null, null, typeof automatic> = {
+/** A step that also asks for a reply at a turn's end, which lets the output in flight finish. */
+const speaksAtTurnEnd: Design<null, null> = {
   name: "speaks-at-turn-end",
   input: { version: "speaks-at-turn-end/test", schema: Schema.Null },
-  declarations: {
-    requires: automatic,
-    taskKinds: [],
-    timers: noTimers,
-    timeLimitMs: () => 60_000,
-    closingAllowanceMs: () => 10_000,
-  },
+  declarations: { ...declarations, timeLimitMs: () => 60_000 },
   start: () => ({ state: null, opening: [] }),
   on: (state, event) => ({
     state,
-    proposal:
-      event.kind === "participant_turn_ended"
-        ? propose({ kind: "speak", source: { kind: "model" }, inFlight: "finish" })
-        : propose(),
+    proposal: event.kind === "participant_turn_ended" ? propose({ kind: "speak" }) : propose(),
   }),
-  view: () => ({ stepLabel: "speaking", instructions: "<instructions>", replyMode: "automatic" }),
+  view: () => ({ stepLabel: "speaking", instructions: "<instructions>", tools: [] }),
 };
 
 test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end from the view it has; the Design's new view reaches the session after it, and a speak in that pass waits for that reply", () => {
@@ -196,80 +199,7 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   speakingClaims.writes(["output_words_produced", "usage_reported", "output_ended"]);
 });
 
-type Steps = Readonly<{ steps: readonly string[] }>;
-
-const stepsSchema = Schema.Struct({ steps: Schema.Array(Schema.String) });
-
-/** An automatic step whose turn-end pass moves on: it proposes `speak(model, cut)`. */
-const movesAtTurnEnd: Design<number, Steps, typeof automatic> = {
-  name: "moves-at-turn-end",
-  input: { version: "moves-at-turn-end/test", schema: stepsSchema },
-  declarations: {
-    requires: automatic,
-    taskKinds: [],
-    timers: noTimers,
-    timeLimitMs: () => 60_000,
-    closingAllowanceMs: () => 10_000,
-  },
-  start: () => ({ state: 0, opening: [] }),
-  on: (turns, event) =>
-    event.kind === "participant_turn_ended"
-      ? {
-          state: turns + 1,
-          proposal: propose({ kind: "speak", source: { kind: "model" }, inFlight: "cut" }),
-        }
-      : { state: turns, proposal: propose() },
-  view: (turns, input) => ({
-    stepLabel: `step-${String(turns + 1)}`,
-    instructions: input.steps[turns] ?? "<after>",
-    replyMode: "automatic",
-  }),
-};
-
-test("D17 · X1 · X2 · Realtime · a move proposed with cut in the turn-end pass cuts OpenAI's automatic reply, as on Cascade, and asks for the move's reply", () => {
-  const sim = onRealtime(movesAtTurnEnd, { steps: ["<step 1>", "<step 2>"] });
-  const claims = claim(sim, label);
-  const openai = fakeOpenAi(sim);
-  goLive(sim);
-  openai.settle();
-  claims.commands(["call create"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready"]);
-  // OpenAI starts its automatic reply as the turn ends, before the move's update reaches it.
-  openai.turn("<answer>");
-  const automaticReply = openai.latest();
-  claims.commands([
-    "update move-1.0: <step 2>, held",
-    `cancel ${automaticReply}`,
-    `clear output clear.${automaticReply}`,
-  ]);
-  // The reply already cut is filed when OpenAI creates it.
-  claims.writes([
-    "participant_started_speaking",
-    "usage_reported",
-    "participant_turn_ended",
-    "usage_reported",
-    "output_started",
-    "usage_reported",
-    "participant_text_final",
-  ]);
-  openai.settle();
-
-  claims.commands(["respond move-1.3", "update move-1.5: <step 2>, automatic"]);
-  claims.writes(repeated("usage_reported", 2));
-  assert.deepEqual(
-    openai.replies().map(({ instructions }) => instructions),
-    ["<step 1>", "<step 2>"],
-  );
-  assert.deepEqual(sim.stored().record.transcript.at(-1), {
-    role: "interviewer",
-    outputId: automaticReply,
-    step: "step-1",
-    text: "",
-    cut: true,
-  });
-});
-
-test("X2 · Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, in a held step, during a procedure", () => {
+test("X2 · Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, during a procedure, once the closing began", () => {
   const starting = goodbye();
   const startingClaims = claim(starting, label);
   feed(starting, recorded.connected("call-1"), recorded.responseCreated("resp-early", null));
@@ -277,38 +207,77 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
   // Its creation still reports usage (D29).
   startingClaims.writes(["start", "execution_connected", "usage_reported"]);
 
-  const held = onRealtime(heldDesign, steps);
-  const heldClaims = claim(held, label);
-  goLive(held);
-  feed(held, recorded.responseCreated("resp-race", null));
-  heldClaims.commands(["call create", "cancel resp-race", "clear output clear.resp-race"]);
-  heldClaims.writes(["start", "execution_connected", "browser_audio_ready", "usage_reported"]);
-
-  const moving = questions();
+  // The move's reply waits for the reply that called the tool to play out.
+  const moving = stepped();
   const movingClaims = claim(moving, label);
   const openai = fakeOpenAi(moving);
   openingPlayed(moving, openai);
   claimOpening(movingClaims);
   openai.turn("<answer>");
   const reply = openai.latest();
+  openai.speak(reply, ["<reply>"]);
   openai.call(reply, "next_question");
-  movingClaims.commands([
-    "answer call-1",
-    `cancel ${reply}`,
-    `clear output clear.${reply}`,
-    "update move-2.0: Sample second question instructions., held",
-  ]);
-  movingClaims.writes([...turnWrites, "tool_call"]);
+  movingClaims.commands(["answer call-1"]);
+  movingClaims.writes([...turnWrites, "output_words_produced", "tool_call"]);
   feed(moving, recorded.responseCreated("resp-race", null));
-  movingClaims.commands(["cancel resp-race", "clear output clear.resp-race"]);
+  // The reply playing is not cleared with it.
+  movingClaims.commands(["cancel resp-race"]);
   movingClaims.writes(["usage_reported"]);
+
+  // The finish hand-off: a reply OpenAI starts once the closing began never plays.
+  const closing = stepped();
+  const closingClaims = claim(closing, label);
+  const provider = fakeOpenAi(closing);
+  openingPlayed(closing, provider);
+  claimOpening(closingClaims);
+  provider.turn("<answer>");
+  const last = provider.latest();
+  provider.call(last, "next_question");
+  provider.finish(last);
+  provider.settle();
+  provider.reply(provider.latest(), ["<last question>"]);
+  closingClaims.commands([
+    "answer call-1",
+    "update reply-2.1: <step 2>, automatic",
+    "respond reply-2.3",
+  ]);
+  closingClaims.writes([
+    ...turnWrites,
+    "tool_call",
+    "usage_reported",
+    "output_ended",
+    "usage_reported",
+    "output_words_produced",
+    "usage_reported",
+    "output_ended",
+  ]);
+  // The participant answers; the last `next_question` closes, and OpenAI starts a reply of its
+  // own while the closing waits for the reply that called it.
+  provider.turn("<last answer>");
+  const final = provider.latest();
+  provider.call(final, "next_question");
+  feed(closing, recorded.responseCreated("resp-handoff", null));
+  closingClaims.commands([
+    "answer call-2",
+    "update closing.0: -, input closed",
+    "cancel resp-handoff",
+    "clear output clear.resp-handoff",
+  ]);
+  closingClaims.writes([...turnWrites, "tool_call", "usage_reported"]);
+  provider.finish(final);
+  provider.settle();
+  closingClaims.commands([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
+  closingClaims.writes(["usage_reported", "output_ended", ...repeated("usage_reported", 2)]);
+
   // None of them reached the Design or the Record.
   assert.equal(
-    [starting, held, moving].some((sim) =>
+    [starting, moving, closing].some((sim) =>
       sim
         .stored()
         .record.transcript.some(
-          (entry) => entry.role === "interviewer" && entry.outputId === "resp-race",
+          (entry) =>
+            entry.role === "interviewer" &&
+            ["resp-early", "resp-race", "resp-handoff"].includes(entry.outputId),
         ),
     ),
     false,
@@ -316,7 +285,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
 });
 
 test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant speaking over the interviewer: OpenAI does not cut, Carry out does and the Record marks it cut, whatever the design; in closing input is closed", () => {
-  const cuts = [interruptible.goodbye(), interruptible.questions()].map((sim) => {
+  const cuts = [interruptible.goodbye(), interruptible.stepped()].map((sim) => {
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     goLive(sim);
@@ -340,7 +309,7 @@ test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant 
   const entry = { role: "interviewer", outputId: "reply-1", text: "<words so far>", cut: true };
   assert.deepEqual(cuts, [
     { interrupts: false, entry: { ...entry, step: "interviewing" } },
-    { interrupts: false, entry: { ...entry, step: "question-1" } },
+    { interrupts: false, entry: { ...entry, step: "step-1" } },
   ]);
 
   // In closing, turn detection is off: the farewell plays on.
@@ -508,7 +477,8 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
 });
 
 test("X4 · Realtime · every call is answered at once with package 7's fixed output; one not offered, or from a cut output, is recorded only", () => {
-  const sim = questions();
+  // Interruption is allowed, so speech over the interviewer cuts it (X3).
+  const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -518,19 +488,28 @@ test("X4 · Realtime · every call is answered at once with package 7's fixed ou
   claims.writes(turnWrites);
   const reply = openai.latest();
   const before = sim.commands().length;
+  openai.speak(reply, ["<reply>"]);
   openai.call(reply, "lookup");
-  openai.call(reply, "next_question");
-  // The reply was cut by the move; a call it still reports is recorded only, and answered.
+  const over = openai.startSpeaking("<words over the reply>");
+  // The reply was cut; a call it still reports is recorded only, and answered.
   openai.call(reply, "next_question");
   claims.commands([
     "answer call-1",
-    "answer call-2",
     `cancel ${reply}`,
     `clear output clear.${reply}`,
-    "update move-2.0: Sample second question instructions., held",
-    "answer call-3",
+    "answer call-2",
   ]);
-  claims.writes(repeated("tool_call", 3));
+  claims.writes([
+    "output_words_produced",
+    "tool_call",
+    "participant_started_speaking",
+    "tool_call",
+  ]);
+  // The words over the reply are a turn; OpenAI's reply to it calls the tool, as offered.
+  openai.endTurn(over, "<words over the reply>");
+  openai.call(openai.latest(), "next_question");
+  claims.commands(["answer call-3"]);
+  claims.writes([...turnWrites.slice(1), "tool_call"]);
 
   assert.deepEqual(
     sim
@@ -551,14 +530,47 @@ test("X4 · Realtime · every call is answered at once with package 7's fixed ou
     sim.stored().record.toolCalls.map(({ callId, disposition }) => ({ callId, disposition })),
     [
       { callId: "call-1", disposition: "not_offered" },
-      { callId: "call-2", disposition: "to_design" },
-      { callId: "call-3", disposition: "cut_output" },
+      { callId: "call-2", disposition: "cut_output" },
+      { callId: "call-3", disposition: "to_design" },
     ],
   );
 });
 
+/** When the tool-views design moves to its second step: soon after its opening was asked for. */
+const moveOnAfterMs = 1_000;
+
+const MoveOn = Schema.TaggedUnion({ MoveOn: {} });
+
+/**
+ * A design whose tools change with its step: step 1 offers `next_question`; its timer, set with
+ * the opening, moves it to step 2, which offers `finish_interview` instead, without speaking.
+ * Every call it hears changes nothing.
+ */
+const toolViewsDesign: Design<number, Steps, typeof MoveOn.Type> = {
+  name: "tool-views",
+  input: { version: "tool-views/test", schema: stepsSchema },
+  declarations: { ...declarations, timers: MoveOn },
+  start: () => ({
+    state: 1,
+    opening: [
+      { kind: "speak" },
+      {
+        kind: "set_timer",
+        timer: { id: "move-1", body: MoveOn.cases.MoveOn.make({}) },
+        afterMs: moveOnAfterMs,
+      },
+    ],
+  }),
+  on: (step, event) => ({ state: event.kind === "timer_fired" ? 2 : step, proposal: propose() }),
+  view: (step, input) => ({
+    stepLabel: `step-${String(step)}`,
+    instructions: input.steps[step - 1] ?? "",
+    tools: [{ name: step === 1 ? "next_question" : "finish_interview", description: "<tool>" }],
+  }),
+};
+
 test("X4 · Realtime · a call is checked against the view its reply started from, not the current view", () => {
-  const sim = onRealtime(toolViewsDesign, toolViewsInput);
+  const sim = onRealtime(toolViewsDesign, steps);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -573,9 +585,9 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
     "usage_reported",
     "output_words_produced",
   ]);
-  claims.tasks([{ kind: "start", taskId: "move-1", taskKind: "move_on", input: null }]);
-  // The view moves to step 2, which offers finish_interview instead of next_question.
-  sim.send({ source: "task", kind: "task_result", taskId: "move-1", result: null });
+  // The view moves to step 2, which offers finish_interview instead of next_question; with no
+  // procedure running, it reaches the session at once, for the next reply.
+  sim.advance(moveOnAfterMs);
   claims.commands(["update view.1: <step 2>, automatic"]);
   claims.writes([]);
   openai.settle();
@@ -593,96 +605,9 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
   );
 });
 
-const toolsAndTasks = [automaticReply, toolCalls] as const;
-
-type MidMove = Readonly<{ step: number; dropped: boolean }>;
-
-/**
- * Step 1 offers `next_question` and `finish_interview`; `next_question` moves on with a cut and
- * starts a task whose result drops `finish_interview` from the view, whatever the step.
- */
-const dropsMidMove: Design<MidMove, Steps, typeof toolsAndTasks> = {
-  name: "drops-mid-move",
-  input: { version: "drops-mid-move/test", schema: stepsSchema },
-  declarations: {
-    requires: toolsAndTasks,
-    taskKinds: ["drop"],
-    timers: noTimers,
-    timeLimitMs: () => 600_000,
-    closingAllowanceMs: () => 10_000,
-  },
-  start: () => ({
-    state: { step: 1, dropped: false },
-    opening: [{ kind: "speak", source: { kind: "model" }, inFlight: "finish" }],
-  }),
-  on: (state, event) => {
-    if (event.kind === "task_result")
-      return { state: { ...state, dropped: true }, proposal: propose() };
-
-    if (event.kind === "tool_call" && event.name === "next_question")
-      return {
-        state: { ...state, step: state.step + 1 },
-        proposal: propose(
-          { kind: "speak", source: { kind: "model" }, inFlight: "cut" },
-          { kind: "start_task", taskId: "drop-1", taskKind: "drop", input: null },
-        ),
-      };
-
-    return { state, proposal: propose() };
-  },
-  view: (state, input) => ({
-    stepLabel: `step-${String(state.step)}`,
-    instructions: input.steps[state.step - 1] ?? "<after>",
-    tools: [
-      { name: "next_question", description: "<tool>" },
-      ...(state.dropped ? [] : [{ name: "finish_interview", description: "<tool>" }]),
-    ],
-    replyMode: "automatic",
-  }),
-};
-
-test("X4 · Realtime · a call is checked against the session OpenAI acknowledged when its reply started: a tool it still offered reaches the Design, even if the view dropped it during the move", () => {
-  const sim = onRealtime(dropsMidMove, { steps: ["<step 1>", "<step 2>"] });
-  const claims = claim(sim, label);
-  const openai = fakeOpenAi(sim);
-  goLive(sim);
-  openai.settle();
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready", "usage_reported"]);
-  openai.call(openai.latest(), "next_question");
-  claims.commands([
-    "answer call-1",
-    "cancel resp-1",
-    "clear output clear.resp-1",
-    "update move-2.0: <step 2>, held",
-  ]);
-  claims.writes(["tool_call"]);
-  claims.tasks([{ kind: "start", taskId: "drop-1", taskKind: "drop", input: null }]);
-  // The move's update, with finish_interview, is on its way; the view drops it before the reply.
-  sim.send({ source: "task", kind: "task_result", taskId: "drop-1", result: null });
-  claims.commands([]);
-  claims.writes([]);
-  openai.settle();
-  claims.commands(["respond move-2.3", "update move-2.5: <step 2>, automatic"]);
-  claims.writes(repeated("usage_reported", 2));
-  const moved = openai.latest();
-  assert.deepEqual(openai.replies().at(-1)?.tools, ["next_question", "finish_interview"]);
-  openai.call(moved, "finish_interview");
-  claims.commands(["answer call-2"]);
-  claims.writes(["tool_call"]);
-
-  assert.deepEqual(
-    sim.stored().record.toolCalls.map(({ name, disposition }) => ({ name, disposition })),
-    [
-      { name: "next_question", disposition: "to_design" },
-      { name: "finish_interview", disposition: "to_design" },
-    ],
-  );
-});
-
 test("S1 · S4 · Realtime · output stages: requested when Carry out asks, started when OpenAI creates the reply, ended at its end, played when its audio stopped, cut when stopped before", () => {
   // Interruption is allowed, so speech over the interviewer cuts it (X3).
-  const sim = interruptible.questions();
+  const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
 
@@ -720,46 +645,6 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
         { outputId: "resp-2", stage: "cut" },
       ],
     },
-  );
-});
-
-test("X5 · D13 · Realtime · one procedure at a time: a move pre-empts the move in progress at once, and restored values come from the current view", () => {
-  const sim = onRealtime(toolDesign, steps);
-  const claims = claim(sim, label);
-  const openai = fakeOpenAi(sim);
-  goLive(sim);
-  openai.settle();
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready", "usage_reported"]);
-  openai.call(openai.latest(), "next_question");
-  // The first move asks for its reply; before its restore is acknowledged, that reply moves on.
-  openai.answer();
-  openai.answer();
-  claims.commands([
-    "answer call-1",
-    "cancel resp-1",
-    "clear output clear.resp-1",
-    "update move-2.0: <step 2>, held",
-    "respond move-2.3",
-    "update move-2.5: <step 2>, automatic",
-  ]);
-  claims.writes(["tool_call", ...repeated("usage_reported", 2)]);
-  const second = openai.latest();
-  openai.call(second, "next_question");
-  openai.settle();
-
-  claims.writes(["tool_call", ...repeated("usage_reported", 2)]);
-  claims.commands([
-    "answer call-2",
-    `cancel ${second}`,
-    `clear output clear.${second}`,
-    "update move-3.0: <step 3>, held",
-    "respond move-3.3",
-    "update move-3.5: <step 3>, automatic",
-  ]);
-  assert.deepEqual(
-    openai.replies().map(({ instructions }) => instructions),
-    ["<step 1>", "<step 2>", "<step 3>"],
   );
 });
 
@@ -835,7 +720,7 @@ test("X6 · R7 · Realtime · the closing removes the tools and closes input, co
 });
 
 test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an update OpenAI never acknowledges fails the Run 5 s after it was sent, not before", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -843,20 +728,16 @@ test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an u
   openai.turn("<answer>");
   const reply = openai.latest();
   openai.call(reply, "next_question");
-  claims.commands([
-    "answer call-1",
-    `cancel ${reply}`,
-    `clear output clear.${reply}`,
-    "update move-2.0: Sample second question instructions., held",
-  ]);
-  claims.writes([...turnWrites, "tool_call"]);
+  openai.finish(reply);
+  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
+  claims.writes([...turnWrites, "tool_call", "usage_reported", "output_ended"]);
   const movedAt = sim.now();
   sim.advance(4_999);
   claims.commands([]);
   claims.writes([]);
   assert.equal(sim.stored().lifecycle.phase, "live");
   sim.advance(1);
-  // What the move cut needs nothing more: Ending settles input and hangs up.
+  // Nothing plays: Ending settles input and hangs up.
   claims.commands(releaseCommands);
   claims.writes(["provider_failure"]);
 
@@ -873,7 +754,7 @@ test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an u
 });
 
 test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending input closes, nothing new starts and each operation is its commands", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);

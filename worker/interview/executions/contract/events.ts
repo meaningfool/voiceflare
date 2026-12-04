@@ -3,7 +3,7 @@
  * as one closed union. Participant words carry the step current when the input was committed and
  * a commit identity, so the Record can file them by commit order rather than arrival (X7);
  * outputs carry the step current when they were created. Every other event of a Run (browser,
- * clock, task, Runtime) is declared by the piece that produces it and composed in run/.
+ * clock, Runtime) is declared by the piece that produces it and composed in run/.
  *
  * Part of the execution contract:
  *

@@ -25,8 +25,6 @@ export type LabLanguage = "en" | "fr";
 export type LabInterviewConfig = {
   instructions: string;
   finishInterviewDescription?: string | undefined;
-  questionPrompts?: readonly string[] | undefined;
-  nextQuestionDescription?: string | undefined;
   closingSentence?: string | undefined;
   maximumClosingDurationMs?: number | undefined;
   selection?: ConversationSelection | undefined;

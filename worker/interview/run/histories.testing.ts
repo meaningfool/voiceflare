@@ -30,11 +30,9 @@ import {
   isRuntimeTerminalOutcome,
 } from "../../shared/runtimeControllerCallback.ts";
 import type { DesignInput } from "../catalog.ts";
-import type { AnyCapability } from "../capabilities/capability.ts";
 import type { Design } from "../designs/api/design.ts";
 import { goodbyeDesign } from "../designs/goodbye/design.ts";
 import { originalDesign } from "../designs/original/design.ts";
-import { questionsDesign } from "../designs/questions/design.ts";
 import type { RealtimeCommand } from "../executions/realtime/messages.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
@@ -229,8 +227,8 @@ function shortened(contract: string): DesignInput {
   return { ...input, interviewingDurationMs: 20_000, ...closing };
 }
 
-function realtimeWorld<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function realtimeWorld<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   input: DesignInput,
 ): World<RealtimeCommand> {
   const sim = onRealtime(design, input);
@@ -337,9 +335,9 @@ export type Pairing = Readonly<{
   run(history: History): Trace;
 }>;
 
-function pairingsOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
+function pairingsOf<State, Input, Timer>(
   name: string,
-  design: Design<State, Input, Caps, Timer>,
+  design: Design<State, Input, Timer>,
   contract: string,
 ): readonly Pairing[] {
   return [
@@ -355,7 +353,6 @@ function pairingsOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
 export const pairings: readonly Pairing[] = [
   ...pairingsOf("Original", originalDesign, "original-interview-input/v1"),
   ...pairingsOf("Goodbye", goodbyeDesign, "goodbye-interview-input/v1"),
-  ...pairingsOf("Questions", questionsDesign, "questions-interview-input/v1"),
 ];
 
 // Running a history and keeping its trace

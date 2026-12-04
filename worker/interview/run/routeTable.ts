@@ -229,8 +229,8 @@ export const routeTable = [
     record: "yes",
   },
   {
-    event: "Timer fired, the Design's (clock); task result",
-    keys: ["timer_fired:design", "task_result"],
+    event: "Timer fired, the Design's (clock)",
+    keys: ["timer_fired:design"],
     translate: "–",
     design: "yes",
     lifecycle: "applies the proposal",

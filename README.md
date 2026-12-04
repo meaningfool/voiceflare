@@ -42,7 +42,7 @@ the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has three combinations: three interview designs, called
+The Lab's "Conversation and execution" list has two combinations: two interview designs, called
 Conversations, each on Realtime, OpenAI Realtime's one speech-to-speech model, with audio going
 directly between your browser and OpenAI. The Conversations:
 
@@ -50,11 +50,9 @@ directly between your browser and OpenAI. The Conversations:
   closing message and ends the interview.
 - **Dedicated Goodbye.** The interviewer follows its instructions and ends the interview. A fixed
   closing sentence is then spoken.
-- **Questions.** The interviewer asks one question at a time from a list, moves to the next when
-  the participant has answered, and ends with the same fixed closing.
 
-Without the key, each combination is disabled and names it, for example "Questions · Realtime
-(missing OPENAI_API_KEY)". With the key set:
+Without the key, each combination is disabled and names it, for example "Dedicated Goodbye ·
+Realtime (missing OPENAI_API_KEY)". With the key set:
 
 1. Choose a combination. Its editor shows the texts the interview starts from, which you can
    change.

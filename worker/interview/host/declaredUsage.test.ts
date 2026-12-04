@@ -29,7 +29,6 @@ function reporting(usage: readonly UsageEvidence[]): Execution<null, never> {
   return {
     name: "reporting",
     interruption: "not_allowed",
-    capabilities: [],
     resultWarnings: [],
     create: () => performer,
     fresh: () => performer,
