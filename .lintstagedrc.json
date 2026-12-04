@@ -1,0 +1,4 @@
+{
+  "*.{js,cjs,mjs,ts,tsx,json,jsonc,css,md,yml,yaml}": "oxfmt --ignore-path .formatignore --no-error-on-unmatched-pattern",
+  "*.{js,cjs,mjs,ts,tsx}": "effect-tsgo oxlint --no-error-on-unmatched-pattern"
+}

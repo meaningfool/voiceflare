@@ -1,8 +1,4 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": [
-    ".agents/external-skills/install-anti-slop/**",
-    "tools/oxlint/anti-slop/**",
-    "tools/oxlint/boundary-aware/**"
-  ]
+  "ignorePatterns": ["tools/oxlint/boundary-aware/**"]
 }

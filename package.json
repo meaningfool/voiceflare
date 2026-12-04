@@ -4,15 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "pnpm format:check && pnpm lint && pnpm architecture:check && pnpm effect:check && pnpm worker:types:check && pnpm typecheck && pnpm build && pnpm test:run && pnpm test:stack",
+    "check": "pnpm lint && pnpm architecture:check && pnpm effect:check && pnpm worker:types:check && pnpm typecheck && pnpm build && pnpm test:run && pnpm test:stack",
     "dev": "node scripts/dev/dev.ts",
     "keys": "node scripts/dev/keys.ts",
     "build": "vite build --mode lab",
     "format": "oxfmt --ignore-path .formatignore",
     "format:check": "oxfmt --check --ignore-path .formatignore",
-    "lint": "effect-tsgo oxlint --config .oxlint.anti-slop.json .",
+    "lint": "pnpm format:check && effect-tsgo oxlint .",
     "lint:fix": "effect-tsgo oxlint --fix .",
-    "architecture:check": "node scripts/check-interview-design.ts && node tooling/check-typescript-foundation.ts",
+    "architecture:check": "node tooling/check-typescript-foundation.ts",
     "effect:check": "node scripts/check-effect-diagnostics.ts",
     "typecheck": "tsc -b --checkers 1",
     "test": "vitest",
@@ -20,7 +20,9 @@
     "test:stack": "VITEST_MAX_WORKERS=1 vitest run --config stack/vitest.config.ts",
     "test:lab-smoke": "node tests/lab-smoke/run.ts",
     "worker:types:generate": "node scripts/worker-runtime-types.ts",
-    "worker:types:check": "node scripts/worker-runtime-types.ts --check"
+    "worker:types:check": "node scripts/worker-runtime-types.ts --check",
+    "prepare": "husky",
+    "precommit": "lint-staged"
   },
   "dependencies": {
     "ai": "7.0.15",
@@ -55,6 +57,8 @@
     "alchemy": "2.0.0-beta.87",
     "esbuild": "0.28.1",
     "happy-dom": "20.10.2",
+    "husky": "9.1.7",
+    "lint-staged": "16.4.0",
     "oxfmt": "0.77.0",
     "oxlint": "1.91.0",
     "oxlint-tsgolint": "7.0.2006",

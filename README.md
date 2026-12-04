@@ -101,11 +101,32 @@ tests: the unit tests, then the stack tests, which start Runtime and the Lab loc
 and run interviews through them with Runtime's stand-ins for the Cascade providers. It needs no
 provider key and no Cloudflare account.
 
+`pnpm lint` checks the formatting with oxfmt, then runs oxlint with `.oxlintrc.json`, through
+`effect-tsgo` so that Effect's rules run too. Besides the TypeScript and Effect rules, the policy
+holds:
+
+- the boundary rules (`tools/oxlint/boundary-aware/`): raw data, such as a request, a provider's
+  message or a stored row, becomes a typed value once, through an Effect Schema decode;
+- a fence around the interview engine's pure core in `worker/interview/`: outside `host/` and the
+  execution drivers, a module reads no clock, timer, random source or I/O global and keeps no
+  module-level `let` or `var` (`tools/oxlint/runtime-core/`);
+- the engine's import rules, from the
+  [runtime target design](docs/plans/runtime-target-design.md#code-structure): which of its
+  folders may import which, what it imports from outside, and that outside it only Runtime's entry
+  files and tests import it, and only its `host/`.
+
+`pnpm install` also sets up a git pre-commit hook that formats and lints the staged files.
+
 `pnpm test:lab-smoke` runs the Lab in Chromium with Playwright. It builds the Lab page, starts
 Runtime and the Lab on a stage of their own with the Cascade stand-ins and no provider key, and
 checks that the Lab page loads Runtime's combinations, shows Realtime as missing its key, and runs a
 Cascade interview on the stand-ins, with Chromium's fake microphone, to its result in Transcripts.
 It reaches no provider. Install the browser once with `pnpm exec playwright install chromium`.
+
+On GitHub, the Checks workflow runs `pnpm check` and `pnpm test:lab-smoke` on every pull request
+into `main`. The Voice workflow runs the paid live voice suite on OpenAI Realtime with the
+repository's `OPENAI_API_KEY`. It never runs for a pull request: a maintainer starts it by hand,
+on a reviewed branch or commit.
 
 ## How it is built
 
