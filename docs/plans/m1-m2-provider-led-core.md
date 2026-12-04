@@ -1,0 +1,145 @@
+# Provider-led core (M0, M1, M2)
+
+Status: M0, the cutover from EventPulse, is done. M1 is next. M1 and M2 are not built yet.
+
+M0, M1 and M2 introduce **no runtime-led concepts**. They establish a clean, tested, provider-led
+runtime on voiceflare. Do not add speculative hooks for post-M2 features during these milestones;
+the [runtime-led direction](runtime-led-direction.md) note holds what comes after, unshaped. Every
+milestone keeps the [runtime invariants](../invariants.md).
+
+## Decisions this plan follows
+
+- **voiceflare is the upstream repository** for all runtime plans, research and code. Runtime
+  issues are tracked here.
+- **One-time port back to EventPulse after M1.** Once M1 finishes, its pure provider-led Realtime
+  core ports back to EventPulse once. EventPulse stays Realtime-only after that. Any sync after M2
+  is optional and not assumed.
+- **Core names drop "interview" in M1**, before the port-back, since voiceflare covers more than
+  interviews: for example `worker/interview/` becomes `worker/runtime-core/`. The lint plugin is
+  already `tools/oxlint/runtime-core/`.
+- **Local secrets stay in `.dev.vars`**, managed with `pnpm keys`. Varlock was dropped.
+
+---
+
+## Milestone 0: Cutover from EventPulse (done)
+
+Delivered under [#1](https://github.com/meaningfool/voiceflare/issues/1):
+
+1. **Code transfer:** [#2](https://github.com/meaningfool/voiceflare/issues/2). EventPulse's
+   post-Alchemy Runtime and Lab, running locally under Alchemy, with voiceflare's Worker and
+   database names. The pure Vitest core tests are kept, the `stack/` Alchemy harness is trimmed to
+   Runtime and Lab, and one keyless Lab Playwright smoke test replaces the two Lab browser suites.
+   Cascade is kept.
+2. **Home setup:**
+   - [#4](https://github.com/meaningfool/voiceflare/issues/4): the lint policy in one
+     `.oxlintrc.json` (oxfmt, `effect-tsgo oxlint`, the boundary rules, the `runtime-core` fence,
+     and `no-restricted-imports` folder rules in place of the old interview design check), a husky
+     and lint-staged pre-commit hook, and the `checks.yml` and `voice.yml` workflows.
+   - [#3](https://github.com/meaningfool/voiceflare/issues/3): the curated
+     [research](../research/README.md), the [invariants](../invariants.md), this plan, `AGENTS.md`
+     and the [operations guides](../operations/).
+   - Varlock was dropped: local development keeps `.dev.vars` and `pnpm keys`.
+3. **Lean live voice gate:** [#5](https://github.com/meaningfool/voiceflare/issues/5). A small
+   Playwright suite on `@meaningfool/browser-audio-testkit` covers four scenarios (normal finish
+   with and without farewell, Stop mid-speech, time limit, interruption). It passed 7 of 7 on
+   OpenAI Realtime in
+   [voice run 47384721686](https://github.com/meaningfool/voiceflare/actions/runs/47384721686).
+   The leaked-speech test found
+   [#10](https://github.com/meaningfool/voiceflare/issues/10) and stays outside the default run as a
+   known gap.
+
+**M0 exit gate:** `pnpm check` passes (pure tests, the slim Alchemy Durable Object harness, lints,
+types), the keyless Lab smoke test passes, `pnpm dev` runs a live local call,
+`alchemy-cutover-baseline` is tagged, and the four-scenario live voice suite passes on OpenAI
+Realtime.
+
+**Still open:** `alchemy-cutover-baseline` is not tagged yet. The maintainer tags it once a live
+local call through `pnpm dev` is confirmed. It must be tagged before M1 deletes Cascade, because M2
+takes Cascade's provider wire code from it.
+
+---
+
+## Milestone 1: Pure provider-led core on Realtime
+
+Goal: shrink the core down to a clean, minimal provider-led Realtime runtime and port it back to
+EventPulse once.
+
+1. **One provider-led set-up.**
+   - Merge Original and Goodbye into one set-up contract: `instructions`, `finish` tool
+     description, optional `farewell`, and `maximumClosingDurationMs` (default 45 s). No backward
+     compatibility with the old contracts.
+2. **Delete Cascade from the core.**
+   - Remove Cascade execution, Cascade providers, Cascade stand-ins, Lab Cascade panel, catalog
+     entries, and Cascade tests.
+   - The keyless Lab smoke test and the stack tests run their interviews on Runtime's Cascade
+     stand-ins today. Deleting them removes that keyless path, so this step settles how those tests
+     keep running without a provider key.
+3. **Delete capability layer and unused preemptive machinery.**
+   - Remove `capabilities/`, per-capability conformance tests, `requires`, `View<Caps>`,
+     `held_reply`, live `verbatim_sentence`, and the unused `tasks/` runner (`tasks/runner.ts`,
+     `host/tasks.ts`).
+4. **Retire old Questions.**
+   - Delete `designs/questions/`, its Lab preset, and catalog entry.
+5. **Simplify Realtime execution.**
+   - Remove `moveProcedure`, `suppressed` turns, and cutting `speak` (`inFlight: "cut"`). Keep
+     `reply`, `closing`, and `X2` cancellation for the finish hand-off only.
+6. **Fix [#10](https://github.com/meaningfool/voiceflare/issues/10).**
+   - In a `not_allowed` Run, speech that reaches OpenAI while the interviewer speaks does not stop
+     the interviewer's audio, and whenever the interviewer's audio is cleared or truncated, the
+     Record marks the reply cut and keeps only what was heard.
+   - The known-gap test "4. Interruption not allowed ignores leaked speech (known gap #10)" then
+     passes on OpenAI Realtime, loses its `@known-gap` tag and rejoins the default voice run.
+7. **Neutral core naming.**
+   - Rename `worker/interview/` and core internal "interview" references to a neutral runtime name
+     before the port-back. The overrides in `.oxlintrc.json` name the folder and its pieces, so
+     they move with it.
+   - Clean up the comments in `worker/interview/` during the rename, and the same leftovers
+     elsewhere in `worker/` and in `scripts/check-effect-diagnostics.ts`: references to EventPulse's
+     earlier runtime and to its application code, neither of which voiceflare has.
+8. **Retire the runtime target design.**
+   - Delete `docs/plans/runtime-target-design.md` together with the `Plan:` header comments in
+     `worker/interview/` that point to it (106 files today), and update the other files that link
+     to it. Until then it stays, so those links resolve.
+9. **One-time port back to EventPulse.**
+   - Port M1's clean provider-led Realtime core into EventPulse and verify EventPulse's Realtime
+     voice gate passes.
+
+**M1 exit gate:** `pnpm check` passes, keyless Lab smoke test passes, and the four-scenario live
+voice suite passes on OpenAI Realtime (locally or via `voice.yml`), with #10's test back in the
+default run.
+
+---
+
+## Milestone 2: Provider-led everywhere
+
+Goal: fill out the remaining provider-led execution and channel cells (Cascade voice, Realtime
+text, Cascade text) cleanly without adding runtime-led concepts.
+
+1. **Cascade with voice (rebuilt clean for provider-led).**
+   - Smallest working form: one default provider per part (Soniox STT/TTS + Cerebras LLM, pulling
+     proven wire adapters from `alchemy-cutover-baseline`), runtime-enforced `interruption`
+     (`allowed` | `not_allowed`), and decoupled language validation (Start accepts a language tag;
+     each execution validates support against its chosen provider and voice).
+   - Additions: optional second providers (Gradium STT/TTS, OpenAI Responses LLM) with
+     voice/language validation, free stand-in providers (restoring a free path for the live voice
+     E2E suite), and the Lab Cascade panel.
+2. **Realtime in text (Layer 3 behavioral tests).**
+   - First work unit: confirm a text-only OpenAI Realtime session (`output_modalities: ["text"]`)
+     matches voice Realtime on tool calls (`finish`) and closing hand-off.
+   - Build an in-process text driver driven by Vitest with scripted participant turns.
+3. **Cascade in text (Layer 3 behavioral tests).**
+   - Cascade's model half without STT or TTS, driven in-process by Vitest with scripted
+     participant turns.
+4. **Turn timing diagnostics.**
+   - Record turn-end to first-output (first audio on voice, first text on text) on every execution
+     to compare Realtime and Cascade latency directly.
+
+**Explicitly out of M2 (deferred until runtime-led needs them):**
+
+- Simulated LLM participant personas (scripted Vitest turns are sufficient for provider-led).
+- Browser typing UI in the Lab for text channels.
+- Dedicated capstone projects for M1 or M2 (one realistic Lab preset is enough).
+
+**M2 exit gate:** `pnpm check` passes, keyless Lab smoke test passes, Layer 3 scripted text tests
+pass on both Realtime and Cascade, and the four-scenario voice suite passes on Cascade stand-ins
+plus one approved paid run on real Cascade providers.
