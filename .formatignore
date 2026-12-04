@@ -2,6 +2,11 @@
 .env.*
 .dev.vars
 .dev.vars.*
+AGENTS.local.md
+CLAUDE.local.md
+.agents
+.claude
+.codex
 .git
 node_modules
 .alchemy
