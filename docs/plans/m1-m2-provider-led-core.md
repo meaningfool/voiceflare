@@ -93,9 +93,12 @@ EventPulse once.
 7. **Neutral core naming** (done in [#17](https://github.com/meaningfool/voiceflare/issues/17)).
    - The core lives in `worker/runtime-core/`, with its overrides in `.oxlintrc.json`; its
      diagnostics are `run.*`, and its Record's speaker is `agent`.
-   - The comments in the core, elsewhere in `worker/` and in `scripts/check-effect-diagnostics.ts`
-     no longer refer to EventPulse's earlier runtime or to its application code, neither of which
-     voiceflare has.
+   - The comments in the core's modules, elsewhere in `worker/` and in
+     `scripts/check-effect-diagnostics.ts` no longer refer to EventPulse's earlier runtime or to
+     its application code, neither of which voiceflare has. Two traces of that runtime remain: the
+     tests' comparisons with it, which the test suite audit
+     ([#18](https://github.com/meaningfool/voiceflare/issues/18)) reviews, and the code that ends
+     a Run it stored in a Durable Object.
 8. **Retire the runtime target design** (done in
    [#17](https://github.com/meaningfool/voiceflare/issues/17)).
    - The design inherited from EventPulse is deleted, together with the header comments in the
