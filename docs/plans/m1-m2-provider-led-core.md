@@ -53,9 +53,10 @@ types), the keyless Lab smoke test passes, `pnpm dev` runs a live local call,
 `alchemy-cutover-baseline` is tagged, and the four-scenario live voice suite passes on OpenAI
 Realtime.
 
-**Still open:** `alchemy-cutover-baseline` is not tagged yet. The maintainer tags it once a live
-local call through `pnpm dev` is confirmed. It must be tagged before M1 deletes Cascade, because M2
-takes Cascade's provider wire code from it.
+**M0 is done.** `alchemy-cutover-baseline` is an annotated tag on `db5f05a`, the merge of
+[#2](https://github.com/meaningfool/voiceflare/issues/2), after a live local call through
+`pnpm dev` was confirmed. It keeps Cascade's provider wire code reachable after M1 deletes Cascade,
+because M2 takes that code from it.
 
 ---
 
