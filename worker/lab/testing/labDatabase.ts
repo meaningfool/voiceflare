@@ -4,7 +4,6 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
-import { createTestLabD1Database, type TestD1Options } from "../../shared/testing/d1.ts";
 
 /** Effect SQL over a test database, as Lab's Worker reads its database. */
 export const testLabSql = (d1: D1DatabaseCapability) =>
@@ -36,10 +35,3 @@ export const sqlClientOver = (d1: D1DatabaseCapability) =>
       testLabSql(d1),
     ),
   );
-
-/** A fresh Lab database with its migrations applied, and the D1 handle it is read through. */
-export function testLabDatabase(options: TestD1Options = {}) {
-  const handle = createTestLabD1Database(options);
-
-  return { d1: handle.d1, sql: labSqlOver(handle.d1), close: () => handle.close() };
-}

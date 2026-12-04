@@ -23,8 +23,6 @@ type Scripted<A> = Promise<A> | Effect.Effect<A>;
  */
 export type RealtimeDriverScript = Partial<
   Readonly<{
-    normalizeEvent: RealtimeProviderDriver["normalizeEvent"];
-    normalizeRuntimeObservation: RealtimeProviderDriver["normalizeRuntimeObservation"];
     createCall(input: RealtimeCallRequest): Scripted<ProviderOutcome<ProviderCall>>;
     connectSideband(
       input: RealtimeSidebandRequest & Readonly<{ signal: AbortSignal }>,
@@ -55,9 +53,6 @@ export function realtimeTestDriver(script: RealtimeDriverScript = {}): RealtimeD
       const { createCall, connectSideband, hangUp } = script;
 
       return RealtimeDriver.of({
-        normalizeEvent: script.normalizeEvent ?? openAi.normalizeEvent,
-        normalizeRuntimeObservation:
-          script.normalizeRuntimeObservation ?? openAi.normalizeRuntimeObservation,
         createCall:
           createCall === undefined
             ? openAi.createCall

@@ -98,7 +98,7 @@ const receipt = (status: string, storedSnapshot: typeof snapshotRef = snapshotRe
 
 describe("D27 · one delivery attempt over the host's transport", () => {
   it.effect(
-    "D27 · an attempt sends the transcript as package 7's snapshot callback, then the result, and the receiver's matching receipts deliver it",
+    "D27 · an attempt sends the transcript as a snapshot callback, then the result, and the receiver's matching receipts deliver it",
     () =>
       Effect.gen(function* () {
         const { delivery, received } = transport((method) =>
@@ -200,7 +200,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
       outcome: "permanent_refusal",
     },
   ] satisfies ReadonlyArray<Readonly<{ answer: string; reply: () => Answer; outcome: string }>>)(
-    "D27 · the result's attempt classifies $answer as package 7 does",
+    "D27 · the result's attempt classifies $answer",
     ({ reply, outcome }) =>
       Effect.gen(function* () {
         const { delivery } = transport(reply);

@@ -29,7 +29,7 @@ function holds(ids: Invariant["ids"]) {
 }
 
 it.effect(
-  "D12 · R8 · over generated histories on every design and execution, every Run has one outcome and one end reason from Product's lists, set once and kept, and every delivery carries them",
+  "D12 · R8 · over generated histories on every design and execution, every Run has one outcome and one end reason from the delivered lists, set once and kept, and every delivery carries them",
   () => holds("D12 · R8"),
   15_000,
 );

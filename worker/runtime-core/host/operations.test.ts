@@ -68,7 +68,7 @@ type AsSent = {
 
 const asSent = (operations: AsSent) => operations;
 
-describe("D12 · the host's operations decode package 7's requests", () => {
+describe("D12 · the host's operations decode their requests", () => {
   it.effect("D12 · a media report reaches the Run and is answered ok", () =>
     Effect.gen(function* () {
       expect(yield* operate((host) => host.reportMediaReady("run-1"))).toEqual({
@@ -79,7 +79,7 @@ describe("D12 · the host's operations decode package 7's requests", () => {
   );
 
   it.effect(
-    "D12 · a Stop names one of package 7's end reasons, and its source only when it is nonempty text",
+    "D12 · a Stop names one of the end reasons, and its source only when it is nonempty text",
     () =>
       Effect.gen(function* () {
         const stop = (fields: Schema.Json) =>

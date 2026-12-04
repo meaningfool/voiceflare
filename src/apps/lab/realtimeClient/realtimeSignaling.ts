@@ -136,9 +136,6 @@ type RealtimeCallJsonPayload = {
   language?: LabLanguage;
 };
 
-export const LAB_RUN_ID_HEADER = "X-Lab-Run-Id";
-export const LAB_RUN_STARTED_AT_HEADER = "X-Lab-Run-Started-At";
-
 /** The URL of a Run's live events, which the page opens as an `EventSource`. */
 export function buildRuntimeEventsUrl(
   endpointBaseUrl: string,

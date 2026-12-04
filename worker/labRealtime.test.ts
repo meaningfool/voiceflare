@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { labTranscript, labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
 import { runtimeBindingWithCatalogCheck } from "./runtime/testing/runtimeWorkerBinding.ts";
-import { LabRunStart } from "./shared/contracts/labApi.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
 import { loose } from "./shared/testing/schemaReads.ts";
 import {
@@ -59,10 +58,6 @@ function captureLabLogs() {
   };
 }
 
-/** A Start's payload as Lab's API decodes it for the Start's handler: strictly. */
-const decodeLabConnectionStart = <Body>(body: Body) =>
-  Schema.decodeUnknownSync(LabRunStart, { onExcessProperty: "error" })(body);
-
 /** Lab's answer to a Start whose body is `text`, at its real route, and whether Runtime was asked. */
 async function startAtRoute(text: string) {
   const database = createTestLabD1Database();
@@ -100,13 +95,6 @@ describe("Lab connection start boundary", () => {
     agentInput: createProviderLedInput("Ask why"),
   };
 
-  it("returns the owned envelope with opaque connection input", () => {
-    expect(decodeLabConnectionStart(valid)).toEqual(valid);
-
-    const withAgentInput = { ...valid, agentInput: { finishInterviewDescription: 42 } };
-    expect(decodeLabConnectionStart(withAgentInput)).toEqual(withAgentInput);
-  });
-
   const refusal = { status: 400, body: '{\n  "error": "invalid_run_start_request"\n}', asked: 0 };
 
   it.each([
@@ -121,7 +109,6 @@ describe("Lab connection start boundary", () => {
     { ...valid, connection: { input: { token: "opaque" } } },
     { ...valid, connection: { exchangeId: 42 } },
     { ...valid, startupExpiresAt: 123 },
-    { ...valid, maxDurationMs: 60_000 },
     { ...valid, extra: true },
     { ...valid, connection: { exchangeId: "first", extra: true } },
   ])("refuses missing, mistyped, malformed or unowned fields at the real route", async (value) => {
@@ -632,26 +619,38 @@ describe("Lab Worker routes", () => {
     },
   );
 
-  it("reports Lab health and binding shape", async () => {
+  it("reports Lab health and which bindings it has", async () => {
     const database = createTestLabD1Database();
+    const health = async (env: Parameters<typeof labWorker.fetch>[1]) => {
+      const response = await labWorker.fetch(new Request(`${labUrl}/health`), env);
+
+      return { status: response.status, body: await response.json() };
+    };
 
     try {
-      const response = await labWorker.fetch(new Request(`${labUrl}/health`), {
-        LAB_STARTUP_DEADLINE: startupDeadline,
-        LAB_DB: database.d1,
-        RUNTIME_WORKER: {
-          fetch() {
-            return new Response(null, { status: 204 });
-          },
+      await expect(
+        health({
+          LAB_STARTUP_DEADLINE: startupDeadline,
+          LAB_DB: database.d1,
+          RUNTIME_WORKER: { fetch: () => new Response(null, { status: 204 }) },
+        }),
+      ).resolves.toEqual({
+        status: 200,
+        body: {
+          ok: true,
+          service: "lab",
+          hasRuntimeWorkerBinding: true,
+          hasLabDatabaseBinding: true,
         },
       });
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({
-        ok: true,
-        service: "lab",
-        hasRuntimeWorkerBinding: true,
-        hasLabDatabaseBinding: true,
+      await expect(health({ LAB_DB: database.d1 })).resolves.toEqual({
+        status: 200,
+        body: {
+          ok: true,
+          service: "lab",
+          hasRuntimeWorkerBinding: false,
+          hasLabDatabaseBinding: true,
+        },
       });
     } finally {
       database.close();
@@ -837,23 +836,27 @@ describe("Lab Worker routes", () => {
     expect(runtimeFetch).toHaveBeenCalledTimes(1);
   });
 
-  it("reports disconnected Runtime Worker service bindings through Runtime health", async () => {
-    const response = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {
+  it("reports a disconnected or missing Runtime Worker binding through Runtime health", async () => {
+    const unavailable = (reason: string) => ({
+      error: "runtime_worker_unavailable",
+      reason,
+      message: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
+      recovery:
+        "Start the Runtime Worker first, restart the Lab Worker, then check /_api/runtime/health.",
+    });
+    const disconnected = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {
       RUNTIME_WORKER: {
         fetch() {
           throw new Error('Worker "voiceflare-runtime" not found');
         },
       },
     });
+    const missing = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {});
 
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({
-      error: "runtime_worker_unavailable",
-      reason: "service_binding_unavailable",
-      message: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
-      recovery:
-        "Start the Runtime Worker first, restart the Lab Worker, then check /_api/runtime/health.",
-    });
+    expect(disconnected.status).toBe(503);
+    await expect(disconnected.json()).resolves.toEqual(unavailable("service_binding_unavailable"));
+    expect(missing.status).toBe(503);
+    await expect(missing.json()).resolves.toEqual(unavailable("missing_binding"));
   });
 
   it("delegates Realtime call creation to the Runtime Worker service binding", async () => {
@@ -1067,34 +1070,6 @@ describe("Lab Worker routes", () => {
       error: "The boundary schema rejected the input",
     },
     {
-      name: "a retired Original input",
-      selection: providerLedRealtimeSelection,
-      agentInput: {
-        contract: "original-interview-input/v1",
-        interviewingDurationMs: 300_000,
-        interviewing: { instructions: { kind: "literal", text: "Lab prompt" } },
-      },
-      error: "The boundary schema rejected the input",
-    },
-    {
-      name: "the retired Goodbye Conversation",
-      selection: {
-        conversation: { id: "goodbye-interview", version: 1 },
-        execution: { id: "realtime", version: 1 },
-      },
-      agentInput: createProviderLedInput("Lab prompt"),
-      error: "conversation_selection_unavailable",
-    },
-    {
-      name: "the retired Questions Conversation",
-      selection: {
-        conversation: { id: "questions-interview", version: 1 },
-        execution: { id: "realtime", version: 1 },
-      },
-      agentInput: { contract: "questions-interview-input/v1", questions: [] },
-      error: "conversation_selection_unavailable",
-    },
-    {
       name: "an unknown Conversation",
       selection: {
         conversation: { id: "unknown-interview", version: 1 },
@@ -1104,10 +1079,10 @@ describe("Lab Worker routes", () => {
       error: "conversation_selection_unavailable",
     },
     {
-      name: "the retired Cascade execution",
+      name: "an unknown execution",
       selection: {
         conversation: { id: "provider-led", version: 1 },
-        execution: { id: "cascade", version: 1 },
+        execution: { id: "unknown-execution", version: 1 },
       },
       agentInput: createProviderLedInput("Lab prompt"),
       error: "conversation_selection_unavailable",

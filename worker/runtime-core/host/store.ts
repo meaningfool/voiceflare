@@ -64,16 +64,6 @@ export type Loaded =
     }>
   | Readonly<{ kind: "failed"; failure: StoredFailure; start: StoredStart | null }>;
 
-/**
- * A Run package 7's runtime stored in this object before the switch-over, as its tables held it:
- * its run id, its phase and its provider session, when it named them.
- */
-export type Package7Run = Readonly<{
-  runId: string | null;
-  phase: string | null;
-  sessionId: string | null;
-}>;
-
 /** What the store saved for the Run so far: its writes, their bytes and the largest. */
 export type SaveTally = Readonly<{ saves: number; bytes: number; largest: number }>;
 
@@ -98,37 +88,9 @@ export type RunStoreService = Readonly<{
   keepFence(fence: StoredFence): void;
   /** Whether a fence is stored; its presence alone refuses a Start. */
   fenced(): boolean;
-  /**
-   * Ends a Run package 7 stored here, never resuming it: drops package 7's tables in one
-   * transaction and fences its run id, so no Start is accepted on this object again. Null when
-   * package 7 stored nothing here.
-   */
-  retirePackage7(): Package7Run | null;
   /** What this object saved since it woke: each write, a transaction or a statement (D13). */
   saved(): SaveTally;
 }>;
-
-/** Package 7's tables (`worker/runtime/interviewFinalizationRepository.ts` until #1080). */
-const package7Tables = [
-  "runtime_controller_state",
-  "runtime_controller_events",
-  "runtime_provider_event_ids",
-  "runtime_acceptance_fence",
-] as const;
-
-/**
- * Package 7's state row, whichever columns its version created. A Run stored before #982 names its
- * provider session `provider_call_id`: #983 renamed the Durable Object class instead of deleting
- * its state (#1164), so such a Run can still be in the object.
- */
-type Package7Row = Readonly<Record<string, SqlStorageValue>>;
-
-/** A text column of package 7's state row, or null when it is absent or holds no text. */
-function package7Text(row: Package7Row | undefined, column: string): string | null {
-  const value = row?.[column];
-
-  return typeof value === "string" ? value : null;
-}
 
 const schema = [
   "CREATE TABLE IF NOT EXISTS interview_start (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
@@ -298,49 +260,6 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       },
       fenced() {
         return single("interview_fence") !== null;
-      },
-      retirePackage7() {
-        const present = new Set(
-          storage.sql
-            .exec<{ name: string }>(
-              `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${package7Tables
-                .map(() => "?")
-                .join(", ")})`,
-              ...package7Tables,
-            )
-            .toArray()
-            .map(({ name }) => name),
-        );
-
-        if (present.size === 0) return null;
-
-        const state = present.has("runtime_controller_state")
-          ? storage.sql
-              .exec<Package7Row>("SELECT * FROM runtime_controller_state LIMIT 1")
-              .toArray()[0]
-          : undefined;
-
-        const fence = present.has("runtime_acceptance_fence")
-          ? storage.sql
-              .exec<{ run_id: string }>("SELECT run_id FROM runtime_acceptance_fence LIMIT 1")
-              .toArray()[0]
-          : undefined;
-
-        const runId = package7Text(state, "run_id") ?? fence?.run_id ?? null;
-        const row = runId === null ? null : encodeFence({ runId });
-        storage.transactionSync(() => {
-          for (const table of package7Tables) storage.sql.exec(`DROP TABLE IF EXISTS ${table}`);
-
-          if (row !== null)
-            storage.sql.exec("INSERT OR IGNORE INTO interview_fence (id, row) VALUES (1, ?)", row);
-        });
-        counted(row?.length ?? 0);
-
-        return {
-          runId,
-          phase: package7Text(state, "phase"),
-          sessionId: package7Text(state, "session_id") ?? package7Text(state, "provider_call_id"),
-        };
       },
       saved: () => tally,
     });

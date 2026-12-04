@@ -1,14 +1,8 @@
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import { ownStruct } from "../structs.ts";
-import {
-  conversationSelectionSchema,
-  type ConversationSelection,
-} from "./conversationSelection.ts";
-import { runtimeDeliveryTargetSchema, type RuntimeDeliveryTarget } from "./runtimeDelivery.ts";
-import {
-  runtimeConnectionExchangeSchema,
-  type RuntimeConnectionExchange,
-} from "./runtimeConnection.ts";
+import { conversationSelectionSchema } from "./conversationSelection.ts";
+import { runtimeDeliveryTargetSchema } from "./runtimeDelivery.ts";
+import { runtimeConnectionExchangeSchema } from "./runtimeConnection.ts";
 
 export const runtimeReasoningEffortValues = Object.freeze([
   "none",
@@ -100,36 +94,6 @@ export type RuntimeLanguage = typeof languageSchema.Type;
 export type RuntimeDiagnosticsContext = typeof runtimeDiagnosticsContextSchema.Type;
 
 export type RuntimeStartRequest = typeof runtimeStartRequestSchema.Type;
-
-export type ApplicationRuntimeStartInput = Readonly<{
-  runId: string;
-  selection: ConversationSelection;
-  profile: string;
-  connection: RuntimeConnectionExchange;
-  agentInput: typeof agentInputTransportSchema.Type;
-  createdAt?: number;
-  startupExpiresAt: number;
-  reasoningEffort?: RuntimeReasoningEffort | null;
-  deliveryTarget?: RuntimeDeliveryTarget;
-  diagnosticsContext?: RuntimeDiagnosticsContext;
-}>;
-
-export type LabRuntimeStartInput = Readonly<{
-  runId: string;
-  selection: ConversationSelection;
-  profile: string;
-  connection: RuntimeConnectionExchange;
-  instructions?: string;
-  agentInput: typeof agentInputTransportSchema.Type;
-  createdAt?: number;
-  startupExpiresAt: number;
-  reasoningEffort?: RuntimeReasoningEffort | null;
-  executionSettings?: ExecutionSettings;
-  interruption?: RuntimeInterruption;
-  language?: RuntimeLanguage;
-  deliveryTarget?: RuntimeDeliveryTarget;
-  diagnosticsContext?: RuntimeDiagnosticsContext;
-}>;
 
 export type RuntimeStartParseResult =
   | Readonly<{
@@ -247,122 +211,8 @@ export const parseRuntimeStartRequest = (value: unknown): RuntimeStartParseResul
   };
 };
 
-export type ConfiguredInterviewExecutionInput = Readonly<{
-  agentInput: typeof agentInputTransportSchema.Type;
-}>;
-
-export function buildConfiguredInterviewExecution(
-  input: ConfiguredInterviewExecutionInput,
-): InterviewExecution {
-  const parsed = parseInterviewExecution({
-    agentInput: input.agentInput,
-  });
-
-  if (parsed === null) {
-    throw new Error("invalid_configured_interview");
-  }
-
-  return parsed;
-}
-
-export function buildRawInstructionsExecution(
-  instructions: string,
-  agentInput?: typeof agentInputTransportSchema.Type,
-): InterviewExecution {
-  if (instructions.trim().length === 0) throw new Error("blank_raw_instructions");
-
-  if (
-    agentInput !== undefined &&
-    (agentInput === null || typeof agentInput !== "object" || Array.isArray(agentInput))
-  )
-    throw new Error("invalid_execution");
-
-  const parsed = parseInterviewExecution({
-    agentInput: { ...agentInput, instructions },
-  });
-
-  if (parsed === null) {
-    throw new Error("blank_raw_instructions");
-  }
-
-  return parsed;
-}
-
-export function buildApplicationRuntimeStartRequest(
-  input: ApplicationRuntimeStartInput,
-): RuntimeStartRequest {
-  return buildRuntimeStartRequest({
-    ...input,
-    execution: buildConfiguredInterviewExecution(input),
-  });
-}
-
-export function buildLabRuntimeStartRequest(input: LabRuntimeStartInput): RuntimeStartRequest {
-  return buildRuntimeStartRequest({
-    ...input,
-    execution: buildConfiguredInterviewExecution({ agentInput: input.agentInput }),
-  });
-}
-
 export const isReasoningEffort: (value: unknown) => value is RuntimeReasoningEffort =
   Schema.is(reasoningEffortSchema);
-
-type RuntimeStartBuilderInput = Readonly<{
-  runId: string;
-  selection: ConversationSelection;
-  profile: string;
-  connection: RuntimeConnectionExchange;
-  execution: InterviewExecution;
-  createdAt?: number;
-  startupExpiresAt: number;
-  reasoningEffort?: RuntimeReasoningEffort | null;
-  executionSettings?: ExecutionSettings;
-  interruption?: RuntimeInterruption;
-  language?: RuntimeLanguage;
-  deliveryTarget?: RuntimeDeliveryTarget;
-  diagnosticsContext?: RuntimeDiagnosticsContext;
-}>;
-
-type MutableRuntimeStartRequest = {
-  -readonly [Key in keyof RuntimeStartRequest]: RuntimeStartRequest[Key];
-};
-
-function buildRuntimeStartRequest(input: RuntimeStartBuilderInput): RuntimeStartRequest {
-  const candidate: MutableRuntimeStartRequest = {
-    runId: input.runId,
-    selection: input.selection,
-    profile: input.profile,
-    connection: input.connection,
-    execution: input.execution,
-    startupExpiresAt: input.startupExpiresAt,
-  };
-
-  if (input.createdAt !== undefined) candidate.createdAt = input.createdAt;
-
-  if (input.startupExpiresAt !== undefined) candidate.startupExpiresAt = input.startupExpiresAt;
-
-  if (input.reasoningEffort !== undefined) candidate.reasoningEffort = input.reasoningEffort;
-
-  if (input.executionSettings !== undefined) candidate.executionSettings = input.executionSettings;
-
-  if (input.interruption !== undefined) candidate.interruption = input.interruption;
-
-  if (input.language !== undefined) candidate.language = input.language;
-
-  if (input.deliveryTarget !== undefined) candidate.deliveryTarget = input.deliveryTarget;
-
-  if (input.diagnosticsContext !== undefined) {
-    candidate.diagnosticsContext = input.diagnosticsContext;
-  }
-
-  const parsed = parseRuntimeStartRequest(candidate);
-
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-
-  return parsed.value;
-}
 
 type RuntimeStartSchemaIssue = Readonly<{
   path?: ReadonlyArray<PropertyKey | Readonly<{ key: PropertyKey }>> | undefined;

@@ -3,7 +3,6 @@ import { fullRuntime } from "./runtime.local.ts";
 import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";
 import {
   conversationInputSamples,
-  retiredInputs,
   withoutFarewell,
 } from "./runtime-core/designs/api/inputSamples.testing.ts";
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
@@ -291,12 +290,10 @@ it.each(entries)(
           body: { error: "invalid_conversation_input" },
         });
 
-    // The retired Original and Goodbye inputs, and an excess property, are refused.
-    for (const agentInput of [...Object.values(retiredInputs), { ...withoutFarewell, extra: true }])
-      expect(await checkInput({ selection, agentInput })).toEqual({
-        status: 400,
-        body: { error: "invalid_conversation_input" },
-      });
+    // An excess property is refused.
+    expect(
+      await checkInput({ selection, agentInput: { ...withoutFarewell, extra: true } }),
+    ).toEqual({ status: 400, body: { error: "invalid_conversation_input" } });
   },
 );
 
@@ -309,13 +306,6 @@ const labRealtimeSettings = {
   semanticVadEagerness: "high",
   maxOutputTokens: "inf",
   truncation: "disabled",
-};
-
-// The settings the retired Cascade execution took: no combination accepts them.
-const cascadeSettings = {
-  speechInput: { provider: "soniox", endpointSensitivity: -0.5, maxEndpointDelayMs: 2_500 },
-  languageModel: { provider: "openai" },
-  speechOutput: { provider: "soniox", voice: "Nina" },
 };
 
 it.each(entries)(
@@ -331,7 +321,6 @@ it.each(entries)(
     for (const executionSettings of [
       { ...labRealtimeSettings, speed: 2 },
       { ...labRealtimeSettings, extra: true },
-      cascadeSettings,
     ])
       expect(await checkInput({ selection, agentInput, executionSettings })).toEqual(refused);
     expect(await checkInput({ selection, agentInput }, {})).toEqual({
@@ -353,7 +342,7 @@ it.each(entries)(
   },
 );
 
-it("refuses an unknown selection, a retired one, a Cascade one, and a malformed check", async () => {
+it("refuses a selection Runtime does not list, and a malformed check", async () => {
   const agentInput = withoutFarewell;
 
   for (const selection of [
@@ -365,19 +354,9 @@ it("refuses an unknown selection, a retired one, a Cascade one, and a malformed 
       conversation: { id: "provider-led", version: 2 },
       execution: { id: "realtime", version: 1 },
     },
-    // Original and Goodbye are retired: provider-led replaces both.
-    {
-      conversation: { id: "original-interview", version: 1 },
-      execution: { id: "realtime", version: 1 },
-    },
-    {
-      conversation: { id: "goodbye-interview", version: 1 },
-      execution: { id: "realtime", version: 1 },
-    },
-    // Cascade is retired: Runtime lists no combination on it.
     {
       conversation: { id: "provider-led", version: 1 },
-      execution: { id: "cascade", version: 1 },
+      execution: { id: "unknown-execution", version: 1 },
     },
   ])
     expect(await checkInput({ selection, agentInput })).toEqual({

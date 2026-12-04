@@ -33,12 +33,14 @@ stops at the first failure:
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
    Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
-   recorded as `failed_to_start`, the startup deadline's expiry, and a restart's recovery as
-   `runtime_failed`, delivered to Lab.
+   recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
+   and a restart's recovery as `runtime_failed`, delivered to Lab.
 
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
-   connection that acknowledges what Runtime sends, and answers the hang-up. Everything above it,
+   connection that acknowledges what Runtime sends, and answers the hang-up. For the offer the
+   startup deadline's test sends, it opens that side connection 7.5 s before Runtime would stop
+   waiting for it, so Lab's deadline passes well before Runtime's own. Everything above it,
    from the engine to Lab, runs as in a real Run. Only the harness selects it, through the build
    constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`, the Lab smoke test
    and the live voice suite never do.

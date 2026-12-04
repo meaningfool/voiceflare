@@ -10,7 +10,8 @@ import {
   type RealtimeProviderDriver,
   type RealtimeSidebandRequest,
 } from "./openaiRealtimeDriver.ts";
-import { composeRealtimeSession, prepareRealtimeSettings } from "./preparedModelSession.ts";
+import { prepareRealtimeSettings } from "./preparedModelSession.ts";
+import { preparedSession } from "./testing/preparedSession.ts";
 
 /**
  * OpenAI Realtime's provider requests on Effect's HttpClient and Schedule (#1379): what the
@@ -240,7 +241,7 @@ describe("OpenAI Realtime calls over HttpClient", () => {
           driver.createCall({
             apiKey: "sk-test",
             sdp: "v=0",
-            session: composeRealtimeSession(
+            session: preparedSession(
               "run_1",
               {
                 instructions: { kind: "literal", text: "Interview." },

@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { normalizeProviderRuntimeObservation } from "../../../providers/openaiRealtime/providerEvents.ts";
 import {
   normalizeRealtimeUsage,
   normalizeTranscriptionUsage,
 } from "../../../providers/openaiRealtime/usage.ts";
-import {
-  applyRuntimeUsageEvidence,
-  createRuntimeUsageAccounting,
-  sealRuntimeUsage,
-  type ConversationUsageEvidence,
-} from "../../../runtime/runtimeUsage.ts";
 import { sealUsage } from "../../record/usage.ts";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
@@ -25,7 +18,7 @@ import type { RealtimeRaw } from "./messages.ts";
 
 const models = { speechToSpeech: "<speech model>", speechToText: "<transcription model>" };
 
-/** OpenAI's usage of one response, as package 7's usage tests write it. */
+/** OpenAI's usage of one response. */
 const responseUsage = {
   total_tokens: 25,
   input_tokens: 20,
@@ -40,7 +33,7 @@ const responseUsage = {
   output_token_details: { text_tokens: 2, audio_tokens: 3 },
 };
 
-/** OpenAI's usage of one participant transcription, as package 7's usage tests write it. */
+/** OpenAI's usage of one participant transcription. */
 const transcriptionUsage = {
   type: "tokens",
   total_tokens: 7,
@@ -83,7 +76,7 @@ type OpenAiEvent =
 
 /**
  * What the side driver delivers for an OpenAI server event: its fields, with its usage read by
- * package 7's decoders.
+ * OpenAI's usage decoders.
  */
 function delivered(event: OpenAiEvent): RealtimeRaw {
   switch (event.type) {
@@ -116,23 +109,6 @@ function delivered(event: OpenAiEvent): RealtimeRaw {
     case "conversation.item.input_audio_transcription.failed":
       return { type: event.type, item_id: event.item_id };
   }
-}
-
-/** The usage of the same OpenAI events, through package 7's provider events and accounting. */
-function package7Usage(events: readonly OpenAiEvent[]) {
-  const evidence = events.flatMap((event, index): ConversationUsageEvidence[] => {
-    const observation = normalizeProviderRuntimeObservation(
-      JSON.stringify(event),
-      index + 1,
-      false,
-      0,
-      models,
-    );
-
-    return observation !== null && "usage" in observation ? [...(observation.usage ?? [])] : [];
-  });
-
-  return sealRuntimeUsage(applyRuntimeUsageEvidence(createRuntimeUsageAccounting(), evidence));
 }
 
 /**
@@ -198,31 +174,33 @@ const answeredWrites = [
   "output_ended",
 ];
 
-test("D29 · Realtime · each response and each participant transcription reports its usage, and for the same OpenAI events the usage equals package 7's", () => {
-  const usage = recordedUsage(answered, answeredWrites);
+/** The usage `answered` reports: both responses' and the answer's transcription's, summed. */
+const answeredObservations = [
+  ["speech_to_speech", "<speech model>", "cached_input_audio", 8],
+  ["speech_to_speech", "<speech model>", "cached_input_text", 6],
+  ["speech_to_speech", "<speech model>", "output_audio", 6],
+  ["speech_to_speech", "<speech model>", "output_text", 4],
+  ["speech_to_speech", "<speech model>", "uncached_input_audio", 12],
+  ["speech_to_speech", "<speech model>", "uncached_input_text", 14],
+  ["speech_to_text", "<transcription model>", "input_audio", 5],
+  ["speech_to_text", "<transcription model>", "output_text", 2],
+].map(([componentRole, model, measure, quantity]) => ({
+  componentRole,
+  provider: "openai",
+  model,
+  measure,
+  unit: "token",
+  quantity,
+}));
 
-  assert.deepEqual(usage, package7Usage(answered));
-  assert.equal(usage.completeness, "complete");
-  assert.deepEqual(
-    usage.observations.map(({ componentRole, measure, quantity }) => [
-      componentRole,
-      measure,
-      quantity,
-    ]),
-    [
-      ["speech_to_speech", "cached_input_audio", 8],
-      ["speech_to_speech", "cached_input_text", 6],
-      ["speech_to_speech", "output_audio", 6],
-      ["speech_to_speech", "output_text", 4],
-      ["speech_to_speech", "uncached_input_audio", 12],
-      ["speech_to_speech", "uncached_input_text", 14],
-      ["speech_to_text", "input_audio", 5],
-      ["speech_to_text", "output_text", 2],
-    ],
-  );
+test("D29 · Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
+  assert.deepEqual(recordedUsage(answered, answeredWrites), {
+    completeness: "complete",
+    observations: answeredObservations,
+  });
 });
 
-test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each leave the usage incomplete, as package 7's", () => {
+test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
   const cases: readonly Readonly<{ added: readonly OpenAiEvent[]; writes: readonly string[] }>[] = [
     {
       added: [
@@ -256,16 +234,13 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
     },
   ];
 
-  const events = cases.map(({ added }) => [...answered, ...added]);
-
   const usage = cases.map(({ added, writes }) =>
     recordedUsage([...answered, ...added], [...answeredWrites, ...writes]),
   );
 
-  assert.deepEqual(usage, events.map(package7Usage));
   assert.deepEqual(
-    usage.map(({ completeness }) => completeness),
-    ["incomplete", "incomplete", "incomplete"],
+    usage,
+    cases.map(() => ({ completeness: "incomplete", observations: answeredObservations })),
   );
 });
 

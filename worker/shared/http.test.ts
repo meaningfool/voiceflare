@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  clampInteger,
-  corsHeaders,
-  jsonResponse,
-  redactSecrets,
-  safeString,
-  withoutUndefined,
-} from "./http.ts";
+import { corsHeaders, jsonResponse, redactSecrets, safeString, withoutUndefined } from "./http.ts";
 import type { HttpEnvironment } from "./http.ts";
 import { handleHealth } from "./routes/health.ts";
 
@@ -91,8 +84,6 @@ describe("Shared HTTP helpers", () => {
     });
     expect(safeString("  value  ", "fallback")).toBe("value");
     expect(safeString(null, "fallback")).toBe("fallback");
-    expect(clampInteger("750", 2_000, 10_000)).toBe(1_000);
-    expect(clampInteger("25000", 2_000, 10_000)).toBe(10_000);
     expect(withoutUndefined({ kept: true, dropped: undefined })).toEqual({ kept: true });
     expect(redactSecrets(["sk-one", { token: "ek_two" }])).toEqual([
       "sk-redacted",

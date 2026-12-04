@@ -334,7 +334,7 @@ test("E6 · Realtime · a restart while live ends the Run; a fresh Performer car
   claimFirstAnswer(claims);
   const reply = openai.latest();
   openai.speak(reply, ["<reply, half>"]);
-  // The restarted Runtime does not open the side connection again, as package 7's does not.
+  // The restarted Runtime does not open the side connection again.
   openai.loseSide();
   sim.restart();
   claims.commands(releaseCommands);

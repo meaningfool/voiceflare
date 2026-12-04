@@ -5,11 +5,6 @@ const runId = Schema.Trim.check(Schema.isNonEmpty());
 
 const strict = { onExcessProperty: "error" } as const;
 
-export const decodeRuntimeAcceptanceRequest = Schema.decodeUnknownSync(
-  serialized(Schema.Struct({ runId })),
-  strict,
-);
-
 export const decodeRuntimeAcceptanceResponse = Schema.decodeUnknownSync(
   serialized(Schema.Struct({ runId, acceptance: Schema.Literals(["accepted", "not_accepted"]) })),
   strict,

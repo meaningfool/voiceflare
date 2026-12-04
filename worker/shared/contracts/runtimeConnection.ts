@@ -11,13 +11,6 @@ export const runtimeConnectionExchangeSchema = Schema.Struct({
   input: Schema.optionalKey(connectionPayloadSchema),
 });
 
-const validationRequestSchema = Schema.Struct({
-  profile: identity,
-  connection: runtimeConnectionExchangeSchema,
-});
-
-const validationResponseSchema = Schema.Struct({ profile: identity, fingerprint: identity });
-
 const resultSchema = Schema.Struct({
   runId: identity,
   exchangeId: identity,
@@ -32,16 +25,6 @@ const strict = { onExcessProperty: "error" } as const;
 
 export const decodeRuntimeConnectionExchange = Schema.decodeUnknownSync(
   serialized(runtimeConnectionExchangeSchema),
-  strict,
-);
-
-export const decodeRuntimeConnectionValidationRequest = Schema.decodeUnknownSync(
-  serialized(validationRequestSchema),
-  strict,
-);
-
-export const decodeRuntimeConnectionValidationResponse = Schema.decodeUnknownSync(
-  serialized(validationResponseSchema),
   strict,
 );
 
@@ -64,9 +47,5 @@ export type ConnectionSetup = Readonly<{
   /** Decodes the native input and returns its fingerprint. */
   validate(input: ConnectionPayload | undefined): Promise<Readonly<{ fingerprint: string }>>;
 }>;
-
-export type RuntimeConnectionValidationRequest = typeof validationRequestSchema.Type;
-
-export type RuntimeConnectionValidationResponse = typeof validationResponseSchema.Type;
 
 export type RuntimeConnectionResult = typeof resultSchema.Type;

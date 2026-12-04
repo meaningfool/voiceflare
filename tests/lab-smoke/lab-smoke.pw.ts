@@ -25,7 +25,6 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as unavail
     await expect(option).toHaveAttribute("data-disabled", "");
   }
 
-  await expect(page.locator('[data-lab-setting-option$="-cascade"]')).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   // The one setup form: instructions, the `finish` tool's description, an optional farewell that

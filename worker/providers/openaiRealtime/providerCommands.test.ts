@@ -6,7 +6,6 @@ import {
   buildClearOutputCommand,
   buildDisableAutomaticTurnsCommand,
   buildFinalInputCommitCommand,
-  buildInitialInterviewResponseCommand,
 } from "./providerCommands.ts";
 
 describe("provider finalization commands", () => {
@@ -33,10 +32,6 @@ describe("provider finalization commands", () => {
   });
 
   it("builds each remaining provider command with its exact wire fields", () => {
-    expect(buildInitialInterviewResponseCommand(1_234)).toEqual({
-      event_id: "evt_initial_interview_response_1234",
-      type: "response.create",
-    });
     expect(buildClearInputCommand("run-1:4")).toEqual({
       event_id: "run-1:4",
       type: "input_audio_buffer.clear",

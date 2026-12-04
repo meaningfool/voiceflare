@@ -13,18 +13,14 @@ import {
 import { heldClock } from "./testing/heldClock.ts";
 import { openAiDriverOver } from "./testing/testDriver.ts";
 import type { RealtimeEndingCommand } from "./providerOperations.ts";
-import {
-  composeRealtimeSession,
-  prepareRealtimeSettings,
-  type ReasoningEffort,
-} from "./preparedModelSession.ts";
-import { providerFailureText } from "../../runtime/providerOutcomes.ts";
+import { prepareRealtimeSettings, type ReasoningEffort } from "./preparedModelSession.ts";
+import { preparedSession as composeSession } from "./testing/preparedSession.ts";
 
 /** A session prepared through the kit, with one literal prompt and one tool. */
 function preparedSession(
   input: Readonly<{ runId: string; instructions: string; reasoningEffort?: ReasoningEffort }>,
 ) {
-  return composeRealtimeSession(
+  return composeSession(
     input.runId,
     {
       instructions: { kind: "literal", text: input.instructions },
@@ -105,127 +101,6 @@ const advance = (ms: number, step = ms) =>
 const openAi = openAiDriverOver();
 
 describe("OpenAI Realtime provider driver", () => {
-  it("normalizes raw provider events into the Runtime event contract", () => {
-    expect(
-      openAi.normalizeEvent(
-        JSON.stringify({
-          type: "response.output_audio_transcript.done",
-          response_id: "resp_agent_1",
-          item_id: "item_agent_1",
-          output_index: 0,
-          content_index: 0,
-          transcript: "  Thank you for sharing your feedback.  ",
-        }),
-      ),
-    ).toMatchObject({
-      type: "response.output_audio_transcript.done",
-      toolInvocations: [],
-      error: null,
-      diagnosticSummary: {
-        type: "response.output_audio_transcript.done",
-        item_id: "item_agent_1",
-        response_id: "resp_agent_1",
-      },
-      runtimeEventPayload: {
-        providerEventType: "response.output_audio_transcript.done",
-        itemId: "item_agent_1",
-        responseId: "resp_agent_1",
-        outputIndex: 0,
-        contentIndex: 0,
-      },
-    });
-
-    expect(
-      openAi.normalizeEvent(
-        JSON.stringify({
-          type: "response.done",
-          response: {
-            id: "resp_finish",
-            output: [
-              {
-                id: "item_finish",
-                type: "function_call",
-                name: "finish",
-                call_id: "call_finish",
-              },
-            ],
-          },
-        }),
-      ).toolInvocations,
-    ).toEqual([
-      {
-        type: "response.done",
-        toolName: "finish",
-        callId: "call_finish",
-        itemId: "item_finish",
-        responseId: "resp_finish",
-      },
-    ]);
-
-    expect(
-      openAi.normalizeEvent(
-        JSON.stringify({
-          type: "response.done",
-          response: {
-            id: "resp_incomplete_finish",
-            output: [{ type: "function_call", name: "finish" }],
-          },
-        }),
-      ).toolInvocations,
-    ).toEqual([
-      { type: "response.done", toolName: "finish", responseId: "resp_incomplete_finish" },
-    ]);
-
-    expect(
-      openAi.normalizeEvent(
-        JSON.stringify({
-          type: "error",
-          error: {
-            code: "input_audio_buffer_commit_empty",
-            message: "Audio buffer was empty.",
-          },
-        }),
-      ).error,
-    ).toEqual({
-      message: "Audio buffer was empty.",
-      code: "input_audio_buffer_commit_empty",
-      reportAsDegradation: false,
-    });
-  });
-
-  it("preserves final-text mapping when all provider events are observed, and Lab's narrower receipt mode", () => {
-    const input = { sequence: 12, observedAt: 1_700_000_004_000, observeAllProviderEvents: true };
-
-    const raw = JSON.stringify({
-      type: "response.output_text.done",
-      event_id: "text-event",
-      response_id: "response-final",
-      item_id: "item-final",
-      text: "  Final text.  ",
-    });
-
-    expect(openAi.normalizeRuntimeObservation(raw, input)).toEqual({
-      kind: "agent_transcript_finalized",
-      generation: 1,
-      sequence: 12,
-      observedAt: 1_700_000_004_000,
-      providerEventId: "text-event",
-      responseId: "response-final",
-      itemId: "item-final",
-      text: "  Final text.  ",
-    });
-    expect(
-      openAi.normalizeRuntimeObservation(raw, {
-        ...input,
-        observeAllProviderEvents: false,
-      }),
-    ).toBeNull();
-
-    for (const malformed of ["{invalid", new ArrayBuffer(12), JSON.stringify({ type: "" })]) {
-      expect(openAi.normalizeRuntimeObservation(malformed, input)).toBeNull();
-    }
-  });
-
   it.effect("maps a prepared session without adding provider defaults", () =>
     Effect.gen(function* () {
       const session = preparedSession({
@@ -551,9 +426,6 @@ describe("OpenAI Realtime provider driver", () => {
       );
 
       expect(rejectedEvent?.data).not.toHaveProperty("body");
-      expect(result.ok ? "" : providerFailureText(result.failure)).toBe(
-        "session_setup:sideband_call_id_not_found status=404 requestId=req_sideband",
-      );
       expect(result.ok ? [] : Object.keys(result.failure)).toEqual([
         "kind",
         "stage",
@@ -1135,9 +1007,6 @@ describe("OpenAI Realtime provider driver", () => {
           retryable: true,
         },
       });
-      expect(result.ok ? "" : providerFailureText(result.failure)).toBe(
-        "hangup:session_release_failed status=503 requestId=req_hangup_failure",
-      );
       expect(result.ok ? [] : Object.keys(result.failure)).toEqual([
         "kind",
         "stage",

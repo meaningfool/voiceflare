@@ -94,27 +94,6 @@ export async function createRuntimeTranscriptSnapshot(
   };
 }
 
-export function toTranscriptSnapshotRef(
-  snapshot: RuntimeTranscriptSnapshot,
-): RuntimeTranscriptSnapshotRef {
-  return {
-    revision: snapshot.revision,
-    digest: snapshot.digest,
-    turnCount: snapshot.turnCount,
-  };
-}
-
-export function matchesTranscriptSnapshotRef(
-  snapshot: RuntimeTranscriptSnapshot,
-  reference: RuntimeTranscriptSnapshotRef,
-): boolean {
-  return (
-    snapshot.revision === reference.revision &&
-    snapshot.digest === reference.digest &&
-    snapshot.turnCount === reference.turnCount
-  );
-}
-
 export function matchesTranscriptSnapshotIdentity(
   left: RuntimeTranscriptSnapshotRef | null,
   right: RuntimeTranscriptSnapshotRef | null,

@@ -105,7 +105,7 @@ describe("Runtime Transcript callback routes", () => {
     );
   });
 
-  it("rejects unversioned and callback-v1 transcripts, and completions that are not a terminal result, without persistence side effects", async () => {
+  it("refuses a transcript callback in another version or without its snapshot, and a completion that is not a terminal result, storing nothing", async () => {
     const harness = await createCallbackHarness();
     const empty = await snapshot(0, { turns: [] });
 

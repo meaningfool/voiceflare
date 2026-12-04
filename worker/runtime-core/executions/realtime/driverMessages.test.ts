@@ -54,7 +54,7 @@ test("D22 · Realtime · the side driver reads a speech start's event id, so Tra
     item_id: "item-1",
   };
 
-  // As package 7 reads a provider event id (`asOptionalIdentifier`): trimmed, and absent unless
+  // As the provider's event readers read an event id (`asOptionalIdentifier`): trimmed, and absent unless
   // it is a non-blank string. A start without its item is not one Translate can read.
   assert.deepEqual(outcomes, [
     { ...delivered, event_id: "evt-1" },
