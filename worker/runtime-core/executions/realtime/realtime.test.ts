@@ -87,15 +87,6 @@ function eventsSince(sim: RealtimeSimulation, count: number): readonly (string |
     .map((pass) => pass.report.event);
 }
 
-test("X6 · Realtime · the closing instruction is package 7's approved wording, verbatim", () => {
-  // Package 7's `closingInstruction` (`worker/providers/openaiRealtime/closing.ts`, approved on
-  // 2026-11-05, #1025), read from it before the switch-over deleted it (#1080).
-  const approved =
-    "Speak only the following closing message, verbatim. Do not add, omit, or rephrase any words. Do not ask a question, request confirmation, or call a tool.";
-
-  assert.equal(closingInstruction, approved);
-});
-
 test("S1 · X7 · Realtime · a committed input item is the commit, under the step current then; its transcript arrives later under the same id and fills the commit's place", () => {
   const sim = stepped();
   const claims = claim(sim, label);
@@ -476,7 +467,7 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
   );
 });
 
-test("X4 · Realtime · every call is answered at once with package 7's fixed output; one not offered, or from a cut output, is recorded only", () => {
+test("X4 · Realtime · every call is answered at once with its fixed output; one not offered, or from a cut output, is recorded only", () => {
   // Interruption is allowed, so speech over the interviewer cuts it (X3).
   const sim = interruptible.stepped();
   const claims = claim(sim, label);

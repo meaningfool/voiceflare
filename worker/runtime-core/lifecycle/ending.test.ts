@@ -17,7 +17,7 @@ function answer(sim: FakeSimulation, directiveId: string, outcome: "done" | "fai
   sim.raw({ type: "operation_done", directiveId, outcome });
 }
 
-test("D19 · at Ending's cutoff, what is still outstanding fails with package 7's timeout warnings and the Run ends", () => {
+test("D19 · at Ending's cutoff, what is still outstanding fails with its timeout warnings and the Run ends", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -37,7 +37,7 @@ test("D19 · at Ending's cutoff, what is still outstanding fails with package 7'
   ]);
 });
 
-test("D12 · a Stop ends a live Run with the end reason package 7 gives its request: participant_disconnected for a page that left, runtime_failed for a failed application start", () => {
+test("D12 · a Stop ends a live Run with the end reason its request names: participant_disconnected for a page that left, runtime_failed for a failed application start", () => {
   const reasons = (["participant_disconnected", "runtime_failed"] as const).map((cause) => {
     const sim = scenario();
     goLive(sim);
@@ -53,7 +53,7 @@ test("D12 · a Stop ends a live Run with the end reason package 7 gives its requ
   ]);
 });
 
-test("D12 · D22 · a Stop for a failed application start during Ending keeps the reason and adds runtime_failed_during_finalization, as package 7 does", () => {
+test("D12 · D22 · a Stop for a failed application start during Ending keeps the reason and adds runtime_failed_during_finalization", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -187,7 +187,7 @@ test("D20 · R8 · in closing, reports still renew the presence deadline, and ru
   ]);
 });
 
-test("D20 · D6 · a presence deadline due at exactly the time limit: the time limit wins, as in package 7", () => {
+test("D20 · D6 · a presence deadline due at exactly the time limit: the time limit wins", () => {
   const outcomes = (["speak", "close"] as const).map((onTimeLimit) => {
     const sim = scenario({ onTimeLimit }, { ...fakeInput(), timeLimitMs: 15_000 });
     goLive(sim);
@@ -478,7 +478,7 @@ function warningsOf(scenarioSteps: WarningScenario): readonly string[] {
   return sim.deliveries()[0]?.warnings ?? ["<not delivered>"];
 }
 
-test("D22 · closing and Ending produce every warning package 7 produces, under the same names", () => {
+test("D22 · closing and Ending produce each warning in its scenario, and every warning Runtime declares", () => {
   const produced = Object.fromEntries(
     Object.entries(warningScenarios).map(([name, steps]) => [name, warningsOf(steps)]),
   );

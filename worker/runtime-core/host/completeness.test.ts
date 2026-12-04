@@ -1,12 +1,9 @@
 /**
- * The transcript completeness and its reasons in the terminal result Lab and Product receive
- * (`src/browser/runtimeTerminalResult.ts`), compared with package 7's for each case, on Realtime.
- * Each Run is driven through the pure pass runner with the drivers' messages; its
- * result is built as the host builds it, from the Lifecycle and the Record (`terminalResult`).
- *
- * Package 7's values were measured at fd2b58f5 on package 7's Runtime, through its controller
- * with a controlled side connection answering as OpenAI does. They are kept here as fixed values.
- * Realtime names a participant item by OpenAI's item id, which the core's commit carries too.
+ * The transcript completeness and its reasons, and the warnings, in the terminal result Lab
+ * receives (`src/browser/runtimeTerminalResult.ts`), for each way a Realtime Run ends. Each Run
+ * is driven through the pure pass runner with the drivers' messages; its result is built as the
+ * host builds it, from the Lifecycle and the Record (`terminalResult`). Realtime names a
+ * participant item by OpenAI's item id, which the core's commit carries too.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -126,7 +123,7 @@ function sideLost({ sim, openai }: RealtimeRun): void {
 type Case<Run> = Readonly<{
   name: string;
   run(run: Run): void;
-  package7: Completeness;
+  expected: Completeness;
 }>;
 
 /**
@@ -140,7 +137,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.turn("<answer>");
       stop(run.sim);
     },
-    package7: complete,
+    expected: complete,
   },
   {
     name: "Stop while an answer committed before awaits its transcript, which never arrives",
@@ -148,7 +145,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.endTurn(run.openai.startSpeaking(null), null);
       stop(run.sim);
     },
-    package7: incomplete(pending("item-1")),
+    expected: incomplete(pending("item-1")),
   },
   {
     name: "Stop while speech is buffered: its commit's transcript never arrives",
@@ -156,7 +153,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.startSpeaking(null);
       stop(run.sim);
     },
-    package7: incomplete(pending("item-1")),
+    expected: incomplete(pending("item-1")),
   },
   {
     name: "Stop while speech is buffered: its commit is transcribed",
@@ -164,7 +161,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.startSpeaking("<last words>");
       stop(run.sim);
     },
-    package7: complete,
+    expected: complete,
   },
   {
     name: "an answer transcribed with no words",
@@ -172,7 +169,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.endTurn(run.openai.startSpeaking(), "   ");
       stop(run.sim);
     },
-    package7: incomplete(failed("item-1")),
+    expected: incomplete(failed("item-1")),
   },
   {
     name: "an answer whose transcription failed",
@@ -182,7 +179,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       feed(run.sim, recorded.transcriptionFailed(itemId));
       stop(run.sim);
     },
-    package7: incomplete(failed("item-1")),
+    expected: incomplete(failed("item-1")),
   },
   {
     name: "Stop while speech is buffered: OpenAI refuses its commit",
@@ -191,7 +188,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.refuseCommit("another_provider_error");
       stop(run.sim);
     },
-    package7: incomplete(unresolved),
+    expected: incomplete(unresolved),
   },
   {
     name: "Stop while an answer awaits its transcript and speech is buffered: OpenAI refuses the commit",
@@ -201,7 +198,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.refuseCommit("another_provider_error");
       stop(run.sim);
     },
-    package7: incomplete(pending("item-1"), unresolved),
+    expected: incomplete(pending("item-1"), unresolved),
   },
   {
     name: "Stop while an answer awaits its transcript and speech is buffered: neither transcript arrives",
@@ -210,16 +207,16 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.startSpeaking(null);
       stop(run.sim);
     },
-    package7: incomplete(pending("item-1"), pending("item-2")),
+    expected: incomplete(pending("item-1"), pending("item-2")),
   },
-  { name: "a restart while live, nothing heard", run: restart, package7: complete },
+  { name: "a restart while live, nothing heard", run: restart, expected: complete },
   {
     name: "a restart while live, speech buffered",
     run: (run) => {
       run.openai.startSpeaking("<half an answer>");
       restart(run);
     },
-    package7: incomplete(unresolved),
+    expected: incomplete(unresolved),
   },
   {
     name: "a restart while live, an answer awaiting its transcript",
@@ -227,7 +224,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.endTurn(run.openai.startSpeaking(null), null);
       restart(run);
     },
-    package7: incomplete(pending("item-1")),
+    expected: incomplete(pending("item-1")),
   },
   {
     name: "a restart while live, after an answer was transcribed",
@@ -235,16 +232,16 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.turn("<answer>");
       restart(run);
     },
-    package7: complete,
+    expected: complete,
   },
-  { name: "the side connection lost while live, nothing heard", run: sideLost, package7: complete },
+  { name: "the side connection lost while live, nothing heard", run: sideLost, expected: complete },
   {
     name: "the side connection lost while live, speech buffered",
     run: (run) => {
       run.openai.startSpeaking("<half an answer>");
       sideLost(run);
     },
-    package7: incomplete(unresolved),
+    expected: incomplete(unresolved),
   },
   {
     name: "the side connection lost while live, an answer awaiting its transcript",
@@ -252,11 +249,11 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
       run.openai.endTurn(run.openai.startSpeaking(null), null);
       sideLost(run);
     },
-    package7: incomplete(pending("item-1")),
+    expected: incomplete(pending("item-1")),
   },
 ];
 
-test("D12 · D22 · Realtime · the result's transcript completeness and its reasons are package 7's, under the same names, for each case", () => {
+test("D12 · D22 · Realtime · the result's transcript completeness and its reasons, for each way the Run ends", () => {
   const measured = realtimeCases.map(({ name, run }) => {
     const opened = realtimeOpened();
     run(opened);
@@ -266,7 +263,7 @@ test("D12 · D22 · Realtime · the result's transcript completeness and its rea
 
   assert.deepEqual(
     measured,
-    realtimeCases.map(({ name, package7 }) => ({ name, result: package7 })),
+    realtimeCases.map(({ name, expected }) => ({ name, result: expected })),
   );
 });
 
@@ -352,7 +349,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
   ]);
 });
 
-test("D12 · D21 · Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, as package 7's, whatever began the closing", () => {
+test("D12 · D21 · Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, whatever began the closing", () => {
   const measured = (["finish", "the time limit"] as const).map((cause) => {
     const opened = realtimeOpened("with farewell");
     const { sim, openai } = opened;
@@ -411,14 +408,12 @@ function openAiEnds(
 
 /**
  * An interviewer reply that OpenAI ends as cancelled or failed on its own while live, after it
- * streamed words (#1150). Package 7, measured at 87e5b04c through its durable Realtime host with
- * a controlled side connection: the interview ends as interrupted with `runtime_failed` and no
- * warning, whatever the status, and the transcript is complete. Package 7 keeps the reply's words
- * when OpenAI sent the reply's final transcript before its end. Without one it loses them, because
- * it reads no streamed text. The new runtime keeps the streamed words in that case too, as it keeps
- * a cut reply's (X3), so the complete transcript holds what was said.
+ * streamed words (#1150): the Run fails with `runtime_failed` and no warning, whatever the
+ * status, and the transcript is complete. The reply's words are kept whether or not OpenAI sent
+ * its final transcript before its end: without one, the streamed words are kept, as a cut
+ * reply's are (X3).
  */
-test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own while live ends the Run as package 7's and keeps the words it produced", () => {
+test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own while live fails the Run and keeps the words it produced", () => {
   const measured = (["cancelled", "failed"] as const).flatMap((status) =>
     ([true, false] as const).map((finalTranscript) => {
       const opened = realtimeOpened();
@@ -445,7 +440,6 @@ test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own
       completeness: complete,
       turns: kept,
     },
-    // Package 7: ["<question>", "<answer>"], the streamed words lost.
     {
       status: "cancelled",
       finalTranscript: false,
@@ -460,7 +454,6 @@ test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own
       completeness: complete,
       turns: kept,
     },
-    // Package 7: ["<question>", "<answer>"], the streamed words lost.
     {
       status: "failed",
       finalTranscript: false,
@@ -471,7 +464,7 @@ test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own
   ]);
 });
 
-/** The interview's end as Product receives it: its outcome, end reason and warnings. */
+/** The Run's end as Lab receives it: its outcome, end reason and warnings. */
 function productEnd(sim: Readonly<{ stored(): Stored }>): readonly unknown[] {
   const { lifecycle, record } = sim.stored();
 
@@ -556,16 +549,13 @@ function closingReplyEnds(
 }
 
 /**
- * A closing reply OpenAI cancels or fails on its own (#1150, #1154). Package 7, measured at
- * 87e5b04c through its durable Realtime host with a controlled side connection, whatever the
- * status: the interview is interrupted and the reason stays `agent_requested_end`. A farewell's
- * closing reply warns `closing_response_failed`, then `post_end_output_leaked` when its
- * audio had begun: package 7 observes that closing inside its own Ending and counts its audio
- * there as leaked. A finishing reply without farewell warns `agent_output_not_fully_delivered`
- * alone. The transcript keeps the reply's words. Package 7 also reports that transcript incomplete with
- * an evidence gap, where the new runtime reports it complete with the words kept.
+ * A closing reply OpenAI cancels or fails on its own (#1150, #1154), whatever the status: the
+ * interview is interrupted and the reason stays `agent_requested_end`. A farewell's closing reply
+ * warns `closing_response_failed`, then `post_end_output_leaked` when its audio had begun. A
+ * finishing reply without farewell warns `agent_output_not_fully_delivered` alone. The transcript
+ * keeps the reply's words and is complete.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns as package 7's, on a farewell closing and on a closing without farewell", () => {
+test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
   const measured = (["with farewell", "without farewell"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
@@ -593,7 +583,7 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
     { design: "without farewell", status: "failed", ...finishingFailed },
   ]);
 
-  // Package 7: before the closing reply's audio began, nothing leaked.
+  // Before the closing reply's audio began, nothing leaked.
   assert.deepEqual(
     (["cancelled", "failed"] as const).map(
       (status) => closingReplyEnds("with farewell", status, false).end,
@@ -606,11 +596,10 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
 });
 
 /**
- * Where package 7 marks the transcript incomplete and the new runtime, by the decision on #1148,
- * keeps the words and marks it complete: a Realtime reply cut before its final transcript (package
- * 7: `conversation_evidence_gap` and the reply's item pending).
+ * A Realtime reply cut before its final transcript, by Stop or by the side connection's loss,
+ * keeps its streamed words and the transcript is complete (decided on #1148).
  */
-test("D12 · D22 · X3 · the words package 7 leaves pending in these cases are kept, and the transcript is complete", () => {
+test("D12 · D22 · X3 · a reply cut before its final transcript keeps its words, delivered cut, and the transcript is complete", () => {
   const realtime = (["Stop", "the side connection lost"] as const).map((end) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
@@ -653,9 +642,6 @@ test("D12 · D22 · X3 · the words package 7 leaves pending in these cases are 
  * produced and whose text lived only in the lost execution's memory are lost, so the transcript is
  * incomplete with `conversation_evidence_gap`. A reply cut before the restart keeps its words and
  * leaves no gap.
- *
- * Package 7, for comparison, gives the gap and the reply's item pending, measured on this pull
- * request at fd2b58f5; the new runtime does not read OpenAI's item ids (drop 11).
  */
 test("D12 · D14 · D22 · a restart while the interviewer's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
   const realtime = (["in progress", "cut by Stop first"] as const).map((reply) => {
@@ -688,13 +674,9 @@ test("D12 · D14 · D22 · a restart while the interviewer's reply is in progres
 type RestartCase = Readonly<{
   name: string;
   warnings(): readonly ResultWarning[] | undefined;
-  /** Package 7's warnings for the case, in its order, measured at 87e5b04c. */
-  package7: readonly ResultWarning[];
-  /** The warnings package 7 gives that the new runtime does not, and those it adds. */
-  differences: Readonly<{ missing: readonly ResultWarning[]; added: readonly ResultWarning[] }>;
+  /** The result's warnings for the case, in the order they arose. */
+  expected: readonly ResultWarning[];
 }>;
-
-const same = { missing: [], added: [] } as const;
 
 /**
  * The Realtime Run restarts, or loses its side connection, as the case says, then ends; its
@@ -716,19 +698,12 @@ function realtimeRestartWarnings(
 }
 
 /**
- * Package 7 adds each warning as it arises (`addWarning`). After a Realtime restart while live,
- * with its alarms firing when they are due, its release starts at the drain checkpoint, nine
- * seconds after Ending starts, and reports what the side connection may have missed; at the
- * cutoff it gives up the final input that no session settled, and the session's close was never
- * confirmed. A restart during the closing gives the closing's warning first, then the release's.
- * It was measured through package 7's controller with a controlled side connection, firing each
- * alarm when it was due (a probe that fires them a second late skips the drain checkpoint and
- * reverses the two warnings). A side connection lost while live gives the same warnings as a
- * restart while live (decided on #1153).
- *
- * The differences, decided on #1153: the new runtime takes the hang-up's answer as the session's
- * close, so it gives no `session_close_unconfirmed`, and with an answer awaiting its transcript
- * it reports the session closed with that answer pending.
+ * After a Realtime restart while live, Ending's release reports what the side connection may have
+ * missed; with an answer awaiting its transcript, it reports the session closed with that answer
+ * pending; then it gives up the final input that no session settled. The hang-up's answer is the
+ * session's close. A side connection lost while live gives the same warnings as a restart
+ * while live (decided on #1153). A restart during the closing gives the closing's warning first,
+ * then the release's.
  */
 const realtimeLosses = [
   ["a restart while live", restart],
@@ -753,18 +728,13 @@ const restartCases: readonly RestartCase[] = [
             {
               name: `Realtime · ${loss}, ${name}`,
               warnings: realtimeRestartWarnings(before, undefined, lose),
-              package7: [
+              expected: [
                 "provider_observation_gap",
+                ...(name === "an answer awaiting its transcript"
+                  ? (["session_closed_with_pending_input"] as const)
+                  : []),
                 "final_input_may_be_incomplete",
-                "session_close_unconfirmed",
               ],
-              differences: {
-                missing: ["session_close_unconfirmed"],
-                added:
-                  name === "an answer awaiting its transcript"
-                    ? ["session_closed_with_pending_input"]
-                    : [],
-              },
             },
           ]
         : [],
@@ -778,31 +748,13 @@ const restartCases: readonly RestartCase[] = [
       openai.call(openai.latest(), "finish");
       openai.settle();
     }, "with farewell"),
-    package7: ["closing_recovery_uncertain", "provider_observation_gap"],
-    differences: same,
+    expected: ["closing_recovery_uncertain", "provider_observation_gap"],
   },
 ];
 
-test("D22 · D14 · R12 · after a restart, or a Realtime side connection lost while live, the warnings package 7 also gives come in package 7's order, the order in which they arose, and the differences are the ones listed", () => {
-  const measured = restartCases.map(({ name, warnings, package7 }) => {
-    const given = warnings() ?? [];
-
-    return {
-      name,
-      order: given.filter((warning) => package7.includes(warning)),
-      differences: {
-        missing: package7.filter((warning) => !given.includes(warning)),
-        added: given.filter((warning) => !package7.includes(warning)),
-      },
-    };
-  });
-
+test("D22 · D14 · R12 · after a restart, or a Realtime side connection lost while live, the result's warnings come in the order they arose", () => {
   assert.deepEqual(
-    measured,
-    restartCases.map(({ name, package7, differences }) => ({
-      name,
-      order: package7.filter((warning) => !differences.missing.includes(warning)),
-      differences,
-    })),
+    restartCases.map(({ name, warnings }) => ({ name, warnings: warnings() ?? [] })),
+    restartCases.map(({ name, expected }) => ({ name, warnings: expected })),
   );
 });

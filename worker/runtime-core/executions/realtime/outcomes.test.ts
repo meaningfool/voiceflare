@@ -69,7 +69,7 @@ function lastSent(sim: RealtimeSimulation, type: string): string {
 }
 
 test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on its own fails the Run; one already cut ends nothing", () => {
-  // Package 7 ends the interview for each (#1150).
+  // Each ends the interview (#1150).
   const ended = (["failed", "incomplete", "cancelled"] as const).map((status) => {
     const { sim, openai, claims } = openingSpoken();
     feed(sim, recorded.responseDone(openai.latest(), null, status));
@@ -174,7 +174,7 @@ function warningsAfterStop(
 /** Each of Ending's five operations settles. */
 const settled = repeated("ending_operation_outcome", 5);
 
-test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do as done; any other refusal, or a failed transcription of the last answer, keeps package 7's warning", () => {
+test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do as done; any other refusal, or a failed transcription of the last answer, keeps its warning", () => {
   const nothingToDo = warningsAfterStop(
     ({ cancel, commit }) => [
       ...recorded.providerError(cancel, "response_cancel_not_active"),

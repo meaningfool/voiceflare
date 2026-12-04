@@ -113,7 +113,7 @@ test("D14 · a restart in Ending sends again, as the next attempt, only what the
   sim.restart();
 
   // Cancelling out-1 needs the playback state the restart lost: it is settled as uncertain,
-  // which leaves no warning, as in package 7.
+  // which leaves no warning.
   assert.deepEqual(commandsSince(sim, before), [
     endingOperation("ending:discard_later_input#2", "discard_later_input", 2),
     endingOperation("ending:release_session#2", "release_session", 2),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { realtimeResultWarnings as package7Warnings } from "../../../providers/openaiRealtime/warnings.ts";
+import { realtimeResultWarnings as providerWarnings } from "../../../providers/openaiRealtime/warnings.ts";
 import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
@@ -27,7 +27,7 @@ import { closingInstruction } from "./closing.ts";
 import { readHandle } from "./handle.ts";
 import { defaultRealtime } from "./performer.ts";
 
-/** Package 7's drain checkpoint, 9 s after Ending started (`drainCheckpointPeriodMs`, until #1080). */
+/** Ending's drain checkpoint, 9 s after Ending started. */
 const drainCheckpointPeriodMs = 9_000;
 
 const withFarewellRun = () => onRealtime(providerLedDesign, withFarewell);
@@ -83,13 +83,11 @@ function storedHandle(sim: RealtimeSimulation) {
   return readHandle(sim.stored().lifecycle.executionHandle);
 }
 
-test("D22 · Realtime · the result warnings Realtime declares are package 7's Realtime warnings and the warnings package 7's Runtime gives for a session closed with an answer awaiting its transcript and for a closing reply failed after its audio began, under the same names", () => {
-  // Package 7's Runtime adds session_closed_with_pending_input when the session closes with its
-  // active input item set (`reconcileProviderClosureWarnings`), and post_end_output_leaked when
-  // a farewell's closing reply fails after its audio began (#1154); in the core only the Realtime
-  // Performer knows that answer and that audio.
+test("D22 · Realtime · the result warnings Realtime's execution gives are the Realtime provider's, which Runtime's catalog declares, and the warnings for a session closed with an answer awaiting its transcript and for a closing reply failed after its audio began", () => {
+  // The core keeps its own copy of the provider's warnings, which it may not import; only the
+  // Realtime Performer knows the answer the session closed with and the closing reply's audio.
   assert.deepEqual(defaultRealtime.resultWarnings, [
-    ...package7Warnings,
+    ...providerWarnings,
     "session_closed_with_pending_input",
     "post_end_output_leaked",
   ]);
@@ -144,11 +142,10 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
     openai.loseSide();
     sim.restart();
     openai.settle();
-    // Package 7's kit answers every side operation `sideband_unavailable` after a restart and
-    // hangs the exact call up, once the last answer settled when speech was buffered; the
-    // release reports, as it starts, the events the side connection may have missed. A restart
-    // while live leaves the final input unsettled whether or not speech was buffered, as package
-    // 7 warns (measured on #1148 at fd2b58f5: a restart while live with nothing heard).
+    // After a restart every side operation is answered unavailable and the exact call is hung
+    // up, once the last answer settled when speech was buffered; the release reports, as it
+    // starts, the events the side connection may have missed. A restart while live leaves the
+    // final input unsettled whether or not speech was buffered (#1148).
     claims.commands(releaseCommands);
     claims.writes(["restart", ...repeated("ending_operation_outcome", 3)]);
     claims.deliveries(endOf, [{ outcome: "failed", endReason: "runtime_failed" }]);
@@ -181,7 +178,7 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
   ]);
 });
 
-test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback state needed is uncertain without a warning, the rest goes again and the handle answers it, as package 7 settles it", () => {
+test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback state needed is uncertain without a warning, the rest goes again and the handle answers it", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -242,7 +239,7 @@ test("D22 · Realtime · speech that starts after Ending's settlement closed inp
   ]);
 });
 
-test("D22 · Realtime · a speech start that arrives again under an event id the side connection already carried, once Ending's settlement closed input, makes the final input ambiguous, as package 7 warns", () => {
+test("D22 · Realtime · a speech start that arrives again under an event id the side connection already carried, once Ending's settlement closed input, makes the final input ambiguous", () => {
   const warned = (["after", "before"] as const).map((firstHeard) => {
     const sim = stepped();
     const claims = claim(sim, label);
@@ -274,9 +271,8 @@ test("D22 · Realtime · a speech start that arrives again under an event id the
     return delivered(sim).map(({ warnings }) => warnings);
   });
 
-  // Package 7 judges the same start again as ambiguous whether it was first received before or
-  // after Ending closed input (`session.test.ts`: "warns of incomplete final input when speech
-  // starts after Ending closed input").
+  // The same start again is ambiguous whether it was first received before or after Ending
+  // closed input.
   assert.deepEqual(warned, [
     [["final_input_may_be_incomplete", "ambiguous_final_activity"]],
     [["ambiguous_final_activity"]],
@@ -294,7 +290,7 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
     claims.commands(afterAnswerCommands);
     claims.writes(["stop"]);
     // The side connection ends before OpenAI answered any of Ending's operations. The hang-up
-    // was already asked for, so its close is expected, as package 7 reads a close after release.
+    // was already asked for, so its close is expected.
     feed(sim, recorded.sideLost());
     claims.commands([]);
     claims.writes(repeated("ending_operation_outcome", 3));
@@ -348,7 +344,7 @@ test("D22 · Realtime · a side connection that closes before Ending, when nothi
   claims.commands([]);
   claims.writes(repeated("ending_operation_outcome", 4));
   // No session carried the settlement of the last answer: the final input may be incomplete, as
-  // package 7's drain gives it up, after the release reported the gap (`host/completeness.test.ts`).
+  // the drain gives it up, after the release reported the gap (`host/completeness.test.ts`).
   claims.deliveries(summary, [
     {
       outcome: "failed",
@@ -567,7 +563,7 @@ const endedBy = {
   "the closing's end": { outcome: "ended", endReason: "agent_requested_end" },
 } as const satisfies Record<EndCause, unknown>;
 
-test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts: nothing is committed, the call stays up, and its transcript puts the answer in the transcript, as package 7 waits for the answer it holds; for Stop, the time limit, a failure and the closing's end", () => {
+test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts: nothing is committed, the call stays up, and its transcript puts the answer in the transcript; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
     const { sim, openai, claims, itemId, before } = intoEnding(cause);
     openai.settle();
@@ -612,7 +608,7 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
   );
 });
 
-test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribed when Ending starts, whose transcript never arrives: at package 7's drain checkpoint the call is hung up with the answer pending, and the result carries package 7's warnings, before Ending's cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
+test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribed when Ending starts, whose transcript never arrives: at the drain checkpoint the call is hung up with the answer pending, and the result warns of it, before Ending's cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
     const { sim, openai, claims, before } = intoEnding(cause);
     const endingStartedAt = sim.now();
@@ -642,9 +638,9 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
     };
   });
 
-  // Package 7 waits for the answer it holds until its nine-second drain checkpoint, then releases
-  // the session with that answer still awaiting its transcript: it warns that the final input may
-  // be incomplete and that the session closed with input pending.
+  // Ending waits for the answer until its nine-second drain checkpoint, then releases the
+  // session with that answer still awaiting its transcript: it warns that the final input may be
+  // incomplete and that the session closed with input pending.
   assert.deepEqual(
     outcomes,
     endCauses.map((cause) => ({
@@ -685,13 +681,11 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
     awaitedCommit: itemId,
     sideConnectionOpen: true,
   });
-  // As package 7's kit, which holds the answer: no commit, every side operation answered
-  // unavailable, and the call hung up at once, since no transcript can reach the fresh
-  // Performer. The release reports the gap as it starts; the hang-up's answer reports the
-  // session closed with the answer still awaited; the answer's loss with it follows, and with it
-  // the final input that may be incomplete, in the order they arose (D22). Package 7, measured
-  // at 87e5b04c with its alarms firing when due, gives the gap, the incomplete final input and
-  // session_close_unconfirmed: it never sees this session close (`host/completeness.test.ts`).
+  // No commit, every side operation answered unavailable, and the call hung up at once, since
+  // no transcript can reach the fresh Performer. The release reports the gap as it starts; the
+  // hang-up's answer reports the session closed with the answer still awaited; the answer's loss
+  // with it follows, and with it the final input that may be incomplete, in the order they arose
+  // (D22).
   claims.commands([
     "update ending:settle_last_answer#1.turns: -, input closed",
     "clear input ending:discard_later_input#1",
@@ -711,7 +705,7 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   ]);
 });
 
-test("D22 · Realtime · the side connection's possible gap is reported as the release starts, as package 7's release reports it, so a hang-up that never answers before Ending's cutoff keeps it", () => {
+test("D22 · Realtime · the side connection's possible gap is reported as the release starts, so a hang-up that never answers before Ending's cutoff keeps it", () => {
   const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);

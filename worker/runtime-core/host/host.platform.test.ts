@@ -2,7 +2,7 @@
  * The host on workerd (Alchemy's local runtime), reached through Runtime's real methods over the
  * Run controller's typed RPC stub, which the test calls over Runtime's former routes
  * (`worker/runtime/testing/localRuntime.ts`), with the host bound as the Run's controller, and
- * OpenAI replaced by package 7's Realtime test driver and its fake side connection. The test
+ * OpenAI replaced by the Realtime test driver and its fake side connection. The test
  * process plays OpenAI's side of the side connection: it answers each command Carry out sends as
  * OpenAI does, and speaks the replies a scenario needs. Time is the test's: the Worker's clock
  * reads a value the test sets, and the test fires the alarm when it moves the clock past a
@@ -74,7 +74,7 @@ function createPlatform() {
             timestamp: "2040-01-01T00:00:00Z",
           },
           // The suite runs once more with the diagnostic log switched off (`vite.config.ts`).
-          TEST_DIAGNOSTIC_LOG: process.env.EVENTPULSE_TEST_DIAGNOSTIC_LOG ?? "on",
+          TEST_DIAGNOSTIC_LOG: process.env.RUNTIME_TEST_DIAGNOSTIC_LOG ?? "on",
         },
       },
     ],
@@ -214,7 +214,7 @@ beforeAll(async () => {
               authorize: () => Effect.suspend(() => {
                 if (name.includes("authorization-refused")) return Effect.fail(new Error("runtime_delivery_unauthorized"));
                 if (name.includes("authorization-unanswered"))
-                  return Effect.fail(new Error("runtime_delivery_unavailable", { cause: new Error('Worker "eventpulse-lab" not found. Make sure it is running locally.') }));
+                  return Effect.fail(new Error("runtime_delivery_unavailable", { cause: new Error('Worker "voiceflare-lab" not found. Make sure it is running locally.') }));
                 if (name.includes("authorization-broken")) return Effect.fail(new Error("the admission receipt names no runId"));
                 return Effect.void;
               }),
@@ -338,20 +338,6 @@ beforeAll(async () => {
                   ? "CREATE TRIGGER refuse_log BEFORE INSERT ON diagnostic_log BEGIN SELECT RAISE(ABORT, 'storage refused the row'); END"
                   : "DROP TRIGGER IF EXISTS refuse_log");
                 return Response.json({ ok: true });
-              case "/probe/package7": {
-                // Package 7's tables, as its runtime left a Run in them before the switch-over.
-                const tables = () => this.probe.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'runtime_%' ORDER BY name").toArray().map(({ name }) => name);
-                if (request.method === "POST") {
-                  const body = await request.json();
-                  // Before #982, package 7 named the provider session provider_call_id.
-                  const session = body.before982 === true ? "provider_call_id" : "session_id";
-                  this.probe.storage.sql.exec("CREATE TABLE runtime_controller_state (run_id TEXT PRIMARY KEY, controller_identity TEXT NOT NULL, phase TEXT NOT NULL, " + session + " TEXT)");
-                  this.probe.storage.sql.exec("CREATE TABLE runtime_controller_events (id INTEGER PRIMARY KEY, event_name TEXT NOT NULL, payload_json TEXT NOT NULL)");
-                  this.probe.storage.sql.exec("CREATE TABLE runtime_acceptance_fence (run_id TEXT PRIMARY KEY)");
-                  this.probe.storage.sql.exec("INSERT INTO runtime_controller_state (run_id, controller_identity, phase, " + session + ") VALUES (?, 'interview-runtime-controller', ?, ?)", body.runId, body.phase, body.sessionId);
-                }
-                return Response.json(tables());
-              }
               case "/probe/sever":
                 for (const each of runEvidence.sides) each.sever();
                 return Response.json({ ok: true });
@@ -954,8 +940,8 @@ describe("E0 · Realtime · the host on workerd", () => {
     expect(runtimeEvents(stream)).toEqual([
       { name: "session.connected" },
       { name: "runtime.conversation_state", phase: "live", step: "conversation" },
-      // Package 7 tells the browser of its opening's dispatch once the Run is live, with the
-      // command's type and id (measured at 2332efbb, #1170).
+      // The browser is told of the opening's dispatch once the Run is live, with the command's
+      // type and id (#1170).
       { name: "session.control_sent" },
       {
         name: "runtime.ending",
@@ -1438,88 +1424,6 @@ describe("E1 · Realtime · the voice Gate's test options through the host", () 
   });
 });
 
-describe("D14 · Realtime · a Run package 7 stored before the switch-over", () => {
-  it("D14 · Realtime · a Run package 7 left live in the object is ended on waking, never resumed: its tables go, its call is hung up, and no Start is accepted for its run id", async () => {
-    const runId = "host-package7";
-    await setClock(runId, now);
-
-    const seeded = await probe(runId, "package7", {
-      method: "POST",
-      body: JSON.stringify({ runId, phase: "live", sessionId: "rtc_package7" }),
-    });
-
-    expect(await seeded.json()).toEqual([
-      "runtime_acceptance_fence",
-      "runtime_controller_events",
-      "runtime_controller_state",
-    ]);
-
-    await restartRuntime();
-    await setClock(runId, now + 1_000);
-    const answered = await platform.dispatchFetch(controller(runId));
-    expect({ status: answered.status, body: await answered.json() }).toEqual({
-      status: 404,
-      body: { error: "runtime_controller_not_started" },
-    });
-    expect(await (await probe(runId, "package7")).json()).toEqual([]);
-    await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_package7"]);
-
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
-    );
-
-    expect(await started.json()).toMatchObject({
-      acceptance: "not_accepted",
-      error: "runtime_start_not_accepted",
-    });
-    expect((await evidence(runId)).calls).toEqual([]);
-  }, 15_000);
-
-  it("D14 · Realtime · a Run package 7 stored before #982, which #983's class rename kept in the object, is ended on waking: its tables go, its call is hung up, and no Start is accepted for its run id", async () => {
-    // #983 renamed the Durable Object class instead of deleting its state (#1164), so a Run
-    // stored before #982 names its provider session provider_call_id.
-    const runId = "host-package7-before-982";
-    await setClock(runId, now);
-    await probe(runId, "package7", {
-      method: "POST",
-      body: JSON.stringify({ runId, phase: "live", sessionId: "rtc_before_982", before982: true }),
-    });
-
-    await restartRuntime();
-    await setClock(runId, now + 1_000);
-    expect(await (await probe(runId, "package7")).json()).toEqual([]);
-    await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_before_982"]);
-
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
-    );
-
-    expect(await started.json()).toMatchObject({
-      acceptance: "not_accepted",
-      error: "runtime_start_not_accepted",
-    });
-    expect((await evidence(runId)).calls).toEqual([]);
-  }, 15_000);
-
-  it("D14 · Realtime · a Run package 7 had already ended is cleared on waking and no call is hung up", async () => {
-    const runId = "host-package7-ended";
-    await setClock(runId, now);
-    await probe(runId, "package7", {
-      method: "POST",
-      body: JSON.stringify({ runId, phase: "ended", sessionId: "rtc_package7_ended" }),
-    });
-
-    await restartRuntime();
-    await setClock(runId, now + 1_000);
-    expect(await (await probe(runId, "package7")).json()).toEqual([]);
-    expect((await evidence(runId)).hangups).toEqual([]);
-  }, 15_000);
-});
-
 describe("E6 · Realtime · restarts and storage", () => {
   it("E6 · Realtime · a restart while live ends the Run with runtime_failed and hangs up that exact call", async () => {
     const runId = "host-e6";
@@ -1576,15 +1480,14 @@ describe("E6 · Realtime · restarts and storage", () => {
   });
 
   /**
-   * Package 7, measured at 87e5b04c through its durable Realtime host with a controlled side
-   * connection (#1154): a reply OpenAI fails on its own while live records `runtime.live_degraded`
+   * A reply OpenAI fails on its own while live records `runtime.live_degraded`
    * as a session message naming the reply's status; a farewell's closing reply that OpenAI cancels or
    * fails after its audio began records none, and the interview is interrupted, the reason kept,
    * with `closing_response_failed` then `post_end_output_leaked`; a failed finishing reply without a farewell
    * records none either. These Runs' Starts name no diagnostics context, which the records would
    * otherwise begin with (#1156).
    */
-  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records package 7's live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the interview with package 7's warnings", async () => {
+  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the interview with its warnings", async () => {
     const degradations = async (runId: string) =>
       (await diagnostics(runId)).filter(({ type }) => type === "runtime.live_degraded");
 
@@ -1798,8 +1701,8 @@ describe("D20 · Realtime · presence through the host", () => {
   });
 });
 
-describe("D12 · Realtime · a Stop's cause and Product's required stop through the host", () => {
-  it("D12 · Realtime · /complete ends a live Run with the end reason it names, and one asking to end as the agent while live changes nothing, as package 7 answers", async () => {
+describe("D12 · Realtime · a Stop's cause and the application's required stop through the host", () => {
+  it("D12 · Realtime · /complete ends a live Run with the end reason it names, and one asking to end as the agent while live changes nothing", async () => {
     const runId = "host-stop-cause";
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1826,7 +1729,7 @@ describe("D12 · Realtime · a Stop's cause and Product's required stop through 
     });
   });
 
-  it("D12 · Realtime · Product's required stop ends an accepted Run as runtime_failed, hanging up its call", async () => {
+  it("D12 · Realtime · the application's required stop ends an accepted Run as runtime_failed, hanging up its call", async () => {
     const runId = "host-required-stop";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1878,107 +1781,47 @@ describe("D12 · Realtime · a Stop's cause and Product's required stop through 
 });
 
 describe("E7 · Realtime · Start refusals through the host", () => {
-  it("E7 · Realtime · a Start selecting the retired Questions interview is refused, and nothing is created", async () => {
-    const runId = "host-e7";
-    await setClock(runId, now);
-
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(
-        runId,
-        {
-          conversation: { id: "questions-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        { contract: "questions-interview-input/v1", questions: [] },
-      ),
-    );
-
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 409,
-      body: {
-        runId,
-        exchangeId: `exchange-${runId}`,
-        acceptance: "not_accepted",
+  it("E7 · a Start selecting a conversation or an execution Runtime does not list, or a profile no execution accepts, is refused, and nothing is created", async () => {
+    const refusals = [
+      {
+        runId: "host-e7-conversation",
+        body: (runId: string) =>
+          startBody(
+            runId,
+            { ...providerLedSelection, conversation: { id: "unlisted", version: 1 } },
+            withoutFarewellInput(),
+          ),
         error: "conversation_selection_unavailable",
       },
-    });
-    expect((await evidence(runId)).calls).toEqual([]);
-    expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
-  });
+      {
+        runId: "host-e7-execution",
+        body: (runId: string) =>
+          startBody(
+            runId,
+            { ...providerLedSelection, execution: { id: "unlisted", version: 1 } },
+            withoutFarewellInput(),
+          ),
+        error: "conversation_selection_unavailable",
+      },
+      {
+        runId: "host-e7-profile",
+        body: (runId: string) => ({
+          ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+          profile: "unlisted-v1",
+          connection: { exchangeId: `exchange-${runId}`, input: {} },
+        }),
+        error: "connection_profile_unavailable",
+      },
+    ];
 
-  it("E7 · Realtime · the retired Original and Goodbye selections are refused at Start, and nothing is created", async () => {
-    const retired = ["original-interview", "goodbye-interview"].map((id) => ({
-      runId: `host-retired-${id}`,
-      selection: { ...providerLedSelection, conversation: { id, version: 1 } },
-    }));
-
-    for (const { runId, selection } of retired) {
+    for (const { runId, body, error } of refusals) {
       await setClock(runId, now);
-
-      const refused = await post(
-        runId,
-        "connection",
-        startBody(runId, selection, sampleFarewellInput()),
-      );
+      const refused = await post(runId, "connection", body(runId));
 
       expect({ status: refused.status, body: await refused.json() }).toEqual({
         status: 409,
-        body: {
-          runId,
-          exchangeId: `exchange-${runId}`,
-          acceptance: "not_accepted",
-          error: "conversation_selection_unavailable",
-        },
+        body: { runId, exchangeId: `exchange-${runId}`, acceptance: "not_accepted", error },
       });
-      expect((await evidence(runId)).calls).toEqual([]);
-      expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
-    }
-  });
-
-  it("E7 · Cascade is retired: a Start selecting it, or its media profile, is refused, and nothing is created", async () => {
-    const cascadeRun = "host-cascade-selection";
-    const cascadeProfile = "host-cascade-profile";
-    await setClock(cascadeRun, now);
-    await setClock(cascadeProfile, now);
-
-    const bySelection = await post(
-      cascadeRun,
-      "connection",
-      startBody(
-        cascadeRun,
-        { ...providerLedSelection, execution: { id: "cascade", version: 1 } },
-        withoutFarewellInput(),
-      ),
-    );
-
-    const byProfile = await post(cascadeProfile, "connection", {
-      ...startBody(cascadeProfile, providerLedSelection, withoutFarewellInput()),
-      profile: "cascade-media-v1",
-      connection: { exchangeId: `exchange-${cascadeProfile}`, input: {} },
-    });
-
-    expect({ status: bySelection.status, body: await bySelection.json() }).toEqual({
-      status: 409,
-      body: {
-        runId: cascadeRun,
-        exchangeId: `exchange-${cascadeRun}`,
-        acceptance: "not_accepted",
-        error: "conversation_selection_unavailable",
-      },
-    });
-    expect({ status: byProfile.status, body: await byProfile.json() }).toEqual({
-      status: 409,
-      body: {
-        runId: cascadeProfile,
-        exchangeId: `exchange-${cascadeProfile}`,
-        acceptance: "not_accepted",
-        error: "connection_profile_unavailable",
-      },
-    });
-
-    for (const runId of [cascadeRun, cascadeProfile]) {
       expect((await evidence(runId)).calls).toEqual([]);
       expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
     }
@@ -1991,7 +1834,7 @@ describe("E7 · Realtime · Start refusals through the host", () => {
     const refused = await post(
       runId,
       "connection",
-      startBody(runId, providerLedSelection, { contract: "original-interview-input/v1" }),
+      startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" }),
     );
 
     expect({ status: refused.status, body: await refused.json() }).toMatchObject({
@@ -2002,7 +1845,7 @@ describe("E7 · Realtime · Start refusals through the host", () => {
 });
 
 /**
- * Every failure `/connection` answers is recorded as package 7's `runtime.start_failed`, with its
+ * Every failure `/connection` answers is recorded as `runtime.start_failed`, with its
  * code, status, refusal or defect, acceptance and the first startup stage not reached (#1243).
  * The object's log keeps it even when the Start created no Run.
  */
@@ -2044,7 +1887,7 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
         failure: "refusal",
         acceptance: "not_accepted",
         stage: "runtimeAccepted",
-        message: 'Worker "eventpulse-lab" not found. Make sure it is running locally.',
+        message: 'Worker "voiceflare-lab" not found. Make sure it is running locally.',
       },
     ]);
   });
@@ -2178,11 +2021,11 @@ async function attemptsAfterFreeze(runId: string) {
 
 type Delivered = (typeof evidenceSchema)["Type"]["deliveries"][number];
 
-/** A decode in package 7's format, which refuses a field it does not name. */
+/** A decode in the delivered format, which refuses a field it does not name. */
 const strictly = <S extends Schema.Decoder<unknown>>(schema: S) =>
   Schema.decodeUnknownSync(schema, { onExcessProperty: "error" });
 
-/** A delivered body without its usage, which is checked against package 7's format apart. */
+/** A delivered body without its usage, which is checked against its own format apart. */
 function withoutUsage(body: Delivered["body"]) {
   const { runtimeUsage, ...rest } = body;
   expect(() => strictly(runtimeUsageAggregateSchema)(runtimeUsage)).not.toThrow();
@@ -2193,7 +2036,7 @@ function withoutUsage(body: Delivered["body"]) {
 const isCompletion = (callback: string) => callback === "completeRun";
 
 describe("D27 · Realtime · the frozen result delivered through the host", () => {
-  it("D27 · Realtime · once the Run ends its transcript goes out, then package 7's terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the interviewer's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
+  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the interviewer's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
     const runId = "host-delivery";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2255,7 +2098,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
             digest: snapshot.digest,
             turnCount: snapshot.turnCount,
           },
-          // Package 7 marks an item failed when its transcription came back with no words.
+          // An item whose transcription came back with no words is failed.
           transcriptCompleteness: "incomplete",
           transcriptIncompleteReasons: [
             { kind: "eligible_transcript_item_failed", itemId: "item-2", role: "participant" },
@@ -2271,7 +2114,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
       attempts: 1,
     });
 
-    // Each change of the transcript went out live before, as package 7's revisions do.
+    // Each change of the transcript went out live before, as a revision of its own.
     const live = (await evidence(runId)).deliveries
       .filter(({ at }) => at < liveAt + 1_000)
       .map(({ body }) =>
@@ -2352,7 +2195,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     ).toMatchObject({ error: "callback_http_409" });
   });
 
-  it("D27 · Realtime · a Run that never went live delivers package 7's failed-start result, with no transcript", async () => {
+  it("D27 · Realtime · a Run that never went live delivers a failed-start result, with no transcript", async () => {
     const runId = "host-delivery-failed-start";
     await setClock(runId, now);
 
@@ -2386,7 +2229,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
   });
 });
 
-describe("D12 · Realtime · package 7's Stop answers and ending sources through the host", () => {
+describe("D12 · Realtime · Stop's answers and the ending's sources through the host", () => {
   it("D12 · Realtime · /complete before the Run is live changes nothing, and the Run goes live once browser audio is ready", async () => {
     const runId = "host-stop-setup";
     await setClock(runId, now);
@@ -2416,7 +2259,7 @@ describe("D12 · Realtime · package 7's Stop answers and ending sources through
       source: "browser_close",
     },
     {
-      name: "Product's required stop",
+      name: "the application's required stop",
       end: (runId: string) =>
         post(runId, "required-stop", { runId, reason: "application_startup_failed" }),
       source: "application_startup_failed",
@@ -2432,25 +2275,22 @@ describe("D12 · Realtime · package 7's Stop answers and ending sources through
       },
       source: "timebox_alarm",
     },
-  ])(
-    "D12 · Realtime · runtime.ending names package 7's source for $name",
-    async ({ end, source }) => {
-      const runId = `host-source-${source}`;
-      await setClock(runId, now);
-      const { openai, events } = await goLive(
-        runId,
-        providerLedSelection,
-        withoutFarewellInput(10_000),
-      );
-      await end(runId, openai);
-      await settleEnding(runId, openai);
-      expect(
-        runtimeEvents(readEvents(await events)).find(({ name }) => name === "runtime.ending"),
-      ).toMatchObject({ source });
-    },
-  );
+  ])("D12 · Realtime · runtime.ending names the source of $name", async ({ end, source }) => {
+    const runId = `host-source-${source}`;
+    await setClock(runId, now);
+    const { openai, events } = await goLive(
+      runId,
+      providerLedSelection,
+      withoutFarewellInput(10_000),
+    );
+    await end(runId, openai);
+    await settleEnding(runId, openai);
+    expect(
+      runtimeEvents(readEvents(await events)).find(({ name }) => name === "runtime.ending"),
+    ).toMatchObject({ source });
+  });
 
-  it("D12 · Realtime · runtime.ending names the session's loss as package 7 does", async () => {
+  it("D12 · Realtime · runtime.ending names the session's loss as its source", async () => {
     const runId = "host-source-lost";
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2471,8 +2311,8 @@ const startupStages = [
   "liveAt",
 ];
 
-describe("D12 · Realtime · diagnostics under package 7's names", () => {
-  it("D12 · Realtime · /diagnostics answers package 7's records for a Run with a farewell: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
+describe("D12 · Realtime · diagnostics under their declared names", () => {
+  it("D12 · Realtime · /diagnostics answers the records of a Run with a farewell: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
     const runId = "host-diagnostics";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
@@ -2607,19 +2447,16 @@ const degradationsOf = async (runId: string) =>
       Schema.Record(Schema.String, Schema.Unknown).pipe(read)(JSON.parse(payloadJson)),
     );
 
-/**
- * Package 7's records, measured at 87e5b04c through its durable Realtime host with a controlled
- * side connection (#1156; `~/.cache/eventpulse/runs/2026-11-07-runtime-target-1156/`).
- */
-describe("D12 · Realtime · package 7's diagnostics context and failure records through the host", () => {
+/** The diagnostics context and the failure records (#1156). */
+describe("D12 · Realtime · the diagnostics context and failure records through the host", () => {
   /**
-   * Package 7 records an OpenAI error while its Run is live as the Run's degradation, once per
-   * Run, before the error's own record, and the Run stays live: `{ source: "provider", errorText,
+   * An OpenAI error while the Run is live is recorded as the Run's degradation, once per Run,
+   * before the error's own record, and the Run stays live: `{ source: "provider", errorText,
    * code, degradationKind: "provider_error", sessionId }`, after the context. OpenAI's message is
-   * kept as package 7 keeps a diagnostic's text: `"Bad  value.\n  here"` reads `"Bad value.
+   * kept as a diagnostic's text is kept: `"Bad  value.\n  here"` reads `"Bad value.
    * here"`.
    */
-  it("D12 · Realtime · an OpenAI error while live records package 7's provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
+  it("D12 · Realtime · an OpenAI error while live records provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
     const runId = "host-provider-error";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
@@ -2657,13 +2494,13 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7, measured at 87e5b04c (#1160): its Realtime Run is live once the side connection
-   * opens, before the browser's audio is ready, so an OpenAI error and an error event on the side
-   * connection in that window record `provider_error` and `sideband_websocket`. An error with
+   * Once the side connection opens, before the browser's audio is ready (#1160), an OpenAI
+   * error and an error event on the side connection record `provider_error` and
+   * `sideband_websocket`. An error with
    * neither message nor code reads `"OpenAI sideband provider error observed."`, with no code.
    * Each kind is recorded once per Run, so the same failures once live record nothing more.
    */
-  it("D12 · D20 · Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record package 7's provider_error and sideband_websocket, and neither again once live", async () => {
+  it("D12 · D20 · Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record provider_error and sideband_websocket, and neither again once live", async () => {
     const early = "host-provider-error-early";
     await setClock(early, now);
 
@@ -2717,11 +2554,11 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7 records no degradation for OpenAI's answers to Ending's steps
-   * (`input_audio_buffer_commit_empty`, `response_cancel_not_active`). It records an error in a
-   * closing, a farewell's included, and in Ending.
+   * OpenAI's answers to Ending's steps (`input_audio_buffer_commit_empty`,
+   * `response_cancel_not_active`) record no degradation. An error in a closing, a farewell's
+   * included, and in Ending is recorded.
    */
-  it("D12 · Realtime · OpenAI's answers to Ending's steps record none; an error in a farewell closing or in Ending records provider_error, as package 7's", async () => {
+  it("D12 · Realtime · OpenAI's answers to Ending's steps record none; an error in a farewell closing or in Ending records provider_error", async () => {
     const closing = "host-provider-error-closing";
     await setClock(closing, now);
 
@@ -2788,13 +2625,12 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7, measured at 87e5b04c (#1158): an error event on the side connection that no close
-   * follows records `{ source: "realtime_execution", errorText: "OpenAI sideband WebSocket closed
+   * An error event on the side connection that no close follows (#1158) records `{ source: "realtime_execution", errorText: "OpenAI sideband WebSocket closed
    * unexpectedly.", degradationKind: "sideband_websocket", sessionId }`, after the context, once
    * per Run; the Run stays live and goes on reading the connection. Its close still ends the Run
    * as `runtime_failed` (PR #1093's decision).
    */
-  it("D12 · Realtime · an error event on the side connection without its close records package 7's sideband_websocket once; the Run stays live and reads what the connection carries after it, and the close that follows ends it as runtime_failed", async () => {
+  it("D12 · Realtime · an error event on the side connection without its close records sideband_websocket once; the Run stays live and reads what the connection carries after it, and the close that follows ends it as runtime_failed", async () => {
     const runId = "host-side-error";
     await setClock(runId, now);
     const context = labContext(runId);
@@ -2851,10 +2687,10 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7 records the same in a finishing without farewell and in Ending, while the side connection
-   * still admits messages, and the Run goes on in each.
+   * The same is recorded in a finishing without farewell and in Ending, while the side
+   * connection still admits messages, and the Run goes on in each.
    */
-  it("D12 · Realtime · an error event on the side connection in a finishing without farewell or in Ending records package 7's sideband_websocket, and the closing or Ending goes on", async () => {
+  it("D12 · Realtime · an error event on the side connection in a finishing without farewell or in Ending records sideband_websocket, and the closing or Ending goes on", async () => {
     const closing = "host-side-error-closing";
     await setClock(closing, now);
     const finishing = await goLive(closing, providerLedSelection, withoutFarewellInput(), {
@@ -2909,12 +2745,11 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7 keeps every payload as its sanitizer leaves it, measured at 87e5b04c (#1158): the
-   * context's strings and OpenAI's have their whitespace collapsed and secrets redacted, and are
+   * Every payload is kept as the sanitizer leaves it (#1158): the context's strings and OpenAI's have their whitespace collapsed and secrets redacted, and are
    * cut at 500 characters; a payload whose JSON still exceeds 4,000 bytes is replaced by its
    * omission.
    */
-  it("D12 · Realtime · every record's payload is sanitized as package 7 sanitizes it, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
+  it("D12 · Realtime · every record's payload is sanitized, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
     const runId = "host-sanitized";
     await setClock(runId, now);
 
@@ -3034,12 +2869,11 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7, measured at 87e5b04c (#1160): every event it streams to the browser has its data's
-   * secrets redacted (`sk-…` reads `sk-redacted`, `ek_…` reads `ek_redacted`) wherever they are:
+   * Every event streamed to the browser has its data's secrets redacted (#1160) (`sk-…` reads `sk-redacted`, `ek_…` reads `ek_redacted`) wherever they are:
    * a provider event's transcript, ids and error, and the source a Stop named. The provider's
    * event types and reply ids, which the pages read for playback, are kept.
    */
-  it("D12 · Realtime · every browser event's data has its secrets redacted as package 7 redacts it, and the pages' playback fields are kept", async () => {
+  it("D12 · Realtime · every browser event's data has its secrets redacted, and the pages' playback fields are kept", async () => {
     const runId = "host-browser-redaction";
     await setClock(runId, now);
 
@@ -3141,13 +2975,13 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
   });
 
   /**
-   * Package 7's opening reply that the side connection cannot carry fails the session: the Run
+   * An opening reply that the side connection cannot carry fails the session: the Run
    * ends as `runtime_failed` and records `{ source: "runtime_controller", errorText:
    * "provider_command:provider_command_send_failed", degradationKind: "session_failed",
-   * sessionId }`. A later command it cannot carry, such as the session update of a Question's
-   * move, fails the Run and records none.
+   * sessionId }`. A later command it cannot carry, such as the closing's session update, fails
+   * the Run and records none.
    */
-  it("D12 · Realtime · an opening the side connection cannot carry fails the Run and records package 7's session failure; the closing's session update it cannot carry records none", async () => {
+  it("D12 · Realtime · an opening the side connection cannot carry fails the Run and records the session's failure; the closing's session update it cannot carry records none", async () => {
     const opening = "host-unsendable-opening";
     await setClock(opening, now);
 
@@ -3188,9 +3022,8 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
 });
 
 /**
- * Package 7's `session.failed`, which Product's pages read to report a lost connection, measured
- * at 2332efbb through its durable Realtime host with the same scripted call and side connection
- * (#1170). Its envelope is every browser event's; its data:
+ * `session.failed`, which a page reads to report a lost connection (#1170). Its envelope is every
+ * browser event's; its data:
  *
  * - an opening reply the side connection cannot carry, once live: the failure's text, before the
  *   Run's `runtime.ending`; the opening's dispatch (`session.control_sent`) is never told;
@@ -3200,11 +3033,10 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
  * - a call OpenAI refuses at Start: the failure's text, with no session, as no call exists.
  *
  * A side connection lost while live, and a Run that never gets the browser's audio before its
- * starting deadline, tell none: package 7 tells the first as `session.closed`, and fails the second
- * with no event.
+ * starting deadline, tell none.
  */
-describe("D12 · Realtime · package 7's session.failed through the host", () => {
-  it("D12 · Realtime · an opening the side connection cannot carry tells the browser session.failed with package 7's text before the Run's ending, and no dispatch", async () => {
+describe("D12 · Realtime · session.failed through the host", () => {
+  it("D12 · Realtime · an opening the side connection cannot carry tells the browser session.failed with the failure's text before the Run's ending, and no dispatch", async () => {
     const runId = "host-told-unsendable-opening";
     await setClock(runId, now);
 
@@ -3239,7 +3071,7 @@ describe("D12 · Realtime · package 7's session.failed through the host", () =>
     });
   });
 
-  it("D12 · Realtime · a side connection that cannot be opened while starting tells the browser session.failed twice, as package 7's kit and its setup failure did", async () => {
+  it("D12 · Realtime · a side connection that cannot be opened while starting tells the browser session.failed twice, for the connection's failure and for the setup's", async () => {
     const runId = "host-refused-side";
     await setClock(runId, now);
 
@@ -3270,7 +3102,7 @@ describe("D12 · Realtime · package 7's session.failed through the host", () =>
     ]);
   });
 
-  it("D12 · Realtime · a call OpenAI refuses at Start tells the browser session.failed with package 7's text and no session", async () => {
+  it("D12 · Realtime · a call OpenAI refuses at Start tells the browser session.failed with the failure's text and no session", async () => {
     const runId = "host-refused-call";
     await setClock(runId, now);
 
@@ -3735,7 +3567,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
     const rows = decodedRows((await logRows(runId)) ?? []);
 
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
-    // no field of package 7's envelope, and the Start's diagnostics context only where the log
+    // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
     expect(new Set(rows.map(({ version }) => version))).toEqual(new Set([2]));
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);

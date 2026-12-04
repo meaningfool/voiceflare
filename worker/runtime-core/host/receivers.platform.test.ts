@@ -1,13 +1,9 @@
 /**
- * The host delivering to Lab's real receivers on workerd (Alchemy's local runtime), compared with
- * what package 7 stored for the same scenario. The platform runs the Runtime worker and Lab with
- * its D1 database and private callback binding, with the host as the Run's controller. OpenAI is
- * the Realtime test driver and its fake side connection; the test process plays OpenAI's side and
- * answers each command as OpenAI does. Time is real.
- *
- * Package 7's stored result for the scenario is frozen below: it was read from package 7's
- * `RunController` on the same platform, for the same events, before the switch-over deleted it
- * (#1080).
+ * The host delivering to Lab's real receivers on workerd (Alchemy's local runtime), and what Lab
+ * stores. The platform runs the Runtime worker and Lab with its D1 database and private callback
+ * binding, with the host as the Run's controller. OpenAI is the Realtime test driver and its fake
+ * side connection; the test process plays OpenAI's side and answers each command as OpenAI does.
+ * Time is real.
  */
 import { Option, Schema } from "effect";
 import { read, loose } from "../../shared/testing/schemaReads.ts";
@@ -165,7 +161,7 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
         bindings: {
           OPENAI_API_KEY: "synthetic-test",
           // The suite runs once more with the diagnostic log switched off (`vite.config.ts`).
-          TEST_DIAGNOSTIC_LOG: process.env.EVENTPULSE_TEST_DIAGNOSTIC_LOG ?? "on",
+          TEST_DIAGNOSTIC_LOG: process.env.RUNTIME_TEST_DIAGNOSTIC_LOG ?? "on",
         },
         durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "Controller" },
         serviceBindings: {
@@ -487,9 +483,8 @@ const lab: Application = {
 };
 
 /**
- * One provider-led interview without a farewell on Realtime, the scenario package 7's result was
- * frozen from: the interviewer's opening,
- * spoken with outer whitespace; an answer with outer whitespace and one whose transcription holds
+ * One provider-led interview without a farewell on Realtime: the interviewer's opening, spoken
+ * with outer whitespace; an answer with outer whitespace and one whose transcription holds
  * no words; then the participant's Stop through the application, Ending answered as OpenAI
  * answers it, and the call hung up.
  */
@@ -516,7 +511,7 @@ async function interview(variant: Variant, application: Application, attempt: st
   return runId;
 }
 
-/** A stored result as two runtimes can agree on it: everything but when it happened. */
+/** A stored result as a test can expect it: everything but when it happened. */
 async function comparable(variant: Variant, application: Application, runId: string) {
   const result = await application.result(variant, runId);
 
@@ -531,7 +526,7 @@ async function comparable(variant: Variant, application: Application, runId: str
 }
 
 /**
- * The turns Lab stores for `interview`: package 7's text, kept as OpenAI gave it, each turn with
+ * The turns Lab stores for `interview`: the text kept as OpenAI gave it, each turn with
  * its step and ids since #1273: the opening is the reply the Run asked for, OpenAI's `resp-1`,
  * which accounts for 2 output tokens, and the answer OpenAI's committed `item-1`.
  */
@@ -557,12 +552,11 @@ const storedTranscript = {
 } as const;
 
 /**
- * What Lab stored from package 7's `RunController` for `interview`, as Product did, with the
- * turns above: an answer transcribed with no words left out of the turns and marking the
+ * What Lab stores for `interview`, with the turns above: an answer transcribed with no words left out of the turns and marking the
  * transcript incomplete, the usage of each response and transcription, and no Runtime version,
  * since this platform names none.
  */
-const storedByPackage7 = {
+const storedForInterview = {
   result: {
     transcriptSnapshot: {
       revision: 2,
@@ -622,12 +616,12 @@ const storedByPackage7 = {
   transcript: storedTranscript,
 };
 
-describe("D27 · Realtime · the host delivers to Lab's real receivers, as package 7 does", () => {
+describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
   it.each([lab])(
-    "D27 · D12 · Realtime · $name stores the same result from the host as from package 7 for the same interview, with each turn's step, ids and output tokens",
+    "D27 · D12 · Realtime · $name stores the interview's result and transcript, with each turn's step, ids and output tokens",
     async (application) => {
       const runId = await interview("host", application, crypto.randomUUID());
-      expect(await comparable("host", application, runId)).toEqual(storedByPackage7);
+      expect(await comparable("host", application, runId)).toEqual(storedForInterview);
     },
     60_000,
   );
