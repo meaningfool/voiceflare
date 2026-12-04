@@ -1,10 +1,9 @@
 /**
- * What a Runtime serves, as its Worker's entry declares it: each interview it offers, with the
- * executions it runs that interview on. The entry plugs each execution into the host with its
- * part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
+ * What a Runtime serves, as its Worker's entry declares it: each conversation it offers, with
+ * the executions it runs that conversation on. The entry plugs each execution into the host with
+ * its part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
  * nothing of an execution it does not declare: the full Runtime (`worker/runtime.ts`) declares
- * every pairing the catalog lists, on Realtime, and production
- * (`worker/runtime.production.ts`) Original on Realtime alone. The host starts only a declared
+ * provider-led on Realtime, the one pairing the catalog lists. The host starts only a declared
  * combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
  * Piece: host
@@ -77,10 +76,9 @@ export class HostExecutions extends Context.Service<
   readonly [HostedExecution, ...HostedExecution[]]
 >()("interview/host/HostExecutions") {}
 
-/** The interviews, with package 7's identities and names, in catalog order. */
+/** The conversations, with their identities, names and input contracts, in catalog order. */
 export const conversations = [
-  { id: "original-interview", name: "Original interview", contract: "original-interview-input/v1" },
-  { id: "goodbye-interview", name: "Dedicated Goodbye", contract: "goodbye-interview-input/v1" },
+  { id: "provider-led", name: "Provider-led", contract: "provider-led-input/v1" },
 ] as const;
 
 export type Conversation = (typeof conversations)[number];

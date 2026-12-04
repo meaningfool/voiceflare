@@ -5,11 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readVitestAsymmetricMatcher, runInAct } from "@/test/domTestSetup";
 
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
-import {
-  goodbyeInterviewInstructions,
-  goodbyeFinishDescription,
-  defaultClosingSentence,
-} from "./content/presets";
 import { addMissingKeys } from "./content/providerKeys";
 import type {
   LabInterviewClient,
@@ -39,15 +34,15 @@ const labConversationStore = {
   list: async () => ({
     selections: [
       {
-        id: "original-interview-realtime",
+        id: "provider-led-realtime",
         version: 1,
-        name: "Original interview · Realtime",
+        name: "Provider-led · Realtime",
         selection: {
-          conversation: { id: "original-interview", version: 1 },
+          conversation: { id: "provider-led", version: 1 },
           execution: { id: "realtime", version: 1 },
         },
         connectionProfiles: ["realtime-v1"],
-        inputContract: "original-interview-input/v1",
+        inputContract: "provider-led-input/v1",
         usage: [],
         warnings: [],
         availability: {
@@ -598,9 +593,9 @@ describe("Interview Lab status projection", () => {
     await flushPromises();
     expect(startRequests[0]?.runtimeConfig).toMatchObject({
       instructions: "Sample prompt",
-      finishInterviewDescription: "  Selected finish description.  ",
+      finishToolDescription: "  Selected finish description.  ",
       selection: {
-        conversation: { id: "original-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
     });
@@ -1087,22 +1082,25 @@ describe("Interview Lab editors and execution panels", () => {
   });
 
   /** A Conversation's Realtime entry, as Runtime lists it holding OpenAI's key. */
-  const catalogEntry = (conversation: string) => ({
-    id: `${conversation}-interview-realtime`,
+  const catalogEntry = (conversation: string, inputContract = `${conversation}-input/v1`) => ({
+    id: `${conversation}-realtime`,
     version: 1,
     name: `${conversation} · realtime`,
     selection: {
-      conversation: { id: `${conversation}-interview`, version: 1 },
+      conversation: { id: conversation, version: 1 },
       execution: { id: "realtime", version: 1 },
     },
     connectionProfiles: ["realtime-v1"],
-    inputContract: `${conversation}-interview-input/v1`,
+    inputContract,
     usage: [],
     warnings: [],
     availability: realtimeHolding(true),
   });
 
-  const combinations = ["original", "goodbye"].map(catalogEntry);
+  const providerLed = catalogEntry("provider-led");
+  // A second Conversation taking the provider-led input, which the same editor serves.
+  const other = catalogEntry("other", "provider-led-input/v1");
+  const combinations = [providerLed];
 
   async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = document.createElement("div");
@@ -1169,27 +1167,29 @@ describe("Interview Lab editors and execution panels", () => {
     };
   }
 
-  it("offers exactly the catalog entries whose input format has an editor: never Questions, which has none", async () => {
+  it("offers exactly the catalog entries whose input format has an editor: never Questions or a retired format", async () => {
     const page = await mountCombinations([
-      catalogEntry("original"),
-      { ...catalogEntry("original"), id: "later", inputContract: "later-input/v1" },
-      catalogEntry("questions"),
-      catalogEntry("goodbye"),
+      providerLed,
+      { ...providerLed, id: "later", inputContract: "later-input/v1" },
+      catalogEntry("questions-interview"),
+      catalogEntry("original-interview"),
+      catalogEntry("goodbye-interview"),
+      other,
     ]);
 
-    expect(page.offered()).toEqual(["original-interview-realtime", "goodbye-interview-realtime"]);
+    expect(page.offered()).toEqual(["provider-led-realtime", "other-realtime"]);
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
   it("disables the entries Runtime reports it cannot start and starts only one it can", async () => {
     const page = await mountCombinations([
-      { ...catalogEntry("original"), availability: realtimeHolding(false) },
-      catalogEntry("goodbye"),
+      { ...providerLed, availability: realtimeHolding(false) },
+      other,
       // A part a second provider could also serve, as the catalog's contract allows.
       {
-        ...catalogEntry("goodbye"),
-        id: "goodbye-second",
-        name: "goodbye · second",
+        ...other,
+        id: "other-second",
+        name: "other · second",
         availability: {
           parts: [
             part(
@@ -1211,16 +1211,16 @@ describe("Interview Lab editors and execution panels", () => {
     ];
 
     expect(options().map((option) => [option.value, option.disabled])).toEqual([
-      ["original-interview-realtime", true],
-      ["goodbye-interview-realtime", false],
-      ["goodbye-second", true],
+      ["provider-led-realtime", true],
+      ["other-realtime", false],
+      ["other-second", true],
     ]);
     // Each disabled entry names the keys that would make it available, a part's alternatives
     // together: any one of them serves the part.
     expect(options().map((option) => option.textContent)).toEqual([
-      "original · realtime (missing OPENAI_API_KEY)",
-      "goodbye · realtime",
-      "goodbye · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
+      "provider-led · realtime (missing OPENAI_API_KEY)",
+      "other · realtime",
+      "other · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
     ]);
 
     // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
@@ -1231,29 +1231,30 @@ describe("Interview Lab editors and execution panels", () => {
       `Missing keys: OPENAI_API_KEY; OPENAI_API_KEY or SECOND_API_KEY. ${addMissingKeys}`,
     );
     // The first entry it can start is selected, and choosing one it cannot start changes nothing.
-    await page.choose("original-interview-realtime");
+    await page.choose("provider-led-realtime");
     await page.start();
     expect(page.realtime.startRequests.map(({ runtimeConfig }) => runtimeConfig.selection)).toEqual(
-      [catalogEntry("goodbye").selection],
+      [other.selection],
     );
   });
 
   it("offers no Start when Runtime can start none of the entries", async () => {
     const page = await mountCombinations([
-      { ...catalogEntry("original"), availability: realtimeHolding(false) },
+      { ...providerLed, availability: realtimeHolding(false) },
     ]);
 
     expect(page.startButton().disabled).toBe(true);
   });
 
-  it("edits Original: its instructions, finish description and maximum closing duration, checked by its builder", async () => {
+  it("edits the provider-led setup: its instructions, finish description and maximum closing duration, checked by its builder", async () => {
     const page = await mountCombinations();
     const client = page.realtime;
-    await page.choose("original-interview-realtime");
+    await page.choose("provider-led-realtime");
     expect(requiredElement(page.root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Sample prompt",
     );
-    expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
+    // No farewell unless one is typed.
+    expect(requiredElement(page.root, "#live-farewell", HTMLInputElement).value).toBe("");
     expect(
       requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
         .value,
@@ -1267,72 +1268,49 @@ describe("Interview Lab editors and execution panels", () => {
     await page.fill("#live-finish-description", "Edited finish description");
     await page.start();
     expect(client.startRequests.length).toBe(1);
-    const config = client.startRequests[0]?.runtimeConfig;
-    expect(config).toMatchObject({
+    expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
       instructions: "Edited instructions",
-      finishInterviewDescription: "Edited finish description",
+      finishToolDescription: "Edited finish description",
+      farewell: "",
       maxDurationMs: 300_000,
       maximumClosingDurationMs: 20_000,
-      selection: catalogEntry("original").selection,
+      selection: providerLed.selection,
     });
-    expect(config).not.toHaveProperty("closingSentence");
   });
 
-  it("edits Goodbye from its presets, keeps its draft and submits only complete input", async () => {
+  it("sends the farewell exactly as typed, and a blank farewell as none without blocking the start", async () => {
     const page = await mountCombinations();
     const client = page.realtime;
-    await page.choose("goodbye-interview-realtime");
-    expect(requiredElement(page.root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
-      goodbyeInterviewInstructions,
-    );
-    expect(requiredElement(page.root, "#live-finish-description", HTMLTextAreaElement).value).toBe(
-      goodbyeFinishDescription,
-    );
-    await page.fill("#live-closing-sentence", " ");
-    expect(page.startButton().disabled).toBe(true);
-    const exactGoodbye = `  ${defaultClosingSentence}  `;
-    await page.fill("#live-closing-sentence", exactGoodbye);
-    await page.choose("original-interview-realtime");
-    expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
-    await page.choose("goodbye-interview-realtime");
-    expect(requiredElement(page.root, "#live-closing-sentence", HTMLInputElement).value).toBe(
-      exactGoodbye,
-    );
-    expect(
-      requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
-        .value,
-    ).toBe("45");
-    await page.fill('[data-testid="maximum-closing-duration"]', "12");
+    await page.fill("#live-farewell", " ");
+    expect(page.startButton().disabled).toBe(false);
+    const farewell = "  Thank you for your time. Goodbye.  ";
+    await page.fill("#live-farewell", farewell);
     await page.start();
     expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
-      maxDurationMs: 300_000,
-      maximumClosingDurationMs: 12_000,
-      instructions: goodbyeInterviewInstructions,
-      finishInterviewDescription: goodbyeFinishDescription,
-      closingSentence: exactGoodbye,
-      selection: catalogEntry("goodbye").selection,
+      instructions: "Sample prompt",
+      farewell,
+      maximumClosingDurationMs: 45_000,
+      selection: providerLed.selection,
     });
   });
 
   it("shows the Realtime panel's settings for every Conversation and starts with them", async () => {
     const page = await mountCombinations();
 
-    for (const conversation of ["original", "goodbye"]) {
-      await page.choose(`${conversation}-interview-realtime`);
-      expect(page.settingNames()).toEqual([
-        "conversationSelection",
-        "maxDurationMs",
-        "interruption",
-        "language",
-        "realtimeModel",
-        "reasoningEffort",
-        "voice",
-        "inputNoiseReduction",
-        "semanticVadEagerness",
-        "outputCapMode",
-        "truncation",
-      ]);
-    }
+    await page.choose("provider-led-realtime");
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "realtimeModel",
+      "reasoningEffort",
+      "voice",
+      "inputNoiseReduction",
+      "semanticVadEagerness",
+      "outputCapMode",
+      "truncation",
+    ]);
 
     await page.fill("#output-token-cap", "0");
     expect(page.startButton().disabled).toBe(true);
@@ -1354,7 +1332,7 @@ describe("Interview Lab editors and execution panels", () => {
 
   it("shows the credential a Start was refused for", async () => {
     const page = await mountCombinations();
-    await page.choose("original-interview-realtime");
+    await page.choose("provider-led-realtime");
     await page.start();
     await runInAct(() =>
       page.realtime.emitStatus({

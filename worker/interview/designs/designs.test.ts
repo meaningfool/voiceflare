@@ -1,117 +1,93 @@
 import assert from "node:assert/strict";
+import { Result, Schema } from "effect";
 import { test } from "vitest";
-import { conversationInputSamples } from "./api/inputSamples.testing.ts";
+import { providerLedInputSchema } from "../../shared/contracts/providerLedInput.ts";
+import {
+  retiredInputs,
+  sampleFarewell,
+  withFarewell,
+  withoutFarewell,
+} from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
 import { defaultRealtime } from "../executions/realtime/performer.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
-import { startRun } from "../run/start.ts";
-import type { Design, DesignEvent } from "./api/design.ts";
+import type { DesignEvent } from "./api/design.ts";
 import { designHarness } from "./api/harness.testing.ts";
 import { strictProblems } from "./api/strict.ts";
-import { goodbyeDesign } from "./goodbye/design.ts";
-import { originalDesign } from "./original/design.ts";
+import { providerLedDesign } from "./providerLed/design.ts";
 
 type Json = DesignInput;
 
-function sampleOf(contract: string): Json {
-  const found = conversationInputSamples[contract];
-
-  if (found === undefined) throw new Error(`no sample for ${contract}`);
-
-  return found;
-}
-
-const original = sampleOf("original-interview-input/v1");
-const goodbye = sampleOf("goodbye-interview-input/v1");
-
-/** A copy of a JSON object with the value at a path set, or removed when the value is absent. */
-function edited(value: Json, path: readonly string[], replacement?: Json): Json {
-  const [key, ...rest] = path;
-
-  if (key === undefined) return replacement ?? null;
-
+/** A copy of a JSON object with the value at a key set, or removed when the value is absent. */
+function edited(value: Json, key: string, replacement?: Json): Json {
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new Error(`no object at ${key}`);
-  const { [key]: current, ...others } = value;
+    throw new Error(`no object for ${key}`);
+  const others = Object.fromEntries(Object.entries(value).filter(([name]) => name !== key));
 
-  if (rest.length === 0 && replacement === undefined) return others;
-
-  return { ...others, [key]: edited(current ?? {}, rest, replacement) };
+  return replacement === undefined ? others : { ...others, [key]: replacement };
 }
 
-/** Variants of a valid input: each keeps or breaks what a decoder may check. */
-function variants(valid: Json): readonly Json[] {
-  return [
-    valid,
-    edited(valid, ["extra"], "<extra>"),
-    edited(valid, ["contract"], "other-interview-input/v2"),
-    edited(valid, ["interviewingDurationMs"], 0),
-    edited(valid, ["interviewingDurationMs"], 1.5),
-    edited(valid, ["interviewingDurationMs"], Number.MAX_SAFE_INTEGER + 2),
-    edited(valid, ["maximumClosingDurationMs"]),
-    edited(valid, ["goodbye"], { closingSentence: "   " }),
-    edited(valid, ["goodbye"], { closingSentence: "<sentence>", tone: "<extra>" }),
-    edited(valid, ["interviewing"]),
-    edited(valid, ["interviewing", "toolDescriptions", "finish_interview"], ""),
-    null,
-  ];
+function accepted(input: Json): boolean {
+  return strictProblems(providerLedDesign.input.schema, input, "input").length === 0;
 }
 
-function originalVariants(): readonly Json[] {
-  const prompt = (reference: Json, supplementalText: Json): Json =>
-    edited(original, ["interviewing", "instructions"], {
-      kind: "provider_prompt",
-      reference,
-      supplementalText,
-    });
-
-  return [
-    prompt({ id: "<prompt>" }, ""),
-    prompt({ id: "<prompt>", version: "2", variables: { name: "<name>", n: 1, on: true } }, "<s>"),
-    prompt({ id: "<prompt>", variables: { nested: { no: true } } }, ""),
-    prompt({ id: " " }, ""),
-    prompt({ id: "<prompt>", extra: true }, ""),
-  ];
-}
-
-/**
- * Which of the variants above package 7's input decoders accepted
- * (`decodeGoodbyeInterviewInput` and `decodeOriginalInterviewInput` in `worker/conversations/`),
- * in order: read from the decoders before the switch-over deleted them (#1080).
- */
-const package7Accepted = {
-  goodbye: [true, false, false, false, false, false, false, false, false, false, false, false],
-  originalLiteral: [
-    true,
-    false,
-    false,
-    false,
-    false,
-    false,
-    true,
-    false,
-    false,
-    false,
-    false,
+/** Inputs of `provider-led-input/v1` and their expected acceptance, valid ones first. */
+const contractCases: readonly (readonly [string, Json, boolean])[] = [
+  ["without a farewell", withoutFarewell, true],
+  ["with a farewell", withFarewell, true],
+  ["with a closing cap", edited(withoutFarewell, "maximumClosingDurationMs", 12_000), true],
+  ["an excess property", edited(withoutFarewell, "extra", "<extra>"), false],
+  [
+    "Original's retired contract name",
+    edited(withoutFarewell, "contract", "original-interview-input/v1"),
     false,
   ],
-  originalPrompts: [true, true, false, false, false],
-} as const;
+  [
+    "Goodbye's retired contract name",
+    edited(withoutFarewell, "contract", "goodbye-interview-input/v1"),
+    false,
+  ],
+  ["no instructions", edited(withoutFarewell, "instructions"), false],
+  ["blank instructions", edited(withoutFarewell, "instructions", "   "), false],
+  [
+    "instructions as a literal wrapper",
+    edited(withoutFarewell, "instructions", { kind: "literal", text: "Sample instructions." }),
+    false,
+  ],
+  ["no finish tool description", edited(withoutFarewell, "finishToolDescription"), false],
+  ["a blank finish tool description", edited(withoutFarewell, "finishToolDescription", ""), false],
+  ["no duration", edited(withoutFarewell, "durationMs"), false],
+  ["a zero duration", edited(withoutFarewell, "durationMs", 0), false],
+  ["a fractional duration", edited(withoutFarewell, "durationMs", 1.5), false],
+  ["an unsafe duration", edited(withoutFarewell, "durationMs", Number.MAX_SAFE_INTEGER + 2), false],
+  ["a blank farewell", edited(withoutFarewell, "farewell", "  "), false],
+  ["a null farewell", edited(withoutFarewell, "farewell", null), false],
+  ["a zero closing cap", edited(withoutFarewell, "maximumClosingDurationMs", 0), false],
+  ["a negative closing cap", edited(withoutFarewell, "maximumClosingDurationMs", -1), false],
+  ["a fractional closing cap", edited(withoutFarewell, "maximumClosingDurationMs", 1.5), false],
+  ["a closing cap as text", edited(withoutFarewell, "maximumClosingDurationMs", "12000"), false],
+  ...Object.entries(retiredInputs).map(
+    ([contract, input]) => [`the retired ${contract} input`, input, false] as const,
+  ),
+  ["no object", null, false],
+];
 
-function acceptedByDesign<State, Input, Timer>(
-  design: Design<State, Input, Timer>,
-  inputs: readonly Json[],
-): boolean[] {
-  return inputs.map((input) => strictProblems(design.input.schema, input, "input").length === 0);
-}
+test("D11 · provider-led's input contract is strict: optional farewell and closing cap, no excess property, no retired contract", () => {
+  assert.deepEqual(
+    Object.fromEntries(contractCases.map(([name, input]) => [name, accepted(input)])),
+    Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])),
+  );
+});
 
-test("D11 · Goodbye's input contract accepts exactly what package 7's decoder accepts", () => {
-  const theirs = package7Accepted.goodbye;
+test("D11 · the application's copy of the contract accepts exactly what the design accepts", () => {
+  const decode = Schema.decodeUnknownResult(providerLedInputSchema, {
+    onExcessProperty: "error",
+  });
 
-  assert.deepEqual(acceptedByDesign(goodbyeDesign, variants(goodbye)), theirs);
-  // The sample is accepted, and the variants include refusals.
-  assert.equal(theirs[0], true);
-  assert.equal(theirs.includes(false), true);
+  assert.deepEqual(
+    contractCases.map(([, input]) => Result.isSuccess(decode(input))),
+    contractCases.map(([, , expected]) => expected),
+  );
 });
 
 function toolCall(name: string): DesignEvent {
@@ -120,92 +96,74 @@ function toolCall(name: string): DesignEvent {
 
 const timeLimit: DesignEvent = { source: "clock", kind: "time_limit" };
 
-test("D6 · the time limit: Original closes with no farewell; Goodbye closes with the closing sentence", () => {
-  const answers = [
-    designHarness(originalDesign, original).on(timeLimit).proposal,
-    designHarness(goodbyeDesign, goodbye).on(timeLimit).proposal,
-  ];
+const noFarewell = { kind: "close", farewell: { kind: "none" } };
+const farewell = { kind: "close", farewell: { kind: "sentence", text: sampleFarewell } };
 
-  const sentence = { kind: "sentence", text: "Thank you. Goodbye." };
+function requestOf(input: Json, event: DesignEvent) {
+  const { proposal } = designHarness(providerLedDesign, input).on(event);
 
-  assert.deepEqual(answers, [
-    { kind: "request", request: { kind: "close", farewell: { kind: "none" } } },
-    { kind: "request", request: { kind: "close", farewell: sentence } },
-  ]);
+  return proposal.kind === "request" ? proposal.request : proposal;
+}
+
+test("D5 · finish closes with no farewell when the input sets none, and with its farewell when it does", () => {
+  assert.deepEqual(
+    [requestOf(withoutFarewell, toolCall("finish")), requestOf(withFarewell, toolCall("finish"))],
+    [noFarewell, farewell],
+  );
 });
 
-test("D5 · finish_interview: Original closes with no farewell; Goodbye closes with the sentence", () => {
-  const answers = [
-    designHarness(originalDesign, original).on(toolCall("finish_interview")).proposal,
-    designHarness(goodbyeDesign, goodbye).on(toolCall("finish_interview")).proposal,
-  ];
-
-  const sentence = { kind: "sentence", text: "Thank you. Goodbye." };
-
+test("D6 · the time limit closes with no farewell when the input sets none, and with its farewell when it does", () => {
   assert.deepEqual(
-    answers.map((answer) => (answer.kind === "request" ? answer.request : answer)),
+    [requestOf(withoutFarewell, timeLimit), requestOf(withFarewell, timeLimit)],
+    [noFarewell, farewell],
+  );
+});
+
+test("D5 · only finish closes: the retired finish_interview and other tools change nothing", () => {
+  assert.deepEqual(
+    [requestOf(withFarewell, toolCall("finish_interview")), requestOf(withFarewell, toolCall("x"))],
     [
-      { kind: "close", farewell: { kind: "none" } },
-      { kind: "close", farewell: sentence },
+      { kind: "moves", moves: [] },
+      { kind: "moves", moves: [] },
     ],
   );
 });
 
-test("D11 · Original's maximum closing duration is optional and, when given, a positive whole number of milliseconds, as Goodbye's is", () => {
-  const withCap = (value: Json) => edited(original, ["maximumClosingDurationMs"], value);
+test("D11 · the time limit is the input's duration, and the closing allowance its cap, 45 s when it sets none", () => {
+  const decode = Schema.decodeUnknownSync(providerLedDesign.input.schema);
+  const { timeLimitMs, closingAllowanceMs } = providerLedDesign.declarations;
+  const plain = decode(withoutFarewell);
+  const capped = decode(edited(withFarewell, "maximumClosingDurationMs", 12_000));
 
   assert.deepEqual(
-    acceptedByDesign(originalDesign, [
-      original,
-      withCap(12_000),
-      withCap(0),
-      withCap(-1),
-      withCap(1.5),
-      withCap(Number.MAX_SAFE_INTEGER + 2),
-      withCap("12000"),
-      withCap(null),
-    ]),
-    [true, true, false, false, false, false, false, false],
+    [timeLimitMs(plain), closingAllowanceMs(plain), closingAllowanceMs(capped)],
+    [60_000, 45_000, 12_000],
   );
 });
 
-test("D24 · Original takes literal instructions only: package 7's literal inputs are accepted as its decoder accepts them, its provider-prompt inputs refused", () => {
-  const literal = variants(original);
-  const prompts = originalVariants();
-
-  assert.deepEqual(acceptedByDesign(originalDesign, literal), package7Accepted.originalLiteral);
-  // Package 7 accepted some of these; Original refuses every one, and a Run never starts.
-  assert.equal(package7Accepted.originalPrompts.length, prompts.length);
-  assert.deepEqual(
-    acceptedByDesign(originalDesign, prompts),
-    prompts.map(() => false),
-  );
-  const [withPrompt] = prompts;
-  assert.equal(
-    startRun({ design: originalDesign, execution: defaultRealtime, input: withPrompt, now: 0 })
-      .kind,
-    "refused",
-  );
-});
-
-test("D11 · the catalog starts a design by its input's contract, only on an execution it lists", () => {
-  const onListed = startFromCatalog(defaultRealtime, "goodbye-interview-input/v1", goodbye, 0);
-  const onUnlisted = startFromCatalog(fakeExecution, "goodbye-interview-input/v1", goodbye, 0);
+test("D11 · the catalog starts provider-led by its input's contract, only on an execution it lists", () => {
+  const onListed = startFromCatalog(defaultRealtime, "provider-led-input/v1", withFarewell, 0);
+  const onUnlisted = startFromCatalog(fakeExecution, "provider-led-input/v1", withFarewell, 0);
 
   assert.equal(onListed.kind, "started");
   assert.deepEqual(onUnlisted, {
     kind: "refused",
     cause: "catalog",
-    contract: "goodbye-interview-input/v1",
+    contract: "provider-led-input/v1",
   });
 });
 
-test("the catalog holds Original and Goodbye only: Questions' retired contract is refused", () => {
-  const retired = { contract: "questions-interview-input/v1", questions: [] };
+test("the catalog holds provider-led only: the retired Original, Goodbye and Questions contracts are refused", () => {
+  const retired = [
+    "original-interview-input/v1",
+    "goodbye-interview-input/v1",
+    "questions-interview-input/v1",
+  ];
 
-  assert.deepEqual(startFromCatalog(defaultRealtime, "questions-interview-input/v1", retired, 0), {
-    kind: "refused",
-    cause: "catalog",
-    contract: "questions-interview-input/v1",
-  });
+  assert.deepEqual(
+    retired.map((contract) =>
+      startFromCatalog(defaultRealtime, contract, edited(withoutFarewell, "contract", contract), 0),
+    ),
+    retired.map((contract) => ({ kind: "refused", cause: "catalog", contract })),
+  );
 });

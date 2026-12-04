@@ -21,7 +21,7 @@ const failures = (checks: readonly Check[]) =>
 const interviewer = (text: string, more: Partial<Turn> = {}): Turn => ({
   role: "interviewer",
   text,
-  step: "interviewing",
+  step: "conversation",
   cut: false,
   ignored: false,
   ...more,
@@ -30,7 +30,7 @@ const interviewer = (text: string, more: Partial<Turn> = {}): Turn => ({
 const participant = (text: string, more: Partial<Turn> = {}): Turn => ({
   role: "participant",
   text,
-  step: "interviewing",
+  step: "conversation",
   cut: false,
   ignored: false,
   ...more,
@@ -57,12 +57,12 @@ const settlement = (
 });
 
 const answer = "The talks were clear and the room was quiet.";
-const sentence = "That's all for today. Thank you, and goodbye.";
+const farewell = "That's all for today. Thank you, and goodbye.";
 
 describe("a normal finish", () => {
   const question = interviewer("Welcome. What did you think of the talks?");
 
-  it("passes Goodbye when its farewell played in full after the answer", () => {
+  it("passes a run with a farewell when it played in full after the answer", () => {
     const turns = [
       question,
       participant("The talks were clear and the room was quiet."),
@@ -72,10 +72,9 @@ describe("a normal finish", () => {
     expect(
       failures(
         judgeFinish({
-          design: "goodbye",
           settled: settlement("agent_requested_end", turns),
           answer,
-          closingSentence: sentence,
+          farewell,
           announced: ["true"],
         }),
       ),
@@ -84,24 +83,23 @@ describe("a normal finish", () => {
 
   it.each([
     [
-      "Goodbye's farewell was cut",
-      "goodbye",
+      "the farewell was cut",
+      farewell,
       [interviewer("That's all for today.", { step: "closing", cut: true })],
     ],
-    ["Goodbye closed without its farewell", "goodbye", []],
+    ["a run with a farewell closed without it", farewell, []],
     [
-      "Original played a closing output",
-      "original",
+      "a run without a farewell played a closing output",
+      null,
       [interviewer("That's all for today. Thank you, and goodbye.", { step: "closing" })],
     ],
-  ] as const)("fails when %s", (_case, design, closing) => {
+  ] as const)("fails when %s", (_case, expected, closing) => {
     const turns = [question, participant(answer), ...closing];
     const checks = judgeFinish({
-      design,
       settled: settlement("agent_requested_end", turns),
       answer,
-      closingSentence: sentence,
-      announced: design === "goodbye" ? ["true"] : [],
+      farewell: expected,
+      announced: expected === null ? [] : ["true"],
     });
 
     expect(failures(checks)).not.toEqual([]);
@@ -126,10 +124,9 @@ describe("a normal finish", () => {
   ])("fails a Run that did not settle cleanly: %s", (_case, more) => {
     const turns = [question, participant(answer), interviewer("Thank you. Goodbye.")];
     const checks = judgeFinish({
-      design: "original",
       settled: settlement("agent_requested_end", turns, more),
       answer,
-      closingSentence: "",
+      farewell: null,
       announced: ["false"],
     });
 
@@ -182,7 +179,6 @@ describe("a time limit reached while the interviewer speaks", () => {
   const judge = (activity: Parameters<typeof activityOf>[0], turns: readonly Turn[]) =>
     failures(
       judgeTimeLimit({
-        design: "original",
         settled: settlement("timebox_reached", turns, {
           result: {
             outcome: "completed",
@@ -193,7 +189,7 @@ describe("a time limit reached while the interviewer speaks", () => {
             endedAt: liveAt + 85_000,
           },
         }),
-        closingSentence: "",
+        farewell: null,
         liveAt,
         closingAt,
         announced: ["false"],

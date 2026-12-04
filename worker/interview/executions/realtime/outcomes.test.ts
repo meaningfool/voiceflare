@@ -232,7 +232,7 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
   // The move's reply starts from the second, last step: a tool it does not offer is recorded
   // only; its next_question closes, letting the reply finish (D5).
   const second = openai.latest();
-  openai.call(second, "finish_interview");
+  openai.call(second, "finish");
   openai.call(second, "next_question");
   claims.commands(["answer call-2", "answer call-3", "update closing.0: -, input closed"]);
   claims.writes(repeated("tool_call", 2));
@@ -253,7 +253,7 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
       },
       {
         callId: "call-2",
-        name: "finish_interview",
+        name: "finish",
         step: "step-2",
         disposition: "not_offered",
       },

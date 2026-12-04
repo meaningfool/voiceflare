@@ -161,7 +161,6 @@ export function LiveInterviewSurface({
 
   const statusDescriptionId = useId();
   const shouldShowEndButton = isLiveSessionActive && runtimeStatus.phase !== "ending";
-  const closesWithGoodbye = editor.builder.closesWithGoodbye;
 
   // The keys that would let Runtime start the combinations it cannot, in catalog order: each
   // part's alternatives once.
@@ -281,9 +280,6 @@ export function LiveInterviewSurface({
                 </p>
               )}
               {conversationError === null ? null : <p role="alert">{conversationError}</p>}
-              {panel.closingNote && closesWithGoodbye ? (
-                <p>Interview time is followed by the separate Goodbye limit.</p>
-              ) : null}
               {editor.Settings === null ? null : (
                 <editor.Settings {...editorProps} disabled={isRunSettingsDisabled} />
               )}
@@ -295,7 +291,7 @@ export function LiveInterviewSurface({
               ) : null}
               <LabSelectField
                 disabled={isRunSettingsDisabled}
-                label={closesWithGoodbye ? "Interview duration" : "Max duration"}
+                label="Max duration"
                 name="maxDurationMs"
                 onValueChange={(value) => onMaxDurationChange(Number(value))}
                 options={maxDurationPresets.map((preset) => ({

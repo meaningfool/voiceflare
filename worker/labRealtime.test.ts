@@ -1,16 +1,8 @@
 import { Schema } from "effect";
-import { originalRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
+import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
-import {
-  createInterviewConversationInput,
-  createGoodbyeConversationInput,
-} from "../src/apps/lab/data/conversationPresets.ts";
-import {
-  goodbyeFinishDescription,
-  defaultClosingSentence,
-  defaultFinishInterviewDescription,
-  goodbyeInterviewInstructions,
-} from "../src/apps/lab/content/presets.ts";
+import { createProviderLedInput } from "../src/apps/lab/data/conversationPresets.ts";
+import { defaultFinishToolDescription } from "../src/apps/lab/content/presets.ts";
 import { getLabStartupState } from "./lab/persistence/labStartup.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -29,8 +21,8 @@ import { createRuntimeTranscriptSnapshot } from "./shared/runtimeTranscriptSnaps
 type LabStartFixture = {
   profile: string;
   connection: { exchangeId: string; input: { token: string } };
-  selection: typeof originalRealtimeSelection;
-  agentInput: ReturnType<typeof createInterviewConversationInput>;
+  selection: typeof providerLedRealtimeSelection;
+  agentInput: ReturnType<typeof createProviderLedInput>;
 };
 
 const startupDeadline = {
@@ -43,7 +35,7 @@ const startupDeadline = {
 const labUrl = "https://lab.example.test";
 
 const rawExecution = (instructions = "Lab prompt") => ({
-  agentInput: createInterviewConversationInput(instructions),
+  agentInput: createProviderLedInput(instructions),
 });
 
 afterEach(() => {
@@ -104,8 +96,8 @@ describe("Lab connection start boundary", () => {
   const valid = {
     profile: "realtime-v1",
     connection: { exchangeId: "first", input: { token: "opaque" } },
-    selection: originalRealtimeSelection,
-    agentInput: createInterviewConversationInput("Ask why"),
+    selection: providerLedRealtimeSelection,
+    agentInput: createProviderLedInput("Ask why"),
   };
 
   it("returns the owned envelope with opaque connection input", () => {
@@ -164,16 +156,16 @@ describe("Lab connection start boundary", () => {
 });
 
 describe("Lab Worker routes", () => {
-  it("dispatches the exact Goodbye native configuration through the full Lab Start route", async () => {
+  it("dispatches the exact provider-led configuration, farewell included, through the full Lab Start route", async () => {
     const database = createTestLabD1Database();
     const dispatched: unknown[] = [];
 
-    const accepted = createGoodbyeConversationInput(
-      goodbyeInterviewInstructions,
-      goodbyeFinishDescription,
-      defaultClosingSentence,
+    const accepted = createProviderLedInput(
+      "Lab instructions",
+      "Lab finish description",
       180_000,
       45_000,
+      "Thank you. Goodbye.",
     );
 
     try {
@@ -184,11 +176,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             attemptId: "93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
             profile: "realtime-v1",
-            connection: { exchangeId: "goodbye-start", input: { sdp: "controlled-offer" } },
-            selection: {
-              conversation: { id: "goodbye-interview", version: 1 },
-              execution: { id: "realtime", version: 1 },
-            },
+            connection: { exchangeId: "farewell-start", input: { sdp: "controlled-offer" } },
+            selection: providerLedRealtimeSelection,
             agentInput: accepted,
             reasoningEffort: "low",
             executionSettings: {
@@ -212,7 +201,7 @@ describe("Lab Worker routes", () => {
 
             return Response.json({
               runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
-              exchangeId: "goodbye-start",
+              exchangeId: "farewell-start",
               acceptance: "accepted",
               reply: { sdp: "controlled-answer" },
             });
@@ -224,7 +213,7 @@ describe("Lab Worker routes", () => {
         status: 200,
         body: {
           runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
-          exchangeId: "goodbye-start",
+          exchangeId: "farewell-start",
           acceptance: "accepted",
           reply: { sdp: "controlled-answer" },
         },
@@ -232,10 +221,7 @@ describe("Lab Worker routes", () => {
       expect(response.headers.get("X-Lab-Run-Id")).toBe("lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c");
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]).toMatchObject({
-        selection: {
-          conversation: { id: "goodbye-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
+        selection: providerLedRealtimeSelection,
         execution: { agentInput: accepted },
         reasoningEffort: "low",
         executionSettings: { model: "gpt-realtime-2", voice: "marin" },
@@ -253,10 +239,7 @@ describe("Lab Worker routes", () => {
         status: 200,
         body: {
           profile: "realtime-v1",
-          selection: {
-            conversation: { id: "goodbye-interview", version: 1 },
-            execution: { id: "realtime", version: 1 },
-          },
+          selection: providerLedRealtimeSelection,
           agentInput: accepted,
           reasoningEffort: "low",
           executionSettings: {
@@ -295,8 +278,8 @@ describe("Lab Worker routes", () => {
       attemptId: "2e949a49-15d5-49c3-8d82-5e7fc0f71fb5",
       profile: "realtime-v1",
       connection: { exchangeId: "retained", input: { sdp: "original-offer" } },
-      selection: originalRealtimeSelection,
-      agentInput: createInterviewConversationInput("Lab prompt"),
+      selection: providerLedRealtimeSelection,
+      agentInput: createProviderLedInput("Lab prompt"),
     };
 
     const start = (body: typeof input) =>
@@ -353,8 +336,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Lab prompt"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Lab prompt"),
           }),
         }),
         {
@@ -413,8 +396,8 @@ describe("Lab Worker routes", () => {
         body: JSON.stringify({
           profile: "realtime-v1",
           connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-          selection: originalRealtimeSelection,
-          agentInput: createInterviewConversationInput("Lab prompt"),
+          selection: providerLedRealtimeSelection,
+          agentInput: createProviderLedInput("Lab prompt"),
         }),
       }),
       {
@@ -481,15 +464,12 @@ describe("Lab Worker routes", () => {
         const body: LabStartFixture = {
           profile: "test-connection",
           connection: { exchangeId: "exchange_1", input: { token: "opaque" } },
-          selection: originalRealtimeSelection,
-          agentInput: createInterviewConversationInput("Lab instructions"),
+          selection: providerLedRealtimeSelection,
+          agentInput: createProviderLedInput("Lab instructions"),
         };
 
         if (attempt === 1)
-          body.agentInput = createInterviewConversationInput(
-            "Lab instructions",
-            "  Lab closing policy  ",
-          );
+          body.agentInput = createProviderLedInput("Lab instructions", "  Lab closing policy  ");
 
         const response = await labWorker.fetch(
           new Request(`${labUrl}/_api/runtime/runs`, {
@@ -525,9 +505,9 @@ describe("Lab Worker routes", () => {
           connection: { exchangeId: "exchange_1", input: { token: "opaque" } },
           execution: {
             agentInput: {
-              contract: "original-interview-input/v1",
-              interviewingDurationMs: 300_000,
-              interviewing: { instructions: { kind: "literal", text: "Lab instructions" } },
+              contract: "provider-led-input/v1",
+              instructions: "Lab instructions",
+              durationMs: 300_000,
             },
           },
         });
@@ -535,14 +515,12 @@ describe("Lab Worker routes", () => {
 
       expect(received[1]).toMatchObject({
         execution: {
-          agentInput: {
-            interviewing: { toolDescriptions: { finish_interview: "  Lab closing policy  " } },
-          },
+          agentInput: { finishToolDescription: "  Lab closing policy  " },
         },
       });
       expect(received[0]).toHaveProperty(
-        "execution.agentInput.interviewing.toolDescriptions.finish_interview",
-        defaultFinishInterviewDescription,
+        "execution.agentInput.finishToolDescription",
+        defaultFinishToolDescription,
       );
       expect(await runLab(database.d1, listLabRuns())).toHaveLength(2);
     } finally {
@@ -608,21 +586,21 @@ describe("Lab Worker routes", () => {
     {
       profile: "realtime-v1",
       connection: { input: "missing-identity" },
-      selection: originalRealtimeSelection,
-      agentInput: createInterviewConversationInput("Ask why"),
+      selection: providerLedRealtimeSelection,
+      agentInput: createProviderLedInput("Ask why"),
     },
     {
       profile: "realtime-v1",
       connection: { exchangeId: "first" },
-      selection: originalRealtimeSelection,
-      agentInput: createInterviewConversationInput("Ask why"),
+      selection: providerLedRealtimeSelection,
+      agentInput: createProviderLedInput("Ask why"),
       startupExpiresAt: 123,
     },
     {
       profile: "realtime-v1",
       connection: { exchangeId: "first" },
-      selection: originalRealtimeSelection,
-      agentInput: createInterviewConversationInput("Ask why"),
+      selection: providerLedRealtimeSelection,
+      agentInput: createProviderLedInput("Ask why"),
       execution: { kind: "configured_interview", agentInput: {} },
     },
   ])(
@@ -901,7 +879,7 @@ describe("Lab Worker routes", () => {
         runId,
         createdAt,
         startupExpiresAt: createdAt + 30_000,
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         profile: "realtime-v1",
         connection: { exchangeId: "initial", input: { sdp: "v=0" } },
         execution: rawExecution(),
@@ -944,8 +922,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Lab prompt"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Lab prompt"),
             reasoningEffort: "high",
             promptProvenance: {
               promptId: "sample-prompt",
@@ -1022,8 +1000,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Ask why"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Ask why"),
             executionSettings: {
               model: "gpt-realtime-2.1",
               voice: "cedar",
@@ -1060,7 +1038,7 @@ describe("Lab Worker routes", () => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            selection: originalRealtimeSelection,
+            selection: providerLedRealtimeSelection,
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
           }),
@@ -1084,18 +1062,28 @@ describe("Lab Worker routes", () => {
   it.each([
     {
       name: "a malformed input",
-      selection: originalRealtimeSelection,
+      selection: providerLedRealtimeSelection,
       agentInput: { instructions: "Lab prompt" },
       error: "The boundary schema rejected the input",
     },
     {
-      name: "Original input for Goodbye",
+      name: "a retired Original input",
+      selection: providerLedRealtimeSelection,
+      agentInput: {
+        contract: "original-interview-input/v1",
+        interviewingDurationMs: 300_000,
+        interviewing: { instructions: { kind: "literal", text: "Lab prompt" } },
+      },
+      error: "The boundary schema rejected the input",
+    },
+    {
+      name: "the retired Goodbye Conversation",
       selection: {
         conversation: { id: "goodbye-interview", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createInterviewConversationInput("Lab prompt"),
-      error: "The boundary schema rejected the input",
+      agentInput: createProviderLedInput("Lab prompt"),
+      error: "conversation_selection_unavailable",
     },
     {
       name: "the retired Questions Conversation",
@@ -1112,16 +1100,16 @@ describe("Lab Worker routes", () => {
         conversation: { id: "unknown-interview", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createInterviewConversationInput("Lab prompt"),
+      agentInput: createProviderLedInput("Lab prompt"),
       error: "conversation_selection_unavailable",
     },
     {
       name: "the retired Cascade execution",
       selection: {
-        conversation: { id: "original-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "cascade", version: 1 },
       },
-      agentInput: createInterviewConversationInput("Lab prompt"),
+      agentInput: createProviderLedInput("Lab prompt"),
       error: "conversation_selection_unavailable",
     },
   ])(
@@ -1186,10 +1174,10 @@ describe("Lab Worker routes", () => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            selection: originalRealtimeSelection,
+            selection: providerLedRealtimeSelection,
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            agentInput: createInterviewConversationInput("Lab prompt"),
+            agentInput: createProviderLedInput("Lab prompt"),
           }),
         }),
         {
@@ -1509,8 +1497,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Lab prompt"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Lab prompt"),
           }),
         }),
         {
@@ -1560,8 +1548,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Lab prompt"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Lab prompt"),
           }),
         }),
         {
@@ -1598,8 +1586,8 @@ describe("Lab Worker routes", () => {
           body: JSON.stringify({
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            selection: originalRealtimeSelection,
-            agentInput: createInterviewConversationInput("Ask why"),
+            selection: providerLedRealtimeSelection,
+            agentInput: createProviderLedInput("Ask why"),
           }),
         }),
         {
@@ -1651,7 +1639,7 @@ describe("Lab Worker routes", () => {
       sse("runtime.conversation_state", {
         runId: created.runId,
         phase: "live",
-        step: "interviewing",
+        step: "conversation",
         deadlineAt: null,
       }),
       sse("session.provider_event", { runId: created.runId, type: "response.created" }),

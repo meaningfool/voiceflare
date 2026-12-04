@@ -56,14 +56,14 @@ describe("provider event ingress", () => {
         type: "response.function_call_arguments.done",
         call_id: 42,
         response_id: [],
-        name: "finish_interview",
+        name: "finish",
       },
     ])("keeps malformed consumer fields out of normalized owned values (%o)", (event) => {
       const normalized = normalizeProviderRealtimeEvent(JSON.stringify(event));
       expect(normalized.type).toBe(typeof event.type === "string" ? event.type : "unknown");
       expect(normalized.toolInvocations).toEqual(
         typeof event.type === "string" && event.type === "response.function_call_arguments.done"
-          ? [{ type: event.type, toolName: "finish_interview" }]
+          ? [{ type: event.type, toolName: "finish" }]
           : [],
       );
       expect(normalized).not.toHaveProperty("transcriptObservation");
@@ -76,7 +76,7 @@ describe("provider event ingress", () => {
     it("excludes arbitrary raw keys and inherited required identities from the owned output", () => {
       const event = {
         type: "response.function_call_arguments.done",
-        name: "finish_interview",
+        name: "finish",
         call_id: "call",
         response_id: "response",
         unrelated: "secret",
@@ -87,7 +87,7 @@ describe("provider event ingress", () => {
       expect(normalized.toolInvocations).toEqual([
         {
           type: "response.function_call_arguments.done",
-          toolName: "finish_interview",
+          toolName: "finish",
           callId: "call",
           responseId: "response",
         },
@@ -116,7 +116,7 @@ describe("provider event ingress", () => {
         response_id: "response_1",
         item_id: "item_1",
         call_id: "call_1",
-        name: "finish_interview",
+        name: "finish",
       }),
     );
 
@@ -603,7 +603,7 @@ describe("closing response inventory at the provider JSON ingress", () => {
   it.each(
     [
       [],
-      [{ id: "tool", type: "function_call", name: "finish_interview", call_id: "call" }],
+      [{ id: "tool", type: "function_call", name: "finish", call_id: "call" }],
       [
         { id: "first", type: "message", role: "assistant", content: [{ type: "audio" }] },
         { id: "second", type: "message", role: "assistant", content: [{ type: "text" }] },
@@ -641,7 +641,7 @@ describe("closing response inventory at the provider JSON ingress", () => {
       normalizeProviderRuntimeObservation(
         JSON.stringify({
           type: "response.function_call_arguments.done",
-          name: "finish_interview",
+          name: "finish",
           response_id: "closing",
           call_id: "call",
           arguments: "{}",

@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { realtimeResultWarnings as package7Warnings } from "../../../providers/openaiRealtime/warnings.ts";
 import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
-import { goodbyeDesign } from "../../designs/goodbye/design.ts";
-import { originalDesign } from "../../designs/original/design.ts";
+import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
 import type { DeliveredResult } from "../../record/result.ts";
-import { sample } from "../../designs/api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
@@ -31,9 +30,9 @@ import { defaultRealtime } from "./performer.ts";
 /** Package 7's drain checkpoint, 9 s after Ending started (`drainCheckpointPeriodMs`, until #1080). */
 const drainCheckpointPeriodMs = 9_000;
 
-const goodbye = () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
+const withFarewellRun = () => onRealtime(providerLedDesign, withFarewell);
 const stepped = () => onSteps();
-const original = () => onRealtime(originalDesign, sample("original-interview-input/v1"));
+const withoutFarewellRun = () => onRealtime(providerLedDesign, withoutFarewell);
 
 /** The Run goes live; the opening is asked for, spoken and played; the participant answers. */
 function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake): void {
@@ -87,7 +86,7 @@ function storedHandle(sim: RealtimeSimulation) {
 test("D22 · Realtime · the result warnings Realtime declares are package 7's Realtime warnings and the warnings package 7's Runtime gives for a session closed with an answer awaiting its transcript and for a closing reply failed after its audio began, under the same names", () => {
   // Package 7's Runtime adds session_closed_with_pending_input when the session closes with its
   // active input item set (`reconcileProviderClosureWarnings`), and post_end_output_leaked when
-  // Goodbye's closing reply fails after its audio began (#1154); in the core only the Realtime
+  // a farewell's closing reply fails after its audio began (#1154); in the core only the Realtime
   // Performer knows that answer and that audio.
   assert.deepEqual(defaultRealtime.resultWarnings, [
     ...package7Warnings,
@@ -286,7 +285,7 @@ test("D22 · Realtime · a speech start that arrives again under an event id the
 
 test("D22 · Realtime · a side connection lost during Ending fails nothing: what it owed is uncertain, and the release is still answered by the hang-up, with its warning when it failed", () => {
   const outcomes = (["ok", "failed"] as const).map((hangup) => {
-    const sim = goodbye();
+    const sim = withFarewellRun();
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
@@ -334,7 +333,7 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
 });
 
 test("D22 · Realtime · a side connection that closes before Ending, when nothing asked for it, may have missed events: the release reports it", () => {
-  const sim = goodbye();
+  const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
@@ -471,7 +470,7 @@ const endingStartWrites = {
 /**
  * The participant's answer is committed, OpenAI starts its reply, and Ending starts for the cause
  * before the answer's transcript arrives. A design that answers the time limit with no close, the
- * fake asking for a reply, ends with it (D6); Original's `finish_interview` closes with no
+ * fake asking for a reply, ends with it (D6); `finish` without a farewell closes with no
  * farewell, so the closing ends once the reply played and the margin passed. What the Run sent
  * until Ending started is claimed.
  */
@@ -479,7 +478,7 @@ function runFor(cause: EndCause): RealtimeSimulation {
   if (cause === "the time limit")
     return onRealtime(fakeDesign({ onTimeLimit: "speak" }), fakeInput());
 
-  return cause === "the closing's end" ? original() : stepped();
+  return cause === "the closing's end" ? withoutFarewellRun() : stepped();
 }
 
 function intoEnding(cause: EndCause): IntoEnding {
@@ -499,7 +498,7 @@ function intoEnding(cause: EndCause): IntoEnding {
 
   if (cause === "the closing's end") {
     openai.speak(reply, ["<last words>"]);
-    openai.call(reply, "finish_interview");
+    openai.call(reply, "finish");
     openai.settle();
     openai.finish(reply);
     openai.play(reply);
@@ -605,7 +604,7 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
       answer: {
         role: "participant",
         commitId: "item-1",
-        step: cause === "the closing's end" ? "interviewing" : "step-1",
+        step: cause === "the closing's end" ? "conversation" : "step-1",
         text: "<last answer>",
         ignored: false,
       },
@@ -713,7 +712,7 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
 });
 
 test("D22 · Realtime · the side connection's possible gap is reported as the release starts, as package 7's release reports it, so a hang-up that never answers before Ending's cutoff keeps it", () => {
-  const sim = goodbye();
+  const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);

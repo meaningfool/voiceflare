@@ -12,12 +12,7 @@ import {
 import type { LabRunDetail } from "../data/labRunStore";
 import type { LabRealtimeClientConfig } from "./labRealtimeClient";
 import { RealtimeCallError, signalRealtimeCall } from "./realtimeSignaling";
-import {
-  goodbyeInterviewInstructions,
-  goodbyeFinishDescription,
-  defaultClosingSentence,
-  defaultFinishInterviewDescription,
-} from "../content/presets";
+import { defaultFinishToolDescription } from "../content/presets";
 
 const defaultRuntimeConfig: LabRealtimeClientConfig = {
   instructions: "Selected Lab prompt",
@@ -28,6 +23,20 @@ const defaultRuntimeConfig: LabRealtimeClientConfig = {
 };
 
 const identity = { runId: "interview-1", startedAt: 1_700_000_000_000 };
+
+const providerLedSelection = {
+  conversation: { id: "provider-led", version: 1 },
+  execution: { id: "realtime", version: 1 },
+};
+
+/** A run whose closing speaks a farewell. */
+const farewellConfig: LabRealtimeClientConfig = {
+  ...defaultRuntimeConfig,
+  instructions: "  Selected Lab prompt  ",
+  finishToolDescription: "  Finish description.  ",
+  farewell: "  Thank you. Goodbye.  ",
+  selection: providerLedSelection,
+};
 
 class Track {
   enabled = true;
@@ -215,21 +224,11 @@ afterEach(() => {
 });
 
 describe("Lab application conversation adapter", () => {
-  it("keeps Goodbye connected past interview expiry and immediately contains participant End", async () => {
+  it("keeps a farewell's closing connected past the conversation's expiry and immediately contains participant End", async () => {
     const h = harness();
 
     const session = await h.client.start({
-      runtimeConfig: {
-        ...defaultRuntimeConfig,
-        instructions: goodbyeInterviewInstructions,
-        finishInterviewDescription: goodbyeFinishDescription,
-        closingSentence: defaultClosingSentence,
-        selection: {
-          conversation: { id: "goodbye-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        maxDurationMs: 1000,
-      },
+      runtimeConfig: { ...farewellConfig, maxDurationMs: 1000 },
     });
 
     h.peer.ready();
@@ -240,11 +239,11 @@ describe("Lab application conversation adapter", () => {
     expect(h.close).not.toHaveBeenCalled();
     h.source.emit("runtime.conversation_state", {
       phase: "live",
-      step: "interviewing",
+      step: "conversation",
       deadlineAt: Date.now() + 45_000,
     });
     expect(h.stream.track.readyState).toBe("live");
-    expect(session.getStatus()).toMatchObject({ phase: "live", label: "interviewing" });
+    expect(session.getStatus()).toMatchObject({ phase: "live", label: "conversation" });
     h.source.emit("runtime.conversation_state", {
       phase: "closing",
       farewell: true,
@@ -273,7 +272,7 @@ describe("Lab application conversation adapter", () => {
     await vi.advanceTimersByTimeAsync(500);
     await ending;
   });
-  it("rejects missing Goodbye input before requesting microphone or signaling", async () => {
+  it("rejects a retired Conversation, which Lab has no input for, before requesting microphone or signaling", async () => {
     const h = harness();
     await expect(
       h.client.start({
@@ -285,17 +284,13 @@ describe("Lab application conversation adapter", () => {
           },
         },
       }),
-    ).rejects.toThrow("missing_goodbye_input");
+    ).rejects.toThrow("conversation_selection_unavailable");
     expect(h.getUserMedia).not.toHaveBeenCalled();
     expect(h.signal).not.toHaveBeenCalled();
   });
   it.each([
-    ["Original with blank instructions", { instructions: " " }, "blank_raw_instructions"],
-    [
-      "Original with a blank finish_interview description",
-      { finishInterviewDescription: " " },
-      "blank_finish_interview_description",
-    ],
+    ["blank instructions", { instructions: " " }, "blank_raw_instructions"],
+    ["a blank finish description", { finishToolDescription: " " }, "blank_finish_tool_description"],
   ])("rejects %s before requesting microphone or signaling", async (_case, change, code) => {
     const h = harness();
     await expect(
@@ -305,46 +300,42 @@ describe("Lab application conversation adapter", () => {
     expect(h.signal).not.toHaveBeenCalled();
   });
 
-  const goodbyeConfig: LabRealtimeClientConfig = {
-    ...defaultRuntimeConfig,
-    instructions: `  ${goodbyeInterviewInstructions}  `,
-    finishInterviewDescription: `  ${goodbyeFinishDescription}  `,
-    closingSentence: `  ${defaultClosingSentence}  `,
-    selection: {
-      conversation: { id: "goodbye-interview", version: 1 },
-      execution: { id: "realtime", version: 1 },
-    },
-  };
-
   it.each([
     [
-      "Original",
+      "without a farewell",
       defaultRuntimeConfig,
       {
-        contract: "original-interview-input/v1",
-        interviewingDurationMs: 300_000,
+        contract: "provider-led-input/v1",
+        instructions: "Selected Lab prompt",
+        finishToolDescription: defaultFinishToolDescription,
+        durationMs: 300_000,
         maximumClosingDurationMs: 45_000,
-        interviewing: {
-          instructions: { kind: "literal", text: "Selected Lab prompt" },
-          toolDescriptions: { finish_interview: defaultFinishInterviewDescription },
-        },
       },
     ],
     [
-      "Goodbye",
-      goodbyeConfig,
+      "with a blank farewell, which is none",
+      { ...defaultRuntimeConfig, farewell: " " },
       {
-        contract: "goodbye-interview-input/v1",
-        interviewingDurationMs: 300_000,
+        contract: "provider-led-input/v1",
+        instructions: "Selected Lab prompt",
+        finishToolDescription: defaultFinishToolDescription,
+        durationMs: 300_000,
         maximumClosingDurationMs: 45_000,
-        interviewing: {
-          instructions: { kind: "literal", text: `  ${goodbyeInterviewInstructions}  ` },
-          toolDescriptions: { finish_interview: `  ${goodbyeFinishDescription}  ` },
-        },
-        goodbye: { closingSentence: `  ${defaultClosingSentence}  ` },
       },
     ],
-  ])("starts %s with its Conversation's interview input", async (_, config, agentInput) => {
+    [
+      "with a farewell, sent as typed",
+      farewellConfig,
+      {
+        contract: "provider-led-input/v1",
+        instructions: "  Selected Lab prompt  ",
+        finishToolDescription: "  Finish description.  ",
+        durationMs: 300_000,
+        maximumClosingDurationMs: 45_000,
+        farewell: "  Thank you. Goodbye.  ",
+      },
+    ],
+  ])("starts %s with the provider-led input", async (_, config, agentInput) => {
     const h = harness();
     const bodies: unknown[] = [];
 
@@ -362,27 +353,24 @@ describe("Lab application conversation adapter", () => {
     await expect(client.start({ runtimeConfig: config })).rejects.toThrow(RealtimeCallError);
     expect(bodies).toEqual([
       expect.objectContaining({
-        selection: config.selection ?? {
-          conversation: { id: "original-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
+        selection: config.selection ?? providerLedSelection,
         agentInput,
       }),
     ]);
   });
-  // Runtime's event stream outlasts interviewing, then the Conversation's closing: its maximum
+  // Runtime's event stream outlasts the conversation, then its closing: the closing's maximum
   // duration, 45 s when the run sets none.
   it.each([
-    ["Original", defaultRuntimeConfig, 300_000 + 25_000 + 45_000],
+    ["a run without a farewell", defaultRuntimeConfig, 300_000 + 25_000 + 45_000],
     [
-      "Original with its own",
+      "a run without a farewell, with its own maximum",
       { ...defaultRuntimeConfig, maximumClosingDurationMs: 20_000 },
       300_000 + 25_000 + 20_000,
     ],
-    ["Goodbye", goodbyeConfig, 300_000 + 25_000 + 45_000],
+    ["a run with a farewell", farewellConfig, 300_000 + 25_000 + 45_000],
     [
-      "Goodbye with its own",
-      { ...goodbyeConfig, maximumClosingDurationMs: 30_000 },
+      "a run with a farewell, with its own maximum",
+      { ...farewellConfig, maximumClosingDurationMs: 30_000 },
       300_000 + 25_000 + 30_000,
     ],
   ])(
@@ -407,7 +395,7 @@ describe("Lab application conversation adapter", () => {
       await session.cancel();
     },
   );
-  it("does not apply a Goodbye microphone fence to an Original session", async () => {
+  it("does not stop the microphone on a retired sideband event", async () => {
     const h = harness();
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
     h.peer.ready();
@@ -595,9 +583,9 @@ describe("Lab application conversation adapter", () => {
     expect(h.signal.mock.calls[1]?.[0]).toMatchObject({
       offerSdp: "offer-sdp",
       agentInput: {
-        contract: "original-interview-input/v1",
-        interviewingDurationMs: 480_000,
-        interviewing: { instructions: { kind: "literal", text: "Selected Lab prompt" } },
+        contract: "provider-led-input/v1",
+        instructions: "Selected Lab prompt",
+        durationMs: 480_000,
       },
       reasoningEffort: "high",
       promptProvenance: null,
@@ -768,7 +756,7 @@ describe("Lab application conversation adapter", () => {
     expect(session.getStatus().phase).toBe("setup");
     const end = session.complete("participant_stopped");
     const rejection = expect(end).rejects.toThrow("lab_outcome_unresolved");
-    // The outcome is awaited for interviewing, 60 s and the closing's maximum, 45 s by default.
+    // The outcome is awaited for the conversation, 60 s and the closing's maximum, 45 s by default.
     await vi.advanceTimersByTimeAsync(1_000 + 60_000 + 45_000);
     await rejection;
     expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "runtime" });
@@ -876,16 +864,7 @@ describe("Lab application conversation adapter", () => {
       const h = harness();
 
       const session = await h.client.start({
-        runtimeConfig: {
-          ...defaultRuntimeConfig,
-          instructions: goodbyeInterviewInstructions,
-          finishInterviewDescription: goodbyeFinishDescription,
-          closingSentence: defaultClosingSentence,
-          selection: {
-            conversation: { id: "goodbye-interview", version: 1 },
-            execution: { id: "realtime", version: 1 },
-          },
-        },
+        runtimeConfig: farewellConfig,
       });
 
       h.peer.ready();
@@ -896,7 +875,8 @@ describe("Lab application conversation adapter", () => {
         deadlineAt: null,
       });
       h.source.emit("session.provider_event", { type: "output_audio_buffer.started" });
-      // Runtime has finished, but the stream still holds Goodbye's stop and Ending behind a backlog.
+      // Runtime has finished, but the stream still holds the farewell's stop and Ending behind a
+      // backlog.
       h.outcome.mockResolvedValue(detail());
       await vi.advanceTimersByTimeAsync(500);
       expect(session.getStatus()).toMatchObject({ phase: "ended", label: "Thank you" });
@@ -938,7 +918,7 @@ it("owns concrete accepted Conversation state and optional countdown at the Runt
   for (const malformed of [
     null,
     {},
-    { phase: "live", step: "interviewing" },
+    { phase: "live", step: "conversation" },
     { phase: "live", deadlineAt: 42 },
     { phase: "closing", deadlineAt: 42 },
     { ...accepted, phase: "ending" },

@@ -30,7 +30,7 @@ import type { executionDiagnostics as realtimeDiagnostics } from "../../provider
 import {
   closingAssessmentType,
   conversationPositionSchema,
-  goodbyeInterviewDiagnostics,
+  providerLedDiagnostics,
 } from "../../shared/contracts/conversationRecords.ts";
 import type { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
@@ -89,7 +89,7 @@ const command = Schema.Struct({ command: Schema.String, id: Schema.NullOr(Schema
 
 export type SentCommand = typeof command.Type;
 
-const conversationTransition = goodbyeInterviewDiagnostics["conversation.transition"];
+const conversationTransition = providerLedDiagnostics["conversation.transition"];
 
 /** Where the interview stood, or moved to, as a tool call's record names it. */
 const position = Schema.NullOr(conversationPositionSchema);
@@ -222,7 +222,7 @@ export const hostDiagnostics = {
   }),
   "runtime.tool_call_handled": toolCallHandled,
   "conversation.transition": conversationTransition,
-  [closingAssessmentType]: goodbyeInterviewDiagnostics[closingAssessmentType],
+  [closingAssessmentType]: providerLedDiagnostics[closingAssessmentType],
 };
 
 /**
@@ -271,8 +271,10 @@ export const diagnosticCatalog = {
   "gate.test_options": declared(
     "The voice Gate's test options the Run applies; only a local build has them.",
   ),
-  "conversation.transition": declared("The interview moved into its closing, or to its end."),
-  [closingAssessmentType]: declared("Goodbye's assessment of its closing, once the result froze."),
+  "conversation.transition": declared("The conversation moved into its closing, or to its end."),
+  [closingAssessmentType]: declared(
+    "The conversation's assessment of its closing, once the result froze.",
+  ),
   "realtime.provider_event_observed": declared(
     "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
   ),

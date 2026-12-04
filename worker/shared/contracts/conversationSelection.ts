@@ -18,8 +18,8 @@ export const conversationSelectionSchema = serialized(
 
 export type ConversationSelection = typeof conversationSelectionSchema.Type;
 
-export const originalRealtimeSelection: ConversationSelection = Object.freeze({
-  conversation: Object.freeze({ id: "original-interview", version: 1 }),
+export const providerLedRealtimeSelection: ConversationSelection = Object.freeze({
+  conversation: Object.freeze({ id: "provider-led", version: 1 }),
   execution: Object.freeze({ id: "realtime", version: 1 }),
 });
 

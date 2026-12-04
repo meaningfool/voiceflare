@@ -1,30 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { sample } from "./api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "./api/inputSamples.testing.ts";
 import { designHarness } from "./api/harness.testing.ts";
-import { goodbyeDesign } from "./goodbye/design.ts";
-import { originalDesign } from "./original/design.ts";
+import { providerLedDesign } from "./providerLed/design.ts";
 
-const finish = {
-  name: "finish_interview",
-  description: "Sample finish description.",
-};
+test("D7 · provider-led's view gives the model its input's instructions and one finish tool, with or without a farewell", () => {
+  const views = [withoutFarewell, withFarewell].map((input) =>
+    designHarness(providerLedDesign, input).view(),
+  );
 
-test("D7 · each design's view gives the model its input's instructions and tool descriptions unchanged", () => {
-  const original = designHarness(originalDesign, sample("original-interview-input/v1"));
-  const goodbye = designHarness(goodbyeDesign, sample("goodbye-interview-input/v1"));
-  const views = [original.view(), goodbye.view()];
+  const view = {
+    stepLabel: "conversation",
+    instructions: "Sample instructions.",
+    tools: [{ name: "finish", description: "Sample finish description." }],
+  };
 
-  assert.deepEqual(views, [
-    {
-      stepLabel: "interviewing",
-      instructions: "Sample interviewing instructions.",
-      tools: [finish],
-    },
-    {
-      stepLabel: "interviewing",
-      instructions: "Sample interviewing instructions.",
-      tools: [finish],
-    },
-  ]);
+  assert.deepEqual(views, [view, view]);
 });

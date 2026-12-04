@@ -19,8 +19,6 @@ export type LabExecutionPanel = Readonly<{
   settings: ReactNode;
   /** Lab's saved prompts: choose, reload and save; the instructions stay editable while live. */
   savedPrompts: boolean;
-  /** A note that the Goodbye limit follows interviewing time, for a Conversation with a Goodbye. */
-  closingNote: boolean;
   /** Where the live Conversation state appears; in Settings, the countdown appears with it. */
   liveFacts: "settings" | "interview";
 }>;
@@ -33,7 +31,6 @@ export function realtimeExecutionPanel(props: RealtimeSettingsProps): LabExecuti
     idPrefix: "live",
     settings: <RealtimeSettings {...props} />,
     savedPrompts: true,
-    closingNote: true,
     liveFacts: "settings",
   };
 }

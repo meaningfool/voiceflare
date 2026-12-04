@@ -67,8 +67,9 @@ Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no sta
 provider key, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
-- the catalog lists only the two Realtime combinations, Original and Goodbye, each disabled as
+- the catalog lists only the one combination, Provider-led · Realtime, disabled as
   `(missing OPENAI_API_KEY)`;
+- the page shows the provider-led setup form, its farewell optional and blank;
 - the page blocks Start.
 
 It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
@@ -98,16 +99,16 @@ without outbound UDP, such as Claude Code's cloud containers, cannot run Realtim
 Voice workflow there.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
-Runtime for the normal finishes, which need the model's `finish_interview`, then a Runtime built
+Runtime for the normal finishes, which need the model's `finish`, then a Runtime built
 with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Seven
-tests cover four scenarios:
+tests cover four scenarios, each on Provider-led · Realtime:
 
-1. Normal finish after one answer: Original without a farewell, Goodbye with the Lab's closing
-   sentence as its farewell.
+1. Normal finish after one answer: without a farewell, then with one, which is spoken word for
+   word.
 2. The participant presses End in the middle of a long answer: the microphone goes off with the
    click, no interviewer audio plays after it, and the words said before End are kept.
 3. A one-minute time limit is reached while the interviewer reads a long passage: its words
-   finish, then Goodbye's farewell plays; Original has none.
+   finish, then the farewell plays when the run sets one, and nothing does when it sets none.
 4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
    interviewer and counts. With `not_allowed`, the page switches its microphone off while the
    interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the

@@ -96,7 +96,7 @@ function durableObjectState() {
 }
 
 /** Production's combinations, as worker/runtime.production.ts declares them. */
-const production = declareRuntime({ "original-interview": [hostedRealtime] });
+const production = declareRuntime({ "provider-led": [hostedRealtime] });
 
 describe("D15 · a diagnostic log the Runtime before #1326 stored, under its Run controller", () => {
   it.effect(

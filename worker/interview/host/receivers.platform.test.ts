@@ -17,7 +17,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { originalRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
+import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
 import type { StoredRuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
 import { createTestLabD1Database } from "../../shared/testing/d1.ts";
@@ -28,11 +28,11 @@ import {
   type Platform as LocalPlatform,
 } from "../../shared/testing/localPlatform.ts";
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
-import { createInterviewConversationInput } from "../../runtime/testing/interviewConversationPreset.ts";
 import {
-  sampleClosingSentence,
-  sampleGoodbyeInput,
-} from "../../runtime/testing/sampleInterviews.ts";
+  createProviderLedInput,
+  sampleFarewell,
+  sampleFarewellInput,
+} from "../../runtime/testing/providerLedSamples.ts";
 import { getLabRun } from "../../lab/persistence/labD1.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { getLabTerminalResult } from "../../lab/persistence/labTerminalResults.ts";
@@ -465,8 +465,8 @@ const lab: Application = {
     const started = await post(variant, "https://lab.test/_api/runtime/runs", {
       profile: "realtime-v1",
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
-      selection: originalRealtimeSelection,
-      agentInput: createInterviewConversationInput("<interview instructions>"),
+      selection: providerLedRealtimeSelection,
+      agentInput: createProviderLedInput("<interview instructions>"),
     });
 
     expect(started.status, await started.clone().text()).toBe(200);
@@ -487,7 +487,8 @@ const lab: Application = {
 };
 
 /**
- * One Original interview on Realtime, the scenario package 7's result was frozen from: the interviewer's opening,
+ * One provider-led interview without a farewell on Realtime, the scenario package 7's result was
+ * frozen from: the interviewer's opening,
  * spoken with outer whitespace; an answer with outer whitespace and one whose transcription holds
  * no words; then the participant's Stop through the application, Ending answered as OpenAI
  * answers it, and the call hung up.
@@ -539,7 +540,7 @@ const storedTranscript = {
     {
       role: "conversationAgent",
       text: " Welcome. What stood out? ",
-      step: "interviewing",
+      step: "conversation",
       outputId: "reply-1",
       replyId: "resp-1",
       cut: false,
@@ -548,7 +549,7 @@ const storedTranscript = {
     {
       role: "participant",
       text: "  The keynote, mostly.\n",
-      step: "interviewing",
+      step: "conversation",
       commitId: "item-1",
       ignored: false,
     },
@@ -661,7 +662,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers, as packa
     );
   }, 60_000);
 
-  it("D12 · Realtime · Lab's run of a Goodbye Run on the host whose closing was heard ends with the closing's turn, at the closing step and not cut", async () => {
+  it("D12 · Realtime · Lab's run of a Run with a farewell on the host whose closing was heard ends with the closing's turn, at the closing step and not cut", async () => {
     const variant = "host";
     const { platform } = platformOf(variant);
     const attempt = crypto.randomUUID();
@@ -672,10 +673,10 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers, as packa
       profile: "realtime-v1",
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
       selection: {
-        conversation: { id: "goodbye-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: sampleGoodbyeInput(),
+      agentInput: sampleFarewellInput(),
     });
 
     expect(started.status, await started.clone().text()).toBe(200);
@@ -683,11 +684,11 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers, as packa
     const openai = await OpenAi.connect(variant, runId);
     await post(variant, lab.mediaReady(runId), { runId });
     await expect.poll(() => openai.created.length).toBeGreaterThan(0);
-    openai.call(openai.created[0] ?? "", "finish_interview");
-    // The reply that called finish_interview plays to its end, then the closing (D5).
+    openai.call(openai.created[0] ?? "", "finish");
+    // The reply that called finish plays to its end, then the closing (D5).
     openai.reply(openai.created[0] ?? "", "msg-opening", "<question>");
     await expect.poll(() => openai.created.length).toBe(2);
-    openai.reply(openai.created[1] ?? "", "msg-closing", sampleClosingSentence);
+    openai.reply(openai.created[1] ?? "", "msg-closing", sampleFarewell);
     // The margin after the closing played ends it, then Ending hangs the call up.
     await expect
       .poll(() => providerLog.includes(`${variant}:hangup:${runId}`), { timeout: 15_000 })
@@ -706,7 +707,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers, as packa
     // The voice suite's closing check reads these fields of the last turn.
     expect(decoded.transcript.turns.at(-1)).toMatchObject({
       role: "conversationAgent",
-      text: sampleClosingSentence,
+      text: sampleFarewell,
       step: "closing",
       cut: false,
     });

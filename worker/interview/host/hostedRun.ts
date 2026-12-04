@@ -152,7 +152,7 @@ function samePosition(left: ConversationPosition | null, right: ConversationPosi
 
 type ClosingLimitation = DiagnosticPayload<"conversation.closing_assessment">["warnings"][number];
 
-/** The closing limitations a Conversation's closing assessment keeps (`goodbyeInterview.ts`). */
+/** The closing limitations a conversation's closing assessment keeps. */
 const closingLimitations: readonly ClosingLimitation[] = [
   "closing_response_failed",
   "closing_cutoff_exhausted",
@@ -650,28 +650,6 @@ function runOn<Raw, Command>(
         );
       });
 
-    /** Goodbye assesses its closing and records its transitions (package 7's). */
-    const assessesClosing = () => (start?.contract ?? "").startsWith("goodbye-interview-input/");
-
-    /**
-     * Where the interview stands (#1257), for a Goodbye Run; none otherwise. Its closing counts
-     * once it speaks the farewell.
-     */
-    const positionOf = (
-      lifecycle: LifecycleState,
-      stepLabel_: string | null,
-    ): ConversationPosition | null => {
-      if (!assessesClosing()) return null;
-
-      if (lifecycle.phase === "live" && stepLabel_ !== null)
-        return { phase: "live", step: stepLabel_ };
-
-      if (lifecycle.phase === "closing" && lifecycle.finalOutput?.outputId === closingOutputId)
-        return { phase: "closing", farewell: true };
-
-      return null;
-    };
-
     /** The degradation kinds already recorded: package 7 records each once per Run. */
     const degraded = new Set<string>();
 
@@ -697,8 +675,8 @@ function runOn<Raw, Command>(
 
     /**
      * A provider failure the Run heard, as its execution names it (`degradation`): never the
-     * failure of a closing that says a farewell, which Goodbye's closing reports itself, on both
-     * executions (#1154).
+     * failure of a closing that says a farewell, which the closing assessment reports itself
+     * (#1154).
      */
     const degrade = (code: string | null, was: LifecycleState, at: number) => {
       const farewell = was.phase === "closing" && was.finalOutput?.outputId === closingOutputId;
@@ -728,8 +706,8 @@ function runOn<Raw, Command>(
         }
 
         const stepBefore = before.memory.design?.view.stepLabel ?? null;
-        const from = positionOf(was, stepBefore);
-        const to = positionOf(lifecycle, stepLabel());
+        const from = conversationPosition(was, stepBefore);
+        const to = conversationPosition(lifecycle, stepLabel());
 
         if (from !== null && to !== null && from.phase === "live" && to.phase === "live") {
           // The Run moved to another step.
@@ -830,12 +808,12 @@ function runOn<Raw, Command>(
           );
           yield* execution.close;
 
-          if (assessesClosing())
-            record("conversation.closing_assessment", at, {
-              warnings: result_.warnings.filter(isClosingLimitation),
-              finalizedAt: lifecycle.delivery?.frozenAt ?? at,
-              endReason: result_.endReason,
-            });
+          // The provider-led conversation assesses its closing, with or without a farewell.
+          record("conversation.closing_assessment", at, {
+            warnings: result_.warnings.filter(isClosingLimitation),
+            finalizedAt: lifecycle.delivery?.frozenAt ?? at,
+            endReason: result_.endReason,
+          });
           publish("session.closed", at, {});
           publish("runtime.controller_completed", at, {
             completion: completion(start.runId, result_),

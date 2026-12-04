@@ -1,6 +1,6 @@
 import { Effect, Match, Option, Result, Schema } from "effect";
 import {
-  originalRealtimeSelection,
+  providerLedRealtimeSelection,
   type ConversationSelection,
 } from "../../../../worker/shared/contracts/conversationSelection.ts";
 import type { LabRunStop } from "../../../../worker/shared/contracts/labApi.ts";
@@ -182,7 +182,7 @@ export async function signalRealtimeCall({
   signal,
   onRunAllocated,
   agentInput,
-  selection = originalRealtimeSelection,
+  selection = providerLedRealtimeSelection,
   reasoningEffort = null,
   promptProvenance = null,
   executionSettings,

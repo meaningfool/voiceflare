@@ -17,7 +17,7 @@
  *
  * The worlds deliver what a provider could: a reply's words only while it is being produced, its
  * audio played only once it has been produced, a call only from a reply still being produced, and
- * nothing from the lost session after a restart. Inputs are package 7's own samples, whose
+ * nothing from the lost session after a restart. Inputs are the Runtime's own samples, whose
  * wording no model receives, with shorter durations so generated clock advances reach them.
  *
  * Piece: run (test support)
@@ -31,13 +31,12 @@ import {
 } from "../../shared/runtimeControllerCallback.ts";
 import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
-import { goodbyeDesign } from "../designs/goodbye/design.ts";
-import { originalDesign } from "../designs/original/design.ts";
+import { providerLedDesign } from "../designs/providerLed/design.ts";
 import type { RealtimeCommand } from "../executions/realtime/messages.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { DeliveredResult } from "../record/result.ts";
-import { sample } from "../designs/api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "../designs/api/inputSamples.testing.ts";
 import { nextDueAt } from "./clock.ts";
 import type { OutsideEvent } from "./events.ts";
 import type { Stored } from "./pass.ts";
@@ -51,7 +50,7 @@ import type { Simulation, SimulatedPass } from "./simulation.testing.ts";
 
 // Actions
 
-export type ToolName = "next_question" | "finish_interview" | "unknown_tool";
+export type ToolName = "next_question" | "finish" | "unknown_tool";
 
 export type Action =
   | Readonly<{ kind: "connect" }>
@@ -77,7 +76,7 @@ export type Action =
   /** The outcome of the delivery attempt in flight, if one is. */
   | Readonly<{ kind: "delivery"; outcome: DeliveryOutcome }>;
 
-const tools: readonly ToolName[] = ["next_question", "finish_interview", "unknown_tool"];
+const tools: readonly ToolName[] = ["next_question", "finish", "unknown_tool"];
 const reports = ["present", "absent", "silent"] as const;
 
 /** No downtime; past the presence grace and the time limit; past delivery's limit. */
@@ -216,15 +215,16 @@ export interface World<Command> {
   toolCalls: ToolCallWatch<Command> | null;
 }
 
-/** Package 7's sample input for a design, with durations generated advances reach. */
-function shortened(contract: string): DesignInput {
-  const input = sample(contract);
-
+/**
+ * A sample input with durations generated advances reach: a 20 s time limit and, when given, a
+ * closing cap; without one the closing keeps its 45 s default.
+ */
+function shortened(input: DesignInput, maximumClosingDurationMs?: number): DesignInput {
   if (typeof input !== "object" || input === null || Array.isArray(input))
-    throw new Error(`the sample for ${contract} is not an object`);
-  const closing = "maximumClosingDurationMs" in input ? { maximumClosingDurationMs: 8_000 } : {};
+    throw new Error("the sample is not an object");
+  const closing = maximumClosingDurationMs === undefined ? {} : { maximumClosingDurationMs };
 
-  return { ...input, interviewingDurationMs: 20_000, ...closing };
+  return { ...input, durationMs: 20_000, ...closing };
 }
 
 function realtimeWorld<State, Input, Timer>(
@@ -338,21 +338,24 @@ export type Pairing = Readonly<{
 function pairingsOf<State, Input, Timer>(
   name: string,
   design: Design<State, Input, Timer>,
-  contract: string,
+  input: DesignInput,
 ): readonly Pairing[] {
   return [
     {
       execution: "Realtime",
       design: name,
-      run: (history) => record(realtimeWorld(design, shortened(contract)), history),
+      run: (history) => record(realtimeWorld(design, input), history),
     },
   ];
 }
 
-/** Every design on every execution the catalog pairs it with. */
+/**
+ * Every design on every execution the catalog pairs it with: provider-led without a farewell, on
+ * its default closing cap, and with a farewell, on a short one.
+ */
 export const pairings: readonly Pairing[] = [
-  ...pairingsOf("Original", originalDesign, "original-interview-input/v1"),
-  ...pairingsOf("Goodbye", goodbyeDesign, "goodbye-interview-input/v1"),
+  ...pairingsOf("Provider-led without farewell", providerLedDesign, shortened(withoutFarewell)),
+  ...pairingsOf("Provider-led with farewell", providerLedDesign, shortened(withFarewell, 8_000)),
 ];
 
 // Running a history and keeping its trace

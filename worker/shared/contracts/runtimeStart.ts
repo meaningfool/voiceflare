@@ -37,10 +37,6 @@ export const runtimeLanguageValues = Object.freeze(["en", "fr"] as const);
 /** What a Start that names no language gets. */
 export const defaultRuntimeLanguage = "en" satisfies RuntimeLanguage;
 
-const nonBlankStringSchema = Schema.String.check(
-  Schema.makeFilter((value: string) => value.trim().length > 0, { message: "must not be blank" }),
-);
-
 const trimmedNonBlankStringSchema = Schema.Trim.check(Schema.isNonEmpty());
 
 /** A whole number within JavaScript's safe range (`Int` is bounded to safe integers). */
@@ -48,34 +44,6 @@ const safeIntegerSchema = Schema.Int;
 
 /** The Start's formats refuse a field they do not name. */
 const strict = { onExcessProperty: "error" } as const;
-
-const interviewQuestionSchema = Schema.Struct({
-  id: nonBlankStringSchema,
-  text: nonBlankStringSchema,
-  maxFollowUps: Schema.Literals([0, 1, 2]),
-});
-
-export const interviewDefinitionSchema = Schema.Struct({
-  warmUp: nonBlankStringSchema,
-  followUpPolicy: Schema.Struct({ enabled: Schema.Boolean }),
-  questions: Schema.Array(interviewQuestionSchema),
-  closing: nonBlankStringSchema,
-}).check(
-  Schema.makeFilter((definition) => {
-    const questionIds = new Set<string>();
-
-    return definition.questions.flatMap((question, index) => {
-      const normalizedId = question.id.trim();
-      const duplicate = questionIds.has(normalizedId);
-
-      questionIds.add(normalizedId);
-
-      return duplicate
-        ? [{ path: ["questions", index, "id"], issue: "duplicate_question_id" }]
-        : [];
-    });
-  }),
-);
 
 const agentInputTransportSchema = Schema.MutableJson;
 
@@ -118,8 +86,6 @@ export const runtimeStartRequestSchema = Schema.Struct({
   deliveryTarget: Schema.optional(runtimeDeliveryTargetSchema),
   diagnosticsContext: Schema.optional(runtimeDiagnosticsContextSchema),
 });
-
-export type InterviewDefinition = typeof interviewDefinitionSchema.Type;
 
 export type InterviewExecution = typeof interviewExecutionSchema.Type;
 
@@ -182,9 +148,6 @@ export type RuntimeStartError =
   | "invalid_execution"
   | "invalid_configured_interview"
   | "invalid_event_name"
-  | "invalid_interview_definition"
-  | "invalid_question"
-  | "duplicate_question_id"
   | "blank_raw_instructions"
   | "invalid_reasoning_effort"
   | "invalid_execution_settings"
@@ -208,11 +171,6 @@ function languageRefusal<Value>(value: Value): RuntimeLanguageRefusal {
     ? `unsupported_language:${value}`
     : "invalid_language";
 }
-
-const decodeInterviewDefinition = Schema.decodeUnknownOption(interviewDefinitionSchema, strict);
-
-export const parseInterviewDefinition = (value: unknown): InterviewDefinition | null =>
-  Option.getOrNull(decodeInterviewDefinition(value));
 
 const decodeInterviewExecution = Schema.decodeUnknownOption(interviewExecutionSchema, strict);
 

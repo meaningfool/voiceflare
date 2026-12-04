@@ -1,9 +1,8 @@
 /**
- * Test support: one complete interview input per input format, keyed by the format a catalog
- * entry declares as its `inputContract`, as package 7's tests kept them
- * (`worker/runtime/testing/conversationInputSamples.ts` until #1080). This is the Runtime's own
- * test content, not Lab's presets: it only has to be a valid input of its format, and no model
- * receives it.
+ * Test support: one complete input per input format, keyed by the format a catalog entry declares
+ * as its `inputContract`, and the provider-led input with and without a farewell. This is the
+ * Runtime's own test content, not Lab's presets: it only has to be a valid input of its format,
+ * and no model receives it.
  *
  * Piece: designs/api (test support)
  * Implements: none
@@ -11,46 +10,61 @@
  */
 import type { InterviewExecution } from "../../../shared/contracts/runtimeStart.ts";
 
-export const conversationInputSamples: Readonly<Record<string, InterviewExecution["agentInput"]>> =
-  Object.freeze({
-    "original-interview-input/v1": {
-      contract: "original-interview-input/v1",
-      interviewingDurationMs: 60_000,
-      interviewing: {
-        instructions: { kind: "literal", text: "Sample interviewing instructions." },
-        toolDescriptions: { finish_interview: "Sample finish description." },
-      },
+type Json = InterviewExecution["agentInput"];
+
+/** The farewell the sample with a farewell closes with. */
+export const sampleFarewell = "Thank you. Goodbye.";
+
+/** A provider-led input without a farewell: its closing speaks nothing of its own. */
+export const withoutFarewell = Object.freeze({
+  contract: "provider-led-input/v1",
+  instructions: "Sample instructions.",
+  finishToolDescription: "Sample finish description.",
+  durationMs: 60_000,
+});
+
+/** A provider-led input with a farewell, which its closing speaks word for word. */
+export const withFarewell = Object.freeze({
+  contract: "provider-led-input/v1",
+  instructions: "Sample instructions.",
+  finishToolDescription: "Sample finish description.",
+  durationMs: 60_000,
+  farewell: sampleFarewell,
+});
+
+/**
+ * The retired Original and Goodbye inputs, as their former contracts took them: provider-led
+ * replaces both and accepts neither.
+ */
+export const retiredInputs: Readonly<Record<string, Json>> = Object.freeze({
+  "original-interview-input/v1": {
+    contract: "original-interview-input/v1",
+    interviewingDurationMs: 60_000,
+    interviewing: {
+      instructions: { kind: "literal", text: "Sample instructions." },
+      toolDescriptions: { finish_interview: "Sample finish description." },
     },
-    "goodbye-interview-input/v1": {
-      contract: "goodbye-interview-input/v1",
-      interviewingDurationMs: 60_000,
-      maximumClosingDurationMs: 45_000,
-      interviewing: {
-        instructions: { kind: "literal", text: "Sample interviewing instructions." },
-        toolDescriptions: { finish_interview: "Sample finish description." },
-      },
-      goodbye: { closingSentence: "Thank you. Goodbye." },
+  },
+  "goodbye-interview-input/v1": {
+    contract: "goodbye-interview-input/v1",
+    interviewingDurationMs: 60_000,
+    maximumClosingDurationMs: 45_000,
+    interviewing: {
+      instructions: { kind: "literal", text: "Sample instructions." },
+      toolDescriptions: { finish_interview: "Sample finish description." },
     },
-  });
+    goodbye: { closingSentence: sampleFarewell },
+  },
+});
 
-/** One of package 7's input samples, by its contract. */
-export function sample(contract: string): InterviewExecution["agentInput"] {
-  const found = conversationInputSamples[contract];
+export const conversationInputSamples: Readonly<Record<string, Json>> = Object.freeze({
+  "provider-led-input/v1": withoutFarewell,
+});
 
-  if (found === undefined) throw new Error(`no sample for ${contract}`);
+/** A sample input with its closing's maximum duration set. */
+export function withClosingCap(input: Json, maximumClosingDurationMs: number): Json {
+  if (typeof input !== "object" || input === null || Array.isArray(input))
+    throw new Error("the sample is not an object");
 
-  return found;
-}
-
-/** One of package 7's input samples, by its contract, with its closing's maximum duration set. */
-export function sampleWithClosingCap(
-  contract: string,
-  maximumClosingDurationMs: number,
-): InterviewExecution["agentInput"] {
-  const found = sample(contract);
-
-  if (typeof found !== "object" || found === null || Array.isArray(found))
-    throw new Error(`the sample for ${contract} is not an object`);
-
-  return { ...found, maximumClosingDurationMs };
+  return { ...input, maximumClosingDurationMs };
 }
