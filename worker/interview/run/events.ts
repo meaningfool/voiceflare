@@ -1,7 +1,6 @@
 /**
  * Every event of a Run, composed here from the pieces that produce them: driver events from the
- * execution contract, task results from tasks/, and the browser's, the clock's and the Runtime's
- * own, which run/ declares. Every event enters the inbox (R1). The clock delivers one kind of
+ * execution contract, and the browser's, the clock's and the Runtime's own, which run/ declares. Every event enters the inbox (R1). The clock delivers one kind of
  * event, timer fired, carrying the timer its owner set, unchanged (D26). The browser reports its
  * presence, saying whether the participant's media is present (D20). The route table names the
  * stages each event visits, by its route key: its kind, and for a timer its owner and, for the
@@ -16,7 +15,6 @@ import type { PerformerTimerValue } from "../executions/contract/timers.ts";
 import type { StopCause } from "../lifecycle/endReasons.ts";
 import type { DeliveryAnswer, FiredLifecycleTimer } from "../lifecycle/lifecycle.ts";
 import { lifecycleTimerTags, type LifecycleTimerTag } from "../lifecycle/timers.ts";
-import type { TaskEvent } from "../tasks/runner.ts";
 
 export type BrowserEvent =
   | Readonly<{ source: "browser"; kind: "browser_audio_ready" }>
@@ -41,10 +39,10 @@ export type RuntimeEvent =
   | (Readonly<{ source: "runtime"; kind: "delivery_outcome" }> & DeliveryAnswer)
   | Readonly<{ source: "runtime"; kind: "restart" }>;
 
-export type RunEvent = DriverEvent | BrowserEvent | ClockEvent | TaskEvent | RuntimeEvent;
+export type RunEvent = DriverEvent | BrowserEvent | ClockEvent | RuntimeEvent;
 
 /** Events that arrive from outside the Run without passing through Translate. */
-export type OutsideEvent = BrowserEvent | TaskEvent | RuntimeEvent;
+export type OutsideEvent = BrowserEvent | RuntimeEvent;
 
 /** What the route table routes by: the kind, or for a timer its owner and the Lifecycle's type. */
 export type RouteKey =
@@ -59,7 +57,6 @@ export const routeKeys = [
   "browser_audio_ready",
   "stop",
   "browser_presence_report",
-  "task_result",
   "delivery_outcome",
   "restart",
   "timer_fired:performer",

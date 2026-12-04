@@ -1,30 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { questionsDesign } from "../../designs/questions/design.ts";
-import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
   feed,
   goLive,
   label,
-  onRealtime,
+  onSteps,
   recorded,
   releaseCommands,
   turnWrites,
   type RealtimeSimulation,
 } from "../../run/realtime.testing.ts";
+import type { Interruption } from "../contract/interruption.ts";
 import type { RealtimeRaw } from "./messages.ts";
-
-const questions = () => onRealtime(questionsDesign, sample("questions-interview-input/v1"));
 
 /**
  * The Run goes live and the opening is asked for; OpenAI starts speaking it. What the Run sent so
  * far is claimed: the call, the opening asked for, and a write for each pass that changed the
  * Lifecycle or the Record, the opening's usage report when OpenAI created it among them.
  */
-function openingSpoken() {
-  const sim = questions();
+function openingSpoken(interruption: Interruption = "not_allowed") {
+  const sim = onSteps(interruption);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -100,20 +97,15 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
     },
   ]);
 
-  // The reply the move cut ends failed after Carry out cancelled it.
-  const cut = openingSpoken();
+  // A reply cut by speech over it, interruption allowed, ends failed after Carry out cancelled it.
+  const cut = openingSpoken("allowed");
   answered(cut);
-  const moving = cut.openai.latest();
-  cut.openai.speak(moving, ["<speech beside the move>"]);
-  cut.openai.call(moving, "next_question");
-  cut.claims.commands([
-    "answer call-1",
-    `cancel ${moving}`,
-    `clear output clear.${moving}`,
-    "update move-2.0: Sample second question instructions., held",
-  ]);
-  cut.claims.writes(["output_words_produced", "tool_call"]);
-  feed(cut.sim, recorded.responseDone(moving, null, "failed"));
+  const reply = cut.openai.latest();
+  cut.openai.speak(reply, ["<reply so far>"]);
+  cut.openai.startSpeaking();
+  cut.claims.commands([`cancel ${reply}`, `clear output clear.${reply}`]);
+  cut.claims.writes(["output_words_produced", "participant_started_speaking"]);
+  feed(cut.sim, recorded.responseDone(reply, null, "failed"));
   cut.claims.commands([]);
   cut.claims.writes(["usage_reported"]);
 
@@ -126,13 +118,9 @@ test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure
   answered(opened);
   const moving = openai.latest();
   openai.call(moving, "next_question");
-  claims.commands([
-    "answer call-1",
-    `cancel ${moving}`,
-    `clear output clear.${moving}`,
-    "update move-2.0: Sample second question instructions., held",
-  ]);
-  claims.writes(["tool_call"]);
+  openai.finish(moving);
+  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
+  claims.writes(["tool_call", "usage_reported", "output_ended"]);
   feed(sim, recorded.providerError("unrelated.1", "invalid_value"));
   claims.commands([]);
   claims.writes([]);
@@ -237,21 +225,15 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
   const { sim, openai, claims } = opened;
   answered(opened);
   openai.call(openai.latest(), "next_question");
+  openai.finish(openai.latest());
   openai.settle();
-  claims.commands([
-    "answer call-1",
-    "cancel resp-2",
-    "clear output clear.resp-2",
-    "update move-2.0: Sample second question instructions., held",
-    "respond move-2.3",
-    "update move-2.5: Sample second question instructions., automatic",
-  ]);
-  claims.writes(["tool_call", ...repeated("usage_reported", 2)]);
-  // The move's reply asks the second, last question: next_question moves nowhere there.
+  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
+  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
+  // The move's reply starts from the second, last step: a tool it does not offer is recorded
+  // only; its next_question closes, letting the reply finish (D5).
   const second = openai.latest();
-  openai.call(second, "next_question");
   openai.call(second, "finish_interview");
-  // Each call is answered; Questions' finish_interview closes, letting the reply finish (D5).
+  openai.call(second, "next_question");
   claims.commands(["answer call-2", "answer call-3", "update closing.0: -, input closed"]);
   claims.writes(repeated("tool_call", 2));
 
@@ -266,19 +248,19 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
       {
         callId: "call-1",
         name: "next_question",
-        step: "question-1",
+        step: "step-1",
         disposition: "to_design",
       },
       {
         callId: "call-2",
-        name: "next_question",
-        step: "question-2",
-        disposition: "to_design",
+        name: "finish_interview",
+        step: "step-2",
+        disposition: "not_offered",
       },
       {
         callId: "call-3",
-        name: "finish_interview",
-        step: "question-2",
+        name: "next_question",
+        step: "step-2",
         disposition: "to_design",
       },
     ],

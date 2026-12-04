@@ -6,7 +6,6 @@
  * Implements: none
  * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
-import type { AnyCapability } from "../capabilities/capability.ts";
 import {
   fakeDesign,
   type FakeBehavior,
@@ -22,13 +21,12 @@ import { simulate, type Simulation } from "./simulation.testing.ts";
 
 export type FakeSimulation = Simulation<FakeRaw, FakeCommand>;
 
-/** The fake's input, as plain JSON data: steps, tool wording, farewell, nudge, durations. */
+/** The fake's input, as plain JSON data: steps, tool wording, farewell, durations. */
 export function fakeInput() {
   return {
     steps: ["<step 1>", "<step 2>"],
     toolDescription: "<tool>",
     farewell: "<farewell>",
-    nudge: "<nudge>",
     timeLimitMs: 60_000,
     closingAllowanceMs: 10_000,
   };
@@ -41,9 +39,7 @@ export function scenario(
   return simulate({ design: fakeDesign(behavior), execution: fakeExecution, input, now: 0 });
 }
 
-export function scenarioOf<State, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, FakeInput, Caps, Timer>,
-): FakeSimulation {
+export function scenarioOf<State, Timer>(design: Design<State, FakeInput, Timer>): FakeSimulation {
   return simulate({ design, execution: fakeExecution, input: fakeInput(), now: 0 });
 }
 

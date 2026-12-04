@@ -37,7 +37,7 @@ import {
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { hostDiagnostics } from "./diagnosticCatalog.ts";
 import { liveEventNames } from "./outward.ts";
-import { questionsInterviewDiagnostics as questionsDiagnostics } from "../../shared/contracts/conversationRecords.ts";
+import { goodbyeInterviewDiagnostics as goodbyeDiagnostics } from "../../shared/contracts/conversationRecords.ts";
 import { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
 import type { RealtimeExecutionSettings } from "../../providers/openaiRealtime/settings.ts";
 import { runtimeToolCallPayloadSchema } from "../../runtime/toolCallRecord.ts";
@@ -45,7 +45,6 @@ import { createInterviewConversationInput } from "../../runtime/testing/intervie
 import {
   sampleClosingSentence,
   sampleGoodbyeInput,
-  sampleQuestionsInput,
 } from "../../runtime/testing/sampleInterviews.ts";
 
 let platform: Platform;
@@ -94,17 +93,11 @@ beforeAll(async () => {
         import { hostLayer } from "./worker/interview/host/hostLayer.ts";
         import { RunStore } from "./worker/interview/host/store.ts";
         import { RunDiagnosticLog } from "./worker/interview/host/diagnosticLog.ts";
-        import { HostCatalog, HostDelivery } from "./worker/interview/host/services.ts";
-        import { HostTaskKinds } from "./worker/interview/host/tasks.ts";
+        import { HostDelivery } from "./worker/interview/host/services.ts";
         import { gateLayer } from "./worker/interview/host/gate.ts";
         import { HostGate } from "./worker/interview/host/services.ts";
         import { declareRuntime } from "./worker/interview/host/declaration.ts";
         import { hostedRealtime } from "./worker/interview/host/realtimeHost.ts";
-        import { TaskFailed } from "./worker/interview/tasks/runner.ts";
-        import { catalog, startFromCatalog } from "./worker/interview/catalog.ts";
-        import { startRun } from "./worker/interview/run/start.ts";
-        import { sentenceDesign } from "./worker/interview/capabilities/designs.testing.ts";
-        import { lookupDesign, themesDesign } from "./worker/interview/designs/api/exampleDesigns.testing.ts";
         import { localRuntime } from "./worker/runtime/testing/localRuntime.ts";
         import { storedAnswer } from "./worker/runtime/testing/storingDelivery.ts";
         import { ApplicationRefused, ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";
@@ -116,12 +109,12 @@ beforeAll(async () => {
         const realNow = Date.now.bind(Date);
         Date.now = () => clockAt ?? realNow();
         // Every interview on Realtime, which the host serves here.
-        const onRealtime = declareRuntime({ "original-interview": [hostedRealtime], "goodbye-interview": [hostedRealtime], "questions-interview": [hostedRealtime] });
+        const onRealtime = declareRuntime({ "original-interview": [hostedRealtime], "goodbye-interview": [hostedRealtime] });
         const evidence = new Map();
         const failNextWrite = new Set();
         const receivers = new Map();
         const of = (name) => {
-          if (!evidence.has(name)) evidence.set(name, { sides: [], reading: null, closes: [], openSide: null, calls: [], hangups: [], writes: [], readiness: [], tasks: [], deliveries: [], recorded: [] });
+          if (!evidence.has(name)) evidence.set(name, { sides: [], reading: null, closes: [], openSide: null, calls: [], hangups: [], writes: [], readiness: [], deliveries: [], recorded: [] });
           return evidence.get(name);
         };
 
@@ -243,28 +236,8 @@ beforeAll(async () => {
                 return Effect.succeed(storedAnswer(callback, delivered));
               }),
             });
-            // The real catalog, one test design requiring a capability Realtime does not offer, and
-            // the test designs that start tasks (B1, B2).
-            const testDesigns = { "sentence-test-input/v1": sentenceDesign, "lookup-test-input/v1": lookupDesign, "themes-test-input/v1": themesDesign };
-            const testCatalog = Layer.succeed(HostCatalog, {
-              start: (execution, contract, input, now) =>
-                contract in testDesigns
-                  ? startRun({ design: testDesigns[contract], execution, input, now })
-                  : startFromCatalog(execution, contract, input, now),
-            });
-            // Each task waits for the test process to settle it; a Run named for it runs no kind,
-            // or gives up on a task after 50 ms.
-            const taskKind = (kind) => ({
-              maxDurationMs: name.includes("slow") ? 50 : 60_000,
-              run: (input) => Effect.callback((resume) => {
-                const task = { kind, input, state: "running", resume };
-                runEvidence.tasks.push(task);
-                return Effect.sync(() => { if (task.state === "running") task.state = "interrupted"; });
-              }),
-            });
-            const tasks = Layer.succeed(HostTaskKinds, new Map(name.includes("nokinds") ? [] : [["lookup", taskKind("lookup")], ["themes", taskKind("themes")]]));
             // A Run named for it runs under the voice Gate's test options, as a local build selects them.
-            const gate = name.includes("gate") ? gateLayer({ noTools: true, suppliedNextQuestion: true }) : HostGate.none;
+            const gate = name.includes("gate") ? gateLayer({ noTools: true }) : HostGate.none;
             // With the diagnostic log switched off, every Run but the log's own records nothing.
             // Otherwise the log is the local Runtime's, with its reader. Either way the test keeps
             // each record the Run recorded, as the log was given it.
@@ -283,12 +256,12 @@ beforeAll(async () => {
             // A Run named for it is hosted as production hosts it: with the host's own log, which
             // has no reader.
             if (name.includes("production-log"))
-              return hostLayer(ctx, env, onRealtime, { driver, store, delivery, catalog: testCatalog, tasks, gate });
+              return hostLayer(ctx, env, onRealtime, { driver, store, delivery, gate });
             // A Run named for it is hosted where Original alone is declared, with the catalog its
             // declaration narrows.
             if (name.includes("original-only"))
-              return hostLayer(ctx, env, declareRuntime({ "original-interview": [hostedRealtime] }), { driver, store, delivery, tasks, gate, diagnosticLog });
-            return hostLayer(ctx, env, onRealtime, { driver, store, delivery, catalog: testCatalog, tasks, gate, diagnosticLog });
+              return hostLayer(ctx, env, declareRuntime({ "original-interview": [hostedRealtime] }), { driver, store, delivery, gate, diagnosticLog });
+            return hostLayer(ctx, env, onRealtime, { driver, store, delivery, gate, diagnosticLog });
           }
           async fetch(request) {
             const url = new URL(request.url);
@@ -332,7 +305,7 @@ beforeAll(async () => {
                 // The bytes of each write the store made for the Run, in order.
                 return Response.json(runEvidence.writes);
               case "/probe/evidence":
-                return Response.json({ commands: runEvidence.sides.flatMap((s) => s.commands), sides: runEvidence.sides.length, closes: runEvidence.closes, sideAwaited: runEvidence.openSide !== null, calls: runEvidence.calls, hangups: runEvidence.hangups, writes: runEvidence.writes, readiness: runEvidence.readiness, tasks: runEvidence.tasks.map(({ kind, input, state }) => ({ kind, input, state })), deliveries: runEvidence.deliveries, recorded: runEvidence.recorded, alarmAt: await this.probe.storage.getAlarm() });
+                return Response.json({ commands: runEvidence.sides.flatMap((s) => s.commands), sides: runEvidence.sides.length, closes: runEvidence.closes, sideAwaited: runEvidence.openSide !== null, calls: runEvidence.calls, hangups: runEvidence.hangups, writes: runEvidence.writes, readiness: runEvidence.readiness, deliveries: runEvidence.deliveries, recorded: runEvidence.recorded, alarmAt: await this.probe.storage.getAlarm() });
               case "/probe/receiver":
                 receivers.set(this.probe.id.name, url.searchParams.get("answers"));
                 return Response.json({ ok: true });
@@ -342,15 +315,6 @@ beforeAll(async () => {
               case "/probe/alarm":
                 await this.alarm();
                 return Response.json({ ok: true });
-              case "/probe/task": {
-                // Settles the task started n-th, with a result or a failure, if it still runs.
-                const task = runEvidence.tasks[Number(url.searchParams.get("index"))];
-                const body = await request.json();
-                if (task?.state !== "running") return Response.json({ settled: false });
-                task.state = "settled";
-                task.resume("fail" in body ? Effect.fail(new TaskFailed({ message: body.fail })) : Effect.succeed(body.result));
-                return Response.json({ settled: true });
-              }
               case "/probe/fail-next-write":
                 failNextWrite.add(this.probe.id.name);
                 return Response.json({ ok: true });
@@ -468,11 +432,6 @@ const goodbyeSelection = {
   execution: { id: "realtime", version: 1 },
 };
 
-const questionsSelection = {
-  conversation: { id: "questions-interview", version: 1 },
-  execution: { id: "realtime", version: 1 },
-};
-
 /** Instructions no model receives: this suite never reaches a provider. */
 const originalInput = (durationMs = 300_000) =>
   createInterviewConversationInput("<interview instructions>", "<finish description>", durationMs);
@@ -525,9 +484,6 @@ const evidenceSchema = Schema.Struct({
   hangups: Schema.Array(Schema.String),
   writes: Schema.Array(Schema.Number),
   readiness: Schema.Array(Schema.Unknown),
-  tasks: Schema.Array(
-    Schema.Struct({ kind: Schema.String, input: Schema.Unknown, state: Schema.String }),
-  ),
   deliveries: Schema.Array(
     Schema.Struct({
       callback: Schema.String,
@@ -1082,75 +1038,16 @@ describe("E0 · Realtime · the host on workerd", () => {
   });
 });
 
-const indexOf = (
-  commands: readonly (typeof commandSchema)["Type"][],
-  match: (command: (typeof commandSchema)["Type"]) => boolean,
-) => commands.findIndex(match);
-
-describe("E1 · Realtime · moves and endings through the host", () => {
-  it("E1 · Realtime · next_question answers the call, then the move gives OpenAI the next question and asks for its reply", async () => {
-    const runId = "host-e1";
-    await setClock(runId, now);
-
-    const { openai, events } = await goLive(
-      runId,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
-    const reply = openai.latest();
-    openai.speak(reply, "<question 1 asked>");
-    const callId = openai.call(reply, "next_question");
-    openai.finish(reply, "<question 1 asked>");
-    await openai.settle();
-
-    const { commands } = await evidence(runId);
-
-    const answered = indexOf(
-      commands,
-      (command) => command.type === "conversation.item.create" && command.item?.call_id === callId,
-    );
-
-    const moved = indexOf(
-      commands,
-      (command) =>
-        command.type === "session.update" &&
-        JSON.stringify(command.session).includes("<question 2>"),
-    );
-
-    const asked = commands.findLastIndex((command) => command.type === "response.create");
-    expect({ answered: answered >= 0, moved: moved > answered, asked: asked > moved }).toEqual({
-      answered: true,
-      moved: true,
-      asked: true,
-    });
-
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-    expect(
-      runtimeEvents(readEvents(await events)).filter(
-        ({ name }) => name === "runtime.conversation_state",
-      ),
-    ).toEqual([
-      { name: "runtime.conversation_state", phase: "live", step: "question-1" },
-      { name: "runtime.conversation_state", phase: "live", step: "question-2" },
-    ]);
-  });
-
+describe("E1 · Realtime · endings through the host", () => {
   it("D13 · Realtime · once the result froze, one summary gives the Run's passes, every save the store made with its bytes, and the gaps between each procedure's commands", async () => {
     const runId = "host-summary";
     await setClock(runId, now);
-
-    const { openai } = await goLive(
-      runId,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
+    const { openai } = await goLive(runId, goodbyeSelection, sampleGoodbyeInput());
     const reply = openai.latest();
-    openai.speak(reply, "<question 1 asked>");
-    openai.call(reply, "next_question");
-    openai.finish(reply, "<question 1 asked>");
+    openai.speak(reply, "<question asked>");
+    openai.call(reply, "finish_interview");
+    openai.finish(reply, "<question asked>");
+    openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
     await openai.settle();
     await post(runId, "complete", { runId, endReason: "participant_stopped" });
     await settleEnding(runId, openai);
@@ -1193,9 +1090,9 @@ describe("E1 · Realtime · moves and endings through the host", () => {
     // answered Start, one save each.
     const kept = [await row("interview_call"), await row("interview_start")];
 
-    // The opening's reply is the first procedure, the move the second.
-    const moveCommands = (await evidence(runId)).commands.filter((command) =>
-      command.event_id?.startsWith("move-2."),
+    // The opening's reply is the first procedure, the closing the second.
+    const closingCommands = (await evidence(runId)).commands.filter((command) =>
+      command.event_id?.startsWith("closing."),
     );
 
     expect({
@@ -1203,7 +1100,7 @@ describe("E1 · Realtime · moves and endings through the host", () => {
       saves: summary.saves,
       savedBytes: summary.savedBytes,
       largestSave: summary.largestSave,
-      moveGaps: summary.procedureGaps.filter(({ procedure }) => procedure === "move-2").length,
+      closingGaps: summary.procedureGaps.filter(({ procedure }) => procedure === "closing").length,
       listed: summary.procedureGaps.length,
     }).toEqual({
       passes: passes.length,
@@ -1213,10 +1110,10 @@ describe("E1 · Realtime · moves and endings through the host", () => {
         0,
       ),
       largestSave: Math.max(started.bytes, ...written.map((pass) => pass.bytes), ...kept),
-      moveGaps: moveCommands.length - 1,
+      closingGaps: closingCommands.length - 1,
       listed: summary.procedureGapCount,
     });
-    expect(moveCommands.length).toBeGreaterThan(1);
+    expect(closingCommands.length).toBeGreaterThan(1);
   });
 
   it("E2 · Realtime · Stop while a question is spoken ends the Run with participant_stopped, cancelling the reply and hanging up that exact call", async () => {
@@ -1496,92 +1393,7 @@ describe("D11 · Realtime · the turn detection's eagerness through the host", (
 });
 
 describe("E1 · Realtime · the voice Gate's test options through the host", () => {
-  it("E1 · D17 · Realtime · under the Gate's options OpenAI is offered no tools and starts no reply of its own in question 1; question 1's answer gets the supplied next_question, which OpenAI is never answered for, and the move asks for question 2", async () => {
-    const runId = "host-gate-questions";
-    await setClock(runId, now);
-
-    const { openai } = await goLive(
-      runId,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
-    const { calls } = await evidence(runId);
-    expect(calls).toEqual([
-      {
-        instructions: { kind: "literal", text: "<question 1>" },
-        tools: [],
-        turnDetection: {
-          type: "semantic_vad",
-          eagerness: "low",
-          createResponse: false,
-          interruptResponse: false,
-        },
-        transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
-      },
-    ]);
-    openai.reply(openai.latest(), "<question 1 asked>");
-    await openai.settle();
-    const before = (await evidence(runId)).commands.length;
-    openai.turn("item-1", "<answer 1>");
-    await openai.settle();
-
-    const after = (await evidence(runId)).commands.slice(before);
-
-    const sessions = after
-      .filter(({ type }) => type === "session.update")
-      .map(({ session }) => loose({ instructions: Schema.String }).pipe(read)(session));
-
-    // OpenAI gets neither an answer to the supplied call nor a cancel of the supplied reply.
-    expect(after.map(({ type }) => type)).not.toContain("conversation.item.create");
-    expect(after.map(({ type }) => type)).not.toContain("response.cancel");
-    expect(sessions.map(({ instructions }) => instructions)).toContain("<question 2>");
-
-    for (const session of sessions) {
-      expect(session).not.toHaveProperty("tool_choice");
-      expect(session.tools ?? []).toEqual([]);
-    }
-
-    const moved = indexOf(
-      after,
-      (command) =>
-        command.type === "session.update" &&
-        JSON.stringify(command.session).includes("<question 2>"),
-    );
-
-    expect(indexOf(after, ({ type }) => type === "response.create")).toBeGreaterThan(moved);
-
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-
-    const records = await diagnosticRecords(runId);
-
-    const payloads = (type: string) =>
-      records
-        .filter((record) => record.type === type)
-        .map(({ payloadJson }) => Schema.Json.pipe(read)(JSON.parse(payloadJson)));
-
-    expect(payloads("gate.test_options")).toEqual([
-      { noTools: true, suppliedReply: "next_question" },
-    ]);
-    expect(payloads("realtime.reply_supplied")).toEqual([
-      expect.objectContaining({ toolName: "next_question" }),
-    ]);
-    expect(payloads("conversation.transition")).toEqual([
-      {
-        from: { phase: "live", step: "question-1" },
-        to: { phase: "live", step: "question-2" },
-        questionIndex: 1,
-      },
-      {
-        from: { phase: "live", step: "question-2" },
-        to: { phase: "ending" },
-        questionIndex: 1,
-      },
-    ]);
-  });
-
-  it("E1 · Realtime · under the Gate's options an Original Run records no supplied reply, and OpenAI starts its replies itself", async () => {
+  it("E1 · Realtime · under the Gate's options an Original Run offers OpenAI no tools, OpenAI starts its replies itself, and the Run records the options", async () => {
     const runId = "host-gate-original";
     await setClock(runId, now);
     const { openai } = await goLive(runId, originalSelection, originalInput());
@@ -1599,7 +1411,7 @@ describe("E1 · Realtime · the voice Gate's test options through the host", () 
       (await diagnosticRecords(runId))
         .filter((record) => record.type === "gate.test_options")
         .map(({ payloadJson }) => Schema.Json.pipe(read)(JSON.parse(payloadJson))),
-    ).toEqual([{ noTools: true, suppliedReply: null }]);
+    ).toEqual([{ noTools: true }]);
   });
 });
 
@@ -2043,7 +1855,7 @@ describe("D12 · Realtime · a Stop's cause and Product's required stop through 
 });
 
 describe("E7 · Realtime · Start refusals through the host", () => {
-  it("E7 · Realtime · a design requiring a capability Realtime does not offer is refused at Start, and nothing is created", async () => {
+  it("E7 · Realtime · a Start selecting the retired Questions interview is refused, and nothing is created", async () => {
     const runId = "host-e7";
     await setClock(runId, now);
 
@@ -2053,10 +1865,10 @@ describe("E7 · Realtime · Start refusals through the host", () => {
       startBody(
         runId,
         {
-          conversation: { id: "sentence-test", version: 1 },
+          conversation: { id: "questions-interview", version: 1 },
           execution: { id: "realtime", version: 1 },
         },
-        { steps: ["<step>"], toolDescription: "<tool>", sentence: "<sentence>" },
+        { contract: "questions-interview-input/v1", questions: [] },
       ),
     );
 
@@ -2627,27 +2439,17 @@ const startupStages = [
 ];
 
 describe("D12 · Realtime · diagnostics under package 7's names", () => {
-  it("D12 · Realtime · /diagnostics answers package 7's records for a Questions Run: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
+  it("D12 · Realtime · /diagnostics answers package 7's records for a Goodbye Run: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
     const runId = "host-diagnostics";
     await setClock(runId, now);
-
-    const { openai } = await goLive(
-      runId,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
-    const first = openai.latest();
-    openai.speak(first, "<question 1 asked>");
-    const moved = openai.call(first, "next_question");
-    openai.finish(first, "<question 1 asked>");
-    await openai.settle();
-    const second = openai.latest();
-    openai.speak(second, "<question 2 asked>");
-    const finished = openai.call(second, "finish_interview");
-    openai.finish(second, "<question 2 asked>");
-    // The closing sentence follows once the second question has played (D5).
-    openai.send({ type: "output_audio_buffer.stopped", response_id: second });
+    const { openai } = await goLive(runId, goodbyeSelection, sampleGoodbyeInput());
+    const reply = openai.latest();
+    openai.speak(reply, "<question asked>");
+    const unknown = openai.call(reply, "next_question");
+    const finished = openai.call(reply, "finish_interview");
+    openai.finish(reply, "<question asked>");
+    // The closing sentence follows once the question has played (D5).
+    openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
     await openai.settle();
     openai.reply(openai.latest(), sampleClosingSentence);
     await openai.settle();
@@ -2670,24 +2472,11 @@ describe("D12 · Realtime · diagnostics under package 7's names", () => {
     ).toEqual(startupStages);
     expect(
       payloads("conversation.transition").map(({ payload }) =>
-        questionsDiagnostics["conversation.transition"].pipe(read)(payload),
+        goodbyeDiagnostics["conversation.transition"].pipe(read)(payload),
       ),
     ).toEqual([
-      {
-        from: { phase: "live", step: "question-1" },
-        to: { phase: "live", step: "question-2" },
-        questionIndex: 1,
-      },
-      {
-        from: { phase: "live", step: "question-2" },
-        to: { phase: "closing", farewell: true },
-        questionIndex: 1,
-      },
-      {
-        from: { phase: "closing", farewell: true },
-        to: { phase: "ending" },
-        questionIndex: 1,
-      },
+      { from: { phase: "live", step: "interviewing" }, to: { phase: "closing", farewell: true } },
+      { from: { phase: "closing", farewell: true }, to: { phase: "ending" } },
     ]);
     expect(
       payloads("runtime.tool_call_handled").map(({ payload }) =>
@@ -2696,18 +2485,17 @@ describe("D12 · Realtime · diagnostics under package 7's names", () => {
     ).toEqual([
       expect.objectContaining({
         toolName: "next_question",
-        toolCallId: moved,
-        responseId: first,
+        toolCallId: unknown,
+        responseId: reply,
         argumentsBytes: 2,
-        state: { phase: "live", step: "question-1" },
-        outcome: "transitioned",
-        to: { phase: "live", step: "question-2" },
+        state: { phase: "live", step: "interviewing" },
+        outcome: "ignored",
       }),
       expect.objectContaining({
         toolName: "finish_interview",
         toolCallId: finished,
-        responseId: second,
-        state: { phase: "live", step: "question-2" },
+        responseId: reply,
+        state: { phase: "live", step: "interviewing" },
         outcome: "transitioned",
         to: { phase: "closing", farewell: true },
       }),
@@ -2722,7 +2510,7 @@ describe("D12 · Realtime · diagnostics under package 7's names", () => {
     expect(observed).toContain("response.done");
     expect(
       payloads("conversation.closing_assessment").map(({ payload }) =>
-        questionsDiagnostics["conversation.closing_assessment"].pipe(read)(payload),
+        goodbyeDiagnostics["conversation.closing_assessment"].pipe(read)(payload),
       ),
     ).toEqual([
       {
@@ -2733,26 +2521,16 @@ describe("D12 · Realtime · diagnostics under package 7's names", () => {
     ]);
   });
 
-  it("D23 · Realtime · the event stream carries only the live stream's declared events through a Questions Run's tool calls, closing and ending, and none of its records", async () => {
+  it("D23 · Realtime · the event stream carries only the live stream's declared events through a Goodbye Run's tool calls, closing and ending, and none of its records", async () => {
     const runId = "host-declared-stream";
     await setClock(runId, now);
-
-    const { openai, events } = await goLive(
-      runId,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
-    const first = openai.latest();
-    openai.speak(first, "<question 1 asked>");
-    openai.call(first, "next_question");
-    openai.finish(first, "<question 1 asked>");
-    await openai.settle();
-    const second = openai.latest();
-    openai.speak(second, "<question 2 asked>");
-    openai.call(second, "finish_interview");
-    openai.finish(second, "<question 2 asked>");
-    openai.send({ type: "output_audio_buffer.stopped", response_id: second });
+    const { openai, events } = await goLive(runId, goodbyeSelection, sampleGoodbyeInput());
+    const reply = openai.latest();
+    openai.speak(reply, "<question asked>");
+    openai.call(reply, "next_question");
+    openai.call(reply, "finish_interview");
+    openai.finish(reply, "<question asked>");
+    openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
     await openai.settle();
     openai.reply(openai.latest(), sampleClosingSentence);
     await openai.settle();
@@ -3327,7 +3105,7 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
    * sessionId }`. A later command it cannot carry, such as the session update of a Question's
    * move, fails the Run and records none.
    */
-  it("D12 · Realtime · an opening the side connection cannot carry fails the Run and records package 7's session failure; a move's session update it cannot carry records none", async () => {
+  it("D12 · Realtime · an opening the side connection cannot carry fails the Run and records package 7's session failure; the closing's session update it cannot carry records none", async () => {
     const opening = "host-unsendable-opening";
     await setClock(opening, now);
 
@@ -3351,22 +3129,19 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
       },
     ]);
 
-    const move = "host-unsendable-update";
-    await setClock(move, now);
-
-    const { openai } = await goLive(
-      move,
-      questionsSelection,
-      sampleQuestionsInput(["<question 1>", "<question 2>"]),
-    );
-
+    const closing = "host-unsendable-update";
+    await setClock(closing, now);
+    const { openai } = await goLive(closing, goodbyeSelection, sampleGoodbyeInput());
     const reply = openai.latest();
-    openai.speak(reply, "<question 1 asked>");
-    openai.call(reply, "next_question");
-    openai.finish(reply, "<question 1 asked>");
-    await settleEnding(move, openai);
-    expect(await state(move)).toMatchObject({ completion: { endReason: "runtime_failed" } });
-    expect(await degradationsOf(move)).toEqual([]);
+    openai.speak(reply, "<question asked>");
+    openai.call(reply, "finish_interview");
+    openai.finish(reply, "<question asked>");
+    await settleEnding(closing, openai);
+    // The closing fails without its farewell; its end reason stands.
+    expect(await state(closing)).toMatchObject({
+      completion: { endReason: "agent_requested_end", warnings: ["closing_response_failed"] },
+    });
+    expect(await degradationsOf(closing)).toEqual([]);
   });
 });
 
@@ -3505,246 +3280,6 @@ describe("D12 · Realtime · package 7's session.failed through the host", () =>
       lost: lostStream.filter(({ name }) => name === "session.failed"),
       expired: expiredStream.filter(({ name }) => name === "session.failed"),
     }).toEqual({ lost: [], expired: [] });
-  });
-});
-
-const lookupSelection = {
-  conversation: { id: "lookup-test", version: 1 },
-  execution: { id: "realtime", version: 1 },
-};
-
-const themesSelection = {
-  conversation: { id: "themes-test", version: 1 },
-  execution: { id: "realtime", version: 1 },
-};
-
-/** The test designs' input: placeholders only, never model-facing text. */
-const backgroundInput = {
-  steps: ["<step 1>", "<step 2>"],
-  toolDescription: "<tool>",
-  noteHeading: "<note>",
-  fallbackMs: 5_000,
-  timeLimitMs: 120_000,
-  closingAllowanceMs: 10_000,
-};
-
-/** What the test settles a task with: its result, or the failure of its work. */
-type TaskSettling = Readonly<{ result: string | readonly string[] }> | Readonly<{ fail: string }>;
-
-/** Settles the task the Run started n-th, as its work would; false when it no longer runs. */
-async function settleTask(runId: string, index: number, body: TaskSettling) {
-  const response = await probe(runId, `task?index=${String(index)}`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-
-  return Schema.Struct({ settled: Schema.Boolean }).pipe(read)(await response.json()).settled;
-}
-
-/** The opening plays and the participant answers: the Design starts a task for the answer. */
-async function firstAnswer(openai: OpenAi) {
-  openai.reply(openai.latest(), "<question 1>");
-  openai.turn("item-1", "<answer 1>");
-  await openai.settle();
-}
-
-/** OpenAI's automatic reply to the answer calls `next_question`; returns the reply's id. */
-function moveOn(openai: OpenAi) {
-  const reply = "auto-1";
-  openai.send({ type: "response.created", response: { id: reply, metadata: null } });
-  openai.speak(reply, "<follow-up>");
-  openai.call(reply, "next_question");
-
-  return reply;
-}
-
-const instructionsOf = (commands: readonly (typeof commandSchema)["Type"][]) =>
-  commands.flatMap(({ type, session }) =>
-    type === "session.update"
-      ? [
-          loose({ instructions: Schema.String.pipe(Schema.optional) }).pipe(read)(session)
-            .instructions ?? null,
-        ]
-      : [],
-  );
-
-const taskPasses = async (runId: string) =>
-  (await diagnostics(runId))
-    .filter(({ type, payload }) => type === "interview.pass" && payload.event === "task_result")
-    .map(({ payload }) => payload);
-
-const taskFailures = async (runId: string) =>
-  (await diagnostics(runId))
-    .filter(({ type }) => type === "interview.task_failed")
-    .map(({ payload }) => payload);
-
-describe("B1 · Realtime · tasks through the host", () => {
-  it("B1 · D10 · R1 · Realtime · a background lookup started in one step has its result folded into the view as a note in the next, and the note reaches the session", async () => {
-    const runId = "host-b1";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, lookupSelection, backgroundInput);
-    await firstAnswer(openai);
-    expect((await evidence(runId)).tasks).toEqual([
-      { kind: "lookup", input: "<answer 1>", state: "running" },
-    ]);
-    const reply = moveOn(openai);
-    openai.finish(reply, "<follow-up>");
-    await openai.settle();
-    openai.reply(openai.latest(), "<question 2>");
-    await openai.settle();
-    const before = (await evidence(runId)).commands.length;
-
-    expect(await settleTask(runId, 0, { result: "<found>" })).toBe(true);
-    await openai.settle();
-
-    const after = (await evidence(runId)).commands.slice(before);
-    expect({ types: after.map(({ type }) => type), instructions: instructionsOf(after) }).toEqual({
-      types: ["session.update"],
-      instructions: ["<step 2>\n<note> <found>"],
-    });
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-  });
-
-  it("B2 · D10 · Realtime · a background theme tracker's result reaches the Design and only updates its state: nothing is written and nothing goes out", async () => {
-    const runId = "host-b2";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, themesSelection, backgroundInput);
-    await firstAnswer(openai);
-    expect((await evidence(runId)).tasks).toEqual([
-      { kind: "themes", input: "<answer 1>", state: "running" },
-    ]);
-    const before = await evidence(runId);
-
-    expect(await settleTask(runId, 0, { result: ["<theme>"] })).toBe(true);
-    await expect.poll(async () => (await taskPasses(runId)).length).toBe(1);
-
-    expect(await taskPasses(runId)).toEqual([
-      expect.objectContaining({ stages: ["S2", "S3", "S4", "S5"], wrote: false, phase: "live" }),
-    ]);
-    const after = await evidence(runId);
-    expect({
-      commands: after.commands.slice(before.commands.length),
-      writes: after.writes.length,
-    }).toEqual({ commands: [], writes: before.writes.length });
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-  });
-
-  it("B3 · X5 · Realtime · a task result arriving during the move procedure leaves it undisturbed; its restore brings the current view, note included", async () => {
-    const runId = "host-b3";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, lookupSelection, backgroundInput);
-    await firstAnswer(openai);
-    moveOn(openai);
-    // The move holds replies with the next step's view, then asks for the move's reply.
-    await expect
-      .poll(async () => instructionsOf((await evidence(runId)).commands))
-      .toEqual(["<step 2>"]);
-    await openai.answerSent();
-    await expect
-      .poll(async () => (await evidence(runId)).commands.at(-1)?.type)
-      .toBe("response.create");
-    const during = (await evidence(runId)).commands.length;
-
-    expect(await settleTask(runId, 0, { result: "<found>" })).toBe(true);
-    await expect.poll(async () => (await taskPasses(runId)).length).toBe(1);
-    expect((await evidence(runId)).commands.slice(during)).toEqual([]);
-
-    await openai.settle();
-    const restored = (await evidence(runId)).commands.slice(during);
-    expect(instructionsOf(restored)).toEqual(["<step 2>\n<note> <found>"]);
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-  });
-});
-
-describe("D4 · Realtime · tasks when the Run leaves live, and on a restart", () => {
-  it("D4 · Realtime · a task still running when the Run leaves live is interrupted with the Design, and its late result changes nothing", async () => {
-    const runId = "host-task-dropped";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, lookupSelection, backgroundInput);
-    await firstAnswer(openai);
-
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-    await expect
-      .poll(async () => (await evidence(runId)).tasks.map(({ state }) => state))
-      .toEqual(["interrupted"]);
-    const before = await evidence(runId);
-
-    expect(await settleTask(runId, 0, { result: "<found>" })).toBe(false);
-    const after = await evidence(runId);
-    expect({
-      passes: await taskPasses(runId),
-      commands: after.commands.length,
-      writes: after.writes.length,
-      endReason: (await state(runId)).completion?.endReason,
-    }).toEqual({
-      passes: [],
-      commands: before.commands.length,
-      writes: before.writes.length,
-      endReason: "participant_stopped",
-    });
-  });
-
-  it("D14 · Realtime · a restart drops the running task: the Run ends as runtime_failed and no task starts or reports after it", async () => {
-    const runId = "host-task-restart";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, lookupSelection, backgroundInput);
-    await firstAnswer(openai);
-    expect((await evidence(runId)).tasks.map(({ state }) => state)).toEqual(["running"]);
-
-    await restartRuntime();
-    await setClock(runId, now + 1_000);
-    expect(await state(runId)).toMatchObject({
-      phase: "ended",
-      completion: { endReason: "runtime_failed" },
-    });
-    expect({ tasks: (await evidence(runId)).tasks, passes: await taskPasses(runId) }).toEqual({
-      tasks: [],
-      passes: [],
-    });
-  }, 15_000);
-});
-
-describe("D10 · Realtime · tasks that deliver no result", () => {
-  it("D10 · Realtime · a task whose work fails, or whose kind the host does not run, delivers nothing to the Design, and a diagnostic names it", async () => {
-    const failing = "host-task-fails";
-    await setClock(failing, now);
-    const run = await goLive(failing, lookupSelection, backgroundInput);
-    await firstAnswer(run.openai);
-    expect(await settleTask(failing, 0, { fail: "<lookup failed>" })).toBe(true);
-    await expect
-      .poll(async () => taskFailures(failing))
-      .toEqual([{ taskId: "lookup-1", taskKind: "lookup", reason: "failed" }]);
-    expect(await taskPasses(failing)).toEqual([]);
-
-    const unknown = "host-task-nokinds";
-    await setClock(unknown, now);
-    const other = await goLive(unknown, lookupSelection, backgroundInput);
-    await firstAnswer(other.openai);
-    await expect
-      .poll(async () => taskFailures(unknown))
-      .toEqual([{ taskId: "lookup-1", taskKind: "lookup", reason: "unknown_kind" }]);
-    expect({ tasks: (await evidence(unknown)).tasks, passes: await taskPasses(unknown) }).toEqual({
-      tasks: [],
-      passes: [],
-    });
-  });
-
-  it("D10 · Realtime · a task that outlasts its kind's maximum duration is interrupted and delivers nothing, and a diagnostic names it", async () => {
-    const runId = "host-task-slow";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, lookupSelection, backgroundInput);
-    await firstAnswer(openai);
-
-    await expect
-      .poll(async () => taskFailures(runId))
-      .toEqual([{ taskId: "lookup-1", taskKind: "lookup", reason: "timed_out" }]);
-    expect((await evidence(runId)).tasks.map(({ state }) => state)).toEqual(["interrupted"]);
-    expect(await settleTask(runId, 0, { result: "<found>" })).toBe(false);
-    expect(await taskPasses(runId)).toEqual([]);
   });
 });
 

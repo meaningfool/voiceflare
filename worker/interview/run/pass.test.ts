@@ -125,7 +125,6 @@ test("S2 · the view the Design computes for an event reaches Carry out in the s
           stepLabel: "step-2",
           instructions: "<step 2>",
           tools: [{ name: "next_question", description: "<tool>" }],
-          replyMode: "automatic",
         },
       },
     ],
@@ -165,10 +164,14 @@ test("R5 · the Design hears nothing before the Run is live", () => {
 test("R5 · a tool call from a cut output, or for a tool not offered, is recorded and not heard", () => {
   const sim = scenario();
   goLive(sim);
+  // The move to step 2 asks for out-2; the participant speaking over it cuts it.
   sim.raw({ type: "tool_call", callId: "call-1", name: "next_question", outputId: "out-1" });
-  sim.raw({ type: "tool_call", callId: "call-2", name: "next_question", outputId: "out-1" });
+  sim.raw({ type: "speech_started" });
+  sim.raw({ type: "tool_call", callId: "call-2", name: "next_question", outputId: "out-2" });
   assert.deepEqual(lastPass(sim).report.stages, ["S1", "S4", "S5"]);
-  sim.raw({ type: "tool_call", callId: "call-3", name: "lookup", outputId: "out-2" });
+  // The turn's automatic reply is out-3, in step 2, which offers no `lookup`.
+  sim.raw({ type: "turn_ended" });
+  sim.raw({ type: "tool_call", callId: "call-3", name: "lookup", outputId: "out-3" });
   assert.deepEqual(lastPass(sim).report.stages, ["S1", "S4", "S5"]);
 
   assert.deepEqual(sim.stored().record.toolCalls, [
@@ -182,14 +185,14 @@ test("R5 · a tool call from a cut output, or for a tool not offered, is recorde
     {
       callId: "call-2",
       name: "next_question",
-      outputId: "out-1",
-      step: "step-1",
+      outputId: "out-2",
+      step: "step-2",
       disposition: "cut_output",
     },
     {
       callId: "call-3",
       name: "lookup",
-      outputId: "out-2",
+      outputId: "out-3",
       step: "step-2",
       disposition: "not_offered",
     },
@@ -205,7 +208,7 @@ test("S5 · X7 · participant words are filed at their commit, under its step, w
   sim.raw({ type: "turn_ended" });
   sim.raw({ type: "tool_call", callId: "call-1", name: "next_question", outputId: "out-2" });
   // Both arrive after the move to step 2. The answer was committed before out-2 existed.
-  sim.raw({ type: "output_ended", outputId: "out-2", text: "<reply, cut>" });
+  sim.raw({ type: "output_ended", outputId: "out-2", text: "<reply>" });
   sim.raw({ type: "transcript", text: "<answer one>" });
 
   assert.deepEqual(sim.stored().record.transcript, [
@@ -217,29 +220,6 @@ test("S5 · X7 · participant words are filed at their commit, under its step, w
       text: "<answer one>",
       ignored: false,
     },
-    { role: "interviewer", outputId: "out-2", step: "step-1", text: "<reply, cut>", cut: true },
+    { role: "interviewer", outputId: "out-2", step: "step-1", text: "<reply>", cut: false },
   ]);
-});
-
-test("D10 · a task's result reaches the Design whatever its step; one for a task not running does not", () => {
-  const sim = scenario({ taskOnTurn: true });
-  goLive(sim);
-  sim.raw({ type: "turn_ended" });
-  // The turn's automatic reply moves to step 2 before the result arrives.
-  sim.raw({ type: "tool_call", callId: "call-1", name: "next_question", outputId: "out-2" });
-  sim.send({ source: "task", kind: "task_result", taskId: "check-1", result: "<result>" });
-  assert.deepEqual(lastPass(sim).report.stages, ["S2", "S3", "S4", "S5"]);
-
-  sim.send({ source: "task", kind: "task_result", taskId: "check-1", result: "<again>" });
-  sim.send({ source: "task", kind: "task_result", taskId: "never-started", result: null });
-  assert.deepEqual(
-    sim
-      .passes()
-      .slice(-2)
-      .map((pass) => pass.report.stages),
-    [
-      ["S4", "S5"],
-      ["S4", "S5"],
-    ],
-  );
 });

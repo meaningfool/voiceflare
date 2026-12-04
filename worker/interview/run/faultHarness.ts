@@ -1,34 +1,30 @@
 /**
  * The fault harness, and the Design's host in memory (S2). Every call into custom code is
  * guarded: an exception from `start`, `on`, `view` or the declarations, a proposal or opening
- * moves outside the closed lists (including a task kind the design did not declare, a `speak`
- * source no required capability adds, a timer body not of the design's timer type, or a timer
- * of no finite length), or a view that fails the base view schema plus the fields of the
- * capabilities the design requires, is a fault, and a fault fails the Run in the same pass
- * (X10). The input is the value the Run parsed from the design's contract, frozen once; the same
+ * moves outside the closed lists (including a timer body not of the design's timer type, or a
+ * timer of no finite length), or a view that fails the strict view schema, is a fault, and a
+ * fault fails the Run in the same pass (X10). The input is the value the Run parsed from the design's contract, frozen once; the same
  * read-only value is passed to every call (D11, R6). The Design's state and its type parameters
  * are held in a closure, so nothing outside the Design can read them (D11); the host is an
  * immutable value. The clock hands a design timer back unchanged; the host checks it against the
  * design's timer type before the design matches it (D26).
  *
  * Piece: run
- * Implements: S2, X10, D11, R6, D4, D25, D26
+ * Implements: S2, X10, D11, R6, D4, D26
  * Plan: ../../../docs/plans/runtime-target-design.md#execution-rules
  */
 import { Schema } from "effect";
-import type { AnyCapability } from "../capabilities/capability.ts";
 import {
   deepFreeze,
   proposalProblems,
   rulesOf,
+  viewProblems,
   type Design,
   type DesignEvent,
-  type DesignRules,
   type Frozen,
 } from "../designs/api/design.ts";
-import type { MoveOf, ProposalOf } from "../designs/api/proposal.ts";
-import type { SpeechSource } from "../executions/contract/moves.ts";
-import { viewProblems, type View } from "../executions/contract/view.ts";
+import type { MoveOf, ProposalOf, ProposalRules } from "../designs/api/proposal.ts";
+import type { View } from "../executions/contract/view.ts";
 import type { LifecycleLimits } from "../lifecycle/lifecycle.ts";
 
 export type FaultStage = "start" | "on" | "view" | "declarations";
@@ -39,15 +35,15 @@ export type Guarded<Value> =
   | Readonly<{ ok: true; value: Value }>
   | Readonly<{ ok: false; fault: DesignFault }>;
 
-/** A move as the host hands it on: any design's, its source and timer body opaque to run/. */
-export type HostMove = MoveOf<SpeechSource, unknown>;
+/** A move as the host hands it on: any design's, its timer body opaque to run/. */
+export type HostMove = MoveOf<unknown>;
 
 export type DesignAnswer = Readonly<{ host: DesignHost; proposal: ProposalOf<HostMove> }>;
 
 /** A Design and its private state, as one immutable value: hand it an event, get the next one. */
 export interface DesignHost {
   readonly name: string;
-  /** The current view, already checked against the base view and the required fields. */
+  /** The current view, already checked against the strict view schema. */
   readonly view: View;
   on(event: DesignEvent<unknown>): Guarded<DesignAnswer>;
 }
@@ -66,8 +62,8 @@ export type Hosting =
   | Readonly<{ ok: false; failure: HostingFault }>;
 
 /** Creates the Design with the Run: its first state, opening moves, first view and limits. */
-export function hostDesign<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+export function hostDesign<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   frozen: Frozen<Input>,
 ): Hosting {
   deepFreeze(frozen);
@@ -87,7 +83,7 @@ export function hostDesign<State, Input, Caps extends readonly AnyCapability[], 
   const opening = checked("start", { kind: "moves", moves: started.value.opening }, rules);
 
   if (!opening.ok) return failed(opening.fault);
-  const view = checkedView(design, started.value.state, frozen, rules);
+  const view = checkedView(design, started.value.state, frozen);
 
   if (!view.ok) return failed(view.fault);
 
@@ -101,12 +97,12 @@ export function hostDesign<State, Input, Caps extends readonly AnyCapability[], 
   };
 }
 
-function hostOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function hostOf<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   state: State,
   input: Frozen<Input>,
   view: View,
-  rules: DesignRules,
+  rules: ProposalRules,
 ): DesignHost {
   const isTimer = Schema.is(design.declarations.timers);
 
@@ -127,7 +123,7 @@ function hostOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
       const proposal = checked("on", step.value.proposal, rules);
 
       if (!proposal.ok) return proposal;
-      const next = checkedView(design, step.value.state, input, rules);
+      const next = checkedView(design, step.value.state, input);
 
       if (!next.ok) return next;
 
@@ -145,33 +141,32 @@ function hostOf<State, Input, Caps extends readonly AnyCapability[], Timer>(
 function checked<M>(
   stage: FaultStage,
   proposal: ProposalOf<M>,
-  rules: DesignRules,
+  rules: ProposalRules,
 ): Guarded<ProposalOf<M>> {
-  const problems = proposalProblems(proposal, rules.proposals);
+  const problems = proposalProblems(proposal, rules);
 
   return problems.length === 0
     ? { ok: true, value: proposal }
     : { ok: false, fault: { stage, message: problems.join("; ") } };
 }
 
-function checkedView<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function checkedView<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   state: State,
   input: Frozen<Input>,
-  rules: DesignRules,
 ): Guarded<View> {
   const view = guard("view", () => design.view(state, input));
 
   if (!view.ok) return view;
-  const problems = viewProblems(view.value, rules.viewFields);
+  const problems = viewProblems(view.value);
 
   return problems.length === 0
     ? view
     : { ok: false, fault: { stage: "view", message: problems.join("; ") } };
 }
 
-function declaredLimits<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function declaredLimits<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   input: Frozen<Input>,
 ): LifecycleLimits {
   const timeLimitMs = design.declarations.timeLimitMs(input);

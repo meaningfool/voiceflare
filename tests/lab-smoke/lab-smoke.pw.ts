@@ -6,11 +6,7 @@ import { expect, test } from "@playwright/test";
 // disabled for OpenAI's key, which the stage does not set, so the page offers no Start. The stack's
 // harness tests run a Realtime Run end to end, on the stand-in at OpenAI's edge (stack/).
 
-const realtimeCombinations = [
-  "original-interview-realtime",
-  "goodbye-interview-realtime",
-  "questions-interview-realtime",
-];
+const realtimeCombinations = ["original-interview-realtime", "goodbye-interview-realtime"];
 
 test("Lab boots without provider keys, lists Realtime's combinations as unavailable, and blocks Start", async ({
   page,

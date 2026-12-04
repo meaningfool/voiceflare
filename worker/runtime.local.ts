@@ -1,5 +1,5 @@
 /**
- * The full Runtime's combinations: Original, Goodbye and Questions on Realtime, with what a local
+ * The full Runtime's combinations: Original and Goodbye on Realtime, with what a local
  * build configures (`runtimeLocalConfiguration.ts`). The stack runs them through
  * `worker/runtime.ts`; the tests and the test compositions host them from here, with no Alchemy
  * module (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
@@ -19,7 +19,6 @@ const executions = [hostedRealtimeOn({ standIn: realtimeStandIn !== undefined })
 export const fullRuntime = declareRuntime({
   "original-interview": executions,
   "goodbye-interview": executions,
-  "questions-interview": executions,
 });
 
 /**

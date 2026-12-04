@@ -98,7 +98,7 @@ const realtimeWarnings = [
   "provider_observation_gap",
 ];
 
-it("discovers delivered Original, Goodbye and Questions on Realtime alone without native acquisition", async () => {
+it("discovers delivered Original and Goodbye on Realtime alone without native acquisition", async () => {
   expect(await discover()).toEqual({
     selections: [
       {
@@ -125,20 +125,6 @@ it("discovers delivered Original, Goodbye and Questions on Realtime alone withou
         },
         connectionProfiles: ["realtime-v1"],
         inputContract: "goodbye-interview-input/v1",
-        usage: realtimeUsage,
-        warnings: realtimeWarnings,
-        availability: realtimeAvailability,
-      },
-      {
-        id: "questions-interview-realtime",
-        version: 1,
-        name: "Questions · Realtime",
-        selection: {
-          conversation: { id: "questions-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        connectionProfiles: ["realtime-v1"],
-        inputContract: "questions-interview-input/v1",
         usage: realtimeUsage,
         warnings: realtimeWarnings,
         availability: realtimeAvailability,
@@ -220,7 +206,6 @@ it.each([
   expect(catalog.selections.map(({ id, availability }) => [id, availability])).toEqual([
     ["original-interview-realtime", realtime],
     ["goodbye-interview-realtime", realtime],
-    ["questions-interview-realtime", realtime],
   ]);
 
   const unserved = catalog.selections.map(({ availability }) =>
@@ -229,7 +214,7 @@ it.each([
       .map(({ part }) => part),
   );
 
-  expect(unserved).toEqual([unservedParts, unservedParts, unservedParts]);
+  expect(unserved).toEqual([unservedParts, unservedParts]);
   expect(JSON.stringify(catalog)).not.toMatch(/sk-test/);
 });
 
@@ -239,11 +224,10 @@ it("reports every combination on the Realtime stand-in as able to start without 
   const runtime = declareRuntime({
     "original-interview": onStandIn,
     "goodbye-interview": onStandIn,
-    "questions-interview": onStandIn,
   });
 
   expect(selectionCatalog(runtime, {}).selections.map(({ availability }) => availability)).toEqual(
-    Array.from({ length: 3 }, () => ({ parts: [] })),
+    Array.from({ length: 2 }, () => ({ parts: [] })),
   );
 });
 

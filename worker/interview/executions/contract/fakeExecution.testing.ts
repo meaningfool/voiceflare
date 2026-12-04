@@ -5,20 +5,15 @@
  * a commit id from a counter, and outputs with the step current when they were created and the
  * tools that view offered. Carry out cuts the output when the participant starts speaking while
  * live, answers every tool call, starts an automatic reply at the end of a turn from the view it
- * already had while live, speaks moves, gives the provider the whole view, builds the closing
- * from the farewell under the step label `closing` without cutting what is in flight, and
- * forwards Ending's operations with the handle it knows. It is a test double, not a model of
- * Realtime, and no capability's conformance is claimed for it.
+ * already had while live, asks for a reply for each `speak`, gives the provider the whole view,
+ * builds the closing from the farewell under the step label `closing` without cutting what is in
+ * flight, and forwards Ending's operations with the handle it knows. It is a test double, not a
+ * model of Realtime.
  *
  * Piece: executions/contract (test support)
  * Implements: none
  * Plan: ../../../../docs/plans/runtime-target-design.md#delivery
  */
-import { automaticReply, repliesAutomatically } from "../../capabilities/automaticReply.ts";
-import type { AnyCapability } from "../../capabilities/capability.ts";
-import { heldReply } from "../../capabilities/heldReply.ts";
-import { toolCalls, toolsOf } from "../../capabilities/toolCalls.ts";
-import { sentenceOf, verbatimSentence } from "../../capabilities/verbatimSentence.ts";
 import type { EndingOperation } from "./directives.ts";
 import type { DriverEvent, EndingOutcome, Settlement } from "./events.ts";
 import type { SpeechMove } from "./moves.ts";
@@ -92,8 +87,6 @@ type FakeState = Readonly<{
   inputClosed: boolean;
 }>;
 
-const offered: readonly AnyCapability[] = [automaticReply, heldReply, toolCalls, verbatimSentence];
-
 const initial: FakeState = {
   handle: null,
   view: null,
@@ -107,7 +100,6 @@ const initial: FakeState = {
 export const fakeExecution: Execution<FakeRaw, FakeCommand> = {
   name: "fake",
   interruption: "not_allowed",
-  capabilities: offered,
   resultWarnings: [],
   create: () => performerOf(initial),
   fresh: (handle) => performerOf({ ...initial, handle }),
@@ -412,9 +404,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
       return command(work, { op: "answer_tool", callId: event.callId });
     case "participant_turn_ended":
       // An automatic reply starts from the view the provider already has (X1), only while live.
-      return input.phase === "live" &&
-        work.state.view !== null &&
-        repliesAutomatically(work.state.view)
+      return input.phase === "live" && work.state.view !== null
         ? createOutput(work, { kind: "reply" }, null)
         : work;
     case "acknowledgement":
@@ -435,15 +425,9 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 }
 
 function applyMove(work: Work, move: SpeechMove): Work {
-  if (move.kind === "cut") return cutOutput(work, move.outputId, true);
-  const cleared = move.inFlight === "cut" ? cutInFlight(work) : work;
-  const sentence = sentenceOf(move.source);
-
-  return createOutput(
-    cleared,
-    sentence === null ? { kind: "reply" } : { kind: "say", text: sentence },
-    null,
-  );
+  return move.kind === "cut"
+    ? cutOutput(work, move.outputId, true)
+    : createOutput(work, { kind: "reply" }, null);
 }
 
 function createOutput(
@@ -455,7 +439,7 @@ function createOutput(
   const created = work.state.outputsCreated + 1;
   const id = outputId ?? `out-${String(created)}`;
   const view = work.state.view;
-  const offered = speech.kind === "reply" && view !== null ? toolsOf(view) : [];
+  const offered = speech.kind === "reply" && view !== null ? view.tools : [];
 
   const state: FakeState = {
     ...work.state,

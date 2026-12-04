@@ -27,10 +27,7 @@ const flag = (name: string) => Config.Boolean(name).pipe(Config.withDefault(fals
 const localDefines = Effect.gen(function* () {
   return runtimeDefines({
     realtimeStandIn: yield* flag(stageVariables.realtimeStandIn),
-    gate: {
-      noTools: yield* flag(stageVariables.gateNoTools),
-      suppliedNextQuestion: yield* flag(stageVariables.gateSuppliedNextQuestion),
-    },
+    gate: { noTools: yield* flag(stageVariables.gateNoTools) },
   });
 });
 

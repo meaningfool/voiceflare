@@ -1,17 +1,13 @@
 /**
- * Test support: a fake design for driving the pass: a list of steps with a `next_question` tool, in the manner
- * of Questions, plus switches a test sets to make it close, fail, fault or keep timers. Its timer
- * is a `Nudge` of its own type; it says its nudge as an exact sentence, so it requires
- * `verbatim_sentence` besides automatic replies and tool calls. All text comes from its input; it
- * holds no wording of its own. It is not the Questions design.
+ * Test support: a fake design for driving the pass: a list of steps with a `next_question` tool
+ * that moves to the next step and asks for a reply, plus switches a test sets to make it close,
+ * fail, fault or keep timers. Its timer is a `Nudge` of its own type, which asks for a reply. All
+ * text comes from its input; it holds no wording of its own.
  *
  * Piece: designs/api (test support)
  * Implements: none
  * Plan: ../../../../docs/plans/runtime-target-design.md#the-design-api
  */
-import { automaticReply } from "../../capabilities/automaticReply.ts";
-import { toolCalls } from "../../capabilities/toolCalls.ts";
-import { verbatimSentence } from "../../capabilities/verbatimSentence.ts";
 import {
   propose,
   requestClose,
@@ -31,8 +27,6 @@ export type FakeInput = Readonly<{
   toolDescription: string;
   /** The farewell sentence, or null for a close with no farewell. */
   farewell: string | null;
-  /** What the fake says when its timer fires. */
-  nudge: string;
   timeLimitMs: number;
   closingAllowanceMs: number;
 }>;
@@ -42,8 +36,6 @@ export type FakeBehavior = Readonly<{
   onTimeLimit: "close" | "speak" | "fail";
   /** Arm a timer of this length when a turn ends; clear it when the participant's text is final. */
   nudgeAfterMs: number | null;
-  /** Start a `check` task when a turn ends. */
-  taskOnTurn: boolean;
   /** Misbehave on this event kind: throw, return an invalid view, or write to the input. */
   fault: Readonly<{
     on: DesignEvent<FakeTimer>["kind"];
@@ -53,11 +45,7 @@ export type FakeBehavior = Readonly<{
 
 type FakeState = Readonly<{ step: number; turns: number; broken: boolean }>;
 
-const requires = [automaticReply, toolCalls, verbatimSentence] as const;
-
-type Requires = typeof requires;
-
-/** The fake's timer type: the nudge it says when a turn's text does not follow in time. */
+/** The fake's timer type: the nudge it gives when a turn's text does not follow in time. */
 export const FakeTimer = Schema.TaggedUnion({ Nudge: {} });
 
 type FakeTimer = typeof FakeTimer.Type;
@@ -66,7 +54,6 @@ const fakeInputSchema = Schema.Struct({
   steps: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
   toolDescription: Schema.String,
   farewell: Schema.NullOr(Schema.String),
-  nudge: Schema.String,
   timeLimitMs: Schema.Finite.check(Schema.isGreaterThan(0)),
   closingAllowanceMs: Schema.Finite.check(Schema.isGreaterThan(0)),
 });
@@ -74,28 +61,25 @@ const fakeInputSchema = Schema.Struct({
 const calm: FakeBehavior = {
   onTimeLimit: "close",
   nudgeAfterMs: null,
-  taskOnTurn: false,
   fault: null,
 };
 
 export function fakeDesign(
   overrides: Partial<FakeBehavior> = {},
-): Design<FakeState, FakeInput, Requires, FakeTimer> {
+): Design<FakeState, FakeInput, FakeTimer> {
   const behavior: FakeBehavior = { ...calm, ...overrides };
 
   return {
     name: "fake-steps",
     input: { version: "fake-steps-input/v1", schema: fakeInputSchema },
     declarations: {
-      requires,
-      taskKinds: ["check"],
       timers: FakeTimer,
       timeLimitMs: (input) => input.timeLimitMs,
       closingAllowanceMs: (input) => input.closingAllowanceMs,
     },
     start: () => ({
       state: { step: 0, turns: 0, broken: false },
-      opening: [{ kind: "speak", source: { kind: "model" }, inFlight: "finish" }],
+      opening: [{ kind: "speak" }],
     }),
     on: (state, event, input) => {
       if (behavior.fault?.on === event.kind) return misbehave(state, behavior.fault.kind, input);
@@ -111,7 +95,7 @@ function answer(
   event: DesignEvent<FakeTimer>,
   input: Frozen<FakeInput>,
   behavior: FakeBehavior,
-): DesignStep<FakeState, Requires, FakeTimer> {
+): DesignStep<FakeState, FakeTimer> {
   switch (event.kind) {
     case "tool_call": {
       if (event.name !== "next_question") return { state, proposal: propose() };
@@ -119,7 +103,7 @@ function answer(
       if (state.step < input.steps.length - 1)
         return {
           state: { ...state, step: state.step + 1 },
-          proposal: propose({ kind: "speak", source: { kind: "model" }, inFlight: "cut" }),
+          proposal: propose({ kind: "speak" }),
         };
 
       // The last `next_question` closes, as `finish_interview` does.
@@ -133,34 +117,19 @@ function answer(
         case "fail":
           return { state, proposal: requestFail("fake_gave_up") };
         case "speak":
-          return {
-            state,
-            proposal: propose({
-              kind: "speak",
-              source: { kind: "sentence", text: input.nudge },
-              inFlight: "cut",
-            }),
-          };
+          return { state, proposal: propose({ kind: "speak" }) };
       }
 
     // The switch above answers every behavior.
     case "participant_turn_ended": {
       const turns = state.turns + 1;
-      const moves: Move<Requires, FakeTimer>[] = [];
+      const moves: Move<FakeTimer>[] = [];
 
       if (behavior.nudgeAfterMs !== null)
         moves.push({
           kind: "set_timer",
           timer: { id: `nudge-${String(turns)}`, body: FakeTimer.cases.Nudge.make({}) },
           afterMs: behavior.nudgeAfterMs,
-        });
-
-      if (behavior.taskOnTurn)
-        moves.push({
-          kind: "start_task",
-          taskId: `check-${String(turns)}`,
-          taskKind: "check",
-          input: event.commitId,
         });
 
       return { state: { ...state, turns }, proposal: propose(...moves) };
@@ -176,18 +145,10 @@ function answer(
       };
     case "timer_fired":
       return FakeTimer.match(event.timer.body, {
-        Nudge: () => ({
-          state,
-          proposal: propose<Move<Requires, FakeTimer>>({
-            kind: "speak",
-            source: { kind: "sentence", text: input.nudge },
-            inFlight: "finish",
-          }),
-        }),
+        Nudge: () => ({ state, proposal: propose<Move<FakeTimer>>({ kind: "speak" }) }),
       });
     case "output_ended":
     case "output_started":
-    case "task_result":
       return { state, proposal: propose() };
   }
 }
@@ -196,7 +157,7 @@ function misbehave(
   state: FakeState,
   kind: NonNullable<FakeBehavior["fault"]>["kind"],
   input: Frozen<FakeInput>,
-): DesignStep<FakeState, Requires, FakeTimer> {
+): DesignStep<FakeState, FakeTimer> {
   switch (kind) {
     case "throw":
       throw new Error("fake design threw");
@@ -210,12 +171,11 @@ function misbehave(
   }
 }
 
-function viewOf(state: FakeState, input: Frozen<FakeInput>): View<Requires> {
-  const view: View<Requires> = {
+function viewOf(state: FakeState, input: Frozen<FakeInput>): View {
+  const view: View = {
     stepLabel: `step-${state.step + 1}`,
     instructions: input.steps[state.step] ?? "",
     tools: [{ name: "next_question", description: input.toolDescription }],
-    replyMode: "automatic",
   };
 
   if (!state.broken) return view;

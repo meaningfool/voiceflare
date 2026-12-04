@@ -67,7 +67,7 @@ Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no sta
 provider key, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
-- the catalog lists only the three Realtime combinations, each disabled as
+- the catalog lists only the two Realtime combinations, Original and Goodbye, each disabled as
   `(missing OPENAI_API_KEY)`;
 - the page blocks Start.
 

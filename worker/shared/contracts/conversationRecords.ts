@@ -20,8 +20,7 @@ const closingPosition = closedStruct({
 
 /**
  * Where the interview stands, as `runtime.conversation_state` names it without its deadline: live,
- * the design's step label (`interviewing`, `question-1`, …); in the closing, whether it speaks a
- * farewell.
+ * the design's step label (`interviewing`); in the closing, whether it speaks a farewell.
  */
 export const conversationPositionSchema = Schema.Union([livePosition, closingPosition]);
 
@@ -36,16 +35,13 @@ export const conversationTransitionEndSchema = Schema.Union([
 
 export type ConversationTransitionEnd = typeof conversationTransitionEndSchema.Type;
 
-const transitionFields = {
+const transitionSchema = closedStruct({
   from: conversationTransitionEndSchema,
   to: conversationTransitionEndSchema,
-};
-
-const transitionSchema = closedStruct(transitionFields);
+});
 
 export const originalInterviewIdentity = Object.freeze({ id: "original-interview", version: 1 });
 export const goodbyeInterviewIdentity = Object.freeze({ id: "goodbye-interview", version: 1 });
-export const questionsInterviewIdentity = Object.freeze({ id: "questions-interview", version: 1 });
 
 const closingLimitationSchema = Schema.Literals([
   "closing_response_failed",
@@ -72,14 +68,6 @@ export const goodbyeInterviewDiagnostics = Object.freeze({
   "conversation.transition": transitionSchema,
 });
 
-export const questionsInterviewDiagnostics = Object.freeze({
-  [closingAssessmentType]: closingAssessmentSchema,
-  "conversation.transition": closedStruct({
-    ...transitionFields,
-    questionIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  }),
-});
-
 /** Every interview, by identity, with the records it declares. */
 export const conversationModules: readonly Readonly<{
   identity: ConversationIdentity;
@@ -87,7 +75,6 @@ export const conversationModules: readonly Readonly<{
 }>[] = Object.freeze([
   { identity: originalInterviewIdentity, diagnostics: originalInterviewDiagnostics },
   { identity: goodbyeInterviewIdentity, diagnostics: goodbyeInterviewDiagnostics },
-  { identity: questionsInterviewIdentity, diagnostics: questionsInterviewDiagnostics },
 ]);
 
 /**

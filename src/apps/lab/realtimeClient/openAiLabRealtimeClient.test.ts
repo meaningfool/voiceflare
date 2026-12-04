@@ -17,8 +17,6 @@ import {
   goodbyeFinishDescription,
   defaultClosingSentence,
   defaultFinishInterviewDescription,
-  nextQuestionDescription,
-  questionPromptPresets,
 } from "../content/presets";
 
 const defaultRuntimeConfig: LabRealtimeClientConfig = {
@@ -298,19 +296,6 @@ describe("Lab application conversation adapter", () => {
       { finishInterviewDescription: " " },
       "blank_finish_interview_description",
     ],
-    [
-      "Questions without question prompts",
-      {
-        selection: {
-          conversation: { id: "questions-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        nextQuestionDescription: "Request the next question.",
-        finishInterviewDescription: "Finish the interview.",
-        closingSentence: "Thank you. Goodbye.",
-      },
-      "missing_questions_input",
-    ],
   ])("rejects %s before requesting microphone or signaling", async (_case, change, code) => {
     const h = harness();
     await expect(
@@ -327,20 +312,6 @@ describe("Lab application conversation adapter", () => {
     closingSentence: `  ${defaultClosingSentence}  `,
     selection: {
       conversation: { id: "goodbye-interview", version: 1 },
-      execution: { id: "realtime", version: 1 },
-    },
-  };
-
-  const questionsConfig: LabRealtimeClientConfig = {
-    ...defaultRuntimeConfig,
-    instructions: questionPromptPresets[0] ?? "",
-    questionPrompts: questionPromptPresets,
-    nextQuestionDescription,
-    finishInterviewDescription: goodbyeFinishDescription,
-    closingSentence: defaultClosingSentence,
-    maximumClosingDurationMs: 30_000,
-    selection: {
-      conversation: { id: "questions-interview", version: 1 },
       execution: { id: "realtime", version: 1 },
     },
   };
@@ -371,23 +342,6 @@ describe("Lab application conversation adapter", () => {
           toolDescriptions: { finish_interview: `  ${goodbyeFinishDescription}  ` },
         },
         goodbye: { closingSentence: `  ${defaultClosingSentence}  ` },
-      },
-    ],
-    [
-      "Questions",
-      questionsConfig,
-      {
-        contract: "questions-interview-input/v1",
-        interviewingDurationMs: 300_000,
-        maximumClosingDurationMs: 30_000,
-        questions: questionPromptPresets.map((text) => ({
-          instructions: { kind: "literal", text },
-          toolDescriptions: {
-            next_question: nextQuestionDescription,
-            finish_interview: goodbyeFinishDescription,
-          },
-        })),
-        goodbye: { closingSentence: defaultClosingSentence },
       },
     ],
   ])("starts %s with its Conversation's interview input", async (_, config, agentInput) => {
@@ -426,7 +380,11 @@ describe("Lab application conversation adapter", () => {
       300_000 + 25_000 + 20_000,
     ],
     ["Goodbye", goodbyeConfig, 300_000 + 25_000 + 45_000],
-    ["Questions", questionsConfig, 300_000 + 25_000 + 30_000],
+    [
+      "Goodbye with its own",
+      { ...goodbyeConfig, maximumClosingDurationMs: 30_000 },
+      300_000 + 25_000 + 30_000,
+    ],
   ])(
     "waits for %s's Runtime events as long as its closing allows",
     async (_, config, durationMs) => {

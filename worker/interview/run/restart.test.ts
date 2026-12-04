@@ -35,7 +35,7 @@ test("R11 · D26 · each owner's timer is a typed value the clock delivers uncha
 
   // The browser's presence report due at the same time comes after the timer.
   assert.deepEqual(passKinds(sim).slice(-2), ["timer_fired:design", "browser_presence_report"]);
-  assert.deepEqual(commandsSince(sim, before), [{ op: "say", outputId: "out-3", text: "<nudge>" }]);
+  assert.deepEqual(commandsSince(sim, before), [{ op: "reply", outputId: "out-3" }]);
   assert.equal(
     sim.writes().some((write) => JSON.stringify(write).includes("nudge-1")),
     false,

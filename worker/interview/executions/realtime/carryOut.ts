@@ -8,9 +8,10 @@
  * - X1, D8: OpenAI starts the automatic reply at the turn's end, from the view it already has;
  *   the Design's new view reaches the session after it, for the next reply. A `speak` proposed in
  *   that pass acts on the reply already started: it waits for it.
- * - X2: a reply the Performer did not ask for may play only in an automatic step, while live,
- *   with no procedure running other than one waiting for that reply; any other is cancelled
- *   before it is heard, and so is one of a procedure that was pre-empted, or one already cut.
+ * - X2: a reply the Performer did not ask for may play only while live, with no procedure
+ *   running other than one waiting for that reply; any other is cancelled before it is heard, and
+ *   so is one of a procedure the closing or Ending abandoned, or one already cut. This is what
+ *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
  * - X3, D9: every turn detection keeps `interrupt_response` off, as package 7's does: OpenAI cuts
  *   nothing when the participant starts speaking, and the Run's interruption setting decides.
  *   When it allows interruption, speech over the interviewer has Carry out cut the output playing
@@ -25,16 +26,14 @@
  * - X4: every tool call is answered at once with package 7's fixed output, before any next reply.
  *   A reply Carry out asks for keeps the tools of the session OpenAI acknowledged: every update
  *   is acknowledged before a procedure asks, and none goes out until OpenAI creates the reply.
- * - X5, D13, D17: one procedure at a time, written as data. A `speak` that cuts cuts what is in
- *   flight at once (the move wins) and pre-empts; one that lets the output finish waits for it.
- *   An automatic reply OpenAI started at a turn's end and has not reported yet is in flight too:
- *   the move cuts it when it arrives (X1).
- *   A session update is built when its step runs, from the view current then.
+ * - X5, D13: one procedure at a time, written as data. A `speak` lets the output in flight
+ *   finish, then asks for the model's reply. A session update is built when its step runs, from
+ *   the view current then.
  * - Output stages: each reply Carry out asks for is an output from then on, requested, with its
  *   procedure's id as its identity (the closing's, the one the Lifecycle names, filed under
  *   `closing`, D28); it has started once OpenAI creates it.
- * - B3: a view that changes while a procedure runs, such as a task's result folded in as a note,
- *   disturbs nothing: it reaches the session with the procedure's next update, its restore.
+ * - B3: a view that changes while a procedure runs disturbs nothing: it reaches the session once
+ *   no procedure runs.
  * - X6, D5: the closing removes the tools, closes input, commits the last words, lets what is in
  *   flight play to its end, then has the model repeat the farewell (closing.ts). No closing cuts
  *   the interviewer.
@@ -43,7 +42,6 @@
  *   the browser still plays.
  * - R10: none of this is a design's: every design gets the same interruption, tool answering,
  *   closing and Ending.
- * - D25: the view's reply mode and tools are read through their capabilities' modules.
  * - Ending: input closes, nothing new starts, and each operation becomes its commands and waits
  *   for its answer, as package 7's Ending translation sends them (`session.ts`). From then on a
  *   lost side connection no longer fails the Run, speech no longer counts as the last answer once
@@ -62,10 +60,9 @@
  *   the side connection may have missed events (D22).
  *
  * Piece: executions/realtime
- * Implements: S4, R9, X1, X2, X3, X4, X5, X6, X9, D5, D8, D9, D13, D17, D28, R10, E0, D25, B3, D22
+ * Implements: S4, R9, X1, X2, X3, X4, X5, X6, X9, D5, D8, D9, D13, D28, R10, E0, B3, D22
  * Plan: ../../../../docs/plans/runtime-target-design.md#execution-rules
  */
-import { repliesAutomatically } from "../../capabilities/automaticReply.ts";
 import type { Directive } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";
 import type { SpeechMove } from "../contract/moves.ts";
@@ -74,7 +71,6 @@ import type { View } from "../contract/view.ts";
 import { closingProcedure, closingResponse, closingStep } from "./closing.ts";
 import type { ClientEvent, RealtimeCommand, SessionConfig, SessionUpdate } from "./messages.ts";
 import {
-  moveProcedure,
   procedureEventId,
   replyProcedure,
   sameSession,
@@ -226,11 +222,9 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 }
 
 /**
- * X2: a reply OpenAI started on its own may play only while live: the one a turn's end in an
- * automatic step started, or one in an automatic step with no procedure running. A reply of a
- * procedure no longer running, or one already cut, may not play either. Any other is cancelled
- * before it is heard. The automatic reply a move cut before OpenAI reported it is cut now, and
- * the Record marks it cut (D17).
+ * X2: a reply OpenAI started on its own may play only while live: the one a turn's end started,
+ * or one with no procedure running. A reply of a procedure no longer running, or one already cut,
+ * may not play either. Any other is cancelled before it is heard.
  */
 function admitReply(work: Work, outputId: string, live: boolean): Work {
   const output = outputOf(work.state, outputId);
@@ -243,9 +237,6 @@ function admitReply(work: Work, outputId: string, live: boolean): Work {
   if (output.requestedBy !== null)
     return output.requestedBy === running?.procedureId ? work : cancel(work, output, "unexpected");
 
-  if (live && work.state.expectingAutomatic && work.state.cutAutomatic)
-    return cutOutput(expecting(work, false), output.outputId);
-
   // The reply an ignored commit started is no answer to it (D9).
   if (!work.state.expectingAutomatic && work.state.ignoringReply)
     return cancel(
@@ -253,22 +244,15 @@ function admitReply(work: Work, outputId: string, live: boolean): Work {
       output,
       "unexpected",
     );
-  const view = work.state.view;
-
   const expected =
-    live &&
-    (work.state.expectingAutomatic ||
-      (running === null && view !== null && repliesAutomatically(view)));
+    live && (work.state.expectingAutomatic || (running === null && work.state.view !== null));
 
   return expected ? expecting(work, false) : cancel(work, output, "unexpected");
 }
 
-/**
- * OpenAI's automatic reply is now expected, for a turn that just ended, or no longer is: either
- * way no move has cut it yet.
- */
+/** OpenAI's automatic reply is now expected, for a turn that just ended, or no longer is. */
 function expecting(work: Work, expectingAutomatic: boolean): Work {
-  return { ...work, state: { ...work.state, expectingAutomatic, cutAutomatic: false } };
+  return { ...work, state: { ...work.state, expectingAutomatic } };
 }
 
 function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"]): Work {
@@ -278,19 +262,9 @@ function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"])
 }
 
 function applyMove(work: Work, move: SpeechMove): Work {
-  if (move.kind === "cut") return cutOutput(work, move.outputId);
-
-  // Realtime's only speech source is the model's reply.
-  if (move.source.kind !== "model") return work;
-
-  if (move.inFlight === "finish") return queue(work, [...work.state.queued, { kind: "reply" }]);
-  // The move wins: what is in flight is cut now, the automatic reply OpenAI is starting when it
-  // arrives, and the move pre-empts any procedure.
-  const cut = cutInFlight(abandonProcedures(work));
-
-  return queue({ ...cut, state: { ...cut.state, cutAutomatic: cut.state.expectingAutomatic } }, [
-    { kind: "move" },
-  ]);
+  return move.kind === "cut"
+    ? cutOutput(work, move.outputId)
+    : queue(work, [...work.state.queued, { kind: "reply" }]);
 }
 
 function applyDirective(
@@ -306,7 +280,6 @@ function applyDirective(
         ...work.state,
         inputClosed: true,
         expectingAutomatic: false,
-        cutAutomatic: false,
         closingOutputId: directive.closingOutputId,
       },
     });
@@ -522,10 +495,7 @@ function startIntent(work: Work, intent: Intent): Work {
   const procedureId = `${intent.kind}-${String(procedures)}`;
   const numbered = { ...work, state: { ...work.state, procedures } };
 
-  return withRunning(
-    numbered,
-    intent.kind === "move" ? moveProcedure(procedureId) : replyProcedure(procedureId),
-  );
+  return withRunning(numbered, replyProcedure(procedureId));
 }
 
 /** One of a procedure's sending steps, its event id its procedure's and its position. */
@@ -595,8 +565,6 @@ function satisfied(state: RealtimeState, procedure: Procedure, wait: Wait): bool
       return !state.expectingAutomatic && !state.outputs.some(inFlight);
     case "updates_acknowledged":
       return state.updates.length === 0;
-    case "settled":
-      return !state.outputs.some((output) => output.generating);
     case "created":
       return state.outputs.some(
         (output) => output.requestedBy === procedure.procedureId && output.responseId !== null,
@@ -750,13 +718,7 @@ function clock(work: Work, request: ClockRequest): Work {
   return { ...work, clock: [...work.clock, request] };
 }
 
-// Cuts (the move wins, Ending's cancel) and cancellations (X2).
-
-function cutInFlight(work: Work): Work {
-  return work.state.outputs
-    .filter(inFlight)
-    .reduce((current, output) => cutOutput(current, output.outputId), work);
-}
+// Cuts (interruption, a Design's cut, Ending's cancel) and cancellations (X2).
 
 /** Stops an output wherever it got, and marks it cut for the Record. */
 function cutOutput(work: Work, outputId: string): Work {

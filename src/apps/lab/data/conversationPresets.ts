@@ -48,43 +48,10 @@ export function createGoodbyeConversationInput(
   };
 }
 
-export function createQuestionsConversationInput(
-  questions: readonly string[] | undefined,
-  nextDescription: string | undefined,
-  finishDescription: string | undefined,
-  closingSentence: string | undefined,
-  interviewingDurationMs = 300_000,
-  maximumClosingDurationMs = 45_000,
-) {
-  if (
-    questions === undefined ||
-    questions.length === 0 ||
-    questions.length > 16 ||
-    !questions.every(complete) ||
-    !complete(nextDescription) ||
-    !complete(finishDescription) ||
-    !complete(closingSentence)
-  )
-    throw new Error("missing_questions_input");
-
-  return {
-    contract: "questions-interview-input/v1" as const,
-    interviewingDurationMs,
-    maximumClosingDurationMs,
-    questions: questions.map((text) => ({
-      instructions: { kind: "literal" as const, text },
-      toolDescriptions: { next_question: nextDescription, finish_interview: finishDescription },
-    })),
-    goodbye: { closingSentence },
-  };
-}
-
 /** The Lab settings a Conversation's interview input is built from. */
 export type LabInterviewInputFields = Readonly<{
   instructions?: string | undefined;
   finishInterviewDescription?: string | undefined;
-  questionPrompts?: readonly string[] | undefined;
-  nextQuestionDescription?: string | undefined;
   closingSentence?: string | undefined;
   maximumClosingDurationMs?: number | undefined;
   /** The interviewing duration. */
@@ -93,8 +60,7 @@ export type LabInterviewInputFields = Readonly<{
 
 export type LabInterviewInput =
   | ReturnType<typeof createInterviewConversationInput>
-  | ReturnType<typeof createGoodbyeConversationInput>
-  | ReturnType<typeof createQuestionsConversationInput>;
+  | ReturnType<typeof createGoodbyeConversationInput>;
 
 /** One Conversation's interview-input builder, which both Lab clients and its Lab editor use. */
 export type LabInterviewInputBuilder = Readonly<{
@@ -134,24 +100,9 @@ export const goodbyeInterviewInputBuilder: LabInterviewInputBuilder = {
     ),
 };
 
-export const questionsInterviewInputBuilder: LabInterviewInputBuilder = {
-  inputContract: "questions-interview-input/v1",
-  closesWithGoodbye: true,
-  build: (fields) =>
-    createQuestionsConversationInput(
-      fields.questionPrompts,
-      fields.nextQuestionDescription,
-      fields.finishInterviewDescription,
-      fields.closingSentence,
-      fields.maxDurationMs,
-      fields.maximumClosingDurationMs,
-    ),
-};
-
 const labInterviewInputBuilders: ReadonlyMap<string, LabInterviewInputBuilder> = new Map([
   ["original-interview", originalInterviewInputBuilder],
   ["goodbye-interview", goodbyeInterviewInputBuilder],
-  ["questions-interview", questionsInterviewInputBuilder],
 ]);
 
 /** The selected Conversation's builder, or `undefined` when Lab has none for it. */

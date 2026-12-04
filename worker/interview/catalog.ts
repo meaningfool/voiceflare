@@ -1,8 +1,8 @@
 /**
  * The catalog: which design may run on which execution, found by the input contract the Lab or
  * Product sends. It is the only module that imports individual designs. Starting a Run through
- * it refuses an execution the design is not listed for, before the pairing checks capabilities
- * and the design's contract checks the input (D11).
+ * it refuses an execution the design is not listed for, before the design's contract checks the
+ * input (D11).
  *
  * Piece: catalog
  * Implements: D11
@@ -11,10 +11,9 @@
 import type { Schema } from "effect";
 import { goodbyeDesign } from "./designs/goodbye/design.ts";
 import { originalDesign } from "./designs/original/design.ts";
-import { questionsDesign } from "./designs/questions/design.ts";
 import type { InterviewExecution } from "../shared/contracts/runtimeStart.ts";
-import { strictProblems, type AnyCapability } from "./capabilities/capability.ts";
 import type { Design } from "./designs/api/design.ts";
+import { strictProblems } from "./designs/api/strict.ts";
 import type { Execution } from "./executions/contract/performer.ts";
 import { startRun, type Started } from "./run/start.ts";
 
@@ -33,8 +32,8 @@ export type CatalogEntry = Readonly<{
   ): Started<Raw, Command>;
 }>;
 
-function entry<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+function entry<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   executions: readonly ExecutionName[],
 ): CatalogEntry {
   return {
@@ -47,15 +46,11 @@ function entry<State, Input, Caps extends readonly AnyCapability[], Timer>(
 export const catalog: readonly CatalogEntry[] = [
   entry(originalDesign, ["realtime"]),
   entry(goodbyeDesign, ["realtime"]),
-  entry(questionsDesign, ["realtime"]),
 ];
 
 /** The designs by input contract, for the check that starts nothing. */
 const inputSchemas: ReadonlyMap<string, Schema.Decoder<unknown>> = new Map(
-  [originalDesign, goodbyeDesign, questionsDesign].map((design) => [
-    design.input.version,
-    design.input.schema,
-  ]),
+  [originalDesign, goodbyeDesign].map((design) => [design.input.version, design.input.schema]),
 );
 
 /** Whether the catalog lists the design of this input contract on the execution. */

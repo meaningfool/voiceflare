@@ -14,23 +14,23 @@
  * Plan: ../../../docs/plans/runtime-target-design.md#delivery
  */
 import type { DesignInput } from "../catalog.ts";
-import type { AnyCapability } from "../capabilities/capability.ts";
-import type { ConformanceHarness, ConformanceReply } from "../capabilities/conformance.testing.ts";
 import type { Design } from "../designs/api/design.ts";
+import { fakeDesign } from "../designs/api/fakeDesign.testing.ts";
 import * as recorded from "../executions/realtime/fakeDrivers.testing.ts";
 import type { ClientEvent, RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
 import { defaultRealtime, realtimeExecution } from "../executions/realtime/performer.ts";
 import { defaultRealtimeSettings } from "../executions/realtime/state.ts";
 import { repeated } from "./claims.testing.ts";
+import { fakeInput } from "./scenario.testing.ts";
 import { simulate, type Simulation } from "./simulation.testing.ts";
 
 export { recorded };
 
 export type RealtimeSimulation = Simulation<RealtimeRaw, RealtimeCommand>;
 
-export function onRealtime<State, Input, Caps extends readonly AnyCapability[], Timer>(
-  design: Design<State, Input, Caps, Timer>,
+export function onRealtime<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption = "not_allowed",
 ): RealtimeSimulation {
@@ -40,6 +40,14 @@ export function onRealtime<State, Input, Caps extends readonly AnyCapability[], 
       : realtimeExecution({ ...defaultRealtimeSettings, interruption });
 
   return simulate({ design, execution, input, now: 0 });
+}
+
+/**
+ * A Run on Realtime of the fake design (fakeDesign.testing.ts): steps that `next_question` moves
+ * through, each move asking for a reply; the last one closes with the farewell `<farewell>`.
+ */
+export function onSteps(interruption: Interruption = "not_allowed"): RealtimeSimulation {
+  return onRealtime(fakeDesign(), fakeInput(), interruption);
 }
 
 export function feed(sim: RealtimeSimulation, ...sequences: readonly (readonly RealtimeRaw[])[]) {
@@ -134,6 +142,14 @@ function clientLabel(event: ClientEvent): string {
   }
 }
 
+/** One reply the model gave or was asked for: what it started from. */
+export type ReplyStart = Readonly<{
+  instructions: string;
+  tools: readonly string[];
+  /** Earlier tool calls the provider still waited an answer for when this reply started. */
+  unansweredCalls: number;
+}>;
+
 type FakeReply = {
   readonly responseId: string;
   readonly instructions: string;
@@ -182,7 +198,7 @@ export interface OpenAiFake {
   /** The reply calls a tool; returns the call's id. */
   call(responseId: string, name: string): string;
   /** Every reply created, in order. */
-  replies(): readonly ConformanceReply[];
+  replies(): readonly ReplyStart[];
   /** The replies created that are still to be heard. */
   inProgress(): readonly string[];
   /** Every reply created, in order: whether OpenAI is still producing it, and its audio. */
@@ -475,44 +491,3 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
 
   return fake;
 }
-
-/**
- * The capabilities' conformance harness on Realtime (D25): the fake OpenAI answers every
- * command, and each reply plays out with a placeholder transcript before the participant speaks.
- */
-export const realtimeConformance: ConformanceHarness = {
-  run(design, input) {
-    const sim = onRealtime(design, input);
-    const openai = fakeOpenAi(sim);
-
-    const playOut = () => {
-      for (let guard = 0; guard < 16; guard += 1) {
-        openai.settle();
-        const [responseId] = openai.inProgress();
-
-        if (responseId === undefined) return;
-        openai.reply(responseId, ["<reply>"]);
-      }
-    };
-
-    return {
-      goLive() {
-        goLive(sim);
-        openai.settle();
-      },
-      participantTurn(text) {
-        playOut();
-        openai.turn(text);
-        openai.settle();
-      },
-      callTool(name) {
-        openai.call(openai.latest(), name);
-        openai.settle();
-      },
-      replies: () => openai.replies(),
-      sentences: () => [],
-      toolCalls: () =>
-        sim.stored().record.toolCalls.map(({ name, disposition }) => ({ name, disposition })),
-    };
-  },
-};

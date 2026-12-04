@@ -419,44 +419,6 @@
       }
     },
     {
-      "files": ["worker/interview/capabilities/**"],
-      "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["../executions/**", "../designs/**"],
-                "message": "capabilities/ imports neither designs nor executions."
-              },
-              {
-                "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
-              },
-              {
-                "group": ["../host/**", "../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
-              },
-              {
-                "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
-              },
-              {
-                "group": ["../../shared/**", "!../../shared/contracts/interviewLifecyclePolicy.ts"],
-                "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
-              },
-              {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
-                "message": "A module imports no test code."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "files": ["worker/interview/lifecycle/**", "worker/interview/record/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
@@ -465,50 +427,8 @@
           {
             "patterns": [
               {
-                "group": ["../capabilities/**", "../executions/**", "../tasks/**", "../designs/**"],
-                "message": "lifecycle/ and record/ import nothing from capabilities/, executions/, tasks/ or designs/."
-              },
-              {
-                "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
-              },
-              {
-                "group": ["../host/**", "../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
-              },
-              {
-                "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
-              },
-              {
-                "group": ["../../shared/**", "!../../shared/contracts/interviewLifecyclePolicy.ts"],
-                "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
-              },
-              {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
-                "message": "A module imports no test code."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["worker/interview/tasks/**"],
-      "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "group": ["../lifecycle/**", "../record/**"],
-                "message": "tasks/ never imports lifecycle/ or record/."
-              },
-              {
-                "regex": "^\\.\\./designs/(?:[^a]|a[^p]|ap[^i]|api[^/])",
-                "message": "Only catalog.ts imports individual designs."
+                "group": ["../executions/**", "../designs/**"],
+                "message": "lifecycle/ and record/ import nothing from executions/ or designs/."
               },
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
@@ -640,14 +560,13 @@
                   "../../lifecycle/**",
                   "../../record/**",
                   "../../run/**",
-                  "../../tasks/**",
                   "../../../**"
                 ],
-                "message": "A design imports only designs/api/ and capabilities/."
+                "message": "A design imports only designs/api/."
               },
               {
                 "regex": "^[^.]",
-                "message": "A design imports only designs/api/ and capabilities/."
+                "message": "A design imports only designs/api/."
               },
               {
                 "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
@@ -673,7 +592,7 @@
             "patterns": [
               {
                 "regex": "^\\.\\./(?:\\.\\./executions/)?(?:[^c.]|c[^o]|co[^n]|con[^t]|cont[^r]|contr[^a]|contra[^c]|contrac[^t]|contract[^/])",
-                "message": "An execution imports only its contract, capabilities/ and, from its driver, the provider connections."
+                "message": "An execution imports only its contract and, from its driver, the provider connections."
               },
               {
                 "group": [
@@ -682,10 +601,9 @@
                   "../../host/**",
                   "../../lifecycle/**",
                   "../../record/**",
-                  "../../run/**",
-                  "../../tasks/**"
+                  "../../run/**"
                 ],
-                "message": "An execution imports only its contract, capabilities/ and, from its driver, the provider connections."
+                "message": "An execution imports only its contract and, from its driver, the provider connections."
               },
               {
                 "group": ["./driver*"],
@@ -730,7 +648,7 @@
             "patterns": [
               {
                 "regex": "^\\.\\./(?:\\.\\./executions/)?(?:[^c.]|c[^o]|co[^n]|con[^t]|cont[^r]|contr[^a]|contra[^c]|contrac[^t]|contract[^/])",
-                "message": "An execution imports only its contract, capabilities/ and, from its driver, the provider connections."
+                "message": "An execution imports only its contract and, from its driver, the provider connections."
               },
               {
                 "group": [
@@ -739,10 +657,9 @@
                   "../../host/**",
                   "../../lifecycle/**",
                   "../../record/**",
-                  "../../run/**",
-                  "../../tasks/**"
+                  "../../run/**"
                 ],
-                "message": "An execution imports only its contract, capabilities/ and, from its driver, the provider connections."
+                "message": "An execution imports only its contract and, from its driver, the provider connections."
               },
               {
                 "group": [

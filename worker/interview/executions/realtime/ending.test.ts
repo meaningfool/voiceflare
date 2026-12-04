@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { realtimeResultWarnings as package7Warnings } from "../../../providers/openaiRealtime/warnings.ts";
-import { themesDesign } from "../../designs/api/exampleDesigns.testing.ts";
+import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
 import { goodbyeDesign } from "../../designs/goodbye/design.ts";
 import { originalDesign } from "../../designs/original/design.ts";
-import { questionsDesign } from "../../designs/questions/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
 import type { DeliveredResult } from "../../record/result.ts";
 import { sample } from "../../designs/api/inputSamples.testing.ts";
@@ -16,6 +15,7 @@ import {
   label,
   labelsSince,
   onRealtime,
+  onSteps,
   openingWrites,
   recorded,
   releaseCommands,
@@ -23,6 +23,7 @@ import {
   type OpenAiFake,
   type RealtimeSimulation,
 } from "../../run/realtime.testing.ts";
+import { fakeInput } from "../../run/scenario.testing.ts";
 import { closingInstruction } from "./closing.ts";
 import { readHandle } from "./handle.ts";
 import { defaultRealtime } from "./performer.ts";
@@ -31,17 +32,8 @@ import { defaultRealtime } from "./performer.ts";
 const drainCheckpointPeriodMs = 9_000;
 
 const goodbye = () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
-const questions = () => onRealtime(questionsDesign, sample("questions-interview-input/v1"));
+const stepped = () => onSteps();
 const original = () => onRealtime(originalDesign, sample("original-interview-input/v1"));
-
-const themesInput = {
-  steps: ["<step 1>"],
-  toolDescription: "<tool>",
-  noteHeading: "<note>",
-  fallbackMs: 5_000,
-  timeLimitMs: 60_000,
-  closingAllowanceMs: 10_000,
-};
 
 /** The Run goes live; the opening is asked for, spoken and played; the participant answers. */
 function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake): void {
@@ -105,7 +97,7 @@ test("D22 · Realtime · the result warnings Realtime declares are package 7's R
 });
 
 test("R12 · Realtime · the stored handle keeps the call, whether speech is buffered, the answer committed while it still awaits its transcript and whether the side connection is open, as the Performer reports them", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -142,7 +134,7 @@ test("R12 · Realtime · the stored handle keeps the call, whether speech is buf
 
 test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the handle's facts: buffered speech leaves the final input uncertain, an open side connection may have missed events", () => {
   const cases = (["speaking", "quiet"] as const).map((participant) => {
-    const sim = questions();
+    const sim = stepped();
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
@@ -191,7 +183,7 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
 });
 
 test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback state needed is uncertain without a warning, the rest goes again and the handle answers it, as package 7 settles it", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -226,7 +218,7 @@ test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback st
 });
 
 test("D22 · Realtime · speech that starts after Ending's settlement closed input warns that the final input may be incomplete", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
@@ -253,7 +245,7 @@ test("D22 · Realtime · speech that starts after Ending's settlement closed inp
 
 test("D22 · Realtime · a speech start that arrives again under an event id the side connection already carried, once Ending's settlement closed input, makes the final input ambiguous, as package 7 warns", () => {
   const warned = (["after", "before"] as const).map((firstHeard) => {
-    const sim = questions();
+    const sim = stepped();
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
@@ -368,22 +360,16 @@ test("D22 · Realtime · a side connection that closes before Ending, when nothi
 });
 
 test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_response off, through moves and the closing", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
   claimFirstAnswer(claims);
   openai.call(openai.latest(), "next_question");
+  openai.finish(openai.latest());
   openai.settle();
-  claims.commands([
-    "answer call-1",
-    "cancel resp-2",
-    "clear output clear.resp-2",
-    "update move-2.0: Sample second question instructions., held",
-    "respond move-2.3",
-    "update move-2.5: Sample second question instructions., automatic",
-  ]);
-  claims.writes(["tool_call", ...repeated("usage_reported", 2)]);
+  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
+  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
   openai.reply(openai.latest(), ["<question 2>"]);
   claims.commands([]);
   claims.writes(["output_words_produced", "usage_reported", "output_ended"]);
@@ -395,7 +381,7 @@ test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_
     "browser_presence_report",
   ]);
   openai.settle();
-  claims.commands([`respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`]);
+  claims.commands([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
   claims.writes(["usage_reported"]);
 
   const interrupts = sim.commands().flatMap((command) => {
@@ -407,11 +393,11 @@ test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_
       : [];
   });
 
-  assert.deepEqual(interrupts, [false, false, false, "input closed"]);
+  assert.deepEqual(interrupts, [false, false, "input closed"]);
 });
 
 test("S5 · Realtime · the Record keeps the final-input evidence: how settling the last answer came out and the commit that settled it", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
@@ -454,7 +440,7 @@ test("S5 · Realtime · the Record keeps the final-input evidence: how settling 
   assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
     role: "participant",
     commitId: "item-2",
-    step: "question-1",
+    step: "step-1",
     text: "<last words>",
     ignored: true,
   });
@@ -485,14 +471,15 @@ const endingStartWrites = {
 /**
  * The participant's answer is committed, OpenAI starts its reply, and Ending starts for the cause
  * before the answer's transcript arrives. A design that answers the time limit with no close, the
- * background theme tracker, ends with it (D6); Original's `finish_interview` closes with no
+ * fake asking for a reply, ends with it (D6); Original's `finish_interview` closes with no
  * farewell, so the closing ends once the reply played and the margin passed. What the Run sent
  * until Ending started is claimed.
  */
 function runFor(cause: EndCause): RealtimeSimulation {
-  if (cause === "the time limit") return onRealtime(themesDesign, themesInput);
+  if (cause === "the time limit")
+    return onRealtime(fakeDesign({ onTimeLimit: "speak" }), fakeInput());
 
-  return cause === "the closing's end" ? original() : questions();
+  return cause === "the closing's end" ? original() : stepped();
 }
 
 function intoEnding(cause: EndCause): IntoEnding {
@@ -618,7 +605,7 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
       answer: {
         role: "participant",
         commitId: "item-1",
-        step: cause === "Stop" || cause === "a failure" ? "question-1" : "interviewing",
+        step: cause === "the closing's end" ? "interviewing" : "step-1",
         text: "<last answer>",
         ignored: false,
       },
@@ -678,7 +665,7 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
 });
 
 test("D22 · R12 · D21 · Realtime · a restart after the answer was committed and before its transcript: the handle keeps that the answer awaited its transcript, the call is hung up at once and the answer is lost with the session, its warnings in the order they arose", () => {
-  const sim = questions();
+  const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   goLive(sim);

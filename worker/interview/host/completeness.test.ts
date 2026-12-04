@@ -9,13 +9,11 @@
  * Realtime names a participant item by OpenAI's item id, which the core's commit carries too.
  */
 import assert from "node:assert/strict";
-import { Match } from "effect";
 import { test } from "vitest";
 import type { ResultWarning } from "../../shared/contracts/resultWarnings.ts";
 import type { TranscriptIncompleteReason } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { goodbyeDesign } from "../designs/goodbye/design.ts";
 import { originalDesign } from "../designs/original/design.ts";
-import { questionsDesign } from "../designs/questions/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
 import { sample } from "../designs/api/inputSamples.testing.ts";
 import type { Stored } from "../run/pass.ts";
@@ -499,7 +497,7 @@ function productEnd(sim: Readonly<{ stored(): Stored }>): readonly unknown[] {
 }
 
 type ClosingFailure = Readonly<{
-  design: "goodbye" | "questions" | "original";
+  design: "goodbye" | "original";
   status: "cancelled" | "failed";
   end: readonly unknown[];
   completeness: Completeness;
@@ -508,7 +506,7 @@ type ClosingFailure = Readonly<{
 
 /**
  * The participant answers, the interviewer's reply calls `finish_interview` and the closing
- * begins: Goodbye and Questions speak their sentence in a reply of its own, Original lets the
+ * begins: Goodbye speaks its sentence in a reply of its own, Original lets the
  * reply that called it finish. OpenAI then ends that closing reply on its own as `status`, with
  * its final transcript, after its audio began or, with `audio` false, before.
  */
@@ -517,13 +515,10 @@ function closingReplyEnds(
   status: ClosingFailure["status"],
   audio = true,
 ): ClosingFailure {
-  const sim = Match.value(design).pipe(
-    Match.when("goodbye", () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"))),
-    Match.when("questions", () =>
-      onRealtime(questionsDesign, sample("questions-interview-input/v1")),
-    ),
-    Match.orElse(() => onRealtime(originalDesign, sample("original-interview-input/v1"))),
-  );
+  const sim =
+    design === "goodbye"
+      ? onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"))
+      : onRealtime(originalDesign, sample("original-interview-input/v1"));
 
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -562,15 +557,15 @@ function closingReplyEnds(
 /**
  * A closing reply OpenAI cancels or fails on its own (#1150, #1154). Package 7, measured at
  * 87e5b04c through its durable Realtime host with a controlled side connection, whatever the
- * status: the interview is interrupted and the reason stays `agent_requested_end`. Goodbye's and
- * Questions' closing reply warns `closing_response_failed`, then `post_end_output_leaked` when its
+ * status: the interview is interrupted and the reason stays `agent_requested_end`. Goodbye's
+ * closing reply warns `closing_response_failed`, then `post_end_output_leaked` when its
  * audio had begun: package 7 observes that closing inside its own Ending and counts its audio
  * there as leaked. Original's finishing reply warns `agent_output_not_fully_delivered` alone. The
  * transcript keeps the reply's words. Package 7 also reports Original's transcript incomplete with
  * an evidence gap, where the new runtime reports it complete with the words kept.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns as package 7's, on Goodbye's and Questions' closings and on Original's finishing", () => {
-  const measured = (["goodbye", "questions", "original"] as const).flatMap((design) =>
+test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns as package 7's, on Goodbye's closing and on Original's finishing", () => {
+  const measured = (["goodbye", "original"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
 
@@ -593,8 +588,6 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
   assert.deepEqual(measured, [
     { design: "goodbye", status: "cancelled", ...farewellFailed },
     { design: "goodbye", status: "failed", ...farewellFailed },
-    { design: "questions", status: "cancelled", ...farewellFailed },
-    { design: "questions", status: "failed", ...farewellFailed },
     { design: "original", status: "cancelled", ...finishingFailed },
     { design: "original", status: "failed", ...finishingFailed },
   ]);

@@ -31,7 +31,6 @@ import {
   closingAssessmentType,
   conversationPositionSchema,
   goodbyeInterviewDiagnostics,
-  questionsInterviewDiagnostics,
 } from "../../shared/contracts/conversationRecords.ts";
 import type { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
@@ -90,10 +89,7 @@ const command = Schema.Struct({ command: Schema.String, id: Schema.NullOr(Schema
 
 export type SentCommand = typeof command.Type;
 
-const conversationTransition = Schema.Union([
-  questionsInterviewDiagnostics["conversation.transition"],
-  goodbyeInterviewDiagnostics["conversation.transition"],
-]);
+const conversationTransition = goodbyeInterviewDiagnostics["conversation.transition"];
 
 /** Where the interview stood, or moved to, as a tool call's record names it. */
 const position = Schema.NullOr(conversationPositionSchema);
@@ -155,11 +151,6 @@ export const hostDiagnostics = {
     kind: Schema.String,
     version: Schema.String,
     reason: Schema.String,
-  }),
-  "interview.task_failed": Schema.Struct({
-    taskId: Schema.String,
-    taskKind: Schema.String,
-    reason: Schema.Literals(["unknown_kind", "failed", "timed_out"]),
   }),
   "interview.write_failed": Schema.Struct({ message: Schema.String }),
   "interview.participant_speech_ignored": Schema.Struct({
@@ -253,7 +244,6 @@ export const diagnosticCatalog = {
   "interview.stored_state_undecodable": declared(
     "The Run's stored state no longer decodes, so the Run ends as runtime_failed: the shape, its version and why.",
   ),
-  "interview.task_failed": declared("A task the Design started delivered no result."),
   "interview.write_failed": declared(
     "A pass's state write threw: nothing of that pass went out, and the Run ends from its last stored state.",
   ),
@@ -281,17 +271,10 @@ export const diagnosticCatalog = {
   "gate.test_options": declared(
     "The voice Gate's test options the Run applies; only a local build has them.",
   ),
-  "conversation.transition": declared(
-    "The interview moved: to another question, into its closing, or to its end.",
-  ),
-  [closingAssessmentType]: declared(
-    "Goodbye's and Questions' assessment of their closing, once the result froze.",
-  ),
+  "conversation.transition": declared("The interview moved into its closing, or to its end."),
+  [closingAssessmentType]: declared("Goodbye's assessment of its closing, once the result froze."),
   "realtime.provider_event_observed": declared(
     "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
-  ),
-  "realtime.reply_supplied": declared(
-    "The Gate's supplied reply answered the first participant turn in place of the model's.",
   ),
   "realtime.close_finished": declared("The OpenAI call's hang-up answered."),
 } satisfies Readonly<Record<string, DiagnosticDeclaration>>;

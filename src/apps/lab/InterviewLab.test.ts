@@ -6,8 +6,6 @@ import { readVitestAsymmetricMatcher, runInAct } from "@/test/domTestSetup";
 
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
 import {
-  questionPromptPresets,
-  nextQuestionDescription,
   goodbyeInterviewInstructions,
   goodbyeFinishDescription,
   defaultClosingSentence,
@@ -1104,11 +1102,9 @@ describe("Interview Lab editors and execution panels", () => {
     availability: realtimeHolding(true),
   });
 
-  const threeCombinations = ["original", "goodbye", "questions"].map(catalogEntry);
+  const combinations = ["original", "goodbye"].map(catalogEntry);
 
-  async function mountCombinations(
-    selections: ConversationCatalog["selections"] = threeCombinations,
-  ) {
+  async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = document.createElement("div");
     document.body.append(root);
     const realtime = createControllableLabRealtimeClient();
@@ -1173,14 +1169,15 @@ describe("Interview Lab editors and execution panels", () => {
     };
   }
 
-  it("offers exactly the catalog entries whose input format has an editor", async () => {
+  it("offers exactly the catalog entries whose input format has an editor: never Questions, which has none", async () => {
     const page = await mountCombinations([
       catalogEntry("original"),
       { ...catalogEntry("original"), id: "later", inputContract: "later-input/v1" },
       catalogEntry("questions"),
+      catalogEntry("goodbye"),
     ]);
 
-    expect(page.offered()).toEqual(["original-interview-realtime", "questions-interview-realtime"]);
+    expect(page.offered()).toEqual(["original-interview-realtime", "goodbye-interview-realtime"]);
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
@@ -1190,7 +1187,9 @@ describe("Interview Lab editors and execution panels", () => {
       catalogEntry("goodbye"),
       // A part a second provider could also serve, as the catalog's contract allows.
       {
-        ...catalogEntry("questions"),
+        ...catalogEntry("goodbye"),
+        id: "goodbye-second",
+        name: "goodbye · second",
         availability: {
           parts: [
             part(
@@ -1214,14 +1213,14 @@ describe("Interview Lab editors and execution panels", () => {
     expect(options().map((option) => [option.value, option.disabled])).toEqual([
       ["original-interview-realtime", true],
       ["goodbye-interview-realtime", false],
-      ["questions-interview-realtime", true],
+      ["goodbye-second", true],
     ]);
     // Each disabled entry names the keys that would make it available, a part's alternatives
     // together: any one of them serves the part.
     expect(options().map((option) => option.textContent)).toEqual([
       "original · realtime (missing OPENAI_API_KEY)",
       "goodbye · realtime",
-      "questions · realtime (missing OPENAI_API_KEY or SECOND_API_KEY)",
+      "goodbye · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
     ]);
 
     // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
@@ -1255,7 +1254,6 @@ describe("Interview Lab editors and execution panels", () => {
       "Sample prompt",
     );
     expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
-    expect(page.root.querySelector("#live-question-0")).toBeNull();
     expect(
       requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
         .value,
@@ -1278,7 +1276,6 @@ describe("Interview Lab editors and execution panels", () => {
       selection: catalogEntry("original").selection,
     });
     expect(config).not.toHaveProperty("closingSentence");
-    expect(config).not.toHaveProperty("questionPrompts");
   });
 
   it("edits Goodbye from its presets, keeps its draft and submits only complete input", async () => {
@@ -1317,37 +1314,10 @@ describe("Interview Lab editors and execution panels", () => {
     });
   });
 
-  it("edits Questions: its question list, next_question description and Goodbye", async () => {
-    const page = await mountCombinations();
-    const client = page.realtime;
-    await page.choose("questions-interview-realtime");
-    expect(page.root.querySelector("#live-prompt-editor")).toBeNull();
-    expect(requiredElement(page.root, "#live-question-0", HTMLTextAreaElement).value).toBe(
-      questionPromptPresets[0],
-    );
-    await page.fill("#live-question-1", "");
-    expect(page.startButton().disabled).toBe(true);
-    await page.fill("#live-question-1", questionPromptPresets.at(1) ?? "");
-    await page.fill("#live-next-question-description", " ");
-    expect(page.startButton().disabled).toBe(true);
-    await page.fill("#live-next-question-description", nextQuestionDescription);
-    expect(page.root.querySelector('[data-testid="maximum-closing-duration"]')).not.toBeNull();
-    await page.start();
-    expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
-      instructions: questionPromptPresets[0],
-      questionPrompts: questionPromptPresets,
-      nextQuestionDescription,
-      finishInterviewDescription: goodbyeFinishDescription,
-      closingSentence: defaultClosingSentence,
-      maximumClosingDurationMs: 45_000,
-      selection: catalogEntry("questions").selection,
-    });
-  });
-
   it("shows the Realtime panel's settings for every Conversation and starts with them", async () => {
     const page = await mountCombinations();
 
-    for (const conversation of ["original", "goodbye", "questions"]) {
+    for (const conversation of ["original", "goodbye"]) {
       await page.choose(`${conversation}-interview-realtime`);
       expect(page.settingNames()).toEqual([
         "conversationSelection",
@@ -1430,14 +1400,14 @@ describe("Interview Lab runtime behavior contract", () => {
           }),
         );
 
-      await publish("question-1", 160_000);
+      await publish("step-1", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "60 seconds remaining",
       );
       await runInAct(async () => {
         await vi.advanceTimersByTimeAsync(10_000);
       });
-      await publish("question-2", 160_000);
+      await publish("step-2", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "50 seconds remaining",
       );

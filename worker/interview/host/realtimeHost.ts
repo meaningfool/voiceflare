@@ -345,25 +345,7 @@ export function realtimeHost(
               (at) => Effect.sync(() => context.degrade(sidebandError, at)),
             ),
           );
-        const { raws, supplied } = gate.incoming(raw);
-
-        if (supplied !== null)
-          runSync(
-            Effect.flatMap(
-              Effect.clockWith((clock) => clock.currentTimeMillis),
-              (at) =>
-                Effect.sync(() =>
-                  context.record("realtime.reply_supplied", at, {
-                    source: "realtime_execution",
-                    provider: "openai_realtime",
-                    responseId: supplied.responseId,
-                    toolName: supplied.toolName,
-                  }),
-                ),
-            ),
-          );
-
-        for (const each of raws) runSync(context.deliver(each));
+        runSync(context.deliver(raw));
       },
       observe: (observation: ProviderObservation) => {
         runSync(observe(observation));
@@ -483,7 +465,7 @@ export function realtimeHost(
             });
           const settings = decodeRealtimeSessionSettings(kept.settings);
           const apiKey = credentials.openAiKey ?? "";
-          const gated = services.gate(kept.contract);
+          const gated = services.gate();
 
           if (gated !== null) {
             gate = gated.realtime();
@@ -580,8 +562,6 @@ export function realtimeHost(
         Effect.gen(function* () {
           if (sent.driver === "side") {
             const event = gate.outgoing(sent.event);
-
-            if (event === null) return;
             const sentNow = side?.send(event) === true;
             const at = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
             const procedure = sentNow ? procedureOfEventId(event.event_id) : null;
