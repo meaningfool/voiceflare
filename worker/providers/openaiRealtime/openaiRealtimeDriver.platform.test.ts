@@ -58,11 +58,12 @@ beforeAll(async () => {
     stdin: {
       contents: `import { Effect } from "effect";
         import { openAiDriverOver } from "./worker/providers/openaiRealtime/testing/testDriver.ts";
-        import { composeRealtimeSession, prepareRealtimeSettings } from "./worker/providers/openaiRealtime/preparedModelSession.ts";
+        import { prepareRealtimeSettings } from "./worker/providers/openaiRealtime/preparedModelSession.ts";
+        import { preparedSession } from "./worker/providers/openaiRealtime/testing/preparedSession.ts";
         // OpenAI's driver through its service, on the given transport (the platform's fetch without one).
         const driverOn = (transport) => openAiDriverOver(transport);
         const run = (operation) => Effect.runPromise(operation);
-        const session = composeRealtimeSession(
+        const session = preparedSession(
           "probe",
           { instructions: { kind: "literal", text: "probe" }, operationalInstructions: "", tools: [] },
           prepareRealtimeSettings({ reasoningEffort: null }),

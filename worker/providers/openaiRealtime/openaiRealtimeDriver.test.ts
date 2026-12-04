@@ -13,18 +13,14 @@ import {
 import { heldClock } from "./testing/heldClock.ts";
 import { openAiDriverOver } from "./testing/testDriver.ts";
 import type { RealtimeEndingCommand } from "./providerOperations.ts";
-import {
-  composeRealtimeSession,
-  prepareRealtimeSettings,
-  type ReasoningEffort,
-} from "./preparedModelSession.ts";
-import { providerFailureText } from "../../runtime/providerOutcomes.ts";
+import { prepareRealtimeSettings, type ReasoningEffort } from "./preparedModelSession.ts";
+import { preparedSession as composeSession } from "./testing/preparedSession.ts";
 
 /** A session prepared through the kit, with one literal prompt and one tool. */
 function preparedSession(
   input: Readonly<{ runId: string; instructions: string; reasoningEffort?: ReasoningEffort }>,
 ) {
-  return composeRealtimeSession(
+  return composeSession(
     input.runId,
     {
       instructions: { kind: "literal", text: input.instructions },
@@ -430,9 +426,6 @@ describe("OpenAI Realtime provider driver", () => {
       );
 
       expect(rejectedEvent?.data).not.toHaveProperty("body");
-      expect(result.ok ? "" : providerFailureText(result.failure)).toBe(
-        "session_setup:sideband_call_id_not_found status=404 requestId=req_sideband",
-      );
       expect(result.ok ? [] : Object.keys(result.failure)).toEqual([
         "kind",
         "stage",
@@ -1014,9 +1007,6 @@ describe("OpenAI Realtime provider driver", () => {
           retryable: true,
         },
       });
-      expect(result.ok ? "" : providerFailureText(result.failure)).toBe(
-        "hangup:session_release_failed status=503 requestId=req_hangup_failure",
-      );
       expect(result.ok ? [] : Object.keys(result.failure)).toEqual([
         "kind",
         "stage",

@@ -27,8 +27,7 @@
     "../src/browser/runtimeTerminalResult.ts",
     "../src/apps/lab/content/promptLibrary.ts",
     "providers/providerHttpClient.ts",
-    "runtime/nativeContracts.ts",
-    "runtime/toolCallRecord.ts"
+    "runtime/nativeContracts.ts"
   ],
   "exclude": [
     "lab/**/*.test.ts",

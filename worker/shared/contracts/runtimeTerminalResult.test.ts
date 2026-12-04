@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseFailedToStartResult,
-  parseRuntimeStartFailure,
-  parseRuntimeTerminalResult,
-} from "./runtimeTerminalResult.ts";
+import { parseRuntimeTerminalResult } from "./runtimeTerminalResult.ts";
 
-describe("terminal result and acceptance ingress", () => {
+describe("failed-start result ingress", () => {
   const result = {
     runId: "response_1",
     outcome: "failed_to_start",
@@ -14,8 +10,8 @@ describe("terminal result and acceptance ingress", () => {
   };
 
   it("returns the owned failed-start value, without sharing the raw object", () => {
-    expect(parseFailedToStartResult(result)).toEqual(result);
-    expect(parseFailedToStartResult(result)).not.toBe(result);
+    expect(parseRuntimeTerminalResult(result)).toEqual(result);
+    expect(parseRuntimeTerminalResult(result)).not.toBe(result);
   });
   it.each([
     {},
@@ -34,34 +30,12 @@ describe("terminal result and acceptance ingress", () => {
     { ...result, transcript: { turns: [] } },
     { ...result, endedAt: Number.MAX_SAFE_INTEGER + 1 },
   ])("rejects malformed or expanded result %j", (value) => {
-    expect(parseFailedToStartResult(value)).toBeNull();
+    expect(parseRuntimeTerminalResult(value)).toBeNull();
   });
   it("cannot obtain required fields from the prototype", () => {
-    expect(parseFailedToStartResult(Object.create(result))).toBeNull();
+    expect(parseRuntimeTerminalResult(Object.create(result))).toBeNull();
     const own: unknown = Object.assign(Object.create({ leaked: true }), result);
-    expect(parseFailedToStartResult(own)).toEqual(result);
-  });
-  it.each(["accepted", "not_accepted"])("reads explicit %s acceptance", (acceptance) => {
-    expect(parseRuntimeStartFailure({ error: "setup_failed", acceptance })).toEqual({
-      error: "setup_failed",
-      acceptance,
-    });
-  });
-  it.each([
-    {},
-    { error: 42, acceptance: "accepted" },
-    { error: "failure" },
-    { error: "failure", acceptance: true },
-    { error: "failure", acceptance: { state: "accepted" } },
-    { error: "failure", acceptance: "unknown" },
-    { error: "failure", acceptance: "accepted", extra: true },
-  ])("rejects untrustworthy acceptance %j", (value) => {
-    expect(parseRuntimeStartFailure(value)).toBeNull();
-  });
-  it("rejects inherited acceptance", () => {
-    expect(
-      parseRuntimeStartFailure(Object.create({ error: "failure", acceptance: "accepted" })),
-    ).toBeNull();
+    expect(parseRuntimeTerminalResult(own)).toEqual(result);
   });
 });
 
@@ -177,7 +151,9 @@ describe("published usage entries", () => {
       entry,
     ];
 
-    expect(parseFailedToStartResult(withEntries(observations))).toEqual(withEntries(observations));
+    expect(parseRuntimeTerminalResult(withEntries(observations))).toEqual(
+      withEntries(observations),
+    );
   });
   it.each([
     { ...entry, unit: "second" },
@@ -189,12 +165,14 @@ describe("published usage entries", () => {
     { ...entry, quantity: 1.5 },
     { ...entry, extra: true },
   ])("rejects an entry outside the fixed shape %j", (invalid) => {
-    expect(parseFailedToStartResult(withEntries([invalid]))).toBeNull();
+    expect(parseRuntimeTerminalResult(withEntries([invalid]))).toBeNull();
   });
   it("rejects repeated or unordered entries", () => {
-    expect(parseFailedToStartResult(withEntries([entry, entry]))).toBeNull();
+    expect(parseRuntimeTerminalResult(withEntries([entry, entry]))).toBeNull();
     expect(
-      parseFailedToStartResult(withEntries([entry, { ...entry, componentRole: "language_model" }])),
+      parseRuntimeTerminalResult(
+        withEntries([entry, { ...entry, componentRole: "language_model" }]),
+      ),
     ).toBeNull();
   });
 });

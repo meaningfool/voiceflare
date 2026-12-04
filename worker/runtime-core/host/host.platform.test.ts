@@ -40,7 +40,6 @@ import { liveEventNames } from "./outward.ts";
 import { providerLedDiagnostics } from "../../shared/contracts/conversationRecords.ts";
 import { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
 import type { RealtimeExecutionSettings } from "../../providers/openaiRealtime/settings.ts";
-import { runtimeToolCallPayloadSchema } from "../../runtime/toolCallRecord.ts";
 import {
   createProviderLedInput,
   sampleFarewell,
@@ -1221,7 +1220,9 @@ describe("E1 · Realtime · endings through the host", () => {
     expect(
       records
         .filter(({ type }) => type === "runtime.tool_call_handled")
-        .map(({ payloadJson }) => runtimeToolCallPayloadSchema.pipe(read)(JSON.parse(payloadJson))),
+        .map(({ payloadJson }) =>
+          hostDiagnostics["runtime.tool_call_handled"].pipe(read)(JSON.parse(payloadJson)),
+        ),
     ).toEqual([
       expect.objectContaining({
         toolName: "finish",
@@ -2353,7 +2354,7 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
     ]);
     expect(
       payloads("runtime.tool_call_handled").map(({ payload }) =>
-        runtimeToolCallPayloadSchema.pipe(read)(payload),
+        hostDiagnostics["runtime.tool_call_handled"].pipe(read)(payload),
       ),
     ).toEqual([
       expect.objectContaining({

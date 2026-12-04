@@ -2,14 +2,14 @@ import { providerLedRealtimeSelection } from "./conversationSelection.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { describe, expect, it } from "vitest";
 
+import { parseRuntimeStartRequest } from "./runtimeStart";
 import {
   buildConfiguredInterviewExecution,
   buildLabRuntimeStartRequest,
   buildApplicationRuntimeStartRequest,
-  parseRuntimeStartRequest,
   type LabRuntimeStartInput,
   type ApplicationRuntimeStartInput,
-} from "./runtimeStart";
+} from "../testing/runtimeStartRequests.ts";
 
 const applicationInput = {
   selection: providerLedRealtimeSelection,

@@ -6,8 +6,6 @@ import { sentRequest } from "../testing/sentRequest";
 import { readVitestAsymmetricMatcher } from "@/test/domTestSetup";
 
 import {
-  LAB_RUN_ID_HEADER,
-  LAB_RUN_STARTED_AT_HEADER,
   buildRuntimeEventsUrl,
   getProviderCallId,
   readRuntimeCompletion,
@@ -32,8 +30,8 @@ describe("Realtime signaling helpers", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("answer", {
         headers: {
-          [LAB_RUN_ID_HEADER]: "lab_replacement",
-          [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+          "X-Lab-Run-Id": "lab_replacement",
+          "X-Lab-Run-Started-At": "1700000000000",
         },
       }),
     );
@@ -98,8 +96,8 @@ describe("Realtime signaling helpers", () => {
         },
         {
           headers: {
-            [LAB_RUN_ID_HEADER]: "lab_123",
-            [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+            "X-Lab-Run-Id": "lab_123",
+            "X-Lab-Run-Started-At": "1700000000000",
           },
         },
       );
@@ -186,8 +184,8 @@ describe("Realtime signaling helpers", () => {
           },
           {
             headers: {
-              [LAB_RUN_ID_HEADER]: "lab_123",
-              [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+              "X-Lab-Run-Id": "lab_123",
+              "X-Lab-Run-Started-At": "1700000000000",
             },
           },
         );
@@ -217,7 +215,7 @@ describe("Realtime signaling helpers", () => {
           },
         }),
         {
-          headers: { [LAB_RUN_ID_HEADER]: "lab_123", [LAB_RUN_STARTED_AT_HEADER]: "1700000000000" },
+          headers: { "X-Lab-Run-Id": "lab_123", "X-Lab-Run-Started-At": "1700000000000" },
         },
       ),
     );
@@ -278,8 +276,8 @@ describe("Realtime signaling helpers", () => {
         {
           status: 503,
           headers: {
-            [LAB_RUN_ID_HEADER]: "lab_123",
-            [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+            "X-Lab-Run-Id": "lab_123",
+            "X-Lab-Run-Started-At": "1700000000000",
           },
         },
       ),

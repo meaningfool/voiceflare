@@ -329,10 +329,11 @@ const fingerprintOf = (text: string) =>
   );
 
 /**
- * What became of a tool call, in `runtime.tool_call_handled`'s terms (`toolCallRecord.ts`): heard
- * by the interview, it moved it when its position changed, to another step or into the closing,
- * else it kept its position; a tool the call's reply was not offered was not accepted; a call from
- * a cut reply belongs to an earlier step; and outside the live interview it was not interpreted.
+ * What became of a tool call, in `runtime.tool_call_handled`'s terms (`diagnosticCatalog.ts`):
+ * heard by the interview, it moved it when its position changed, to another step or into the
+ * closing, else it kept its position; a tool the call's reply was not offered was not accepted; a
+ * call from a cut reply belongs to an earlier step; and outside the live interview it was not
+ * interpreted.
  */
 function toolOutcome(
   disposition: "to_design" | "not_offered" | "cut_output" | "not_live",
