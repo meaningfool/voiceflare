@@ -20,7 +20,9 @@
     "test:stack": "VITEST_MAX_WORKERS=1 vitest run --config stack/vitest.config.ts",
     "test:lab-smoke": "node tests/lab-smoke/run.ts",
     "worker:types:generate": "node scripts/worker-runtime-types.ts",
-    "worker:types:check": "node scripts/worker-runtime-types.ts --check"
+    "worker:types:check": "node scripts/worker-runtime-types.ts --check",
+    "prepare": "husky",
+    "precommit": "lint-staged"
   },
   "dependencies": {
     "ai": "7.0.15",
@@ -55,6 +57,8 @@
     "alchemy": "2.0.0-beta.87",
     "esbuild": "0.28.1",
     "happy-dom": "20.10.2",
+    "husky": "9.1.7",
+    "lint-staged": "16.4.0",
     "oxfmt": "0.77.0",
     "oxlint": "1.91.0",
     "oxlint-tsgolint": "7.0.2006",
