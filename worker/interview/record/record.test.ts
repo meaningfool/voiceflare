@@ -1,6 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { goLive, scenario, settleEnding } from "../run/scenario.testing.ts";
+import { createRecord, recordStep, type CutFact, type RecordFact } from "./record.ts";
+
+/** One pass's filing: a fact, the outputs cut in it, nothing else. */
+const filing = (fact: RecordFact | null, cut: readonly CutFact[] = []) => ({
+  fact,
+  cut,
+  warnings: [],
+  diagnostic: null,
+  ended: null,
+});
+
+test("X3 · #10 · an output cut before its end keeps the text it had then, marked cut: the text its end files later, the same cut again, or a later cut change neither", () => {
+  const passes = [
+    filing({ kind: "interviewer_words", outputId: "out-1", replyId: "resp-1" }),
+    filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
+    filing({ kind: "interviewer_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part> <more>" }]),
+  ];
+  const record = passes.reduce(recordStep, createRecord());
+  const entry = { role: "interviewer", outputId: "out-1", step: "step-1" } as const;
+
+  assert.deepEqual(record.transcript, [{ ...entry, text: "<heard part>", cut: true }]);
+
+  // An output whose text was filed before its cut keeps that text, marked cut.
+  const ended = [
+    filing({ kind: "interviewer_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
+  ].reduce(recordStep, createRecord());
+
+  assert.deepEqual(ended.transcript, [{ ...entry, text: "<whole reply>", cut: true }]);
+});
 
 test("D12 · D14 · late provider facts after the Run ended change neither the frozen result nor what a restart delivers again", () => {
   const sim = scenario();

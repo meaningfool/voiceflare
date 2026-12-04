@@ -1,7 +1,8 @@
 /**
  * The Record (S5): what the Run stores as true. Interviewer text is filed by output, under the
  * step current when that output was created; a cut output stays in the transcript with the text
- * it had submitted, marked cut (X3). Participant words are filed under the step their input was
+ * it had submitted, marked cut, whether Carry out or the provider cut it, and no text filed later
+ * replaces it (X3, #10). Participant words are filed under the step their input was
  * committed in and at the place of their commit: a commit takes its place in the transcript when
  * it happens, or when an execution heard its first words before it, and its text fills that place
  * whenever it arrives, so participant words are in commit order, not arrival order (X7); which
@@ -211,10 +212,10 @@ function fileFact(record: RecordState, fact: RecordFact): RecordState {
             produced: [...record.produced, fact.outputId],
           };
     case "interviewer_text":
-      return upsertInterviewer(record, fact.outputId, fact.step, (entry) => ({
-        ...entry,
-        text: fact.text,
-      }));
+      // A cut output keeps the text it had when it was cut, and stays cut (X3).
+      return upsertInterviewer(record, fact.outputId, fact.step, (entry) =>
+        entry.cut ? entry : { ...entry, text: fact.text },
+      );
     case "tool_call":
       return {
         ...record,

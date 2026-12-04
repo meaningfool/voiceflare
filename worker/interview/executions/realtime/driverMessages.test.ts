@@ -65,3 +65,50 @@ test("D22 · Realtime · the side driver reads a speech start's event id, so Tra
     null,
   ]);
 });
+
+test("#10 · X3 · Realtime · the side driver reads OpenAI's truncation of a reply's item and the items it adds to a response, so Translate can name the output OpenAI cut", () => {
+  const outcomes = [
+    // As voice run 47372052765 observed them.
+    {
+      type: "conversation.item.truncated",
+      event_id: "evt-1",
+      item_id: "item-1",
+      content_index: 0,
+      audio_end_ms: 4340,
+    },
+    // The end of what played is not needed to cut the output: one it cannot read is none.
+    { type: "conversation.item.truncated", item_id: "item-1" },
+    { type: "conversation.item.truncated", item_id: "item-1", audio_end_ms: "4340" },
+    {
+      type: "response.output_item.added",
+      event_id: "evt-2",
+      response_id: "resp-1",
+      output_index: 0,
+      item: { id: "item-1", type: "message", role: "assistant", status: "in_progress" },
+    },
+    { type: "output_audio_buffer.cleared", event_id: "evt-3", response_id: "resp-1" },
+    // Without the item, neither names the output it belongs to.
+    { type: "conversation.item.truncated", audio_end_ms: 4340 },
+    { type: "response.output_item.added", response_id: "resp-1", item: { type: "message" } },
+  ].map((event) => Option.getOrNull(read(event)));
+
+  assert.deepEqual(outcomes, [
+    {
+      type: "conversation.item.truncated",
+      item_id: "item-1",
+      audio_end_ms: 4340,
+      event_id: "evt-1",
+    },
+    { type: "conversation.item.truncated", item_id: "item-1", audio_end_ms: null, event_id: null },
+    { type: "conversation.item.truncated", item_id: "item-1", audio_end_ms: null, event_id: null },
+    {
+      type: "response.output_item.added",
+      response_id: "resp-1",
+      item_id: "item-1",
+      event_id: "evt-2",
+    },
+    { type: "output_audio_buffer.cleared", response_id: "resp-1", event_id: "evt-3" },
+    null,
+    null,
+  ]);
+});

@@ -294,7 +294,7 @@ async function answerOverPassage(
 
 /** Allowed, the answer cuts the interviewer and counts. */
 scenario("interruption-allowed", async (context) => {
-  const { answer, clip, run, activity } = await answerOverPassage(context, "allowed");
+  const { answer, clip, click, run, activity } = await answerOverPassage(context, "allowed");
 
   return judgeInterruption({
     interruption: "allowed",
@@ -303,6 +303,8 @@ scenario("interruption-allowed", async (context) => {
     clip,
     activity,
     observedUntil: run.observedUntil,
+    providerEvents: providerEventsOf(run.diagnostics),
+    endAt: click.startedAt,
   });
 });
 
@@ -329,13 +331,12 @@ scenario("interruption-not-allowed", async (context) => {
 });
 
 /**
- * Known gap #10: not allowed, speech that leaks past the page's switch-off must be ignored without
- * cutting the interviewer. Today OpenAI clears the interviewer's audio when it hears the speech,
- * and the Record misses the cut, so this test fails until #10 is fixed; only
- * `VOICE_KNOWN_GAPS=1` runs it.
+ * Not allowed, speech that leaks past the page's switch-off reaches the call and counts as no
+ * turn (#10). OpenAI's WebRTC call may clear the interviewer's audio when it hears the speech:
+ * then the Record marks the reply cut; otherwise the reply plays through, not cut.
  */
 scenario("leaked-speech-ignored", async (context) => {
-  const { answer, clip, run, activity } = await answerOverPassage(context, "not_allowed", {
+  const { answer, clip, click, run, activity } = await answerOverPassage(context, "not_allowed", {
     leak: true,
   });
 
@@ -346,5 +347,7 @@ scenario("leaked-speech-ignored", async (context) => {
     clip,
     activity,
     observedUntil: run.observedUntil,
+    providerEvents: providerEventsOf(run.diagnostics),
+    endAt: click.startedAt,
   });
 });

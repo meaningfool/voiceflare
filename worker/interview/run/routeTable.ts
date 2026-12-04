@@ -168,6 +168,15 @@ export const routeTable = [
     record: "yes",
   },
   {
+    event: "Output cut by the provider (driver)",
+    keys: ["output_cut"],
+    translate: "yes",
+    design: "–",
+    lifecycle: "–",
+    carryOut: "yes",
+    record: "yes",
+  },
+  {
     event: "Timer fired, a Performer's (clock)",
     keys: ["timer_fired:performer"],
     translate: performerTimer,

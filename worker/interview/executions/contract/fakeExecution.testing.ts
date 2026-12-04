@@ -303,6 +303,8 @@ function track(state: FakeState, event: DriverEvent): FakeState {
       return advanceOutput(state, event.outputId, "ended");
     case "output_played":
       return advanceOutput(state, event.outputId, "played");
+    case "output_cut":
+      return advanceOutput(state, event.outputId, "cut");
     case "acknowledgement":
     case "connection_lost":
     case "ending_operation_outcome":
@@ -411,6 +413,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "connection_lost":
     case "ending_operation_outcome":
     case "execution_connected":
+    case "output_cut":
     case "output_ended":
     case "output_played":
     case "output_started":
