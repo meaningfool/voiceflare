@@ -101,14 +101,15 @@ tests: the unit tests, then the stack tests, which start Runtime and the Lab loc
 and run interviews through them with Runtime's stand-ins for the Cascade providers. It needs no
 provider key and no Cloudflare account.
 
-`pnpm lint` runs oxlint with `.oxlintrc.json`, through `effect-tsgo` so that Effect's rules run
-too. Besides the TypeScript and Effect rules, it holds:
+`pnpm lint` checks the formatting with oxfmt, then runs oxlint with `.oxlintrc.json`, through
+`effect-tsgo` so that Effect's rules run too. Besides the TypeScript and Effect rules, the policy
+holds:
 
 - the boundary rules (`tools/oxlint/boundary-aware/`): raw data, such as a request, a provider's
   message or a stored row, becomes a typed value once, through an Effect Schema decode;
 - a fence around the interview engine's pure core in `worker/interview/`: outside `host/` and the
   execution drivers, a module reads no clock, timer, random source or I/O global and keeps no
-  module-level `let` (`tools/oxlint/runtime-core/`);
+  module-level `let` or `var` (`tools/oxlint/runtime-core/`);
 - the engine's import rules, from the
   [runtime target design](docs/plans/runtime-target-design.md#code-structure): which of its
   folders may import which, what it imports from outside, and that outside it only Runtime's entry
