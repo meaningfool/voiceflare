@@ -5,7 +5,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Schema } from "effect";
-import { scenarios, type ScenarioId } from "./scenarios.ts";
+import { isKnownGap, scenarios, type Scenario, type ScenarioId } from "./scenarios.ts";
 
 const ScenarioResult = Schema.Struct({
   id: Schema.String,
@@ -31,16 +31,18 @@ const statusLabels: Readonly<Record<ScenarioResult["status"], string>> = {
 const cell = (text: string) =>
   stripVTControlCharacters(text).replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
 
+const header = ["| Scenario | Result | Finding |", "| --- | --- | --- |"];
+
 /**
- * The report: one row per scenario, in the suite's order, with its result and finding. A
- * scenario without a result did not run, for the reason `notRun` gives, if any.
+ * The report: one row per scenario, in the suite's order, with its result and finding, and the
+ * known gaps apart, outside the count. A scenario without a result did not run, for the reason
+ * `notRun` gives, if any.
  */
 export function formatReport(
   results: ReadonlyMap<string, ScenarioResult>,
   notRun: (id: ScenarioId) => string,
 ): string {
-  const passed = scenarios.filter((scenario) => results.get(scenario.id)?.status === "passed");
-  const rows = scenarios.map((scenario) => {
+  const row = (scenario: Scenario) => {
     const result = results.get(scenario.id);
 
     if (result === undefined)
@@ -49,15 +51,27 @@ export function formatReport(
     const minutes = (result.durationMs / 60_000).toFixed(1);
 
     return `| ${scenario.title} | ${statusLabels[result.status]} (${minutes} min) | ${cell(result.finding)} |`;
-  });
+  };
+
+  const checked = scenarios.filter((scenario) => !isKnownGap(scenario));
+  const gaps = scenarios.filter(isKnownGap);
+  const passed = checked.filter((scenario) => results.get(scenario.id)?.status === "passed");
 
   return [
-    `### Live voice suite: ${passed.length} of ${scenarios.length} scenarios passed`,
+    `### Live voice suite: ${passed.length} of ${checked.length} scenarios passed`,
     "",
-    "| Scenario | Result | Finding |",
-    "| --- | --- | --- |",
-    ...rows,
+    ...header,
+    ...checked.map(row),
     "",
+    ...(gaps.length === 0
+      ? []
+      : [
+          "Known gaps, outside the default run and the count (`VOICE_KNOWN_GAPS=1` runs them):",
+          "",
+          ...header,
+          ...gaps.map(row),
+          "",
+        ]),
   ].join("\n");
 }
 

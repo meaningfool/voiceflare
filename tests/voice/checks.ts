@@ -490,3 +490,138 @@ export function judgeInterruption(
     },
   ];
 }
+
+/** A change of a page microphone track, as the page measured it. */
+export type TrackTransition = Readonly<{
+  id: string;
+  enabled: boolean;
+  readyState: string;
+  atUnixMs: number;
+}>;
+
+/** An OpenAI server event that Runtime observed, and when. */
+export type ProviderEvent = Readonly<{ type: string; atUnixMs: number }>;
+
+/** Whether the page's microphone was on, a track enabled and live, at a moment from `from` to `to`. */
+export function microphoneOnDuring(
+  transitions: readonly TrackTransition[],
+  from: number,
+  to: number,
+): boolean {
+  const live = new Map<string, boolean>();
+  const on = () => [...live.values()].some(Boolean);
+  let reachedFrom = false;
+
+  for (const transition of transitions) {
+    if (transition.atUnixMs > to) break;
+
+    if (transition.atUnixMs > from && !reachedFrom) {
+      if (on()) return true;
+      reachedFrom = true;
+    }
+
+    live.set(transition.id, transition.enabled && transition.readyState === "live");
+
+    if (transition.atUnixMs > from && on()) return true;
+  }
+
+  return on();
+}
+
+/** OpenAI's events for participant speech its turn detection heard. */
+const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_buffer.committed"]);
+
+/** OpenAI's events for interviewer audio it stopped or shortened. */
+const cutEvents = new Set(["output_audio_buffer.cleared", "conversation.item.truncated"]);
+
+const eventTypes = (events: readonly ProviderEvent[]) =>
+  [...new Set(events.map((event) => event.type))].join(", ");
+
+/**
+ * 4. With interruption not allowed, the participant answers while the interviewer speaks: the page
+ * keeps its microphone off, so the answer never reaches the call, and the interviewer's reply
+ * plays in full.
+ */
+export function judgeMicrophoneOff(
+  observed: Readonly<{
+    settled: Settlement;
+    clip: Readonly<{ startedAt: number; endedAt: number }>;
+    /** The page's microphone tracks, and the first and last audio the page sent from them. */
+    microphone: Readonly<{
+      transitions: readonly TrackTransition[];
+      firstSentAt: number | null;
+      lastSentAt: number | null;
+    }>;
+    providerEvents: readonly ProviderEvent[];
+    /** When the participant pressed End: what follows belongs to the Run's ending. */
+    endAt: number;
+    activity: Activity;
+    observedUntil: number;
+  }>,
+): Check[] {
+  const { settled, clip, microphone, activity } = observed;
+  const speaking = playedDuring(activity, clip.startedAt - 1_000, clip.startedAt);
+
+  const precondition: Check = {
+    ok: speaking,
+    finding: speaking
+      ? "the answer began while the interviewer spoke"
+      : "the interviewer was not speaking when the answer began",
+  };
+
+  const switchedOn = microphoneOnDuring(microphone.transitions, clip.startedAt, clip.endedAt);
+
+  const sent =
+    microphone.firstSentAt !== null &&
+    microphone.firstSentAt <= clip.endedAt &&
+    (microphone.lastSentAt ?? microphone.firstSentAt) >= clip.startedAt;
+
+  const off: Check = {
+    ok: !switchedOn && !sent,
+    finding:
+      !switchedOn && !sent
+        ? "microphone off from the answer's start to its end, no audio sent"
+        : switchedOn
+          ? `the page's microphone was on during the answer${sent ? ", and sent it" : ""}`
+          : "the page sent microphone audio during the answer",
+  };
+
+  const beforeEnd = observed.providerEvents.filter((event) => event.atUnixMs < observed.endAt);
+  const heard = beforeEnd.filter((event) => speechEvents.has(event.type));
+  const participant = settled.turns.filter((turn) => turn.role === "participant");
+
+  const reached: Check = {
+    ok: heard.length === 0 && participant.length === 0,
+    finding:
+      heard.length > 0
+        ? `OpenAI heard the participant: ${eventTypes(heard)}`
+        : participant.length > 0
+          ? `the Record holds participant speech: ${participant.map((turn) => quoted(turn.text)).join(", ")}`
+          : "OpenAI heard no participant speech, and the Record holds none",
+  };
+
+  const paused = silenceStarting(activity, {
+    from: clip.startedAt,
+    to: clip.endedAt + 1_000,
+    minimumMs: 1_200,
+    observedUntil: observed.observedUntil,
+  });
+
+  const continued = paused === null && playedDuring(activity, clip.endedAt + 3_000);
+  const cut = beforeEnd.filter((event) => cutEvents.has(event.type));
+  const first = interviewer(settled.turns)[0];
+  const full = continued && cut.length === 0 && first !== undefined && !first.cut;
+
+  const played: Check = {
+    ok: full,
+    finding: full
+      ? "interviewer kept speaking through and past the answer, its reply not cut"
+      : !continued
+        ? "the interviewer's audio stopped during the answer"
+        : cut.length > 0
+          ? `OpenAI cut the interviewer's audio: ${eventTypes(cut)}`
+          : "the interviewer's reply is marked cut",
+  };
+
+  return [settledCleanly(settled, "participant_stopped"), precondition, off, reached, played];
+}

@@ -141,7 +141,9 @@ tests cover four scenarios:
    then Goodbye's farewell plays; Original has none.
 4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
    interviewer and counts. With `not_allowed`, the page switches its microphone off while the
-   interviewer speaks; the test makes it leak, and Runtime ignores the answer and cuts nothing.
+   interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the
+   transcript holds none), and the interviewer's reply plays in full, its audio uninterrupted and
+   its turn not cut.
 
 Every Run must also settle cleanly: Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. The
@@ -152,11 +154,20 @@ scenario's result and finding, and keeps each test's `evidence.json` and the pag
 audio; it removes the key from every text file it writes. `pnpm check` and the Checks workflow
 run the suite's judgments and report without a key, never the suite itself.
 
+A known gap's test, tagged `@known-gap`, fails until its issue is fixed, so the default run leaves
+it out and the report lists it apart, outside its count. `VOICE_KNOWN_GAPS=1` includes it, as in
+`VOICE_KNOWN_GAPS=1 pnpm test:voice --grep @known-gap`, which runs the known gaps alone. The one
+known gap is [#10](https://github.com/meaningfool/voiceflare/issues/10): with `not_allowed`,
+speech that leaks past the page's switch-off (the test makes the microphone leak) should be
+ignored without cutting the interviewer, but OpenAI clears the interviewer's audio when it hears
+the speech, and the transcript misses the cut.
+
 On GitHub, the Checks workflow runs `pnpm check` and `pnpm test:lab-smoke` on every pull request
 into `main`. The Voice workflow runs `pnpm test:voice` with the repository's `OPENAI_API_KEY`. It
 never runs for a pull request: a maintainer starts it by hand on a reviewed branch, or names a
-reviewed commit as `sha`. Naming a pull request as `pr` posts the report on it. The run keeps the
-evidence as its `voice-evidence` artifact for 14 days.
+reviewed commit as `sha`. Naming a pull request as `pr` posts the report on it, and `known_gaps`
+adds the known gaps' tests. The run keeps the evidence as its `voice-evidence` artifact for 14
+days.
 
 ## How it is built
 

@@ -41,7 +41,7 @@ describe("the evidence of a run", () => {
 });
 
 describe("the report", () => {
-  it("lists every scenario in order, with a reason for each that did not run", () => {
+  it("lists every scenario in order, with a reason for each that did not run, known gaps apart", () => {
     const results = new Map<string, ScenarioResult>([
       [
         "stop-mid-speech",
@@ -52,11 +52,24 @@ describe("the report", () => {
           durationMs: 90_000,
         },
       ],
+      [
+        "interruption-allowed",
+        { id: "interruption-allowed", status: "passed", finding: "cut", durationMs: 12_000 },
+      ],
+      [
+        "leaked-speech-ignored",
+        {
+          id: "leaked-speech-ignored",
+          status: "failed",
+          finding: "audio stopped",
+          durationMs: 12_000,
+        },
+      ],
     ]);
 
     expect(formatReport(results, (id) => `no result for ${id}`)).toBe(
       [
-        "### Live voice suite: 0 of 7 scenarios passed",
+        "### Live voice suite: 1 of 7 scenarios passed",
         "",
         "| Scenario | Result | Finding |",
         "| --- | --- | --- |",
@@ -65,8 +78,14 @@ describe("the report", () => {
         "| 2. Participant Stop mid-speech | **failed** (1.5 min) | settled as a\\|b then more |",
         "| 3. Time limit without a farewell (Original) | not run | no result for time-limit-without-farewell |",
         "| 3. Time limit with a farewell (Goodbye) | not run | no result for time-limit-with-farewell |",
-        "| 4. Interruption allowed cuts the interviewer | not run | no result for interruption-allowed |",
-        "| 4. Interruption not allowed ignores leaked speech | not run | no result for interruption-not-allowed |",
+        "| 4. Interruption allowed cuts the interviewer | passed (0.2 min) | cut |",
+        "| 4. Interruption not allowed keeps the microphone off while the interviewer speaks | not run | no result for interruption-not-allowed |",
+        "",
+        "Known gaps, outside the default run and the count (`VOICE_KNOWN_GAPS=1` runs them):",
+        "",
+        "| Scenario | Result | Finding |",
+        "| --- | --- | --- |",
+        "| 4. Interruption not allowed ignores leaked speech (known gap #10) | **failed** (0.2 min) | audio stopped |",
         "",
       ].join("\n"),
     );

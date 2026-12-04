@@ -4,8 +4,9 @@ name: Voice
 # suite, `pnpm test:voice` (tests/voice/). Started by hand only: there is no pull_request or
 # pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
 # Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
-# on it. The key reaches the suite's step alone; the job that posts, the only one that may write
-# comments, checks nothing out and never sees the key.
+# on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
+# reaches the suite's step alone; the job that posts, the only one that may write comments, checks
+# nothing out and never sees the key.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +18,11 @@ on:
         description: Number of the pull request to post the results on (empty for none)
         required: false
         default: ""
+      known_gaps:
+        description: Also run the known gaps' tests, which fail until their issues are fixed
+        type: boolean
+        required: false
+        default: false
 
 # One paid run at a time; a newer dispatch waits for the running one.
 concurrency:
@@ -72,6 +78,7 @@ jobs:
       - name: Run the live voice suite
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VOICE_KNOWN_GAPS: ${{ inputs.known_gaps && '1' || '' }}
         run: pnpm test:voice
 
       - name: Summarize the results

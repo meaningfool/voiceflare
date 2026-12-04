@@ -16,7 +16,7 @@ import {
 } from "../../worker/interview/host/diagnosticPage.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
-import type { Check, Clip, Settlement, Turn } from "./checks.ts";
+import type { Check, Clip, ProviderEvent, Settlement, Turn } from "./checks.ts";
 
 /** Lab's origin, which serves the page, and Runtime's, as the runner (./run.ts) gives them. */
 export function origins(): Readonly<{ lab: string; runtime: string }> {
@@ -373,6 +373,17 @@ export function gateOptionsOf(rows: readonly DiagnosticRow[]) {
   const row = rows.find((candidate) => candidate.kind === "gate.test_options");
 
   return row === undefined ? null : decodeGateOptions(row.payload);
+}
+
+const decodeProviderEvent = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ providerEventType: Schema.String })),
+);
+
+/** The OpenAI server events the Run's diagnostic log records Runtime observing, in order. */
+export function providerEventsOf(rows: readonly DiagnosticRow[]): ProviderEvent[] {
+  return rows
+    .filter((row) => row.kind === "realtime.provider_event_observed")
+    .map((row) => ({ type: decodeProviderEvent(row.payload).providerEventType, atUnixMs: row.at }));
 }
 
 /** How an ended Run settled, as Lab and Runtime recorded it, and its diagnostic log. */

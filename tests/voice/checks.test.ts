@@ -3,6 +3,7 @@ import {
   activityOf,
   judgeFinish,
   judgeInterruption,
+  judgeMicrophoneOff,
   judgeStop,
   judgeTimeLimit,
   type Check,
@@ -312,5 +313,105 @@ describe("an answer over the interviewer", () => {
         participant(answer, { ignored: true }),
       ]),
     ).not.toEqual([]);
+  });
+});
+
+describe("an answer while the interviewer speaks, interruption not allowed", () => {
+  const passage = interviewer("The conference took place in a bright hall near the river.");
+  const clip = { startedAt: 20_000, endedAt: 22_000 };
+  const track = (atUnixMs: number, enabled: boolean, readyState = "live") => ({
+    id: "microphone",
+    enabled,
+    readyState,
+    atUnixMs,
+  });
+  const event = (type: string, atUnixMs: number) => ({ type, atUnixMs });
+
+  // The interviewer speaks from 16 s to 45 s; the page switches its microphone off at 16.1 s and on
+  // again at 45.3 s, and the participant presses End at 50 s.
+  const protectedRun = {
+    settled: settlement("participant_stopped", [passage]),
+    clip,
+    microphone: {
+      transitions: [track(10_000, true), track(16_100, false), track(45_300, true)],
+      firstSentAt: null,
+      lastSentAt: null,
+    },
+    providerEvents: [
+      event("output_audio_buffer.started", 16_000),
+      event("output_audio_buffer.stopped", 45_000),
+    ],
+    endAt: 50_000,
+    activity: activityOf([
+      { active: true, atUnixMs: 16_000 },
+      { active: false, atUnixMs: 21_000 },
+      { active: true, atUnixMs: 21_500 },
+      { active: false, atUnixMs: 45_000 },
+    ]),
+    observedUntil: 60_000,
+  };
+
+  it("passes when the microphone stayed off and the reply played in full", () => {
+    expect(failures(judgeMicrophoneOff(protectedRun))).toEqual([]);
+  });
+
+  // Voice run 47372052765 on 703abdb: the switch-off never reached the track, OpenAI heard the
+  // answer and cleared the interviewer's audio, and the Record kept the reply uncut.
+  it("fails the leaked answer of voice run 47372052765 on each protection it lost", () => {
+    const leaked = {
+      ...protectedRun,
+      settled: settlement("participant_stopped", [passage, participant(answer, { ignored: true })]),
+      microphone: { transitions: [track(10_000, true)], firstSentAt: 20_036, lastSentAt: 22_076 },
+      providerEvents: [
+        event("output_audio_buffer.started", 16_000),
+        event("input_audio_buffer.speech_started", 20_139),
+        event("output_audio_buffer.cleared", 20_140),
+        event("conversation.item.truncated", 20_144),
+        event("input_audio_buffer.committed", 50_628),
+      ],
+      activity: activityOf([
+        { active: true, atUnixMs: 16_000 },
+        { active: false, atUnixMs: 20_236 },
+      ]),
+    };
+
+    expect(failures(judgeMicrophoneOff(leaked))).toEqual([
+      "the page's microphone was on during the answer, and sent it",
+      "OpenAI heard the participant: input_audio_buffer.speech_started",
+      "the interviewer's audio stopped during the answer",
+    ]);
+  });
+
+  it.each([
+    [
+      "the microphone came on during the answer",
+      {
+        microphone: {
+          transitions: [track(10_000, true), track(16_100, false), track(21_000, true)],
+          firstSentAt: null,
+          lastSentAt: null,
+        },
+      },
+    ],
+    [
+      "OpenAI cleared the interviewer's audio, though the page played on",
+      {
+        providerEvents: [
+          event("output_audio_buffer.started", 16_000),
+          event("output_audio_buffer.cleared", 30_000),
+          event("conversation.item.truncated", 30_004),
+        ],
+      },
+    ],
+    [
+      "the Record marks the reply cut",
+      { settled: settlement("participant_stopped", [{ ...passage, cut: true }]) },
+    ],
+    [
+      "the Record holds participant speech",
+      { settled: settlement("participant_stopped", [passage, participant(answer)]) },
+    ],
+  ])("fails when %s", (_case, fault) => {
+    expect(failures(judgeMicrophoneOff({ ...protectedRun, ...fault }))).not.toEqual([]);
   });
 });

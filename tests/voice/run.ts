@@ -3,7 +3,8 @@
 // need (./scenarios.ts), one after the other on stages of their own, with OpenAI's key, and runs
 // that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound UDP.
 // It then writes test-results/voice/report.md, each scenario's result and finding, and removes
-// the key from every text file under test-results/voice. Arguments go to Playwright.
+// the key from every text file under test-results/voice. Arguments go to Playwright. A known gap's
+// test runs only with VOICE_KNOWN_GAPS=1.
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +19,7 @@ import {
 import { readDevVars, savedKeys } from "../../scripts/dev/providerKeys.ts";
 import { runtimeSecretNames } from "../../stack/environment.ts";
 import { formatReport, readResults, redact, redactFiles } from "./report.ts";
-import { runtimeNames, runtimes, scenarios, type RuntimeName } from "./scenarios.ts";
+import { isKnownGap, runtimeNames, runtimes, scenarios, type RuntimeName } from "./scenarios.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const output = join(root, "test-results/voice");
@@ -28,6 +29,9 @@ const owned = new OwnedProcesses(root);
 const openAiKey =
   process.env.OPENAI_API_KEY ||
   savedKeys(readDevVars(root), ["OPENAI_API_KEY"]).get("OPENAI_API_KEY");
+
+/** Whether the known gaps' tests run too (./playwright.config.ts). */
+const knownGaps = process.env.VOICE_KNOWN_GAPS === "1";
 
 /** The environment without any provider key: the tests and the browser need none. */
 const keyless = Object.fromEntries(
@@ -102,9 +106,14 @@ runOwning(owned, async () => {
 
   const report = redact(
     formatReport(await readResults(join(output, "results")), (id) => {
-      const runtime = scenarios.find((scenario) => scenario.id === id)?.runtime;
+      const scenario = scenarios.find((candidate) => candidate.id === id);
+      const reason = scenario === undefined ? undefined : notRun.get(scenario.runtime);
 
-      return (runtime === undefined ? undefined : notRun.get(runtime)) ?? "not selected";
+      if (reason !== undefined) return reason;
+
+      return scenario !== undefined && isKnownGap(scenario) && !knownGaps
+        ? "outside the default run"
+        : "not selected";
     }),
     secrets,
   );
