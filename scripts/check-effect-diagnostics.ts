@@ -18,8 +18,8 @@ const lintConfigurationSchema = Schema.Struct({
 
 /**
  * The lint policy's top-level rules: those of `.oxlintrc.json` and of each configuration it
- * extends, a later one overriding an earlier one, as oxlint reads them. EventPulse's
- * `.oxlintrc.json` only extends `.oxlint.anti-slop.json`.
+ * extends, a later one overriding an earlier one, as oxlint reads them. VoiceFlare's
+ * `.oxlintrc.json` is the whole policy and extends nothing.
  */
 function lintPolicyRules(file: string): Readonly<Record<string, unknown>> {
   const configuration = Schema.decodeUnknownSync(lintConfigurationSchema)(

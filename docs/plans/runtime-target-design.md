@@ -659,8 +659,8 @@ provider connections stay in `worker/providers/` and serve the drivers.
 piece declares the types it consumes and produces; `run/` composes the pieces,
 and the compiler checks that the types fit where values cross.
 
-Import rules, checked automatically: a design imports only `designs/api` and
-`capabilities/`; `lifecycle/` and `record/` import nothing from
+Import rules, checked by lint (`.oxlintrc.json`): a design imports only
+`designs/api` and `capabilities/`; `lifecycle/` and `record/` import nothing from
 `capabilities/`, `executions/`, `tasks/` or `designs/`; an execution imports
 its contract, `capabilities/` and its providers, never `lifecycle/` or a
 design; `capabilities/` imports neither designs nor executions; `tasks/` never
@@ -700,10 +700,11 @@ code:
   document.
 - **Tests cite identifiers:** test names start with the identifier they prove
   (`R4 · …`, `E1 · …`).
-- **A check enforces it:** it fails when an identifier in this document has no
-  implementing module or no test, when code cites an unknown identifier, when
-  an import breaks the rules above, or when an execution offers a capability
-  whose conformance tests do not run against it.
+- **Lint enforces the import rules** and the fence above. In VoiceFlare, no
+  check reads the identifiers any more: the interview design check, which
+  failed on an identifier without a module or a test, an unknown citation or
+  an execution's capability without conformance tests, was removed when the
+  import rules moved into lint.
 
 ## Delivery
 
