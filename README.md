@@ -123,10 +123,40 @@ checks that the Lab page loads Runtime's combinations, shows Realtime as missing
 Cascade interview on the stand-ins, with Chromium's fake microphone, to its result in Transcripts.
 It reaches no provider. Install the browser once with `pnpm exec playwright install chromium`.
 
+`pnpm test:voice` runs the live voice suite (`tests/voice/`), which is paid: real interviews on
+OpenAI Realtime through the Lab page and Runtime, in the Chromium of
+[@meaningfool/browser-audio-testkit](https://github.com/meaningfool/browser-audio-testkit), which
+plays recorded answers into the page's microphone and measures what the page sends and plays. It
+needs `OPENAI_API_KEY`, from the environment or else from `.dev.vars`, and outbound UDP for
+WebRTC. It builds the Lab page and runs the stack twice, one stage after the other: an ordinary
+Runtime for the normal finishes, which need the model's `finish_interview`, then a Runtime built
+with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Seven
+tests cover four scenarios:
+
+1. Normal finish after one answer: Original without a farewell, Goodbye with Lab's closing sentence
+   as its farewell.
+2. The participant presses End in the middle of a long answer: the microphone goes off with the
+   click, no interviewer audio plays after it, and the words said before End are kept.
+3. A one-minute time limit is reached while the interviewer reads a long passage: its words finish,
+   then Goodbye's farewell plays; Original has none.
+4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
+   interviewer and counts. With `not_allowed`, the page switches its microphone off while the
+   interviewer speaks; the test makes it leak, and Runtime ignores the answer and cuts nothing.
+
+Every Run must also settle cleanly: Lab stores it as ended for the expected reason, Runtime's
+result is completed with a complete transcript, and Runtime's completion carries no warning. The
+interviewer's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
+(`tests/voice/audio/`) are synthetic speech. Arguments go to Playwright, as in
+`pnpm test:voice --grep @stop-mid-speech`. The run writes `test-results/voice/report.md`, each
+scenario's result and finding, and keeps each test's `evidence.json` and the page's recorded
+audio; it removes the key from every text file it writes. `pnpm check` and the Checks workflow
+run the suite's judgments and report without a key, never the suite itself.
+
 On GitHub, the Checks workflow runs `pnpm check` and `pnpm test:lab-smoke` on every pull request
-into `main`. The Voice workflow runs the paid live voice suite on OpenAI Realtime with the
-repository's `OPENAI_API_KEY`. It never runs for a pull request: a maintainer starts it by hand,
-on a reviewed branch or commit.
+into `main`. The Voice workflow runs `pnpm test:voice` with the repository's `OPENAI_API_KEY`. It
+never runs for a pull request: a maintainer starts it by hand on a reviewed branch, or names a
+reviewed commit as `sha`. Naming a pull request as `pr` posts the report on it. The run keeps the
+evidence as its `voice-evidence` artifact for 14 days.
 
 ## How it is built
 

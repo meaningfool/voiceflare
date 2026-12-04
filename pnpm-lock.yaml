@@ -63,6 +63,9 @@ importers:
       '@effect/vitest':
         specifier: 4.1.6
         version: 4.1.6(effect@4.1.6)(vitest@5.1.2(@types/node@24.12.4)(happy-dom@20.10.2)(vite@8.0.16(@types/node@24.12.4)(esbuild@0.28.1)(jiti@2.7.0)(yaml@2.9.1)))
+      '@meaningfool/browser-audio-testkit':
+        specifier: https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz
+        version: https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz
       '@oxlint/plugins':
         specifier: 1.91.0
         version: 1.91.0
@@ -961,6 +964,11 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
+
+  '@meaningfool/browser-audio-testkit@https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz':
+    resolution: {tarball: https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz}
+    version: 0.2.1
+    engines: {node: '>=22'}
 
   '@mermaid-js/parser@1.2.0':
     resolution: {integrity: sha512-oYPyv8A4As1yH5Bx+04iQEQxXuIQDe0GKCNSRgao6z8AM9jixXIfP0vsppRLvGf+nKIOb9/LdpWA4YuJiVvESA==}
@@ -4614,6 +4622,13 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
+
+  '@meaningfool/browser-audio-testkit@https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz':
+    dependencies:
+      '@playwright/test': 1.63.0
+      playwright: 1.63.0
+      playwright-core: 1.63.0
+      zod: 4.4.3
 
   '@mermaid-js/parser@1.2.0':
     dependencies:

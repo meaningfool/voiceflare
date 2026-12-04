@@ -1,0 +1,109 @@
+// The suite's results: each scenario's result as the reporter (./reporter.ts) writes it, the
+// Markdown report the runner (./run.ts) writes from them, and the redaction of every key from the
+// run's evidence, which the Voice workflow uploads and posts.
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { Schema } from "effect";
+import { scenarios, type ScenarioId } from "./scenarios.ts";
+
+const ScenarioResult = Schema.Struct({
+  id: Schema.String,
+  status: Schema.Literals(["passed", "failed", "timedOut", "skipped", "interrupted"]),
+  finding: Schema.String,
+  durationMs: Schema.Finite,
+});
+
+/** A scenario's result: Playwright's status for its test, and its finding. */
+export type ScenarioResult = typeof ScenarioResult.Type;
+
+export const decodeScenarioResult = Schema.decodeUnknownSync(Schema.fromJsonString(ScenarioResult));
+
+const statusLabels: Readonly<Record<ScenarioResult["status"], string>> = {
+  passed: "passed",
+  failed: "**failed**",
+  timedOut: "**timed out**",
+  skipped: "skipped",
+  interrupted: "**interrupted**",
+};
+
+/** Text in one line of a table cell. */
+const cell = (text: string) =>
+  stripVTControlCharacters(text).replace(/\s+/g, " ").replace(/\|/g, "\\|").trim();
+
+/**
+ * The report: one row per scenario, in the suite's order, with its result and finding. A
+ * scenario without a result did not run, for the reason `notRun` gives, if any.
+ */
+export function formatReport(
+  results: ReadonlyMap<string, ScenarioResult>,
+  notRun: (id: ScenarioId) => string,
+): string {
+  const passed = scenarios.filter((scenario) => results.get(scenario.id)?.status === "passed");
+  const rows = scenarios.map((scenario) => {
+    const result = results.get(scenario.id);
+
+    if (result === undefined)
+      return `| ${scenario.title} | not run | ${cell(notRun(scenario.id))} |`;
+
+    const minutes = (result.durationMs / 60_000).toFixed(1);
+
+    return `| ${scenario.title} | ${statusLabels[result.status]} (${minutes} min) | ${cell(result.finding)} |`;
+  });
+
+  return [
+    `### Live voice suite: ${passed.length} of ${scenarios.length} scenarios passed`,
+    "",
+    "| Scenario | Result | Finding |",
+    "| --- | --- | --- |",
+    ...rows,
+    "",
+  ].join("\n");
+}
+
+/** Key-shaped text: OpenAI's API keys and ephemeral client secrets. */
+const keyShapes = [/\bsk-[A-Za-z0-9_-]{16,}/g, /\bek_[A-Za-z0-9_-]{16,}/g];
+
+/** `text` with every secret in `secrets`, and anything shaped like a key, replaced. */
+export function redact(text: string, secrets: readonly string[]): string {
+  let redacted = text;
+
+  for (const secret of secrets)
+    if (secret.length >= 8) redacted = redacted.replaceAll(secret, "[redacted]");
+
+  for (const shape of keyShapes) redacted = redacted.replace(shape, "[redacted]");
+
+  return redacted;
+}
+
+/** The text files a run leaves; recordings and images hold no text to redact. */
+const textExtensions = new Set([".json", ".jsonl", ".md", ".txt", ".log", ".html", ".csv", ""]);
+
+/** Redacts every text file under `directory`, in place. */
+export async function redactFiles(directory: string, secrets: readonly string[]): Promise<void> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(
+    () => [],
+  );
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !textExtensions.has(extname(entry.name))) continue;
+    const path = join(entry.parentPath, entry.name);
+    const text = await readFile(path, "utf8");
+    const redacted = redact(text, secrets);
+
+    if (redacted !== text) await writeFile(path, redacted);
+  }
+}
+
+/** The results the reporter wrote to `directory`, by scenario id. */
+export async function readResults(directory: string): Promise<Map<string, ScenarioResult>> {
+  const results = new Map<string, ScenarioResult>();
+  const names = await readdir(directory).catch(() => []);
+
+  for (const name of names.filter((candidate) => candidate.endsWith(".json"))) {
+    const result = decodeScenarioResult(await readFile(join(directory, name), "utf8"));
+    results.set(result.id, result);
+  }
+
+  return results;
+}

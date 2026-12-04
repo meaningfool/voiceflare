@@ -1,0 +1,492 @@
+// The suite's judgments: what each scenario requires of a Run, from what the page heard and played
+// and what Lab and Runtime recorded. Each check states what it found, passing or not, so a run's
+// report reads as its findings. Pure: ./voice.pw.ts gathers the observations.
+
+/** A transcript turn as Lab saved it from Runtime's delivery. */
+export type Turn = Readonly<{
+  role: "participant" | "interviewer";
+  text: string;
+  /** Runtime's step: `closing` for the closing's output. Null for a turn saved without one. */
+  step: string | null;
+  /** An interviewer turn cut before its end. */
+  cut: boolean;
+  /** Participant speech Runtime ignored: spoken over the interviewer when it may not interrupt. */
+  ignored: boolean;
+}>;
+
+/** How a Run settled: as Lab stored it, with Runtime's terminal result, and Runtime's warnings. */
+export type Settlement = Readonly<{
+  labOutcome: string | null;
+  labEndReason: string | null;
+  result: Readonly<{
+    outcome: string;
+    reason: string | null;
+    transcriptCompleteness: string | null;
+    incompleteReasons: readonly string[];
+    liveAt: number | null;
+    endedAt: number | null;
+  }> | null;
+  /** The warnings on Runtime's completion of the Run; null when it reported none. */
+  warnings: readonly string[] | null;
+  turns: readonly Turn[];
+}>;
+
+export type EndReason = "agent_requested_end" | "participant_stopped" | "timebox_reached";
+
+/** A recorded answer: its text, its length and its measured phrases. */
+export type Clip = Readonly<{
+  text: string;
+  durationSeconds: number;
+  segments: readonly Readonly<{ text: string; startSeconds: number; endSeconds: number }>[];
+}>;
+
+/**
+ * When the interviewer's audio played in the page, in Unix milliseconds: each stretch from its
+ * start to its end, null while still playing when the page was last read.
+ */
+export type Activity = readonly Readonly<{ start: number; end: number | null }>[];
+
+export type Check = Readonly<{ ok: boolean; finding: string }>;
+
+/** A scenario's finding: every check's when all pass, else the failed checks'. */
+export function findingOf(checks: readonly Check[]): string {
+  const failed = checks.filter((check) => !check.ok);
+
+  return (failed.length === 0 ? checks : failed).map((check) => check.finding).join("; ");
+}
+
+/** The incoming audio's transitions, as the page measured them, as stretches of playback. */
+export function activityOf(
+  transitions: readonly Readonly<{ active: boolean; atUnixMs: number }>[],
+): Activity {
+  const stretches: { start: number; end: number | null }[] = [];
+
+  for (const transition of transitions) {
+    const open = stretches.at(-1);
+
+    if (transition.active && (open === undefined || open.end !== null))
+      stretches.push({ start: transition.atUnixMs, end: null });
+    else if (!transition.active && open !== undefined && open.end === null)
+      open.end = transition.atUnixMs;
+  }
+
+  return stretches;
+}
+
+/** Whether audio played at some moment from `from` to `to`. */
+export const playedDuring = (activity: Activity, from: number, to = Infinity) =>
+  activity.some(({ start, end }) => start <= to && (end ?? Infinity) >= from);
+
+/**
+ * The start of the first silence of at least `minimumMs` that begins from `from` to `to`, or null.
+ * A silence after the last stretch lasts until `observedUntil`.
+ */
+export function silenceStarting(
+  activity: Activity,
+  window: Readonly<{ from: number; to: number; minimumMs: number; observedUntil: number }>,
+): number | null {
+  for (const [index, stretch] of activity.entries()) {
+    if (stretch.end === null) return null;
+    const next = activity[index + 1]?.start ?? window.observedUntil;
+
+    if (stretch.end > window.to) return null;
+
+    if (stretch.end >= window.from && next - stretch.end >= window.minimumMs) return stretch.end;
+  }
+
+  return null;
+}
+
+/** Text as speech recognition's words: lower case, without punctuation. */
+export function transcriptCharacters(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The share of `expected`'s words that `heard` contains, each word counted as often as it occurs. */
+export function wordRecall(expected: string, heard: string): number {
+  const words = transcriptCharacters(expected).split(" ").filter(Boolean);
+  const available = new Map<string, number>();
+
+  for (const word of transcriptCharacters(heard).split(" "))
+    available.set(word, (available.get(word) ?? 0) + 1);
+  let found = 0;
+
+  for (const word of words) {
+    const left = available.get(word) ?? 0;
+
+    if (left > 0) {
+      found++;
+      available.set(word, left - 1);
+    }
+  }
+
+  return words.length === 0 ? 0 : found / words.length;
+}
+
+/**
+ * What a clip had said after `elapsedSeconds`: its whole phrases, then the words of the phrase in
+ * progress in proportion to its progress.
+ */
+export function spokenPrefix(clip: Clip, elapsedSeconds: number): string {
+  const parts: string[] = [];
+
+  for (const segment of clip.segments) {
+    if (elapsedSeconds >= segment.endSeconds) {
+      parts.push(segment.text);
+      continue;
+    }
+
+    if (elapsedSeconds > segment.startSeconds) {
+      const share =
+        (elapsedSeconds - segment.startSeconds) / (segment.endSeconds - segment.startSeconds);
+      const budget = transcriptCharacters(segment.text).length * share;
+      let prefix = "";
+
+      for (const word of segment.text.split(/\s+/)) {
+        const next = prefix === "" ? word : `${prefix} ${word}`;
+
+        if (transcriptCharacters(next).length > budget) break;
+        prefix = next;
+      }
+
+      if (prefix !== "") parts.push(prefix);
+    }
+
+    break;
+  }
+
+  return parts.join(" ");
+}
+
+const quoted = (text: string) => `"${text.length > 120 ? `${text.slice(0, 117)}...` : text}"`;
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const interviewer = (turns: readonly Turn[]) => turns.filter((turn) => turn.role === "interviewer");
+const counted = (turns: readonly Turn[]) =>
+  turns.filter((turn) => turn.role === "participant" && !turn.ignored);
+
+/**
+ * A clean settlement: Lab stored the Run as ended for `reason`, Runtime's result is completed for
+ * it with a complete transcript, and Runtime's completion carries no warning.
+ */
+export function settledCleanly(settled: Settlement, reason: EndReason): Check {
+  const { result, warnings } = settled;
+
+  const ok =
+    settled.labOutcome === "ended" &&
+    settled.labEndReason === reason &&
+    result?.outcome === "completed" &&
+    result.reason === reason &&
+    result.transcriptCompleteness === "complete" &&
+    warnings !== null &&
+    warnings.length === 0;
+
+  if (ok)
+    return { ok, finding: `settled as ${reason}: completed, transcript complete, no warning` };
+
+  const incomplete =
+    result === null || result.incompleteReasons.length === 0
+      ? ""
+      : ` (${result.incompleteReasons.join(", ")})`;
+
+  return {
+    ok,
+    finding:
+      `expected ${reason}, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, ` +
+      `result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, ` +
+      `transcript ${result?.transcriptCompleteness ?? "unknown"}${incomplete}, ` +
+      `warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+  };
+}
+
+/** The participant's answer was heard and counted as a turn. */
+export function answerCounted(turns: readonly Turn[], answer: string): Check {
+  const heard = counted(turns);
+  const match = heard.find((turn) => wordRecall(answer, turn.text) >= 0.75);
+
+  return match === undefined
+    ? {
+        ok: false,
+        finding: `no participant turn holds the answer; heard ${heard.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`,
+      }
+    : { ok: true, finding: `answer heard as ${quoted(match.text)}` };
+}
+
+/** No interviewer turn was cut. */
+export function nothingCut(turns: readonly Turn[]): Check {
+  const cut = interviewer(turns).find((turn) => turn.cut);
+
+  return cut === undefined
+    ? { ok: true, finding: "no interviewer words cut" }
+    : { ok: false, finding: `interviewer cut at ${quoted(cut.text)}` };
+}
+
+export type Design = "original" | "goodbye";
+
+/**
+ * The closing's farewell. Original closes without one: no closing output, and the page never
+ * announced one. Goodbye's is Lab's closing sentence: a closing output that says it, not cut, which
+ * the page announced.
+ */
+export function farewell(
+  design: Design,
+  observed: Readonly<{ turns: readonly Turn[]; sentence: string; announced: readonly string[] }>,
+): Check {
+  const closing = interviewer(observed.turns).filter((turn) => turn.step === "closing");
+  const announced = observed.announced.includes("true");
+
+  if (design === "original")
+    return closing.length === 0 && !announced
+      ? { ok: true, finding: "no farewell, as Original closes without one" }
+      : {
+          ok: false,
+          finding: `Original played a farewell: ${closing.map((turn) => quoted(turn.text)).join(", ") || "the page announced one"}`,
+        };
+
+  const sentence = transcriptCharacters(observed.sentence);
+
+  const said =
+    sentence === ""
+      ? undefined
+      : closing.find((turn) => transcriptCharacters(turn.text).includes(sentence));
+
+  if (said !== undefined && !said.cut && announced)
+    return { ok: true, finding: `farewell ${quoted(said.text)} played in full` };
+
+  return {
+    ok: false,
+    finding:
+      said === undefined
+        ? `no closing output says ${quoted(observed.sentence)}; closing said ${closing.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
+        : said.cut
+          ? `farewell cut at ${quoted(said.text)}`
+          : "the page never announced the farewell",
+  };
+}
+
+/** 1. The interviewer finished on its own after the answer: with or without a farewell. */
+export function judgeFinish(
+  observed: Readonly<{
+    design: Design;
+    settled: Settlement;
+    answer: string;
+    closingSentence: string;
+    announced: readonly string[];
+  }>,
+): Check[] {
+  const { settled } = observed;
+
+  return [
+    settledCleanly(settled, "agent_requested_end"),
+    answerCounted(settled.turns, observed.answer),
+    nothingCut(settled.turns),
+    farewell(observed.design, {
+      turns: settled.turns,
+      sentence: observed.closingSentence,
+      announced: observed.announced,
+    }),
+  ];
+}
+
+/** 2. Stop in the middle of the long answer. */
+export function judgeStop(
+  observed: Readonly<{
+    settled: Settlement;
+    clip: Clip;
+    /** When the page stopped taking the answer from the microphone, and how far into it. */
+    cutoff: Readonly<{ atUnixMs: number | null; seconds: number | null }>;
+    /** When the click on End started, and when it returned. */
+    click: Readonly<{ startedAt: number; doneAt: number }>;
+    /** The interviewer's playback after the Run ended: still in the page, and its last audio. */
+    playback: Readonly<{ connected: boolean; lastAudioAt: number | null }>;
+  }>,
+): Check[] {
+  const { settled, cutoff, click, playback } = observed;
+
+  const microphone: Check =
+    cutoff.atUnixMs === null || cutoff.seconds === null
+      ? { ok: false, finding: "the answer reached the microphone to its end: Stop never cut it" }
+      : {
+          ok: cutoff.atUnixMs >= click.startedAt && cutoff.atUnixMs <= click.doneAt + 250,
+          finding: `microphone off ${cutoff.atUnixMs - click.startedAt} ms after the click on End (which took ${click.doneAt - click.startedAt} ms), ${seconds(cutoff.seconds * 1000)} into the answer`,
+        };
+
+  const silent = !playback.connected && (playback.lastAudioAt ?? 0) <= click.doneAt;
+
+  const playbackCheck: Check = {
+    ok: silent,
+    finding: silent
+      ? "interviewer playback removed, no audio after Stop"
+      : playback.connected
+        ? "interviewer playback still in the page after the Run ended"
+        : "interviewer audio played after Stop",
+  };
+
+  const expected = transcriptCharacters(spokenPrefix(observed.clip, cutoff.seconds ?? 0)).length;
+
+  const heard = transcriptCharacters(
+    counted(settled.turns)
+      .map((turn) => turn.text)
+      .join(" "),
+  ).length;
+
+  const kept: Check = {
+    ok: expected > 0 && Math.abs(heard - expected) <= expected * 0.05,
+    finding: `transcript kept ${heard} characters of the ${expected} spoken before Stop (5% allowed)`,
+  };
+
+  return [settledCleanly(settled, "participant_stopped"), microphone, playbackCheck, kept];
+}
+
+/** 3. The time limit is reached while the interviewer speaks. */
+export function judgeTimeLimit(
+  observed: Readonly<{
+    design: Design;
+    settled: Settlement;
+    closingSentence: string;
+    /** When the page showed the Run live and its closing. */
+    liveAt: number | null;
+    closingAt: number | null;
+    announced: readonly string[];
+    activity: Activity;
+    limitMs: number;
+  }>,
+): Check[] {
+  const { settled, liveAt, closingAt, activity } = observed;
+  const result = settled.result;
+
+  const ranMs =
+    result !== null && result.liveAt !== null && result.endedAt !== null
+      ? result.endedAt - result.liveAt
+      : null;
+
+  const closedAfterMs = liveAt === null || closingAt === null ? null : closingAt - liveAt;
+
+  const limit: Check = {
+    ok:
+      ranMs !== null &&
+      ranMs >= observed.limitMs &&
+      closedAfterMs !== null &&
+      closedAfterMs >= observed.limitMs - 1_000,
+    finding:
+      closedAfterMs === null
+        ? "the page never showed the closing"
+        : `closing began ${seconds(closedAfterMs)} after live, Run lasted ${ranMs === null ? "an unknown time" : seconds(ranMs)}`,
+  };
+
+  const first = interviewer(settled.turns)[0];
+
+  const speaking = closingAt !== null && playedDuring(activity, closingAt - 1_500, closingAt);
+
+  const continued = closingAt !== null && playedDuring(activity, closingAt + 2_000);
+  const ok = speaking && continued && first !== undefined && !first.cut;
+
+  const inFlight: Check = {
+    ok,
+    finding: ok
+      ? "interviewer speaking when the closing began, still speaking 2 s later, its reply not cut"
+      : !speaking
+        ? "the interviewer was not speaking when the closing began"
+        : first === undefined || first.cut
+          ? "the reply in flight was cut"
+          : "the interviewer stopped speaking as the closing began",
+  };
+
+  return [
+    settledCleanly(settled, "timebox_reached"),
+    limit,
+    inFlight,
+    farewell(observed.design, {
+      turns: settled.turns,
+      sentence: observed.closingSentence,
+      announced: observed.announced,
+    }),
+  ];
+}
+
+/** 4. The participant speaks over the interviewer, with interruption allowed or not. */
+export function judgeInterruption(
+  observed: Readonly<{
+    interruption: "allowed" | "not_allowed";
+    settled: Settlement;
+    answer: string;
+    clip: Readonly<{ startedAt: number; endedAt: number; cutoffSeconds: number | null }>;
+    activity: Activity;
+    observedUntil: number;
+  }>,
+): Check[] {
+  const { settled, clip, activity } = observed;
+  const first = interviewer(settled.turns)[0];
+  const speaking = playedDuring(activity, clip.startedAt - 1_000, clip.startedAt);
+
+  const precondition: Check = {
+    ok: speaking && clip.cutoffSeconds === null,
+    finding: !speaking
+      ? "the interviewer was not speaking when the answer began"
+      : clip.cutoffSeconds !== null
+        ? `the page cut the microphone ${seconds(clip.cutoffSeconds * 1000)} into the answer`
+        : `the whole answer reached the call while the interviewer spoke`,
+  };
+
+  if (observed.interruption === "allowed") {
+    const stopped = silenceStarting(activity, {
+      from: clip.startedAt,
+      to: clip.startedAt + 3_000,
+      minimumMs: 1_200,
+      observedUntil: observed.observedUntil,
+    });
+
+    const cut: Check =
+      stopped === null
+        ? { ok: false, finding: "the interviewer's audio did not stop within 3 s of the answer" }
+        : {
+            ok: first?.cut === true,
+            finding: `interviewer audio stopped ${seconds(stopped - clip.startedAt)} after the answer began, its reply ${first?.cut === true ? "marked cut" : "not marked cut"}`,
+          };
+
+    return [
+      settledCleanly(settled, "participant_stopped"),
+      precondition,
+      cut,
+      answerCounted(settled.turns, observed.answer),
+    ];
+  }
+
+  const paused = silenceStarting(activity, {
+    from: clip.startedAt,
+    to: clip.endedAt + 1_000,
+    minimumMs: 1_200,
+    observedUntil: observed.observedUntil,
+  });
+
+  const kept = paused === null && playedDuring(activity, clip.endedAt + 3_000);
+  const notCut = kept && first !== undefined && !first.cut;
+  const ignored = settled.turns.filter((turn) => turn.role === "participant" && turn.ignored);
+  const keptWords = ignored.find((turn) => wordRecall(observed.answer, turn.text) >= 0.75);
+  const countedTurns = counted(settled.turns);
+
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    precondition,
+    {
+      ok: notCut,
+      finding: notCut
+        ? "interviewer kept speaking through the leaked answer, its reply not cut"
+        : !kept
+          ? "the interviewer's audio stopped during the leaked answer"
+          : "the interviewer's reply is marked cut",
+    },
+    {
+      ok: keptWords !== undefined && countedTurns.length === 0,
+      finding:
+        countedTurns.length > 0
+          ? `the leaked answer counted as a turn: ${countedTurns.map((turn) => quoted(turn.text)).join(", ")}`
+          : keptWords === undefined
+            ? `no ignored turn keeps the answer's words; ignored ${ignored.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
+            : `leaked answer kept as ignored: ${quoted(keptWords.text)}`,
+    },
+  ];
+}

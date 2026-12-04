@@ -4,7 +4,7 @@
  * the order recorded, each as the log's table holds it (`diagnosticLog.ts`), its payload as JSON
  * text. A page holds at most 1,000 rows; `cursor` is the last row's sequence, or the request's when
  * the page is empty, and `hasMore` says whether rows follow. Production's Runtime has no such
- * route. The voice suite reads its evidence through it (`tests/voice-interview/runtime-records.ts`).
+ * route. The voice suite reads its evidence through it (`tests/voice/lab.ts`).
  *
  * Piece: host
  * Implements: none

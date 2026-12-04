@@ -33,7 +33,7 @@ export default defineConfig(() => {
           extends: true as const,
           test: {
             name: "all",
-            include: ["{src,worker,scripts,tooling}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
+            include: ["{src,worker,scripts,tooling,tests}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
           },
         },
         {
