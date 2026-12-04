@@ -63,7 +63,8 @@ because M2 takes that code from it.
 ## Milestone 1: Pure provider-led core on Realtime
 
 Goal: shrink the core down to a clean, minimal provider-led Realtime runtime and port it back to
-EventPulse once.
+EventPulse once. See [m1-provider-led-core.md](m1-provider-led-core.md) for M1's boundary shape,
+chosen slices, and refinement decisions.
 
 1. **One provider-led set-up.**
    - Merge Original and Goodbye into one set-up contract: `instructions`, `finish` tool
@@ -85,11 +86,14 @@ EventPulse once.
    - Remove `moveProcedure`, `suppressed` turns, and cutting `speak` (`inFlight: "cut"`). Keep
      `reply`, `closing`, and `X2` cancellation for the finish hand-off only.
 6. **Fix [#10](https://github.com/meaningfool/voiceflare/issues/10).**
-   - In a `not_allowed` Run, speech that reaches OpenAI while the interviewer speaks does not stop
-     the interviewer's audio, and whenever the interviewer's audio is cleared or truncated, the
-     Record marks the reply cut and keeps only what was heard.
-   - The known-gap test "4. Interruption not allowed ignores leaked speech (known gap #10)" then
-     passes on OpenAI Realtime, loses its `@known-gap` tag and rejoins the default voice run.
+   - Accept OpenAI Realtime WebRTC's server-side audio-clear behavior (keeping browser microphone
+     switch-off as Realtime WebRTC's audio-continuity protection and Runtime's phantom-turn
+     suppression), fix Runtime's Record so unexpected `output_audio_buffer.cleared` or
+     `conversation.item.truncated` events mark the reply `cut: true` without overwriting streamed
+     text, and clarify Invariant 8 in [invariants.md](../invariants.md) accordingly.
+   - Update the known-gap test "4. Interruption not allowed ignores leaked speech (known gap #10)" to
+     verify zero counted participant turns and `cut: true` on OpenAI truncation, pass it on OpenAI
+     Realtime, drop its `@known-gap` tag, and return it to the default voice run.
 7. **Neutral core naming.**
    - Rename `worker/interview/` and core internal "interview" references to a neutral runtime name
      before the port-back. The overrides in `.oxlintrc.json` name the folder and its pieces, so
