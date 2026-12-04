@@ -13,14 +13,18 @@
  *   when no audio reaches the call, one event at a time after the send returned;
  * - the call's hang-up succeeds.
  *
- * An offer whose session is named `withheldSideConnectionSession` gets its call, but OpenAI never
- * opens that call's side connection, so its Run never connects: the stack's harness tests use it
- * for a Run Runtime accepts that stays starting until Lab's startup deadline.
+ * An offer whose session is named `lateSideConnectionSession` gets its call, but OpenAI opens that
+ * call's side connection late, `lateSideConnectionLeadMs` before the session would stop waiting
+ * for it. The stack's harness tests use it for a Run Runtime accepts that stays starting past
+ * Lab's startup deadline: Runtime's own starting deadline falls 30 s after it created the Run,
+ * moments after Lab's, and the late connection replaces it with the browser-audio deadline, 15 s
+ * after the connection opened, so that Lab's deadline is the first by seconds rather than by the
+ * moments between Lab's Start and Runtime's.
  *
  * No participant speaks: a reply OpenAI is asked for is created and completed with no words and
  * no audio, a commit finds the buffer empty, and a cancel finds no reply in progress.
  */
-import { Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
 import type {
   ProviderSocketEvent,
@@ -34,13 +38,16 @@ export const standInAnswerSdp =
   "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=realtime-stand-in\r\nt=0 0\r\n";
 
 /**
- * The session name (`s=` line) of an offer whose call gets no side connection
- * (`sdpOfferWithheldSideConnection` in stack/harness.ts).
+ * The session name (`s=` line) of an offer whose call's side connection opens late
+ * (`sdpOfferLateSideConnection` in stack/harness.ts).
  */
-export const withheldSideConnectionSession = "stand-in-side-connection-withheld";
+export const lateSideConnectionSession = "stand-in-side-connection-late";
 
-/** The prefix of the call ids the stand-in opens no side connection for. */
-const withheldCall = "rtc_stand_in_withheld_";
+/** How long before the session stops waiting for it a late side connection opens. */
+const lateSideConnectionLeadMs = 7_500;
+
+/** The prefix of the call ids whose side connection the stand-in opens late. */
+const lateCall = "rtc_stand_in_late_";
 
 /** What the stand-in reads of a client event: its type and the fields it answers with. */
 const ClientEvent = Schema.Struct({
@@ -168,8 +175,8 @@ export function standInSideConnection(callId: string): ProviderWebSocket {
 export const realtimeStandInDriver: RealtimeDriverLayer = realtimeTestDriver({
   createCall: (input) =>
     Effect.promise(async () => {
-      const withheld = input.sdp.includes(`\r\ns=${withheldSideConnectionSession}\r\n`);
-      const callId = `${withheld ? withheldCall : "rtc_stand_in_"}${crypto.randomUUID()}`;
+      const late = input.sdp.includes(`\r\ns=${lateSideConnectionSession}\r\n`);
+      const callId = `${late ? lateCall : "rtc_stand_in_"}${crypto.randomUUID()}`;
 
       const identity = {
         status: 201,
@@ -183,10 +190,16 @@ export const realtimeStandInDriver: RealtimeDriverLayer = realtimeTestDriver({
 
       return providerSuccess({ ...identity, answerSdp: standInAnswerSdp });
     }),
-  // A withheld side connection waits until the session stops waiting for it.
   connectSideband: (input) =>
-    input.callId.startsWith(withheldCall)
-      ? Effect.never
-      : Effect.sync(() => providerSuccess(standInSideConnection(input.callId))),
+    Effect.gen(function* () {
+      // A late side connection opens its lead before the session would stop waiting for it.
+      if (input.callId.startsWith(lateCall) && input.retryDeadlineAt !== undefined) {
+        const now = yield* Clock.currentTimeMillis;
+
+        yield* Effect.sleep(Math.max(0, input.retryDeadlineAt - lateSideConnectionLeadMs - now));
+      }
+
+      return providerSuccess(standInSideConnection(input.callId));
+    }),
   hangUp: () => Effect.succeed(providerSuccess({ status: 200, upstreamRequestId: null })),
 });

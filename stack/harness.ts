@@ -101,13 +101,13 @@ export const labRun = (lab: string, runId: string) =>
 export const sdpOffer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
 
 /**
- * An offer the Realtime stand-in creates a call for but opens no side connection for, by its
- * session name (`withheldSideConnectionSession` in
- * worker/providers/openaiRealtime/testing/standInDriver.ts): Runtime accepts the Start, and the
- * Run stays starting.
+ * An offer the Realtime stand-in creates a call for and opens its side connection late, by its
+ * session name (`lateSideConnectionSession` in
+ * worker/providers/openaiRealtime/testing/standInDriver.ts): Runtime accepts the Start, and with
+ * no media ready the Run stays starting until seconds after Lab's startup deadline.
  */
-export const sdpOfferWithheldSideConnection =
-  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=stand-in-side-connection-withheld\r\nt=0 0\r\n";
+export const sdpOfferLateSideConnection =
+  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=stand-in-side-connection-late\r\nt=0 0\r\n";
 
 /** A Start's connection input, as Lab's page sends it: Realtime's carries the page's offer. */
 type ConnectionInput = Readonly<Record<string, string>>;
