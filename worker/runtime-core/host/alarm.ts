@@ -27,7 +27,7 @@ export class RunAlarm extends Context.Service<
     /** How many times this instance set or cleared the alarm. */
     requests(): number;
   }>
->()("interview/host/RunAlarm") {
+>()("runtime-core/host/RunAlarm") {
   static readonly layer = Layer.effect(
     RunAlarm,
     Effect.gen(function* () {

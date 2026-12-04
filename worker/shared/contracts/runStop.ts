@@ -1,5 +1,5 @@
 // A Stop's answer, as the Run's controller answers its `stopRun` method
-// (`worker/interview/host/operations.ts`) and as Lab relays it to the page over
+// (`worker/runtime-core/host/operations.ts`) and as Lab relays it to the page over
 // Runtime's RPC method (`./runtime.ts`): one rule for its status.
 
 /**

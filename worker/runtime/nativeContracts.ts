@@ -2,7 +2,7 @@ import type { RuntimeLanguage, RuntimeReasoningEffort } from "../shared/contract
 
 /**
  * What the provider connections share about a Run's settings and credentials, which the
- * interview host's executions prepare and read (`worker/interview/host/`). The rest of package
+ * interview host's executions prepare and read (`worker/runtime-core/host/`). The rest of package
  * 7's native contracts went with its runtime (#1080).
  */
 export type ReasoningEffort = RuntimeReasoningEffort;

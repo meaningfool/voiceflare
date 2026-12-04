@@ -74,7 +74,7 @@ export type HostedExecution = Readonly<{
 export class HostExecutions extends Context.Service<
   HostExecutions,
   readonly [HostedExecution, ...HostedExecution[]]
->()("interview/host/HostExecutions") {}
+>()("runtime-core/host/HostExecutions") {}
 
 /** The conversations, with their identities, names and input contracts, in catalog order. */
 export const conversations = [

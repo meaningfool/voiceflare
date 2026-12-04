@@ -76,9 +76,9 @@ const runtimes = {
 import { fullRuntime } from "./worker/runtime.local.ts";
 import { Effect, Layer } from "effect";
 import { InterviewHost } from "./worker/runtime/testing/platformHost.ts";
-import { hostLayer } from "./worker/interview/host/hostLayer.ts";
-import { HostDelivery } from "./worker/interview/host/services.ts";
-import { RunDiagnosticLog } from "./worker/interview/host/diagnosticLog.ts";
+import { hostLayer } from "./worker/runtime-core/host/hostLayer.ts";
+import { HostDelivery } from "./worker/runtime-core/host/services.ts";
+import { RunDiagnosticLog } from "./worker/runtime-core/host/diagnosticLog.ts";
 import { createRuntimeHostDelivery } from "./worker/runtimeHostDelivery.ts";
 import { ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";
 import { withApplicationCallbacks } from "./worker/runtime/testing/applicationCallbacks.ts";

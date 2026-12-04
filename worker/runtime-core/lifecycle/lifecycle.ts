@@ -58,7 +58,7 @@ import {
   applicationStartupBudgetMs,
   resultDeliveryGraceMs,
   runtimeFinalizationAllowanceMs,
-} from "../../shared/contracts/interviewLifecyclePolicy.ts";
+} from "../../shared/contracts/runtimeLifecyclePolicy.ts";
 import {
   chooseEndingOperations,
   cutoffWarning,

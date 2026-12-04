@@ -83,7 +83,7 @@ suite runs.
 - `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
   database and the local stages.
 - `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the interview engine in
-  `worker/interview/`, with the providers' clients in `worker/providers/`.
+  `worker/runtime-core/`, with the providers' clients in `worker/providers/`.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
   stores what they deliver. Its database schema is in `worker/migrations/`.
 - `src/apps/lab/`: the Lab page.

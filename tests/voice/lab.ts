@@ -13,7 +13,7 @@ import { Schema } from "effect";
 import {
   diagnosticPageSchema,
   type DiagnosticRow,
-} from "../../worker/interview/host/diagnosticPage.ts";
+} from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { Check, Clip, ProviderEvent, Settlement, Turn } from "./checks.ts";

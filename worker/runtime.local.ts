@@ -4,10 +4,10 @@
  * the test compositions host it from here, with no Alchemy module
  * (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
  */
-import { declareRuntime } from "./interview/host/declaration.ts";
-import { gateLayer } from "./interview/host/gate.ts";
-import { localHostLayers, type HostLayers } from "./interview/host/hostLayer.ts";
-import { hostedRealtimeOn } from "./interview/host/realtimeHost.ts";
+import { declareRuntime } from "./runtime-core/host/declaration.ts";
+import { gateLayer } from "./runtime-core/host/gate.ts";
+import { localHostLayers, type HostLayers } from "./runtime-core/host/hostLayer.ts";
+import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { localRuntimeConfiguration } from "./runtimeLocalConfiguration.ts";
 
 const { realtimeStandIn, gateTestOptions } = localRuntimeConfiguration;

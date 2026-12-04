@@ -86,7 +86,7 @@ function durableObjectState() {
 
   return {
     // A partial state in place of workerd's: the host reads only its SQL storage, transactions,
-    // alarm and waitUntil (worker/interview/host/*.ts), each given here.
+    // alarm and waitUntil (worker/runtime-core/host/*.ts), each given here.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: every member the host reads is given above.
     ctx: { storage, waitUntil: (_task: Promise<unknown>): void => undefined } as DurableObjectState,
     alarm: () => alarm,

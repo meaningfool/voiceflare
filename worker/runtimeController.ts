@@ -15,7 +15,7 @@ import { RuntimeRefused, type LabRuntimeMethods } from "./shared/contracts/runti
 
 /**
  * The names of the Run controller's typed RPC methods, one per operation on its Run. Their types
- * are `RunControllerMethods` (`worker/interview/host/operations.ts`), which Runtime's entries
+ * are `RunControllerMethods` (`worker/runtime-core/host/operations.ts`), which Runtime's entries
  * implement and call (`worker/runtimeHost.ts`); this module names them alone, so the projects that
  * read the class do not compile the host.
  */
@@ -49,7 +49,7 @@ export type RunControllerEntries = {
  * Runtime's Durable Object, one instance per Run, addressed by run id. It is deployed as
  * `RunController`: the migration that introduced that name deleted the class's earlier storage
  * (#983). A Run package 7 stored under it before the switch-over is ended on waking, never resumed
- * (`worker/interview/host/store.ts`). Its stubs reconstruct a refusal as `RuntimeRefused`.
+ * (`worker/runtime-core/host/store.ts`). Its stubs reconstruct a refusal as `RuntimeRefused`.
  */
 export class RunController extends Cloudflare.DurableObject<RunController, RunControllerEntries>()(
   "INTERVIEW_RUNTIME_CONTROLLER",

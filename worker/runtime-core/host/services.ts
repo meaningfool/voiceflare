@@ -38,7 +38,7 @@ export type HostEnvironment = ApplicationBindings &
 export class HostPlatform extends Context.Service<
   HostPlatform,
   Readonly<{ ctx: DurableObjectState; env: HostEnvironment }>
->()("interview/host/HostPlatform") {}
+>()("runtime-core/host/HostPlatform") {}
 
 /** The catalog the host starts a design from, found by the design's input contract (D11). */
 export class HostCatalog extends Context.Service<
@@ -51,7 +51,7 @@ export class HostCatalog extends Context.Service<
       now: number,
     ): CatalogStart<Raw, Command>;
   }>
->()("interview/host/HostCatalog") {
+>()("runtime-core/host/HostCatalog") {
   /** The catalog narrowed to the combinations a Runtime offers: any other is refused (D11). */
   static offering(offers: readonly Offer[]): Layer.Layer<HostCatalog> {
     return Layer.succeed(HostCatalog, {
@@ -65,7 +65,7 @@ export class HostCatalog extends Context.Service<
 
 /** The host's delivery authorization and transport, as package 7's host provides them. */
 export class HostDelivery extends Context.Service<HostDelivery, RuntimeDelivery>()(
-  "interview/host/HostDelivery",
+  "runtime-core/host/HostDelivery",
 ) {
   static readonly layer = Layer.effect(
     HostDelivery,
@@ -81,7 +81,7 @@ export class HostDelivery extends Context.Service<HostDelivery, RuntimeDelivery>
 export class HostCredentials extends Context.Service<
   HostCredentials,
   Readonly<{ openAiKey: string | null; hangupTimeoutMs: number; workerVersion: string | null }>
->()("interview/host/HostCredentials") {
+>()("runtime-core/host/HostCredentials") {
   static readonly layer = Layer.effect(
     HostCredentials,
     Effect.gen(function* () {
@@ -129,7 +129,7 @@ export type GateSession = Readonly<{
  * build plugs them in (`gate.ts`); any other Runtime applies none and holds none of their code.
  */
 export class HostGate extends Context.Service<HostGate, () => GateSession | null>()(
-  "interview/host/HostGate",
+  "runtime-core/host/HostGate",
 ) {
   static readonly none = Layer.succeed(HostGate, () => null);
 }

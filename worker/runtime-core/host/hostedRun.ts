@@ -368,7 +368,7 @@ export class HostedRuns extends Context.Service<
   Readonly<{
     on<Raw, Command>(hosting: ExecutionHosting<Raw, Command>): Effect.Effect<HostedRun>;
   }>
->()("interview/host/HostedRuns") {
+>()("runtime-core/host/HostedRuns") {
   static readonly make = Effect.gen(function* () {
     const services: HostedServices = {
       ctx: (yield* HostPlatform).ctx,

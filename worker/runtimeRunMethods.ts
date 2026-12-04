@@ -1,6 +1,6 @@
 // The operations on a Run that Runtime's methods for Lab serve (worker/shared/contracts/runtime.ts,
 // `worker/runtimeLabMethods.ts`). Each operation on a Run calls the Run's controller over its typed
-// RPC stub (`worker/interview/host/operations.ts`), which refuses with `RuntimeRefused`; a call the
+// RPC stub (`worker/runtime-core/host/operations.ts`), which refuses with `RuntimeRefused`; a call the
 // controller did not answer is Runtime's own failure, `runtime_controller_failed`, with the
 // platform's message. A Start delivers to the application its methods serve. Runtime's other
 // operations answer from its declaration (`worker/runtimeWorker.ts`).

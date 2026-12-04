@@ -152,7 +152,7 @@ describe("Runtime clock reads that lint does not see", () => {
     ].join("\n");
 
     await write(root, "worker/providers/openaiRealtime/probe.ts", source);
-    await write(root, "worker/interview/host/probe.ts", source);
+    await write(root, "worker/runtime-core/host/probe.ts", source);
     await write(root, "worker/lab/probe.ts", source);
     await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
     await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
@@ -169,7 +169,7 @@ describe("Runtime clock reads that lint does not see", () => {
 
     expect(collectRuntimeClockViolations({ root }).toSorted()).toEqual(
       [
-        ...reported("worker/interview/host/probe.ts"),
+        ...reported("worker/runtime-core/host/probe.ts"),
         ...reported("worker/providers/openaiRealtime/probe.ts"),
       ].toSorted(),
     );

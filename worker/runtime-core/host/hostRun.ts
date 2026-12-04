@@ -81,7 +81,9 @@ export type HostRunService = Readonly<{
 
 const notStarted = new RunNotStarted({ code: "runtime_controller_not_started" });
 
-export class HostRun extends Context.Service<HostRun, HostRunService>()("interview/host/HostRun") {
+export class HostRun extends Context.Service<HostRun, HostRunService>()(
+  "runtime-core/host/HostRun",
+) {
   static readonly make = Effect.gen(function* () {
     const { ctx } = yield* HostPlatform;
     const store = yield* RunStore;

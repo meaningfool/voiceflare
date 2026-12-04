@@ -152,7 +152,7 @@ class RowUndecodable extends Error {
 }
 
 export class RunStore extends Context.Service<RunStore, RunStoreService>()(
-  "interview/host/RunStore",
+  "runtime-core/host/RunStore",
 ) {
   static readonly make = Effect.gen(function* () {
     const { ctx } = yield* HostPlatform;

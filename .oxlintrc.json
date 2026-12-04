@@ -201,10 +201,10 @@
       }
     },
     {
-      "files": ["worker/interview/**"],
+      "files": ["worker/runtime-core/**"],
       "excludeFiles": [
-        "worker/interview/host/**",
-        "worker/interview/executions/*/driver*.ts",
+        "worker/runtime-core/host/**",
+        "worker/runtime-core/executions/*/driver*.ts",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -385,7 +385,7 @@
       }
     },
     {
-      "files": ["worker/interview/catalog.ts"],
+      "files": ["worker/runtime-core/catalog.ts"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -402,10 +402,10 @@
               },
               {
                 "regex": "^\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
-                "group": ["../shared/**", "!../shared/contracts/interviewLifecyclePolicy.ts"],
+                "group": ["../shared/**", "!../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
@@ -419,7 +419,7 @@
       }
     },
     {
-      "files": ["worker/interview/lifecycle/**", "worker/interview/record/**"],
+      "files": ["worker/runtime-core/lifecycle/**", "worker/runtime-core/record/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -440,10 +440,10 @@
               },
               {
                 "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
-                "group": ["../../shared/**", "!../../shared/contracts/interviewLifecyclePolicy.ts"],
+                "group": ["../../shared/**", "!../../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
@@ -457,7 +457,7 @@
       }
     },
     {
-      "files": ["worker/interview/run/**"],
+      "files": ["worker/runtime-core/run/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -478,10 +478,10 @@
               },
               {
                 "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
-                "group": ["../../shared/**", "!../../shared/contracts/interviewLifecyclePolicy.ts"],
+                "group": ["../../shared/**", "!../../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
@@ -495,7 +495,7 @@
       }
     },
     {
-      "files": ["worker/interview/designs/api/**"],
+      "files": ["worker/runtime-core/designs/api/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -516,12 +516,12 @@
               },
               {
                 "regex": "^\\.\\./\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
                 "group": [
                   "../../../shared/**",
-                  "!../../../shared/contracts/interviewLifecyclePolicy.ts"
+                  "!../../../shared/contracts/runtimeLifecyclePolicy.ts"
                 ],
                 "allowTypeImports": true,
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
@@ -536,9 +536,9 @@
       }
     },
     {
-      "files": ["worker/interview/designs/**"],
+      "files": ["worker/runtime-core/designs/**"],
       "excludeFiles": [
-        "worker/interview/designs/api/**",
+        "worker/runtime-core/designs/api/**",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -578,9 +578,9 @@
       }
     },
     {
-      "files": ["worker/interview/executions/**"],
+      "files": ["worker/runtime-core/executions/**"],
       "excludeFiles": [
-        "worker/interview/executions/*/driver*.ts",
+        "worker/runtime-core/executions/*/driver*.ts",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -619,12 +619,12 @@
               },
               {
                 "regex": "^\\.\\./\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
                 "group": [
                   "../../../shared/**",
-                  "!../../../shared/contracts/interviewLifecyclePolicy.ts"
+                  "!../../../shared/contracts/runtimeLifecyclePolicy.ts"
                 ],
                 "allowTypeImports": true,
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
@@ -639,7 +639,7 @@
       }
     },
     {
-      "files": ["worker/interview/executions/*/driver*.ts"],
+      "files": ["worker/runtime-core/executions/*/driver*.ts"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -670,7 +670,7 @@
                   "!../../../runtime/runtimeDelivery.ts",
                   "!../../../runtime/applicationCallbacks.ts"
                 ],
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
                 "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
@@ -682,7 +682,7 @@
       }
     },
     {
-      "files": ["worker/interview/host/**"],
+      "files": ["worker/runtime-core/host/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -702,7 +702,7 @@
                   "!../../runtime/runtimeDelivery.ts",
                   "!../../runtime/applicationCallbacks.ts"
                 ],
-                "message": "From outside, worker/interview/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
               },
               {
                 "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
@@ -727,8 +727,8 @@
           {
             "patterns": [
               {
-                "group": ["**/interview", "**/interview/**", "!./interview/host/**"],
-                "message": "Nothing outside worker/interview/ imports it, except tests and the Runtime worker's entries, which import only host/."
+                "group": ["**/runtime-core", "**/runtime-core/**", "!./runtime-core/host/**"],
+                "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/."
               }
             ]
           }
@@ -738,7 +738,7 @@
     {
       "files": ["**/*"],
       "excludeFiles": [
-        "worker/interview/**",
+        "worker/runtime-core/**",
         "worker/runtime.ts",
         "worker/runtime.*.ts",
         "worker/runtimeWorker.ts",
@@ -757,8 +757,8 @@
           {
             "patterns": [
               {
-                "group": ["**/interview", "**/interview/**"],
-                "message": "Nothing outside worker/interview/ imports it, except tests and the Runtime worker's entries, which import only host/."
+                "group": ["**/runtime-core", "**/runtime-core/**"],
+                "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/."
               }
             ]
           }
@@ -767,7 +767,7 @@
     },
     {
       "files": [
-        "worker/interview/**",
+        "worker/runtime-core/**",
         "worker/lab*.ts",
         "worker/lab/**",
         "worker/providers/**",

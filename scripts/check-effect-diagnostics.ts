@@ -182,7 +182,7 @@ function productionWorkerFiles(root: string): string[] {
 // Runtime code: the interview runtime, package 7's remaining contracts and the providers.
 // Browser code is not part of it.
 const runtimeOwner = (relative: string): boolean =>
-  ["worker/runtime/", "worker/interview/", "worker/providers/"].some((prefix) =>
+  ["worker/runtime/", "worker/runtime-core/", "worker/providers/"].some((prefix) =>
     relative.startsWith(prefix),
   );
 
@@ -337,7 +337,7 @@ export type EffectEdge = Readonly<{
  */
 export const effectEdges: readonly EffectEdge[] = [
   {
-    file: "worker/interview/host/hostLayer.ts",
+    file: "worker/runtime-core/host/hostLayer.ts",
     crossings: ["launch"],
     reason:
       "The interview host's Durable Object opens it here: the restart of a stored Run runs " +
@@ -345,7 +345,7 @@ export const effectEdges: readonly EffectEdge[] = [
   },
 
   {
-    file: "worker/interview/host/hostedRun.ts",
+    file: "worker/runtime-core/host/hostedRun.ts",
     crossings: ["promise", "launch"],
     reason:
       "The Run's native edges: the delivery host's authorization, its callbacks and the " +
@@ -353,7 +353,7 @@ export const effectEdges: readonly EffectEdge[] = [
       "stream's bound.",
   },
   {
-    file: "worker/interview/host/diagnosticLog.ts",
+    file: "worker/runtime-core/host/diagnosticLog.ts",
     crossings: ["launch"],
     reason:
       "The Run's diagnostic log: records arrive from synchronous calls, so the 2-second wait " +
@@ -361,12 +361,12 @@ export const effectEdges: readonly EffectEdge[] = [
       "launched on the host's runtime.",
   },
   {
-    file: "worker/interview/host/realtimeHost.ts",
+    file: "worker/runtime-core/host/realtimeHost.ts",
     crossings: ["launch"],
     reason: "Realtime's side connection: its events re-enter the pass loop from native callbacks.",
   },
   {
-    file: "worker/interview/host/alarm.ts",
+    file: "worker/runtime-core/host/alarm.ts",
     crossings: ["promise"],
     reason: "The interview host's alarm: the Durable Object's alarm storage is a promise API.",
   },

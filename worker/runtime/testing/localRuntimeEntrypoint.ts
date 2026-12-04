@@ -3,7 +3,7 @@
 // composition binds, and over HTTP its former routes, after the composition's own probes. A
 // composition default-exports the class this makes, which Lab's binding calls over RPC.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { RuntimeDeclaration } from "../../interview/host/declaration.ts";
+import type { RuntimeDeclaration } from "../../runtime-core/host/declaration.ts";
 import type { LabRuntimeBinding } from "../../shared/contracts/runtime.ts";
 import { bridgedLabMethods } from "./labRuntimeBinding.ts";
 import { localRuntime, type LocalRuntimeEnvironment } from "./localRuntime.ts";

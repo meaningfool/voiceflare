@@ -10,7 +10,7 @@
     "../src/apps/lab/data/conversationPresets.ts",
     "../tests/lab-content/presets.ts",
     "../src/apps/lab/data/labApiClient.ts",
-    "interview/**/*.ts",
+    "runtime-core/**/*.ts",
     "providers/**/*.ts",
     "generated/runtime.d.ts",
     "lab.modules.d.ts",

@@ -5,10 +5,10 @@ import {
   conversationInputSamples,
   retiredInputs,
   withoutFarewell,
-} from "./interview/designs/api/inputSamples.testing.ts";
-import { declareRuntime } from "./interview/host/declaration.ts";
-import { hostedRealtimeOn } from "./interview/host/realtimeHost.ts";
-import { selectionCatalog } from "./interview/host/selections.ts";
+} from "./runtime-core/designs/api/inputSamples.testing.ts";
+import { declareRuntime } from "./runtime-core/host/declaration.ts";
+import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
+import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { conversationModules } from "./shared/contracts/conversationRecords.ts";
 import {
   conversationInputCheckPath,

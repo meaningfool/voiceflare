@@ -141,7 +141,7 @@ const decodeRetention = (rows: unknown) => {
 export class RunDiagnosticReader extends Context.Service<
   RunDiagnosticReader,
   DiagnosticReaderService
->()("interview/host/RunDiagnosticReader") {}
+>()("runtime-core/host/RunDiagnosticReader") {}
 
 /** The log of the object's Run, and the reader the local `/diagnostics` route may be given. */
 const openLog = Effect.gen(function* () {
@@ -332,7 +332,7 @@ const openLog = Effect.gen(function* () {
 });
 
 export class RunDiagnosticLog extends Context.Service<RunDiagnosticLog, DiagnosticLogService>()(
-  "interview/host/RunDiagnosticLog",
+  "runtime-core/host/RunDiagnosticLog",
 ) {
   static readonly make = Effect.map(openLog, ({ log }) => log);
 

@@ -40,7 +40,7 @@ The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every
 
 - `docs/plans/`: the active plan, [m1-m2-provider-led-core.md](docs/plans/m1-m2-provider-led-core.md);
   the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md); and
-  `runtime-target-design.md`, the inherited design of `worker/interview/`, which M1 retires.
+  `runtime-target-design.md`, the inherited design of `worker/runtime-core/`, which M1 retires.
 - `docs/research/`: dated, read-only research history, never a specification
   ([index](docs/research/README.md)).
 - `docs/operations/`: the procedural guides.

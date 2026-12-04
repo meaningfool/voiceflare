@@ -90,14 +90,14 @@ beforeAll(async () => {
       contents: `
         import { Context, Effect, Layer } from "effect";
         import { InterviewHost } from "./worker/runtime/testing/platformHost.ts";
-        import { hostLayer } from "./worker/interview/host/hostLayer.ts";
-        import { RunStore } from "./worker/interview/host/store.ts";
-        import { RunDiagnosticLog } from "./worker/interview/host/diagnosticLog.ts";
-        import { HostDelivery } from "./worker/interview/host/services.ts";
-        import { gateLayer } from "./worker/interview/host/gate.ts";
-        import { HostGate } from "./worker/interview/host/services.ts";
-        import { declareRuntime } from "./worker/interview/host/declaration.ts";
-        import { hostedRealtime } from "./worker/interview/host/realtimeHost.ts";
+        import { hostLayer } from "./worker/runtime-core/host/hostLayer.ts";
+        import { RunStore } from "./worker/runtime-core/host/store.ts";
+        import { RunDiagnosticLog } from "./worker/runtime-core/host/diagnosticLog.ts";
+        import { HostDelivery } from "./worker/runtime-core/host/services.ts";
+        import { gateLayer } from "./worker/runtime-core/host/gate.ts";
+        import { HostGate } from "./worker/runtime-core/host/services.ts";
+        import { declareRuntime } from "./worker/runtime-core/host/declaration.ts";
+        import { hostedRealtime } from "./worker/runtime-core/host/realtimeHost.ts";
         import { localRuntime } from "./worker/runtime/testing/localRuntime.ts";
         import { storedAnswer } from "./worker/runtime/testing/storingDelivery.ts";
         import { ApplicationRefused, ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";

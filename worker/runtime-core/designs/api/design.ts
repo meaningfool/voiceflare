@@ -29,7 +29,7 @@ export { Schema };
  * The closing's cap when a design's input sets none (D5, #1227), the same value Product's
  * settlement cutoff allows for the closing.
  */
-export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/interviewLifecyclePolicy.ts";
+export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 
 export {
   propose,

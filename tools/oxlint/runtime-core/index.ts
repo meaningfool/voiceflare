@@ -1,5 +1,5 @@
 /**
- * Lint rules for the runtime target's pure core under `worker/interview/` (R3). The fence in
+ * Lint rules for the runtime target's pure core under `worker/runtime-core/` (R3). The fence in
  * `.oxlintrc.json` turns them on outside `host/` and the execution drivers.
  *
  * Plan: ../../../docs/plans/runtime-target-design.md#code-structure
