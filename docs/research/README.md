@@ -1,0 +1,59 @@
+# Research
+
+Dated research notes carried over from [EventPulse](https://github.com/meaningfool/eventpulse),
+where voiceflare's runtime was first built. They are read-only history: each records what was
+found, compared or proposed on its date, about the code of that time. They are not live
+specifications, and nobody keeps them up to date. What holds now is in the code, in
+[the invariants](../invariants.md) and in [the plans](../plans/).
+
+Each file is copied verbatim. Its relative links point into EventPulse's tree (its plans, other
+research and code) and may not resolve here; follow them in EventPulse at the revision named under
+[Sources](#sources).
+
+## Structuring conversation logic (2026-12-01)
+
+- [conversation-logic-structures-2026-12-01.md](conversation-logic-structures-2026-12-01.md): the
+  synthesis of the five notes below. How conversation logic settles between graphs and code, and
+  the decisions that come before a runtime-led design.
+- [conversation-logic-dialogue-management-2026-12-01.md](conversation-logic-dialogue-management-2026-12-01.md):
+  classic and LLM-era dialogue managers, from VoiceXML and GUS to Rasa and LLM agent frameworks.
+- [conversation-logic-general-engineering-2026-12-01.md](conversation-logic-general-engineering-2026-12-01.md):
+  general approaches to stateful, event-driven control logic: state machines and statecharts,
+  behavior trees, reducers and event sourcing, durable workflows, rule engines, atoms.
+- [conversation-logic-tardigrade-atoms-2026-12-01.md](conversation-logic-tardigrade-atoms-2026-12-01.md):
+  Tardigrade's atoms, and its author's argument about state machines versus atoms.
+- [conversation-logic-voice-frameworks-2026-12-01.md](conversation-logic-voice-frameworks-2026-12-01.md):
+  how Pipecat and Pipecat Flows, LiveKit Agents and hosted voice builders structure conversation
+  logic.
+- [conversation-state-anti-patterns-2026-12-01.md](conversation-state-anti-patterns-2026-12-01.md):
+  state-related bugs and anti-patterns in voice-agent, dialogue and workflow frameworks.
+
+## The runtime's design
+
+- [interview-runtime-next-version-research-2026-11-23.md](interview-runtime-next-version-research-2026-11-23.md)
+  (2026-11-23): the evidence behind the runtime's next version: what a Realtime reply can be asked
+  to do, a reply that both speaks and moves, working while the participant speaks, tools as
+  signals, and Realtime's limits.
+- [where-the-flow-lives-2026-11-04.md](where-the-flow-lives-2026-11-04.md) (2026-11-04): Pipecat's
+  frames and Flows compared with the runtime of the time, durability, and the design options that
+  led to the [runtime target design](../plans/runtime-target-design.md).
+- [voice-agent-hard-parts.html](voice-agent-hard-parts.html) (2026-10-02): a visual explainer, to
+  open in a browser, of why voice agents are hard to build, from the two connections to
+  interruption, decisions and surviving a crash.
+
+## Effect
+
+- [effect-patterns.md](effect-patterns.md) (2026-10-06): Effect patterns found in other codebases,
+  indexed by the problem each solves.
+
+## Sources
+
+- The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come
+  from EventPulse pull request [#1372](https://github.com/meaningfool/eventpulse/pull/1372), branch
+  `claude/beautiful-lovelace-wj9unc` at
+  [`7d8dc28`](https://github.com/meaningfool/eventpulse/tree/7d8dc283ad146cceadb2a742775019c82c524045).
+  Their links to `../plans/interview-runtime-next-version.md` point to that branch's plan.
+- The other four come from EventPulse `main` at
+  [`6b2b01a`](https://github.com/meaningfool/eventpulse/tree/6b2b01a439ae3f0422e75d8d92630749e7e2c3de).
+- `voice-agent-hard-parts.html` is dated by the page itself. `effect-patterns.md` has no date of its
+  own; it is dated by the EventPulse commit that added it.
