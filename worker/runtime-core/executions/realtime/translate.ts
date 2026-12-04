@@ -8,7 +8,7 @@
  *   item answering a commit the Performer asked for, still counts; the item answering Ending's
  *   commit counts only when participant speech started since the last commit, so audio gathered
  *   with no speech never leaves the transcript waiting for its words (#1244). Text is kept as
- *   OpenAI gave it, outer whitespace included, as package 7 keeps it for the transcript's digest;
+ *   OpenAI gave it, outer whitespace included, as the transcript's digest reads it;
  *   a failed transcription is the commit's final text, holding nothing.
  * - Speech started is reported as it is; Carry out decides what it means (X3). Speech that starts
  *   while the interviewer speaks, in a Run that does not allow interruption, makes its item's
@@ -27,7 +27,7 @@
  * - A session update's acknowledgement, in the order the updates were sent, gives OpenAI's view;
  *   with a reply's end, it is an acknowledgement for the running procedure.
  * - An error event on the side connection without its close is no event: only its close is the
- *   call lost, as package 7 goes on reading the connection.
+ *   call lost, and the connection goes on being read.
  * - Answers to Ending's operations become their outcomes; the call's end also settles the cancel
  *   of a reply OpenAI never created, which can no longer play. A provider error naming one of the
  *   running procedure's commands is a provider failure, and so is a `Wait` timer's expiry (X8,
@@ -36,16 +36,16 @@
  * - One raw message may hold several events (a transcript that also settles the last answer).
  *   Each event's effects take place in its own pass (R2): an operation's outcome leaves the
  *   operations waiting in that event's pass, through `track`.
- * - Usage (D29), as package 7's provider events report it (`providerEvents.ts`, `usage.ts`): a
+ * - Usage (D29), as the provider's events report it (`providerEvents.ts`, `usage.ts`): a
  *   reply OpenAI created will report its usage, which its end settles, naming its output and
  *   OpenAI's output tokens of it (#1273); a reply's first words carry its response's id; a committed input item
  *   will report its transcription's, which the transcription settles, or leaves unknown when it
- *   failed. A session that closes while the Run is not ending may leave usage unreported
- *   (`observeConversationUsage` in `worker/runtime/conversationUsage.ts`). Each message's usage
+ *   failed. A session that closes while the Run is not ending may leave usage unreported. Each
+ *   message's usage
  *   comes first, so a pass that ends the Run never leaves it out of the Record; a usage event's
  *   pass visits only the Record, so no stage acts on the message's other effects before their
  *   own events' passes (R2).
- * - The handle's facts (R12) and package 7's result warnings (D22, `warnings.ts`): the side
+ * - The handle's facts (R12) and the result's warnings (D22, `warnings.ts`): the side
  *   connection opens with the call and closes when it is lost; speech is buffered until it is
  *   committed, and the answer committed awaits its transcript until it arrives or fails. Speech
  *   that starts after Ending's settlement closed input warns that the final input may be
@@ -53,15 +53,15 @@
  *   side connection is never reopened, so only that connection can carry a start again. Once
  *   Ending runs, a lost side connection no longer fails the Run: what it still owed is uncertain,
  *   the call is still hung up, and its events may be missing. A command the side driver could not
- *   send is uncertain too, which a fresh Performer meets for every command after a restart, as
- *   package 7's kit answers `sideband_unavailable`. An uncertain settlement
+ *   send is uncertain too, which a fresh Performer meets for every command after a restart. An
+ *   uncertain settlement
  *   says whether an answer was left to settle: speech buffered, or an answer committed and not
  *   yet transcribed.
  * - The last answer settles with the transcript of the answer it waits for: the item its commit
  *   produced, or, when no speech was buffered, the answer committed before Ending whose
- *   transcript had not arrived, as package 7 waits for its held answer. When the call ends while
- *   an answer committed still awaits its transcript, the release's answer warns that the session
- *   closed with input pending, as package 7's Runtime does; if settling still waited for it, the
+ *   transcript had not arrived. When the call ends while an answer committed still awaits its
+ *   transcript, the release's answer warns that the session closed with input pending; if
+ *   settling still waited for it, the
  *   answer is lost with the session: the release's answer is followed by the connection's loss.
  *
  * Piece: executions/realtime
@@ -106,10 +106,10 @@ export function translate(state: RealtimeState, input: TranslateInput<RealtimeRa
 
 /**
  * Ending's cancel of the closing's farewell reply that OpenAI ended on its own after its audio
- * began: that audio ran on past the closing's end, which package 7 warns of as output leaked after
- * the end (`post_end_output_leaked`), whatever the cancel's outcome (D22, #1154). The warning comes
- * with the cancel's outcome, in a pass after the one whose failure ended the closing, so it follows
- * the closing's own warning, in package 7's order.
+ * began: that audio ran on past the closing's end, which warns of output leaked after the end
+ * (`post_end_output_leaked`), whatever the cancel's outcome (D22, #1154). The warning comes with
+ * the cancel's outcome, in a pass after the one whose failure ended the closing, so it follows the
+ * closing's own warning.
  */
 function withLeak(state: RealtimeState, event: DriverEvent): DriverEvent {
   if (event.kind !== "ending_operation_outcome" || state.leakedOutputId === null) return event;
@@ -137,7 +137,7 @@ function translateInput(state: RealtimeState, input: TranslateInput<RealtimeRaw>
 }
 
 /**
- * The words that settle the last answer did not arrive by package 7's drain checkpoint: the
+ * The words that settle the last answer did not arrive by the drain checkpoint: the
  * provider failed that settlement, and its outcome says Realtime's own bound ran out (X8) and
  * names the commit it waited for, if any. The answer stays pending; the call is hung up with it
  * (Carry out).
@@ -210,7 +210,7 @@ function translateRaw(state: RealtimeState, raw: RealtimeRaw): Translated {
       return sideLost(state);
     case "side.error":
       // An error event without its close is not the call lost: the connection still carries
-      // OpenAI's events, so the Run goes on, as package 7's does. Its close, if one follows, is.
+      // OpenAI's events, so the Run goes on. Its close, if one follows, is.
       return [state, []];
     case "session.closed":
       return [
@@ -343,8 +343,7 @@ function translateRaw(state: RealtimeState, raw: RealtimeRaw): Translated {
 /**
  * Speech started, reported as it is (X3). After Ending's settlement closed input it is not the
  * last answer, which Ending no longer waits for: the final input may be incomplete, or, when the
- * start arrives again under an event id the side connection already carried, ambiguous (package
- * 7's `#judgeLateSpeech`).
+ * start arrives again under an event id the side connection already carried, ambiguous.
  */
 function speechStarted(state: RealtimeState, itemId: string, eventId: string | null): Translated {
   const again = eventId !== null && state.speechStarts.includes(eventId);
@@ -458,7 +457,7 @@ function transcribed(state: RealtimeState, itemId: string, text: string): Transl
 
 /**
  * The item's transcription failed: its text is final and holds nothing, which the Record files
- * as a transcribed commit with no words, as package 7 marks the item failed.
+ * as a transcribed commit with no words.
  */
 function transcriptionFailed(state: RealtimeState, itemId: string): Translated {
   const commit = state.commits.find((candidate) => candidate.itemId === itemId);
@@ -551,8 +550,8 @@ function created(state: RealtimeState, responseId: string, requestedBy: string |
  * procedure move on.
  *
  * Any other end is OpenAI ending the reply on its own without completing it. Whatever the status,
- * that is a provider failure, as package 7 ends the interview for it while live and fails the
- * closing's reply (`#replyFailure`; #1150). The failure's pass enters Ending, which cuts the
+ * that is a provider failure, which ends the Run while live and fails the closing's reply
+ * (#1150). The failure's pass enters Ending, which cuts the
  * unfinished reply, so the Record keeps the words it produced (X3): its final transcript, or else
  * the text it streamed. When the reply is the closing's farewell and its audio had begun, that
  * audio ran on past the closing's end (`withLeak`).
@@ -739,8 +738,7 @@ function hungUp(state: RealtimeState, status: HangupStatus, timedOut: boolean): 
   const after: RealtimeState = { ...state, sideOpen: false };
   const release = state.pending.find((candidate) => candidate.operation === "release_session");
 
-  // A session closed while an answer committed still awaited its transcript, as package 7's
-  // Runtime warns when the session closes with its active input item set.
+  // A session closed while an answer committed still awaited its transcript.
   const closedWithPendingInput: readonly ResultWarning[] =
     status === "ok" && state.awaitingTranscript !== null
       ? ["session_closed_with_pending_input"]
@@ -779,7 +777,7 @@ function hungUp(state: RealtimeState, status: HangupStatus, timedOut: boolean): 
  * The side connection ended for good. While the Run is not ending it fails the Run, and usage it
  * would have carried may go unreported. Once Ending runs it fails nothing: what it still owed
  * Ending is uncertain, the call is still hung up, and the events it would have carried may be
- * missing (package 7 keeps a side connection's loss apart from the call's closure).
+ * missing (a side connection's loss is kept apart from the call's closure).
  */
 function sideLost(state: RealtimeState): Translated {
   const lost: RealtimeState = {
@@ -818,7 +816,7 @@ function sideUnavailable(state: RealtimeState, eventId: string): Translated {
  * An operation whose effect is unknown; for the last answer, whether an answer was left to
  * settle, and the commit that holds it: the item its commit produced, or the answer committed
  * before Ending. After the side connection was lost while live, the final input may be
- * incomplete, as package 7's drain gives up a final input no session settled (D22).
+ * incomplete: no session settled it (D22).
  */
 function uncertainOutcome(state: RealtimeState, operation: PendingOperation): DriverEvent {
   const settle = operation.operation === "settle_last_answer";
@@ -869,7 +867,7 @@ function outcomeOf(
   };
 }
 
-// Usage (D29), under package 7's keys (`worker/providers/openaiRealtime/usage.ts`).
+// Usage (D29), under the provider's usage keys (`worker/providers/openaiRealtime/usage.ts`).
 
 function responseKey(responseId: string): string {
   return `speech_to_speech:${responseId}`;

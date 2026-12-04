@@ -1,6 +1,6 @@
 /**
- * A page of a Run's diagnostic log, as the local Runtime's `/diagnostics` route answers it
- * (`docs/plans/runtime-diagnostics.md`, slice 4): the rows after the cursor the request names, in
+ * A page of a Run's diagnostic log, as the local Runtime's `/diagnostics` route answers it: the
+ * rows after the cursor the request names, in
  * the order recorded, each as the log's table holds it (`diagnosticLog.ts`), its payload as JSON
  * text. A page holds at most 1,000 rows; `cursor` is the last row's sequence, or the request's when
  * the page is empty, and `hasMore` says whether rows follow. Production's Runtime has no such

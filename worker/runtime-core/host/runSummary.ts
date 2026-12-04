@@ -7,8 +7,7 @@
  * records it dropped past its ceiling. As the end of the Run, it also carries the fragments of
  * provider messages that arrived and never closed, which no other record carries
  * (`diagnosticCatalog.ts`). It is a diagnostic like every other: none of it is Run
- * state (D15). The voice suite turns it into evidence (`tests/voice-interview/save-cost.ts`) to
- * compare the runtime's saves with package 7's (D13).
+ * state (D15).
  *
  * Piece: host
  * Implements: D13, D15

@@ -1,6 +1,6 @@
 /**
- * Realtime's part of the host: a Start with the `realtime-v1` profile prepares package 7's
- * Realtime settings and creates the OpenAI call from the browser's offer, once the Run exists;
+ * Realtime's part of the host: a Start with the `realtime-v1` profile prepares the Realtime
+ * settings and creates the OpenAI call from the browser's offer, once the Run exists;
  * the call's side connection then opens, and its server events re-enter the inbox. Commands go
  * to the side connection or the call: a command the side connection cannot carry is reported
  * unavailable, and a hang-up is bounded by its own timeout and by what is left of Ending (D19).
@@ -8,13 +8,11 @@
  * Every OpenAI server event is recorded as observed (`realtime.provider_event_observed`), except
  * word-by-word fragments (`*.delta`): the event that closes their message, such as its `.done`,
  * or the reply's `response.done` when the reply was cut, carries the first fragment's time and the
- * count, and the Run's summary carries the fragments of messages that never closed
- * (`docs/plans/runtime-diagnostics.md`, slice 2).
+ * count, and the Run's summary carries the fragments of messages that never closed.
  *
  * A call created before the execution connected is stored as soon as OpenAI names it, so a
  * restart before the handle was stored hangs that call up too (E6, R12). The browser joins the
- * call through OpenAI's answer, so a separate media attachment is refused, as package 7 refuses
- * it.
+ * call through OpenAI's answer, so a separate media attachment is refused.
  *
  * A local build may host Realtime on the stand-in at OpenAI's edge
  * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which needs no key: the Start is
@@ -115,21 +113,17 @@ function executionOf(settings: RealtimeSessionSettings, interruption: Interrupti
 }
 
 /**
- * Package 7's degradation for a Realtime provider failure, measured at 87e5b04c (#1154, #1156):
+ * The degradation a Realtime provider failure records (#1154, #1156):
  *
  * - a reply OpenAI ends on its own while live is the session message
- *   `interviewer_response_<status>` (`#reportReplyFailure` in
- *   `worker/providers/openaiRealtime/session.ts`); the same reply's failure in closing records
- *   none;
+ *   `interviewer_response_<status>`; the same reply's failure in closing records none;
  * - the opening reply that the side connection could not carry while live is the session's
- *   failure, as package 7's failed send of its opening (`sendOpening`); any other command it could
- *   not carry, such as a move's or a cancel's, records none, as package 7's node and cancel
- *   records none;
- * - a wait's expiry records none: package 7 sets no such wait on Realtime;
+ *   failure; any other command it could not carry, such as a move's or a cancel's, records none;
+ * - a wait's expiry records none;
  * - a side connection lost, and an OpenAI error naming a command, record none as a failure; the
  *   error is OpenAI's `provider_error`, which its observation records (`realtimeHost`);
  * - an error event on the side connection without its close is no failure: the Run goes on, and
- *   the host records it as package 7 does (`sidebandError`).
+ *   the host records it as `sidebandError`.
  */
 function realtimeDegradation(
   code: string | null,
@@ -156,9 +150,8 @@ function realtimeDegradation(
 }
 
 /**
- * Package 7's record of an error event on the side connection, measured at 87e5b04c (#1158):
- * `sideband_websocket`, whatever the event says, while the connection still admits messages
- * (`#arrive` in `worker/providers/openaiRealtime/session.ts`).
+ * The record of an error event on the side connection (#1158): `sideband_websocket`, whatever
+ * the event says, while the connection still admits messages.
  */
 const sidebandError: Degradation = {
   kind: "sideband_websocket",
@@ -237,7 +230,7 @@ export function realtimeHost(
     let replied = false;
     /** Whether the side connection could not carry the opening's commands. */
     let openingUnsent = false;
-    /** When the side connection was asked for: package 7 tells its failure's time from then. */
+    /** When the side connection was asked for: its failure's time is told from then. */
     let sideRequestedAt: number | null = null;
     /** The OpenAI messages whose fragments arrived and which have not closed, in arrival order. */
     const open: OpenMessage[] = [];
@@ -303,8 +296,8 @@ export function realtimeHost(
                   responseId: call.responseId,
                   bytes: call.argumentsBytes,
                 });
-            // Package 7 records an OpenAI error as the Run's degradation, with OpenAI's message
-            // and code, before the event's own record (`#recordProviderEvent`, #1156).
+            // An OpenAI error is recorded as the Run's degradation, with OpenAI's message and
+            // code, before the event's own record (#1156).
             const error = observation.error;
 
             if (error?.degradation === true) {
@@ -349,10 +342,9 @@ export function realtimeHost(
       observe: (observation: ProviderObservation) => {
         runSync(observe(observation));
       },
-      // Package 7 tells the browser twice of a side connection it could not open while starting:
-      // the kit's failure, with how long it tried and what the connection carried (nothing), then
-      // the setup failure it led to (measured at 2332efbb, #1170). Once the Run left starting, it
-      // tells nothing.
+      // The browser is told twice of a side connection that could not open while starting: the
+      // connection's failure, with how long it tried and what the connection carried (nothing),
+      // then the setup failure it led to (#1170). Once the Run left starting, it is told nothing.
       refused: (reason: string) =>
         runSync(
           Effect.flatMap(
@@ -489,14 +481,14 @@ export function realtimeHost(
           ).pipe(Effect.ensuring(Effect.sync(() => (creating = false))));
 
           if (!created.ok) {
-            // Without a call's identity, whether one exists is unknown (package 7's cleanup).
+            // Without a call's identity, whether one exists is unknown.
             yield* context.startup({
               stage: "providerCreated",
               at: yield* now,
               failure: true,
               cleanup: created.code === "provider_call_missing_call_id" ? "unknown" : "not_needed",
             });
-            // Package 7 tells the browser of the failed creation (measured at 2332efbb, #1170).
+            // The browser is told of the failed creation (#1170).
             context.publish("session.failed", yield* now, { message: created.reason });
             yield* context.deliver({ type: "call.lost" });
 
@@ -568,9 +560,7 @@ export function realtimeHost(
             if (procedure !== null) context.procedureCommand(procedure, at);
 
             // Once live, until the first reply was asked for, every command is the opening's.
-            // Package 7 tells the browser of its opening's dispatch, or of its failure, as below
-            // (`sendOpening` in `worker/providers/openaiRealtime/session.ts`, measured at 2332efbb,
-            // #1170).
+            // The browser is told of the opening's dispatch, or of its failure, as below (#1170).
             if (!replied && !sentNow && !openingUnsent && context.lifecycle()?.phase === "live") {
               openingUnsent = true;
               context.publishAfterPass("session.failed", at, {

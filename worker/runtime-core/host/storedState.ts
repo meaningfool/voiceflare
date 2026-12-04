@@ -203,8 +203,8 @@ const RecordChange = Schema.Struct({
 
 /**
  * The Start's diagnostics context (`runtimeDiagnosticsContextSchema` in
- * `worker/shared/contracts/runtimeStart.ts`), which every runtime and execution record carries, as
- * package 7 merges it (#1156): each field the Start named.
+ * `worker/shared/contracts/runtimeStart.ts`), which every runtime and execution record carries
+ * (#1156): each field the Start named.
  */
 const DiagnosticsContext = Schema.Struct({
   surface: Schema.optionalKey(Schema.String),
@@ -246,7 +246,7 @@ const Start = Schema.Struct({
 const Call = Schema.Struct({ callId: Schema.String });
 
 /**
- * A run id answered "not accepted" before any Run started here: package 7's acceptance fence,
+ * A run id answered "not accepted" before any Run started here: the acceptance fence,
  * which refuses every later Start on this object (`applicationStartup.ts`, `runtimeAcceptance.ts`).
  */
 const Fence = Schema.Struct({ runId: Schema.String });

@@ -25,8 +25,7 @@ import { strictProblems } from "./strict.ts";
 export { Schema };
 
 /**
- * The closing's cap when a design's input sets none (D5, #1227), the same value Product's
- * settlement cutoff allows for the closing.
+ * The closing's cap when a design's input sets none (D5, #1227).
  */
 export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 
@@ -95,7 +94,7 @@ export type Frozen<Value> = Value extends readonly (infer Item)[]
     : Value;
 
 /**
- * The input contract: its versioned name, as the Lab or Product sends it and the catalog finds
+ * The input contract: its versioned name, as the application sends it and the catalog finds
  * the design by, and the strict schema the Run applies at creation (D11).
  */
 export type InputContract<Input> = Readonly<{

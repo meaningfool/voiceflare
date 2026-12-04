@@ -16,26 +16,25 @@
  * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
  * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30).
  *
- * A Stop carries the end reason package 7 gives the request that asked for it (D12): `/complete`
- * names it, and Product's required stop gives `runtime_failed`; `runtime.ending` names the source
- * package 7 gives each cause. As in package 7, `/complete` before the Run is live changes nothing:
- * the Run goes on to start or fails at its starting bound. A required stop or an acceptance query
- * for a Run never accepted here stores package 7's fence, so no later Start is accepted.
+ * A Stop carries the end reason of the request that asked for it (D12): `/complete` names it,
+ * and an application's required stop gives `runtime_failed`; `runtime.ending` names each cause's
+ * source. `/complete` before the Run is live changes nothing: the Run goes on to start or fails at
+ * its starting bound. A required stop or an acceptance query for a Run never accepted here stores
+ * a fence, so no later Start is accepted.
  *
  * The frozen result is delivered to whoever started the Run (D27): each attempt the Lifecycle
- * records goes out after the pass's write, in package 7's formats (`result.ts`, `delivery.ts`),
- * and its outcome comes back to the inbox naming the attempt. The alarm waits for the attempts it
- * started, so a failed attempt is caught and answered, and the alarm never throws for it: the
- * Lifecycle's `DeliveryRetry` timer is the only retry schedule. Each change of the transcript
- * goes out as a live revision, best effort. Every diagnostic is of a kind the catalog declares
- * (`diagnosticCatalog.ts`), under package 7's names wherever the core holds the same fact. The Run's
- * log opens with what ran (`run.started`), and each pass has a record naming the provider
+ * records goes out after the pass's write, in the delivery contract's formats (`result.ts`,
+ * `delivery.ts`), and its outcome comes back to the inbox naming the attempt. The alarm waits for
+ * the attempts it started, so a failed attempt is caught and answered, and the alarm never throws
+ * for it: the Lifecycle's `DeliveryRetry` timer is the only retry schedule. Each change of the
+ * transcript goes out as a live revision, best effort. Every diagnostic is of a kind the catalog
+ * declares (`diagnosticCatalog.ts`). The Run's log opens with what ran (`run.started`), and each
+ * pass has a record naming the provider
  * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
  * only took in a fragment of a provider message has none. Diagnostics stay in the Run's log: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
- * `outward.ts`), and no application is told the startup stages
- * (`docs/plans/runtime-diagnostics.md`, slice 4). Each failure the `/connection` operation
- * answers, a refusal or a defect, is recorded as package 7's `runtime.start_failed`; a Start that
+ * `outward.ts`), and no application is told the startup stages. Each failure the `/connection`
+ * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`; a Start that
  * failed before its Run was created keeps that record in the object's log (#1243).
  *
  * Piece: host
@@ -111,7 +110,7 @@ class AuthorizationFailed extends Data.TaggedError("AuthorizationFailed")<{
   readonly cause: unknown;
 }> {}
 
-/** Package 7's envelope: the event's name, when it was observed, the Run and its session. */
+/** A browser event's envelope: the event's name, when it was observed, the Run and its session. */
 type BrowserEventEnvelope = {
   event: string;
   observedAt: string;
@@ -119,14 +118,13 @@ type BrowserEventEnvelope = {
   sessionId?: string;
 };
 
-/** One browser event, in package 7's envelope. */
+/** One browser event, in its envelope. */
 export type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
 
 /**
- * A browser event's data as package 7 streams it (`#recordControllerEventRaw` in
- * `worker/runtime/interviewFinalizationRepository.ts`, measured at 87e5b04c, #1160): every string
- * in it, however deep, has its secrets redacted (`redactSecrets`), such as a transcript, an id or
- * a Stop's source; the envelope's own fields are not.
+ * A browser event's data as the stream carries it: every string in it, however deep, has its
+ * secrets redacted (`redactSecrets`), such as a transcript, an id or a Stop's source; the
+ * envelope's own fields are not.
  */
 function streamedData<Data extends object>(data: Data): Readonly<Record<string, RedactableData>> {
   const redacted = redactSecrets(data);
@@ -137,8 +135,7 @@ function streamedData<Data extends object>(data: Data): Readonly<Record<string, 
 }
 
 /**
- * Whether package 7 counts the Run as live for a degradation: while live or ending, as live and
- * closing both are there.
+ * Whether the Run counts as live for a degradation: while live, closing or ending.
  */
 function degradable(phase: Phase): boolean {
   return phase === "live" || phase === "closing" || phase === "ending";
@@ -163,7 +160,7 @@ function isClosingLimitation(warning: string): warning is ClosingLimitation {
   return closingLimitations.some((limitation) => limitation === warning);
 }
 
-/** What a Stop answers, as package 7's `/complete` does. */
+/** What a Stop answers, as `/complete` does. */
 export type StopAnswer = Readonly<{
   accepted: boolean;
   ending: boolean;
@@ -174,10 +171,9 @@ export type StopAnswer = Readonly<{
 }>;
 
 /**
- * A failure the `/connection` operation answered, which the Run records as package 7's
- * `runtime.start_failed` (`#recordStartFailure` in `worker/runtime/interviewRuntimeController.ts`,
- * deleted with package 7 in e98006c9): the code and status answered, whether it was a refusal or
- * a defect, the acceptance answered, and a defect's message.
+ * A failure the `/connection` operation answered, which the Run records as
+ * `runtime.start_failed`: the code and status answered, whether it was a refusal or a defect, the
+ * acceptance answered, and a defect's message.
  */
 export type ConnectionFailure = Readonly<{
   runId: string;
@@ -246,7 +242,7 @@ export type HostedRun = Readonly<{
   connectionFailed(failed: ConnectionFailure): Effect.Effect<void>;
 }>;
 
-/** How long readiness waits for its receipt, as package 7 waits (`deliverInterviewReadiness`). */
+/** How long readiness waits for the application's receipt. */
 const readinessBoundMs = 4_000;
 
 /** The diagnostics context's fields, in the order the Start contract declares them. */
@@ -270,13 +266,12 @@ function diagnosticsContextOf(request: RuntimeStartRequest): StoredDiagnosticsCo
   return context;
 }
 
-/** Package 7's bound on one record's payload, in bytes of its JSON. */
+/** The bound on one record's payload, in bytes of its JSON. */
 const payloadBytes = 4_000;
 
 /**
- * A record's payload JSON as package 7 keeps it (`#record` in `worker/runtime/runtimeEvents.ts`,
- * measured at 87e5b04c, #1158): the whole payload, context included, goes through package 7's
- * sanitizer (`sanitizeDiagnosticPayload`: secrets redacted, every string's whitespace collapsed
+ * A record's payload JSON as the log keeps it: the whole payload, context included, goes through
+ * the sanitizer (`sanitizeDiagnosticPayload`: secrets redacted, every string's whitespace collapsed
  * and cut at 500 characters, arrays cut at 8 items, sensitive fields such as `text`, `transcript`
  * or `instructions` dropped), and a payload whose JSON still exceeds 4,000 bytes is replaced by
  * `{ diagnosticOmitted: true, reason: "payload_size" }`.
@@ -422,7 +417,7 @@ function runOn<Raw, Command>(
     let endingPublished = false;
     let completedPublished = false;
 
-    /** The transcript's revision and transcribed commits, as package 7 tells them (`result.ts`). */
+    /** The transcript's revision and transcribed commits, as `result.ts` tells them. */
     let ledger = emptyLedger;
     /** The source the last Stop's request named, for `runtime.ending` (D12). */
     let stopSource: string | null = null;
@@ -506,9 +501,9 @@ function runOn<Raw, Command>(
         const lifecycle = run?.stored.lifecycle;
 
         if (lifecycle === undefined) return;
-        // Package 7's Realtime Run counts as live once its side connection opens, before the
-        // browser's audio is ready (measured at 87e5b04c, #1160); the core goes live only once
-        // both are in (D20), so what the execution observes counts from its connection on.
+        // A Realtime Run counts as live for a degradation once its side connection opens, before
+        // the browser's audio is ready; the core goes live only once both are in (D20), so what
+        // the execution observes counts from its connection on.
         const connected = lifecycle.phase === "starting" && lifecycle.readiness.execution;
 
         if (connected || degradable(lifecycle.phase)) liveDegraded(named, at);
@@ -535,8 +530,8 @@ function runOn<Raw, Command>(
     };
 
     /**
-     * The first startup stage the Run does not show as reached, as package 7's
-     * `runtime.start_failed` names it (`startFailureStage`): `runtimeAccepted` with no Run, then
+     * The first startup stage the Run does not show as reached, as `runtime.start_failed` names
+     * it: `runtimeAccepted` with no Run, then
      * `providerCreated` until the execution names its session, `liveAt` until the Run went live.
      */
     const unreachedStage = () => {
@@ -632,7 +627,7 @@ function runOn<Raw, Command>(
         });
       });
 
-    /** A live transcript revision, best effort: its outcome changes nothing (package 7's). */
+    /** A live transcript revision, best effort: its outcome changes nothing. */
     const deliverRevision = (record_: Run<Raw, Command>["stored"]["record"], revision_: number) =>
       Effect.gen(function* () {
         const kept = start;
@@ -649,14 +644,13 @@ function runOn<Raw, Command>(
         );
       });
 
-    /** The degradation kinds already recorded: package 7 records each once per Run. */
+    /** The degradation kinds already recorded: each is recorded once per Run. */
     const degraded = new Set<string>();
 
     /**
-     * A failure as package 7's `runtime.live_degraded` names it (`recordLiveDegradation` in
-     * `worker/runtime/runtimeEvents.ts`), once per kind. Its callers record it only while package
-     * 7's Run is live (`degradable`). Its text is kept as package 7 keeps a diagnostic's, as every
-     * record's payload is (`diagnostics.ts`).
+     * A failure as `runtime.live_degraded` names it, once per kind. Its callers record it only
+     * while the Run counts as live (`degradable`). Its text is kept as every record's payload is
+     * (`diagnostics.ts`).
      */
     const liveDegraded = (named: Degradation, at: number) => {
       if (degraded.has(named.kind)) return;
@@ -945,8 +939,7 @@ function runOn<Raw, Command>(
         return drain;
       });
 
-    // The readiness callback (package 7's `deliverInterviewReadiness`): a failed Product start
-    // stops the Run.
+    // The readiness callback: an application whose own start failed stops the Run.
     const readiness = (liveAt: number) =>
       Effect.gen(function* () {
         const kept = start;
@@ -970,7 +963,7 @@ function runOn<Raw, Command>(
             Effect.catch(() => Effect.succeed(null)),
           );
 
-        // Package 7 answers a failed Product start with its required stop: `runtime_failed`.
+        // An application's failed start is answered as its required stop: `runtime_failed`.
         if (disposition?.runId === kept.runId && disposition.disposition === "failed") {
           stopSource = "application_startup_failed";
           yield* send({ source: "browser", kind: "stop", cause: "runtime_failed" });
@@ -1044,7 +1037,7 @@ function runOn<Raw, Command>(
       });
 
     /**
-     * Whether this Run was accepted, as package 7's `resolveProductAcceptance` answers it. With
+     * Whether this Run was accepted, as an application's acceptance query asks. With
      * no Run here, the answer is final: the fence is stored at once, in the same synchronous step,
      * so no later Start for this run id is accepted (`applicationStartup.ts`, `runtimeAcceptance.ts`).
      */
@@ -1246,7 +1239,7 @@ function runOn<Raw, Command>(
           yield* requireRun(runId);
           const before = run?.stored.lifecycle.phase ?? null;
 
-          // Before the Run is live, package 7's `/complete` changes nothing: the Run goes on to
+          // Before the Run is live, `/complete` changes nothing: the Run goes on to
           // start or fails at its starting bound.
           if (before === "starting")
             return {
@@ -1256,7 +1249,7 @@ function runOn<Raw, Command>(
               conflict: false,
               state: stateOf(),
             };
-          // Package 7 ignores an outside request to end as the agent before the interviewer side
+          // An outside request to end as the agent is ignored before the interviewer side
           // has closed; once closing, the closing's own reason is kept whatever the Stop names.
           const ignored = endReason === "agent_requested_end" && before === "live";
 
@@ -1318,7 +1311,7 @@ function runOn<Raw, Command>(
         Effect.gen(function* () {
           const acceptance = yield* resolveAcceptance(runId);
 
-          // Product's required stop ends an accepted Run as package 7 ends it: `runtime_failed`.
+          // An application's required stop ends an accepted Run as `runtime_failed`.
           if (acceptance === "accepted") {
             stopSource = "application_startup_failed";
             yield* send({ source: "browser", kind: "stop", cause: "runtime_failed" });

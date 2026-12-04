@@ -1,7 +1,7 @@
 /**
- * The host's operations: package 7's controller operations, as Runtime's Worker calls them over
- * the Run controller's typed RPC methods (`worker/runtimeHost.ts`), with package 7's replies,
- * statuses and codes (`docs/operations/interview-result-delivery.md`). Each runs one Effect whose
+ * The host's operations: the Run controller's operations, as Runtime's Worker calls them over
+ * its typed RPC methods (`worker/runtimeHost.ts`), with their replies, statuses and codes. Each
+ * runs one Effect whose
  * only failure is `RuntimeRefused`: a declared failure refuses with its status and code; anything
  * else is logged once with its full Cause and refused as a defect, `runtime_controller_failed`.
  * The diagnostics read answers only where the entry hosts the log's reader, as the local Runtime
@@ -39,7 +39,7 @@ type Answer<Value> = Effect.Effect<Value, RuntimeRefused>;
 
 /**
  * The Run controller's RPC methods, one per operation on its Run, which Runtime's Worker calls
- * for Product and Lab (`worker/runtimeProductMethods.ts`).
+ * for its applications (`worker/runtimeRunMethods.ts`).
  */
 export type RunControllerMethods = {
   /** A Start, already decoded and checked against its delivery target by Runtime's Worker. */
@@ -64,14 +64,14 @@ export type RunControllerMethods = {
 };
 
 /**
- * A Stop as package 7's `/complete` reads it: its end reason, and its source when it names one
+ * A Stop as `/complete` reads it: its end reason, and its source when it names one
  * (`browser_request` unless it does); the host maps the reason to the Stop's cause and reports the
  * source in `runtime.ending` (`hostRun.ts`).
  */
 const decodeStop = Schema.decodeUnknownEffect(
   Schema.Struct({
     endReason: Schema.Literals(runtimeEndReasons),
-    // Package 7 reads a source only when it is nonempty text, and ignores any other value.
+    // A source counts only when it is nonempty text; any other value is ignored.
     source: Schema.optionalKey(
       Schema.NonEmptyString.pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
     ),
@@ -80,7 +80,7 @@ const decodeStop = Schema.decodeUnknownEffect(
 
 const decodePresence = Schema.decodeUnknownEffect(Schema.Boolean);
 
-/** A decode, refused with package 7's code. */
+/** A decode, refused with the operation's code. */
 function decoded<Owned, Failure>(
   decode: Effect.Effect<Owned, Failure>,
   code: string,
@@ -123,7 +123,7 @@ const answered = <Value>(
     ),
   );
 
-/** A run id as package 7 reads it: its text without surrounding space, never empty. */
+/** A run id as the operations read it: its text without surrounding space, never empty. */
 const requiredRunId = (runId: string | undefined) => {
   const trimmed = runId?.trim() ?? "";
 
@@ -138,10 +138,10 @@ export function hostOperations(
   reader: Option.Option<RunDiagnosticReader["Service"]>,
 ): RunControllerMethods {
   /**
-   * A Start or a repeated exchange: package 7's `/connection`. Each failure it answers is
+   * A Start or a repeated exchange: `/connection`. Each failure it answers is
    * recorded as `runtime.start_failed` (`hostedRun.ts`): a refusal with the code and status it
-   * answers, and a defect, logged once with its full Cause, with its message and package 7's
-   * defect answer.
+   * answers, and a defect, logged once with its full Cause, with its message and the defect
+   * answer.
    */
   const connection = (
     runId: string,

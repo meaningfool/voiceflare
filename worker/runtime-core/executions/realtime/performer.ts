@@ -2,10 +2,9 @@
  * The Realtime execution: Performers that hold the Realtime state in memory and expose its two
  * faces, Translate and Carry out (R12). An execution is built from its settings, which choose its
  * turn detection and whether the participant may interrupt; OpenAI speaks only through its model.
- * It may report package 7's Realtime result warnings
- * (`worker/providers/openaiRealtime/warnings.ts`) under the same names, and the one package 7's
- * Runtime gives when the session closes with an answer awaiting its transcript, or when the
- * closing's farewell reply fails after its audio began (D22). A fresh
+ * It may report the Realtime result warnings (`worker/providers/openaiRealtime/warnings.ts`)
+ * under the same names, and the ones given when the session closes with an answer awaiting its
+ * transcript, or when the closing's farewell reply fails after its audio began (D22). A fresh
  * Performer after a restart knows only what the stored handle keeps (R12).
  *
  * Piece: executions/realtime
@@ -38,7 +37,7 @@ export function realtimeExecution(
 }
 
 /**
- * Package 7's Realtime result warnings, copied from `realtimeResultWarnings` in
+ * The Realtime result warnings, copied from `realtimeResultWarnings` in
  * `worker/providers/openaiRealtime/warnings.ts`, which this folder may not import; a test fails
  * if the two differ. Speech after Ending closed input may leave the final answer incomplete, a
  * repeated speech start makes it ambiguous, and a side connection that closed unexpectedly or was
@@ -51,22 +50,19 @@ export const realtimeResultWarnings = [
 ] as const;
 
 /**
- * Package 7's Runtime warns of a session closed while an answer committed still awaited its
- * transcript (`reconcileProviderClosureWarnings` in `worker/runtime/conversationObserve.ts`, its
- * active input item). Only the Realtime Performer knows that answer: it reports the warning with
- * the release's answer.
+ * The warning of a session closed while an answer committed still awaited its transcript. Only
+ * the Realtime Performer knows that answer: it reports the warning with the release's answer.
  */
 const closedWithPendingInput = "session_closed_with_pending_input";
 
 /**
- * Package 7's Runtime warns that output leaked past the end when a farewell closing reply fails
- * after its audio began (`reply_delivery_started` in `worker/runtime/conversationObserve.ts`,
- * which observes that closing inside its own Ending); only the Realtime Performer knows the reply
- * ended on its own while its audio played (#1154).
+ * The warning that output leaked past the end when a farewell closing reply fails after its
+ * audio began; only the Realtime Performer knows the reply ended on its own while its audio
+ * played (#1154).
  */
 const closingLeaked = "post_end_output_leaked";
 
-/** Realtime with package 7's default settings. */
+/** Realtime with its default settings. */
 export const defaultRealtime = realtimeExecution(defaultRealtimeSettings);
 
 function performerOf(state: RealtimeState): Performer<RealtimeRaw, RealtimeCommand> {

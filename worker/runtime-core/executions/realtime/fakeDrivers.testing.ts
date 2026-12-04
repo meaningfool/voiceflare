@@ -2,9 +2,9 @@
  * Test support: fakes of Realtime's drivers. The real ones create and hang up the OpenAI call and hold its side
  * connection, send each command as its provider operation and deliver what comes back to the
  * inbox as raw messages; turn detection is OpenAI's. They decide nothing and never sequence
- * (R9). These fakes build the message sequences package 7's side connection delivers,
- * in the shapes its receipts and provider events read (`worker/providers/openaiRealtime/
- * receipts.ts`, `providerEvents.ts`), which tests feed to the inbox.
+ * (R9). These fakes build the message sequences the side connection delivers, in the shapes
+ * the provider's events read (`worker/providers/openaiRealtime/providerEvents.ts`), which tests
+ * feed to the inbox.
  *
  * Piece: executions/realtime (test support)
  * Implements: none
@@ -14,7 +14,7 @@
 import type { UsageReading } from "../contract/usage.ts";
 import type { HangupStatus, RealtimeRaw, ResponseStatus, SessionUpdate } from "./messages.ts";
 
-/** OpenAI's account of an operation, read by package 7's decoder: none used, by default. */
+/** OpenAI's account of an operation, read by the provider's decoder: none used, by default. */
 export const noUsage: UsageReading = { status: "valid", observations: [] };
 
 /** The call driver: the call exists and its side connection is open. */

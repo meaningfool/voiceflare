@@ -7,10 +7,9 @@
  *
  * Part of the execution contract:
  *
- * - Result warnings (D22): an execution reports the warnings it declares, package 7's under the
- *   same names, with what gives rise to them: speech after Ending closed input with the speech,
- *   from Translate; what Ending's release cannot observe when the release starts, from Carry
- *   out, as package 7's release reports it. The Record keeps them.
+ * - Result warnings (D22): an execution reports the warnings it declares, with what gives rise
+ *   to them: speech after Ending closed input with the speech, from Translate; what Ending's
+ *   release cannot observe when the release starts, from Carry out. The Record keeps them.
  * - Usage (D29): a usage event whenever a provider reports consumption (`usage.ts`). The one
  *   that settles an output's reply also names the output and its output tokens (#1273).
  * - Final-input evidence: the outcome of settling the last answer names the commit that holds it.
@@ -25,7 +24,7 @@
  *   words it does not have yet: a restart before the output ends or is cut loses them, and the
  *   result names the gap (decided on #1148).
  * - An output's whole text, once known before the output ends, is reported, so a restart before
- *   the end keeps it (decided on #1148), as package 7 keeps it then. Realtime reports none.
+ *   the end keeps it (decided on #1148). Realtime reports none.
  * - An output the provider cut on its own, before it played to its end, is reported cut, with the
  *   text it had then: the Record marks it cut and keeps that text (X3, #10). OpenAI's Realtime
  *   WebRTC call clears the audio playing when it hears speech, even with `interrupt_response` off.
@@ -41,7 +40,7 @@ export type { ResultWarning };
 /** How the execution reports one of Ending's operations: done, failed, or unknown. */
 export type EndingOutcome = "done" | "failed" | "uncertain";
 
-/** How the last answer settled, when the execution can tell (package 7's final-input facts). */
+/** How the last answer settled, when the execution can tell (the final-input facts). */
 export type Settlement = "settled" | "nothing_to_settle" | "ambiguous" | "transcription_failed";
 
 export type DriverEvent =
@@ -56,7 +55,7 @@ export type DriverEvent =
     }>
   /**
    * The participant's first words of a commit not yet made were heard: the Record keeps the
-   * commit's place, so words that never get committed leave it pending, as package 7's item.
+   * commit's place, so words that never get committed leave it pending.
    */
   | Readonly<{
       source: "driver";
@@ -78,7 +77,7 @@ export type DriverEvent =
   | Readonly<{
       source: "driver";
       kind: "participant_started_speaking";
-      /** Package 7's result warnings this speech gives rise to (D22). */
+      /** The result warnings this speech gives rise to (D22). */
       warnings: readonly ResultWarning[];
     }>
   | Readonly<{
@@ -151,7 +150,7 @@ export type DriverEvent =
        * or, when it did not come out, the one whose words it waited for.
        */
       commitId: string | null;
-      /** Package 7's result warnings the operation gives rise to (D22). */
+      /** The result warnings the operation gives rise to (D22). */
       warnings: readonly ResultWarning[];
     }>
   | Readonly<{

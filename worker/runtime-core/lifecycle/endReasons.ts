@@ -1,25 +1,25 @@
 /**
  * End reasons and closing warnings: the Lifecycle sets the end reason from what caused the end;
  * designs never supply it (D12). A `close` in the time-limit pass ends with `timebox_reached`,
- * any other with `agent_requested_end`. A Stop carries its cause, the end reason package 7 gives
- * the outside request that asked for it: the participant's Stop (`participant_stopped`), a page
- * that left (`participant_disconnected`), an application whose own start failed
- * (`runtime_failed`, Product's required stop); that reason ends a Run stopped while starting or
- * live. The reasons, warnings and outcomes are package 7's
- * lists, imported one-way from `worker/shared/runtimeControllerCallback.ts`, never copied.
+ * any other with `agent_requested_end`. A Stop carries its cause, the end reason of the outside
+ * request that asked for it: the participant's Stop (`participant_stopped`), a page that left
+ * (`participant_disconnected`), an application whose own start failed (`runtime_failed`, its
+ * required stop); that reason ends a Run stopped while starting or live. The reasons, warnings
+ * and outcomes are the delivery contract's lists, imported one-way from
+ * `worker/shared/runtimeControllerCallback.ts`, never copied.
  *
  * Once closing has set the reason, it is kept: a later Stop, failure, restart, cutoff or the end of
  * a presence grace that started while live ends the closing early and adds the warning that says
  * why the closing was not heard (R8, D20, D22); a participant who left is treated as one who
  * stopped. When the closing's final output is a reply left to finish rather than a farewell (the
- * input sets none), the warning is package 7's `agent_output_not_fully_delivered` whatever the
+ * input sets none), the warning is `agent_output_not_fully_delivered` whatever the
  * cause. After the final output has played (during the margin) the closing was heard, so no
  * warning is added (#1018).
  *
- * The outcome Product receives is completed with the end reason when the participant, the time
- * limit or the interviewer ended the Run, and interrupted otherwise. A provider failure that ends
- * a closing interrupts it too, with the reason kept, as package 7 interrupts a Conversation whose
- * Runtime failed before its Ending, whatever the execution and the design (#1154).
+ * The outcome the application receives is completed with the end reason when the participant,
+ * the time limit or the interviewer ended the Run, and interrupted otherwise. A provider failure
+ * that ends a closing interrupts it too, with the reason kept, whatever the execution and the
+ * design (#1154).
  *
  * Piece: lifecycle
  * Implements: D12, D20, D21, D22, R8
@@ -33,8 +33,8 @@ import type {
 export type { RuntimeEndReason, RuntimeTerminalOutcome, RuntimeWarning };
 
 /**
- * What a Stop names as its cause: the end reason package 7 gives the request that asked for it
- * (`/complete` with its end reason, or Product's required stop as `runtime_failed`). Never
+ * What a Stop names as its cause: the end reason of the request that asked for it (`/complete`
+ * with its end reason, or an application's required stop as `runtime_failed`). Never
  * `agent_requested_end`: only the interviewer side ends a Run as the agent (D12).
  */
 export type StopCause = Exclude<RuntimeEndReason, "agent_requested_end">;
@@ -87,7 +87,7 @@ export function outcomeFor(reason: RuntimeEndReason): RuntimeTerminalOutcome {
   return reason === "runtime_failed" ? "failed" : "ended";
 }
 
-/** The end reasons Product counts as a completed interview; any other interrupts it. */
+/** The end reasons that count as a completed Run; any other interrupts it. */
 const completingReasons = [
   "participant_stopped",
   "timebox_reached",

@@ -23,7 +23,7 @@ import type { Act, Run, RunMemory, Stored } from "./pass.ts";
 export type StartSpec<State, Input, Timer, Raw, Command> = Readonly<{
   design: Design<State, Input, Timer>;
   execution: Execution<Raw, Command>;
-  /** The design's input as the Lab or Product sent it; the design's contract parses it. */
+  /** The design's input as the application sent it; the design's contract parses it. */
   input: unknown;
   now: number;
 }>;

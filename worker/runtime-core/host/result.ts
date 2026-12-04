@@ -1,21 +1,21 @@
 /**
- * The result in package 7's formats, built from the Record and the Lifecycle's times: the
- * transcript turns and their revision (`worker/shared/runtimeTranscriptSnapshot.ts`), and the
- * terminal result Lab and Product store (`src/browser/runtimeTerminalResult.ts`).
+ * The result in the delivery contract's formats, built from the Record and the Lifecycle's
+ * times: the transcript turns and their revision (`worker/shared/runtimeTranscriptSnapshot.ts`),
+ * and the terminal result an application such as Lab stores
+ * (`src/browser/runtimeTerminalResult.ts`).
  *
  * - Turns: each transcript entry, in the Record's order, whose text holds more than whitespace,
- *   with its text as the provider gave it. Package 7 keeps provider-final text as given for the
- *   snapshot's digest and creates no turn for blank text (`asFinalTranscript` in
+ *   with its text as the provider gave it: the snapshot's digest reads provider-final text as
+ *   given, and blank text makes no turn (`asFinalTranscript` in
  *   `worker/providers/openaiRealtime/providerEvents.ts`). Since #1273 each turn also carries its
  *   step, its ids and its flags, and an interviewer turn its output tokens, which link its words to
  *   its records in the Run's diagnostic log; the result carries the Runtime's version.
- * - Revision: how many times the turns changed, one Record change at a time, as package 7 counts
- *   its transcript revisions (`observeTranscript` in `worker/runtime/conversationObserve.ts`).
+ * - Revision: how many times the turns changed, one Record change at a time.
  * - A Run that never went live failed to start: its result names only when it ended and its
  *   usage. One that went live completed, with the end reason, when the participant, the time
  *   limit or the interviewer ended it, and was interrupted otherwise, or when a provider failure
  *   ended its closing, as the Lifecycle's end says (D12, #1154).
- * - Completeness: incomplete for package 7's reasons, under its names (`incompleteReasons`).
+ * - Completeness: incomplete for the reasons `incompleteReasons` names.
  * - Warnings: none. They stay with the Runtime, in the controller state's completion
  *   (`outward.ts`) and the Run's diagnostics (D22).
  *
@@ -36,7 +36,7 @@ import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import { createRecord, recordStep, type RecordInput, type RecordState } from "../record/record.ts";
 
 /**
- * The Record's transcript as package 7's turns, each with its step, ids and flags (#1273): a
+ * The Record's transcript as the delivered turns, each with its step, ids and flags (#1273): a
  * participant turn its commit and whether it was ignored, an interviewer turn its output, the
  * reply id and output tokens the execution reported for it, null while unknown, and whether it
  * was cut.
@@ -72,7 +72,7 @@ export function transcriptTurns(record: RecordState): readonly RuntimeTranscript
 }
 
 /**
- * What package 7 tells of the transcript that the Record does not: its revision. It follows the
+ * What the delivered transcript tells that the Record does not: its revision. It follows the
  * Record's changes as they were filed, so a Record rebuilt from its stored changes tells the same.
  */
 export type TranscriptLedger = Readonly<{ revision: number }>;
@@ -126,14 +126,11 @@ function canonicalUsage(usage: RuntimeUsageAggregate): RuntimeUsageAggregate {
 }
 
 /**
- * Why the transcript is incomplete, under package 7's names and in its order
- * (`readTranscriptIncompleteReasons` in `worker/runtime/conversationObserve.ts`); none when it is
- * complete.
+ * Why the transcript is incomplete, in this order; none when it is complete.
  *
  * - `conversation_evidence_gap`: a restart during the closing left it uncertain what was said
- *   (`closing_recovery_uncertain`), as package 7 marks the gap with that limitation; or a restart
- *   lost an interviewer output that had produced words before the Record had its text (decided
- *   on #1148; package 7 gives this reason on Realtime, with the reply's item pending).
+ *   (`closing_recovery_uncertain`); or a restart lost an interviewer output that had produced
+ *   words before the Record had its text (decided on #1148).
  * - A participant commit with no words, in commit order: pending until its transcription comes
  *   back, failed once it came back with none (`observeTranscriptProof`).
  * - `final_input_unresolved`: settling the last answer did not come out, there was input to
@@ -179,7 +176,7 @@ export function incompleteReasons(
 }
 
 /**
- * The frozen result in package 7's terminal format, with the snapshot its transcript was
+ * The frozen result in the terminal result's format, with the snapshot its transcript was
  * delivered as and the version of the Runtime that accepted the Run, null when the platform
  * named none (#1273); null while the Record has not frozen. The version is the one the Start
  * kept, so every attempt sends the same result, even from a Runtime deployed since.

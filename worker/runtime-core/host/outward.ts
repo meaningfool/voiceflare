@@ -4,12 +4,12 @@
  * 2026-11-23): the Run's phase as the Lifecycle names it (D23), and while live the design's own
  * step label (`conversation`). The closing is the phase `closing`, saying
  * whether it speaks a farewell; its outputs are filed under the step label `closing` (D28), which
- * the browser is not told. Lab and the attendee page stop the microphone when the closing starts.
+ * the browser is not told. Lab's page stops the microphone when the closing starts.
  * Runtime's records name where the interview stands the same way (#1257, `conversationPosition`).
  * The stream carries only the declared live events (`liveEventNames`).
- * The completion keeps package 7's names: outcome, end reason and warnings (D12, D22). Only the
- * controller state and the live completion event carry it; the result delivered to Lab and
- * Product (`result.ts`) has no warnings.
+ * The completion names the outcome, end reason and warnings (D12, D22). Only the controller
+ * state and the live completion event carry it; the result delivered to the application
+ * (`result.ts`) has no warnings.
  *
  * Piece: host
  * Implements: D23, D28
@@ -20,8 +20,8 @@ import { closingOutputId, timerAt, type LifecycleState } from "../lifecycle/life
 import type { DeliveredResult } from "../record/result.ts";
 
 /**
- * The live stream's events, the only ones a page's event stream carries
- * (`docs/plans/runtime-diagnostics.md`, slice 4): the execution's session and provider events and
+ * The live stream's events, the only ones a page's event stream carries: the execution's
+ * session and provider events and
  * the Runtime's live state, ending and completion. Diagnostics never go on the stream; the Run's
  * log keeps them (`diagnosticLog.ts`).
  */
@@ -90,7 +90,7 @@ export function hasBegunEnding(lifecycle: LifecycleState): boolean {
   );
 }
 
-/** Package 7's `runtime.ending` payload. */
+/** The `runtime.ending` payload. */
 export type EndingPayload = Readonly<{
   endReason: RuntimeEndReason;
   source: string;
@@ -100,9 +100,9 @@ export type EndingPayload = Readonly<{
 }>;
 
 /**
- * Package 7's `runtime.ending` payload. A closing whose final output was heard ends as an
- * agent's graceful completion; every other end stops at once. Its source is package 7's for the
- * end's cause; a Stop's is the source the request that asked for it named (`stopSource`).
+ * The `runtime.ending` payload. A closing whose final output was heard ends as an agent's
+ * graceful completion; every other end stops at once. Its source is the end cause's
+ * (`sourceOf`); a Stop's is the source the request that asked for it named (`stopSource`).
  */
 export function endingPayload(
   lifecycle: LifecycleState,
@@ -132,8 +132,7 @@ export function failedEndingPayload(now: number): EndingPayload {
 }
 
 /**
- * Package 7's `runtime.ending` source for each cause (`interviewFinalizationFSM.ts`,
- * `interviewFinalizationCoordinator.ts`, `interviewRuntimeController.ts`): a Stop's is its
+ * The `runtime.ending` source for each cause: a Stop's is its
  * request's, `/complete`'s `browser_request` unless it names another; the time limit's is the
  * timebox alarm; the interviewer's finish is its completion; a failure is the session's, lost or
  * failed; a design's fault is the conversation's; a restart loses the session; browser audio
@@ -162,8 +161,9 @@ function sourceOf(cause: string, stopSource: string | null): string {
 
 /**
  * The completion that the controller state and the live completion event
- * (`runtime.controller_completed`) carry: the frozen result's outcome, end reason and warnings, in package 7's shape. It is not the
- * result delivered to Lab and Product (`terminalResult` in `result.ts`), which has no warnings.
+ * (`runtime.controller_completed`) carry: the frozen result's outcome, end reason and warnings.
+ * It is not the result delivered to the application (`terminalResult` in `result.ts`), which has
+ * no warnings.
  */
 export type Completion = Readonly<{
   runId: string;
@@ -193,7 +193,7 @@ export function controllerPhase(lifecycle: LifecycleState): ControllerPhase {
   return lifecycle.phase === "delivered" ? "ended" : lifecycle.phase;
 }
 
-/** The controller state package 7 answers `/state`, `/presence` and `/complete` with. */
+/** The controller state the Run answers `/state`, `/presence` and `/complete` with. */
 export type ControllerState = {
   runId: string;
   phase: ControllerPhase;
@@ -205,7 +205,7 @@ export type ControllerState = {
   presence: { graceUntil?: number; mediaPresent?: boolean };
   completion?: Completion;
   /**
-   * Package 7's delivery summary: whether the frozen result is still being delivered, from when
+   * The delivery summary: whether the frozen result is still being delivered, from when
    * the Run ends until delivery concludes.
    */
   callback: Readonly<{ pending: boolean }>;

@@ -2,13 +2,13 @@
  * The side driver's reading of OpenAI's server events: each event the side connection delivers
  * becomes the raw message Translate reads (`messages.ts`), or nothing when Translate has no use
  * for it. The usage OpenAI reports with a response's end and with a participant transcription is
- * read through package 7's decoders (`worker/providers/openaiRealtime/usage.ts`), naming the
+ * read through the provider's decoders (`worker/providers/openaiRealtime/usage.ts`), naming the
  * models the Run's settings chose. The driver decides nothing (R9): it only reads.
  *
  * Every message keeps the id OpenAI gave its server event (`event_id`), or null when it gave none
- * readable, so a pass's record can name the event it handled (`docs/plans/runtime-diagnostics.md`).
+ * readable, so a pass's record can name the event it handled (`run.pass`).
  *
- * OpenAI adds fields to its events independently of EventPulse, so the reading is tolerant of
+ * OpenAI adds fields to its events independently of voiceflare, so the reading is tolerant of
  * fields it does not need and refuses only an event whose needed fields are missing or wrong.
  *
  * Piece: executions/realtime
@@ -27,9 +27,8 @@ const text = Schema.String;
 const id = Schema.NonEmptyString;
 
 /**
- * OpenAI's id for the server event. An event without a readable one is still read, as package 7
- * reads a provider event id (`asOptionalIdentifier`): trimmed, and absent unless it is a non-blank
- * string.
+ * OpenAI's id for the server event. An event without a readable one is still read: the id is
+ * trimmed, and absent unless it is a non-blank string.
  */
 const eventId = Schema.optionalKey(
   Schema.Trim.check(Schema.isNonEmpty()).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
@@ -147,7 +146,7 @@ type ServerEvent = typeof serverEvent.Type;
 const decodeServerEvent = Schema.decodeUnknownOption(serverEvent);
 
 /**
- * The side connection's reader for one Run: each server event, as package 7's decoder parsed it
+ * The side connection's reader for one Run: each server event, as the provider's decoder parsed it
  * (`parseRealtimeEvent`), read into Translate's raw message, naming the models the Run's settings
  * chose; none for a message Translate has no use for, which the driver skips.
  */

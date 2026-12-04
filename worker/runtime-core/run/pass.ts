@@ -101,7 +101,7 @@ export type PassReport = Readonly<{
   stages: readonly StageId[];
   fault: DesignFault | null;
   /**
-   * The provider failure this pass heard, so a host can name it as package 7's diagnostics do:
+   * The provider failure this pass heard, so a host can name it in its diagnostics:
    * its code, or null for a lost connection; null when the pass heard none.
    */
   failure: Readonly<{ code: string | null }> | null;
@@ -615,7 +615,7 @@ function recordStage<Raw, Command>(
       : null;
 
   const event = s1.event;
-  // Warnings in the order they arose, as package 7 adds them (D22): those the execution reports
+  // Warnings in the order they arose (D22): those the execution reports
   // with its event, then what the Lifecycle adds, then those that carrying out its directives
   // gives rise to.
   const reported = event !== null && "warnings" in event ? event.warnings : [];

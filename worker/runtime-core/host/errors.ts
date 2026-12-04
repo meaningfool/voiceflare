@@ -1,7 +1,6 @@
 /**
- * The host's declared request failures, each carrying package 7's public code, and the status
- * package 7 answers it with (`worker/runtime/interviewRuntimeController.ts`,
- * `requestFailureStatus`). The edge maps each by its tag; anything undeclared is a defect.
+ * The host's declared request failures, each carrying its public code, and the status it is
+ * answered with. The edge maps each by its tag; anything undeclared is a defect.
  *
  * Piece: host
  * Implements: none
@@ -22,7 +21,7 @@ export class RequestConflict extends Data.TaggedError("RequestConflict")<{
 }> {}
 
 /**
- * The delivery target was refused, with package 7's status for its code, or the application did
+ * The delivery target was refused, with the status for its code, or the application did
  * not answer its authorization (`runtime_delivery_unavailable`, 503, #1243), with the reason.
  */
 export class DeliveryRefused extends Data.TaggedError("DeliveryRefused")<{

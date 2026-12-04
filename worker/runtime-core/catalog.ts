@@ -17,7 +17,7 @@ import { startRun, type Started } from "./run/start.ts";
 
 export type ExecutionName = "realtime";
 
-/** A design's input as Start carries it: JSON, in package 7's Start contract. */
+/** A design's input as Start carries it: JSON, in the Start contract. */
 export type DesignInput = InterviewExecution["agentInput"];
 
 export type CatalogEntry = Readonly<{

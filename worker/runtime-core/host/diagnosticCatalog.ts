@@ -1,24 +1,21 @@
 /**
  * The diagnostic catalog: every kind of record a Run's diagnostic log holds, declared once, with
- * its payload's schema and its version (`docs/plans/runtime-diagnostics.md`, slice 2). The log is
+ * its payload's schema and its version. The log is
  * closed: recording a kind this catalog does not declare, or a payload its schema does not
  * accept, fails type-checking (`DiagnosticPayload`). A payload holds no participant's words and
  * no prompt text.
  *
  * The catalog lists every kind with its version and what one record says. The payload schemas of
- * the kinds the host records itself are declared here (`hostDiagnostics`), from the interview's
+ * the kinds the host records itself are declared here (`hostDiagnostics`), from the design's
  * own declarations where it has one. An execution declares its own kinds' payloads
- * (`worker/providers/openaiRealtime/diagnostics.ts`), and so does the voice Gate (`worker/shared/contracts/gateTestOptions.ts`); the catalog takes
- * their types alone, so a Runtime build holds no code of an execution it does not offer, nor a
- * local build's options (`scripts/check-runtime-bundle.ts`). A compile-time proof keeps the list
- * and the payloads naming the same kinds.
+ * (`worker/providers/openaiRealtime/diagnostics.ts`), and so does the voice Gate
+ * (`worker/shared/contracts/gateTestOptions.ts`); the catalog takes their types alone, so a
+ * Runtime build holds no code of an execution it does not offer, nor a local build's options. A
+ * compile-time proof keeps the list and the payloads naming the same kinds.
  *
  * Every kind is at version 2: the log of #1271 wrote each record at version 1, whatever its kind,
  * so a reader tells the two apart while both are kept. A kind whose payload changes takes the
  * next version.
- *
- * The readers' guide (`docs/operations/run-diagnostics.md`) lists every kind with its fields,
- * generated from this catalog (`scripts/run-diagnostics-guide.ts`).
  *
  * Piece: host
  * Implements: D15

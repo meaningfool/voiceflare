@@ -1,7 +1,6 @@
 /**
  * Usage as an execution reports it (D29): whenever a provider reports consumption, Translate
- * reports a usage event, in package 7's terms (`ConversationUsageEvidence` in
- * `worker/runtime/runtimeUsage.ts`, which this folder may not import):
+ * reports a usage event:
  *
  * - `expected`: an operation started that will report usage, under its key;
  * - `satisfied`: the operation settled with these entries, possibly none; a `pendingKey` names
@@ -9,9 +8,9 @@
  * - `unavailable`: the operation settled, but its usage is unknown;
  * - `uncertain`: usage may have gone unreported, outside any one operation.
  *
- * The Record keeps it; the Design, the Lifecycle and Carry out ignore it. The entries are
- * package 7's usage entries (`RuntimeUsageObservation`), each naming its component, provider,
- * model, measure and unit.
+ * The Record keeps it; the Design, the Lifecycle and Carry out ignore it. The entries are the
+ * terminal result's usage entries (`RuntimeUsageObservation`), each naming its component,
+ * provider, model, measure and unit.
  *
  * Piece: executions/contract
  * Implements: D29
@@ -45,9 +44,9 @@ export type UsageEvidence =
 export type OutputUsage = Readonly<{ outputId: string; outputTokens: number | null }>;
 
 /**
- * What a driver read of a provider's account of one operation, through package 7's decoder of
- * that provider's usage: its entries, or `invalid` when the account was missing or not one the
- * decoder accepts (package 7's `RuntimeUsageNormalization`).
+ * What a driver read of a provider's account of one operation, through the decoder of that
+ * provider's usage: its entries, or `invalid` when the account was missing or not one the decoder
+ * accepts.
  */
 export type UsageReading =
   | Readonly<{ status: "valid"; observations: readonly RuntimeUsageObservation[] }>

@@ -5,8 +5,8 @@
  * notion of steps (R8). Moves are a type parameter: it passes them through and cannot look
  * inside them.
  *
- * - Starting: the execution must connect within package 7's start budget, then browser audio
- *   must be ready within package 7's media deadline, or the Run fails (D20). Both in, the Run
+ * - Starting: the execution must connect within the start budget, then browser audio must be
+ *   ready within the media deadline, or the Run fails (D20). Both in, the Run
  *   goes live and the Design's opening moves are released (D4); the time limit and the presence
  *   deadline start then.
  * - Live: `close` enters closing: input closes, the cutoff comes from the declared allowance, the
@@ -20,22 +20,22 @@
  * - Closing ends at the final output played plus the margin (D18) or at the cutoff, whichever
  *   comes first; `closing_cutoff_exhausted` is added only when the final output had not played,
  *   and the reason is kept (R8). A provider failure that ends the closing keeps the reason and
- *   interrupts the interview, as package 7's (D12, #1154).
- * - Ending has its own cutoff: what is still outstanding then fails with package 7's timeout
- *   warnings and the Run ends (D19). Every warning is package 7's (D22).
+ *   interrupts the interview (D12, #1154).
+ * - Ending has its own cutoff: what is still outstanding then fails with timeout warnings and the
+ *   Run ends (D19, D22).
  * - A restart ends the Run (D14) and is handled before any deadline that fell due while the
  *   Runtime was down (D21); Ending's directives then go to a fresh Performer. One while live
  *   warns that the final input may be incomplete once Ending's settlement of the last answer has
- *   an outcome, as package 7's does when it gives that final input up.
+ *   an outcome.
  * - Every deadline is one of the Lifecycle's typed timers, stored here through its codec; it
  *   reaches the Run only as a timer fired on the one clock, and only the Lifecycle interprets it
  *   (R11, D26).
- * - Presence, as package 7's (D20): the presence deadline is set 15 s after the Run goes live,
+ * - Presence (D20): the presence deadline is set 15 s after the Run goes live,
  *   and each browser presence report, live or closing, moves it to 15 s after that report,
  *   unless the report says the participant's media is absent and the previous report already
  *   did. Running out ends a live Run with `participant_disconnected`, and ends a closing like
  *   Stop, with the reason kept (R8). When it falls due at exactly the time limit, the time limit
- *   is handled first, as package 7 gives it the tie: the time limit is armed before the
+ *   is handled first: the time limit is armed before the
  *   presence deadline, and each renewal stores the presence deadline after it.
  * - The execution handle is the Run's own execution's, kept as the execution reports it until
  *   the Run ends (R12).
@@ -43,7 +43,7 @@
  *   before it goes out, with a `DeliveryRetry` timer set for when the next attempt would be due
  *   had this one failed at its 4 s bound, so an attempt lost with the Runtime is sent again on
  *   D27's schedule and never counted twice. A temporary failure moves that timer to 2 s after the
- *   attempt, doubling up to 8 s, as package 7's bounded publication retries; retries stop 30 s
+ *   attempt, doubling up to 8 s; retries stop 30 s
  *   after the result froze (expired), and a permanent refusal stops them at once (blocked). An
  *   outcome answers only the attempt it names. Each attempt's own bound is the delivery driver's
  *   (R11). The status is stored with the Run (D27).
@@ -101,32 +101,31 @@ import {
 /** The margin after the final output has played before the closing ends (D18, #1018). */
 export const marginMs = 2_000;
 
-/** Ending's cutoff: package 7's finalization window (D19). */
+/** Ending's cutoff: the finalization allowance (D19). */
 export const endingCutoffMs = runtimeFinalizationAllowanceMs;
 
-/** The execution connects within package 7's start budget, counted from the Run's creation. */
+/** The execution connects within the start budget, counted from the Run's creation. */
 export const startingBudgetMs = applicationStartupBudgetMs;
 
 /**
- * Browser audio is ready within package 7's media deadline, counted from the execution's
- * connection (`liveEvidenceAt + 15_000` in `worker/runtime/interviewFinalizationRepository.ts`).
+ * Browser audio is ready within the media deadline, counted from the execution's connection.
  */
 export const browserAudioDeadlineMs = 15_000;
 
-/** Package 7's `browserPresenceGraceMs` (`worker/runtime/interviewStartupCoordinator.ts`). */
+/** The presence grace: how long the Run waits for the browser's next presence report. */
 export const presenceGraceMs = 15_000;
 
 /**
- * Package 7's bounded publication retries (`worker/runtime/runtimePublicationOutbox.ts`): the
- * first retry waits 2 s, each next one twice as long, at most 8 s.
+ * The bounded delivery retries: the first retry waits 2 s, each next one twice as long, at most
+ * 8 s.
  */
 export const deliveryRetryFirstMs = 2_000;
 export const deliveryRetryMaxMs = 8_000;
 
-/** Retries stop this long after the result froze: package 7's result delivery grace. */
+/** Retries stop this long after the result froze: the result delivery grace. */
 export const deliveryLimitMs = resultDeliveryGraceMs;
 
-/** One delivery attempt's bound: package 7's callback attempt timeout (`callbackAttemptTimeoutMs`). */
+/** One delivery attempt's bound. */
 export const deliveryAttemptMs = 4_000;
 
 /** The identity the Lifecycle gives the closing's output, so it can recognize its playback. */
@@ -152,7 +151,7 @@ export type End = Readonly<{
   outcome: RuntimeTerminalOutcome;
   cause: string;
   /**
-   * Whether Product receives the interview as interrupted rather than completed (D12): the end
+   * Whether the application receives the Run as interrupted rather than completed (D12): the end
    * reason is not one of completion, or a provider failure ended the closing (#1154).
    */
   interrupted: boolean;
@@ -187,7 +186,7 @@ export type LifecycleState = Readonly<{
   delivery: Delivery | null;
   /** When the Run went live, or null while it never did. */
   liveAt: number | null;
-  /** When the Run began to end: it entered Ending (package 7's `endingStartedAt`). */
+  /** When the Run began to end: it entered Ending. */
   endingAt: number | null;
 }>;
 
@@ -384,7 +383,7 @@ function becomeReady<M>(
   if (state.phase !== "starting") return unchanged(ready);
 
   if (!readiness.browserAudio || !readiness.execution) {
-    // Connected, waiting for browser audio: package 7's media deadline replaces the budget.
+    // Connected, waiting for browser audio: the media deadline replaces the budget.
     if (readiness.execution && !state.readiness.execution)
       return unchanged(
         withTimer(
@@ -440,7 +439,7 @@ function connected<M>(
 /**
  * A browser presence report, live or closing (D20): the presence deadline moves to 15 s after it,
  * unless the media is absent and the previous report already said so, which keeps the deadline
- * the first absence set (`#recordPresence` in `worker/runtime/interviewRuntimeController.ts`).
+ * the first absence set.
  */
 function presenceReported<M>(
   state: LifecycleState,
@@ -543,10 +542,10 @@ function finalOutputPlayed<M>(
 }
 
 /**
- * A Stop, carrying the end reason package 7 gives the request that asked for it (D12): from
+ * A Stop, carrying the end reason of the request that asked for it (D12): from
  * starting or live that reason ends the Run; a closing keeps its own and ends early (R8). A Stop
  * because the application's own start failed (`runtime_failed`) during Ending notes that the
- * Runtime failed while finalizing, as package 7 does, unless the Run was already failing.
+ * Runtime failed while finalizing, unless the Run was already failing.
  */
 function stopped<M>(
   state: LifecycleState,
@@ -679,11 +678,9 @@ const restartCause = describeCause({ kind: "restart" });
 /**
  * A restart while live lost the session that held the last answer before Ending could settle it:
  * once Ending's settlement of the last answer has an outcome, whatever the fresh execution could
- * still tell, the final input may be incomplete, as package 7's drain gives up a final input whose
- * settlement no session carried (`settleFinalInputAtDrain` in
- * `worker/runtime/conversationObserve.ts`). The warning arises with that outcome, as package 7's
- * arises when it gives the final input up: after a release whose start reports what the side
- * connection may have missed, and before the release's answer (D22). A restart while closing
+ * still tell, the final input may be incomplete: no session carried its settlement. The warning
+ * arises with that outcome: after a release whose start reports what the side connection may
+ * have missed, and before the release's answer (D22). A restart while closing
  * comes after the closing settled the last answer, and its own warning says what is uncertain.
  */
 function lostWithRestart(
@@ -758,7 +755,7 @@ function operationSettled<M>(
   );
 }
 
-/** Ending's cutoff (D19): what is still outstanding fails with package 7's timeout warnings. */
+/** Ending's cutoff (D19): what is still outstanding fails with timeout warnings. */
 function endingCutoff<M>(state: LifecycleState, context: LifecycleContext): LifecycleOutput<M> {
   if (state.phase !== "ending") return unchanged(state);
   const outstanding = state.attempts.filter((attempt) => attempt.status === "sent");
@@ -928,8 +925,8 @@ function attemptDelivery<M>(
 /**
  * A restart (D14, D21). Starting or live, the Run ends; closing, it ends early with the reason
  * kept. In Ending, a fresh Performer knows only the handle: what needs the lost playback state
- * (cancelling the reply, stopping output) is settled as uncertain, which leaves no warning, as
- * in package 7, and the rest (settling the last answer, discarding later input, releasing) goes
+ * (cancelling the reply, stopping output) is settled as uncertain, which leaves no warning, and
+ * the rest (settling the last answer, discarding later input, releasing) goes
  * again as the next attempt, for the fresh Performer to answer from what the handle keeps (R12).
  * After the end, the frozen result is delivered again.
  */

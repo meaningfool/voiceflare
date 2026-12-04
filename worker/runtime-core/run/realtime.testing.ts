@@ -7,7 +7,7 @@
  * when that turn detection interrupts responses, cancels, clears, commits and hangs up. Once its
  * side connection is gone, as after a restart, the side driver answers every command it is
  * given as unavailable; the call is still hung up. Replies record the instructions and tools they started
- * from. Inputs are package 7's own samples, whose wording no model receives, or placeholders.
+ * from. Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none

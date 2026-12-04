@@ -1,5 +1,5 @@
 /**
- * The voice Gate's test option (#1059) on the host, as package 7's sessions applied it: only a
+ * The voice Gate's test option (#1059) on the host: only a
  * local build selects it (`worker/runtimeLocalConfiguration.ts`), and only the full Runtime
  * (`worker/runtime.ts`) plugs it into its host (`gateLayer`). A deployed Runtime has none, and
  * no interview input or Start names it. A Run under it records `gate.test_options` once, as it
@@ -7,7 +7,7 @@
  *
  * - `noTools`: no tools and no tool choice; the instructions are unchanged.
  *
- * The option is applied at the provider's edge, where package 7's sessions applied it: the Run
+ * The option is applied at the provider's edge: the Run
  * and its execution see a provider that offers no tools, as the provider would.
  *
  * Piece: host

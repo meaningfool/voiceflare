@@ -12,7 +12,7 @@
  *   running other than one waiting for that reply; any other is cancelled before it is heard, and
  *   so is one of a procedure the closing or Ending abandoned, or one already cut. This is what
  *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
- * - X3, D9: every turn detection keeps `interrupt_response` off, as package 7's does: OpenAI
+ * - X3, D9: every turn detection keeps `interrupt_response` off: OpenAI
  *   cancels no reply when the participant starts speaking, and the Run's interruption setting
  *   decides. When it allows interruption, speech over the interviewer has Carry out cut the
  *   output playing (its reply cancelled, its audio cleared), the Record marks it cut, and the
@@ -25,7 +25,7 @@
  *   came back, with words or failed, the item is deleted from OpenAI's conversation, so no later
  *   reply hears it. The deletion waits for the transcription so that the Record keeps the words.
  *   In closing, input is closed and nothing is cut.
- * - X4: every tool call is answered at once with package 7's fixed output, before any next reply.
+ * - X4: every tool call is answered at once with a fixed output, before any next reply.
  *   A reply Carry out asks for keeps the tools of the session OpenAI acknowledged: every update
  *   is acknowledged before a procedure asks, and none goes out until OpenAI creates the reply.
  * - X5, D13: one procedure at a time, written as data. A `speak` lets the output in flight
@@ -45,19 +45,18 @@
  * - R10: none of this is a design's: every design gets the same interruption, tool answering,
  *   closing and Ending.
  * - Ending: input closes, nothing new starts, and each operation becomes its commands and waits
- *   for its answer, as package 7's Ending translation sends them (`session.ts`). From then on a
+ *   for its answer. From then on a
  *   lost side connection no longer fails the Run, speech no longer counts as the last answer once
  *   the settlement closed input, and a close after the release is expected (D22).
- * - The last answer, as package 7's input closure settles it: speech still buffered is committed;
+ * - The last answer, as input closure settles it: speech still buffered is committed;
  *   with none, the answer committed before Ending whose transcript has not arrived is the last
  *   one, and nothing is committed. With neither, the buffer is still committed, and the call is
  *   not held for it: an item it creates counts only when participant speech started since the
  *   last commit (Translate, #1244). While either is still to be heard over the side connection,
- *   the call stays up: it is hung up once settling has an outcome, as package 7 releases the
- *   session once its final input settled. A `Wait` bounds that wait at package 7's drain
- *   checkpoint, 9 s after Ending started (X8, D26): its expiry fails the settlement, timed out,
- *   and the call is hung up with the answer still pending, as package 7 releases the session at
- *   that checkpoint, leaving the last second of Ending's cutoff (D19) for the hang-up's answer.
+ *   the call stays up: it is hung up once settling has an outcome. A `Wait` bounds that wait at
+ *   the drain checkpoint, 9 s after Ending started (X8, D26): its expiry fails the settlement,
+ *   timed out, and the call is hung up with the answer still pending, leaving the last second of
+ *   Ending's cutoff (D19) for the hang-up's answer.
  *   Should the Run end first, the call is hung up then. The release reports, as it starts, that
  *   the side connection may have missed events (D22).
  *
@@ -103,15 +102,13 @@ export type Work = Readonly<{
   warnings: readonly ResultWarning[];
 }>;
 
-/** The fixed output every tool call is answered with: package 7's (`conversing.ts`). */
+/** The fixed output every tool call is answered with. */
 const toolAnswer = "{}";
 
 /**
  * How long after Ending starts a held release waits for the words that settle the last answer:
- * package 7's drain checkpoint (`drainCheckpointPeriodMs` in its
- * `interviewFinalizationModel.ts`, deleted at #1080), which released the session with its final
- * input still pending. It leaves the last second of Ending's cutoff (D19) for the hang-up's
- * answer.
+ * the drain checkpoint, which releases the session with its final input still pending. It leaves
+ * the last second of Ending's cutoff (D19) for the hang-up's answer.
  */
 export const lastAnswerWaitMs = 9_000;
 
@@ -346,9 +343,9 @@ function applyDirective(
     }
 
     case "settle_last_answer": {
-      // Automatic turns stop, then what was heard is committed (package 7's input closure). With
-      // no speech buffered, an answer committed and not yet transcribed is the last one: nothing
-      // is committed, and its transcript settles it, as package 7 waits for its held answer.
+      // Automatic turns stop, then what was heard is committed (input closure). With no speech
+      // buffered, an answer committed and not yet transcribed is the last one: nothing is
+      // committed, and its transcript settles it.
       const held = stopped.state.buffered === null ? stopped.state.awaitingTranscript : null;
       const eventId = `${directiveId}.turns`;
 
@@ -385,8 +382,8 @@ function applyDirective(
     case "release_session": {
       const callId = stopped.state.callId;
 
-      // Events the side connection may have missed are reported as the release starts, as
-      // package 7's release reports them, so the warning holds whether or not the hang-up answers.
+      // Events the side connection may have missed are reported as the release starts, so the
+      // warning holds whether or not the hang-up answers.
       const releasing: Work = {
         ...stopped,
         state: { ...stopped.state, released: true },
@@ -396,7 +393,7 @@ function applyDirective(
       };
 
       // With no side connection, as after a restart, the awaited words cannot arrive. Otherwise
-      // the release waits for them, until package 7's drain checkpoint (X8).
+      // the release waits for them, until the drain checkpoint (X8).
       const awaited = awaitedSettlement(releasing.state);
 
       if (callId !== null && releasing.state.sideOpen && awaited !== null)
@@ -613,7 +610,7 @@ function sendUpdate(
 ): Work {
   if (sameSession(work.state.sent, session)) return work;
 
-  // The closing's update stops automatic turns and removes the tools (package 7's closing).
+  // The closing's update stops automatic turns and removes the tools.
   const update: SessionUpdate =
     turns === "closed"
       ? {

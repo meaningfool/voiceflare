@@ -1,17 +1,16 @@
 /**
- * Realtime's drivers over package 7's provider connections (`worker/providers/openaiRealtime/`):
+ * Realtime's drivers over the provider connections (`worker/providers/openaiRealtime/`):
  *
  * - the call driver creates the OpenAI call the browser joins, with the session the first view
  *   sets up under the Run's prepared settings, reports the call's identity as soon as OpenAI
  *   names it, and hangs the exact call up (`openaiRealtimeDriver.ts`);
  * - the side driver opens the call's side connection, retrying until the starting deadline (D20)
- *   as package 7 does before the Run is live (`sidebandAcquisition.ts`), sends Carry out's client
+ *   before the Run is live (`sidebandAcquisition.ts`), sends Carry out's client
  *   events on it, and delivers each server event it carries, read by `driverMessages.ts`, in
  *   arrival order (R1). Once it is open it never reconnects: a side connection lost while live,
- *   closing or ending is the call lost, as package 7 ends the Run. An error event on it is
- *   delivered as it is (`side.error`), and the connection goes on delivering what it carries, as
- *   package 7 goes on reading it (`#arrive` in `worker/providers/openaiRealtime/session.ts`); its
- *   close, if one follows, is the call lost.
+ *   closing or ending is the call lost. An error event on it is delivered as it is
+ *   (`side.error`), and the connection goes on delivering what it carries; its close, if one
+ *   follows, is the call lost.
  *
  * Drivers decide nothing and never sequence (R9). Their provider I/O is bounded by its own
  * deadlines: the call's creation by the Start's expiry, the side connection by the starting
@@ -44,8 +43,7 @@ import { sideMessageReader } from "./driverMessages.ts";
 import type { ClientEvent, HangupStatus, RealtimeRaw, SessionConfig } from "./messages.ts";
 
 /**
- * A provider failure's text, as package 7 tells it in its `session.failed`
- * (`providerFailureText` in `worker/runtime/providerOutcomes.ts`): the stage and the code, then
+ * A provider failure's text, as `session.failed` tells it: the stage and the code, then
  * OpenAI's status and request id when it gave them.
  */
 function failureText(failure: ProviderOperationFailed["failure"]): string {
@@ -64,7 +62,7 @@ export type CallReply = Readonly<{
 }>;
 
 /**
- * The call created, or why not: the failure's code, and its text as package 7 tells it
+ * The call created, or why not: the failure's code, and its text as `session.failed` tells it
  * (`failureText`, or the code alone for a reply that names no call).
  */
 export type CallCreation =
@@ -185,10 +183,10 @@ function hungUp(status: HangupStatus, timedOut: boolean): RealtimeRaw {
 }
 
 /**
- * One server event's receipt, as package 7 observes it: its summary for the browser's event
+ * One server event's receipt, as the host observes it: its summary for the browser's event
  * stream, its type and compact payload for `realtime.provider_event_observed`, the tool calls it
  * carries, for `runtime.tool_call_handled`, and an OpenAI error's message and code, with whether
- * package 7 records it as the Run's `provider_error` degradation: every error but OpenAI's answers
+ * the host records it as the Run's `provider_error` degradation: every error but OpenAI's answers
  * to Ending's steps (`normalizeProviderRealtimeEvent`).
  */
 export type ProviderObservation = Readonly<{
@@ -212,10 +210,10 @@ export type SideListener = Readonly<{
   opened: (side: SideConnection) => void;
   /** Each raw message, in arrival order. */
   deliver: (raw: RealtimeRaw) => void;
-  /** Each server event's receipt, as package 7 observes it. */
+  /** Each server event's receipt, as the host observes it. */
   observe: (observation: ProviderObservation) => void;
   /**
-   * The connection could not be opened, with the failure's text as package 7 tells it
+   * The connection could not be opened, with the failure's text as `session.failed` tells it
    * (`failureText`); heard before the call lost is delivered.
    */
   refused: (reason: string) => void;
@@ -318,7 +316,7 @@ function attach(
       parsed = parseRealtimeEvent(event.data);
       listener.observe(observationOf(normalizeProviderRealtimeEvent(event.data)));
     } catch {
-      // A frame package 7's decoders cannot read carries nothing Translate reads.
+      // A frame the provider's decoders cannot read carries nothing Translate reads.
       return;
     }
 

@@ -62,7 +62,7 @@ export class HostCatalog extends Context.Service<
   }
 }
 
-/** The host's delivery authorization and transport, as package 7's host provides them. */
+/** The host's delivery authorization and transport. */
 export class HostDelivery extends Context.Service<HostDelivery, RuntimeDelivery>()(
   "runtime-core/host/HostDelivery",
 ) {
@@ -92,7 +92,7 @@ export class HostCredentials extends Context.Service<
           typeof env.OPENAI_API_KEY === "string" && env.OPENAI_API_KEY.length > 0
             ? env.OPENAI_API_KEY
             : null,
-        // Package 7's default hang-up timeout (`DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS`).
+        // The default hang-up timeout.
         hangupTimeoutMs:
           Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 8_000,
         workerVersion: env.VERSION_METADATA?.id ?? null,

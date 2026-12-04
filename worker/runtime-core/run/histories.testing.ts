@@ -12,7 +12,8 @@
  *
  * The trace keeps every pass with the stored state before and after it, and every restart, so the
  * invariants the plan states can be checked over it after the fact. The expected values come from
- * the plan, not from the core: Product's lists of outcomes and end reasons (D12), the phase order
+ * the plan, not from the core: the delivery contract's lists of outcomes and end reasons (D12),
+ * the phase order
  * (D23), 30 s for delivery (D27).
  *
  * The worlds deliver what a provider could: a reply's words only while it is being produced, its
@@ -653,10 +654,10 @@ export const invariants: readonly Invariant[] = [
         if (end === null) return `${where}: no end is set in ${phase}`;
 
         if (!isRuntimeEndReason(end.reason))
-          return `${where}: ${String(end.reason)} is not one of Product's end reasons`;
+          return `${where}: ${String(end.reason)} is not one of the delivered end reasons`;
 
         if (!isRuntimeTerminalOutcome(end.outcome))
-          return `${where}: ${String(end.outcome)} is not one of Product's outcomes`;
+          return `${where}: ${String(end.outcome)} is not one of the delivered outcomes`;
         const first = before.lifecycle.end;
 
         if (first !== null && (first.reason !== end.reason || first.outcome !== end.outcome))

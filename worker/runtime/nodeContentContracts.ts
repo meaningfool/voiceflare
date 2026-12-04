@@ -1,7 +1,6 @@
 /**
- * What a provider connection gives its model, as the interview host's executions prepare it:
- * the instructions, the tools, and a tool call as the provider reports it. The rest of package
- * 7's node contracts went with its runtime (#1080).
+ * What a provider connection gives its model, as the host's executions prepare it: the
+ * instructions, the tools, and a tool call as the provider reports it.
  */
 export type PreparedInstructions =
   | Readonly<{ kind: "literal"; text: string }>

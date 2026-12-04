@@ -8,9 +8,9 @@
  *   view if it changed, then the reply is asked for, tagged with the procedure.
  * - The closing (`closing.ts`).
  *
- * Each turn detection keeps `interrupt_response` off, as package 7's Realtime does: Phase B keeps
- * package 7's non-interruptible microphone, so OpenAI never cuts a reply when the participant
- * starts speaking (D9). While live, OpenAI starts each reply on its own when a turn ends.
+ * Each turn detection keeps `interrupt_response` off, so OpenAI never cuts a reply on its own
+ * when the participant starts speaking: the Run's interruption setting decides (D9). While live,
+ * OpenAI starts each reply on its own when a turn ends.
  *
  * Piece: executions/realtime
  * Implements: D13, X5, X8, D9
@@ -21,16 +21,15 @@ import type { Procedure, ProcedureStep, RealtimeSettings, Turns, ViewSnapshot } 
 
 /**
  * How long OpenAI may take to acknowledge a session update, to create a reply asked for, or to
- * settle the replies being produced. Package 7 bounds a Realtime node only by the interview's
- * deadline; this procedure timeout was set in Phase A at 10 s, and lowered to 5 s in the #1082
- * review so that a stuck interview fails sooner (#1231).
+ * settle the replies being produced. This procedure timeout was set at 10 s, and lowered to 5 s
+ * in the #1082 review so that a stuck interview fails sooner (#1231).
  */
 export const acknowledgementMs = 5_000;
 
 /** How long a commit of the participant's last words may take. */
 export const inputSettleMs = 10_000;
 
-/** The parameters every tool takes: none (package 7's `finishInterviewTool.parameters`). */
+/** The parameters every tool takes: none. */
 const noParameters: ProviderTool["parameters"] = {
   type: "object",
   properties: {},

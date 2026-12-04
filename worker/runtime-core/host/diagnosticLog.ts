@@ -1,8 +1,7 @@
 /**
  * The Run's diagnostic log: every record the Runtime records, kept in the Run's own Durable Object
- * storage, apart from the Run's state tables, so the records outlive the Run's memory
- * (`docs/plans/runtime-diagnostics.md`, slice 1). This module is the log's one home: only it
- * touches its tables (`scripts/check-diagnostic-log.ts`), and the rest of the Runtime can record
+ * storage, apart from the Run's state tables, so the records outlive the Run's memory. This
+ * module is the log's one home: only it touches its tables, and the rest of the Runtime can record
  * and cannot read. No Run decision, delivery or result depends on it, and a write that fails is
  * counted and dropped, never thrown.
  *
@@ -25,7 +24,7 @@
  * `RunDiagnosticLog.off` records nothing at all: the Runtime's tests run once with it.
  *
  * Nothing in the Runtime reads the log. Only the local Runtime's `/diagnostics` route does, for
- * the voice suite's evidence (`docs/plans/runtime-diagnostics.md`, slice 4): its entry hosts the
+ * the voice suite's evidence (`tests/voice/lab.ts`): its entry hosts the
  * log as `RunDiagnosticLog.readable`, which also provides `RunDiagnosticReader`, and production's
  * hosts it without one, so its route answers nothing.
  *

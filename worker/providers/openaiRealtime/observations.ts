@@ -2,9 +2,8 @@ import type { ConversationToolInvocation } from "../../runtime/nodeContentContra
 import type { ConversationUsageEvidence } from "../../runtime/runtimeUsage.ts";
 
 /**
- * What the Realtime kit reads from OpenAI's events, as package 7's runtime received them
- * (`interviewFinalizationModel.ts` until #1080, which defined these types): each observation in
- * the order the side connection carried it. The interview host's Realtime driver reads them
+ * What the Realtime provider connection reads from OpenAI's events: each observation in the
+ * order the side connection carried it. The host's Realtime driver reads them
  * (`worker/runtime-core/executions/realtime/driverMessages.ts`).
  */
 export type ProviderResponseTerminalStatus = "completed" | "cancelled" | "failed" | "incomplete";

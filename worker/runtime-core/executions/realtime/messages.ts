@@ -1,23 +1,23 @@
 /**
- * What Realtime's drivers deliver to the inbox and what Carry out sends them, after package 7's
- * Realtime kit (`worker/providers/openaiRealtime/`). Two drivers:
+ * What Realtime's drivers deliver to the inbox and what Carry out sends them, over the provider
+ * connections (`worker/providers/openaiRealtime/`). Two drivers:
  *
  * - call: creates the OpenAI Realtime call the browser joins, with the session its first view
  *   sets up; opens its side connection; hangs the exact call up to release it
- *   (`openaiRealtimeDriver.ts`, `callHangup.ts`).
+ *   (`openaiRealtimeDriver.ts`).
  * - side: the call's side connection. It sends OpenAI's client events and delivers its server
- *   events, in the shapes package 7 sends (`providerCommands.ts`) and reads (`receipts.ts`,
- *   `providerEvents.ts`). On the WebRTC call, `output_audio_buffer.stopped` is the output played
+ *   events, in the shapes the provider connections send (`providerCommands.ts`) and read
+ *   (`providerEvents.ts`). On the WebRTC call, `output_audio_buffer.stopped` is the output played
  *   at the browser, `output_audio_buffer.cleared` its audio cleared, and
  *   `conversation.item.truncated` an item of its output cut short at what had played.
  *
  * The provider keeps the conversation: no request carries history.
  *
  * The side driver reads OpenAI's usage of each response and of each participant transcription
- * through package 7's decoders (`usage.ts`: `normalizeRealtimeUsage`,
+ * through the provider's decoders (`usage.ts`: `normalizeRealtimeUsage`,
  * `normalizeTranscriptionUsage`), so a message carries its usage as read. A command it cannot
- * send, because no side connection is open (as after a restart, when package 7's kit answers
- * `sideband_unavailable`), comes back as `side.unavailable` under the command's event id.
+ * send, because no side connection is open (as after a restart), comes back as
+ * `side.unavailable` under the command's event id.
  *
  * Piece: executions/realtime
  * Implements: none
@@ -25,7 +25,7 @@
 
 import type { UsageReading } from "../contract/usage.ts";
 
-/** OpenAI's turn detection, as package 7's `TurnDetection` (`providerCommands.ts`). */
+/** OpenAI's turn detection, as `TurnDetection` (`providerCommands.ts`). */
 export type TurnDetection = Readonly<{
   type: string;
   eagerness: string;
@@ -33,7 +33,7 @@ export type TurnDetection = Readonly<{
   interrupt_response: boolean;
 }>;
 
-/** A tool as OpenAI receives it: package 7's `PreparedTool`, with its parameters. */
+/** A tool as OpenAI receives it: a `PreparedTool`, with its parameters. */
 export type ProviderTool = Readonly<{
   type: "function";
   name: string;
@@ -65,7 +65,7 @@ export type SessionUpdate = Readonly<{
   }>;
 }>;
 
-/** A reply the Performer asks for, tagged with the procedure that asked (package 7's metadata). */
+/** A reply the Performer asks for, tagged with the procedure that asked (its metadata). */
 export type TrackedResponse = Readonly<{
   type: "response.create";
   event_id: string;
@@ -74,7 +74,7 @@ export type TrackedResponse = Readonly<{
 
 /**
  * The closing reply: its own instructions, a fresh context with no history, no tools and the
- * lowest reasoning, in the default conversation (package 7's `AudioResponseCommand`).
+ * lowest reasoning, in the default conversation (`AudioResponseCommand`).
  */
 export type ClosingResponse = Readonly<{
   type: "response.create";

@@ -5,10 +5,10 @@
  * they go out, and never repeated once done; each attempt has its own directive id, so an
  * outcome for one attempt never settles another (D14).
  *
- * Every warning an operation can leave is package 7's, under package 7's name (D22): what may
- * not be true when it failed, when its outcome is unknown, when the execution's own bound ran
- * out, and at Ending's cutoff, where what is still outstanding fails with package 7's timeout
- * warnings (D19). The execution's own result warnings go to the Record with its events.
+ * Every warning an operation can leave is one of the result's warnings (D22): what may not be
+ * true when it failed, when its outcome is unknown, when the execution's own bound ran out, and
+ * at Ending's cutoff, where what is still outstanding fails with timeout warnings (D19). The
+ * execution's own result warnings go to the Record with its events.
  *
  * The union mirrors `executions/contract/directives.ts`, which this folder may not import; run/
  * hands these to Carry out and the compiler checks that the two agree.
@@ -69,7 +69,7 @@ export type LifecyclePlayback = Readonly<{
 
 type Warnings = Readonly<Record<EndingOperation, readonly RuntimeWarning[]>>;
 
-/** Package 7's terminal warning of each operation: what may not be true when it failed. */
+/** The terminal warning of each operation: what may not be true when it failed. */
 const failureWarnings = {
   cancel_reply: ["post_end_output_leaked"],
   stop_output: ["post_end_output_leaked"],
@@ -79,10 +79,9 @@ const failureWarnings = {
 } as const satisfies Warnings;
 
 /**
- * When the execution cannot say whether the operation took effect, as after a restart: package
- * 7 warns only for the release and for a last answer there was input to settle
- * (`updateEffectOutcome` in `worker/runtime/conversationEnd.ts`); an uncertain cancel, stop or
- * discard leaves no warning of its own.
+ * When the execution cannot say whether the operation took effect, as after a restart: only the
+ * release and a last answer there was input to settle warn; an uncertain cancel, stop or discard
+ * leaves no warning of its own.
  */
 const uncertainWarnings = {
   cancel_reply: [],
@@ -92,7 +91,7 @@ const uncertainWarnings = {
   release_session: ["session_release_uncertain"],
 } as const satisfies Warnings;
 
-/** At Ending's cutoff (D19): package 7's timeout warnings for what is still outstanding. */
+/** At Ending's cutoff (D19): the timeout warnings for what is still outstanding. */
 const cutoffWarnings = {
   ...failureWarnings,
   release_session: ["session_close_unconfirmed"],

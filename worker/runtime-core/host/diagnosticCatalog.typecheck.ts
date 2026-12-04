@@ -20,7 +20,7 @@ export const foreignPayload = () =>
   // @ts-expect-error run.write_failed carries its message, not a reason.
   context.record("run.write_failed", 0, { reason: "<reason>" });
 
-// D15 · a payload never carries package 7's envelope fields
+// D15 · a payload never carries envelope fields such as `visitId`
 export const envelopeField = () =>
   context.record("runtime.tool_call_handled", 0, {
     toolName: "<tool>",
@@ -30,6 +30,6 @@ export const envelopeField = () =>
     state: null,
     outcome: "ignored",
     reason: "not_interpreted",
-    // @ts-expect-error The record's envelope went with package 7.
+    // @ts-expect-error A payload declares no envelope field.
     visitId: null,
   });

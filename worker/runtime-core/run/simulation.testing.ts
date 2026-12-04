@@ -6,10 +6,10 @@
  * rebuilds the Run from the last write (R12, D14). Tests drive executions and designs end to end
  * through it.
  *
- * Its browser reports its presence as package 7's browsers do, every 5 s while the Run is live
- * or closing, with the participant's media present, after whatever else falls due at that time
- * (`presenceHeartbeatIntervalMs` in `src/apps/product/attendee/main.ts`). A test changes what it
- * reports, or stops it, with `presence`.
+ * Its browser reports its presence as the Lab's page does, every 5 s while the Run is live or
+ * closing, with the participant's media present, after whatever else falls due at that time
+ * (`sendPresence` in `src/apps/lab/realtimeClient/openAiLabRealtimeClient.ts`). A test changes
+ * what it reports, or stops it, with `presence`.
  *
  * Piece: run (test support)
  * Implements: none
@@ -75,7 +75,7 @@ export interface Simulation<Raw, Command> {
   presence(report: Readonly<{ mediaPresent: boolean }> | null): void;
 }
 
-/** How often the simulated browser reports its presence, as package 7's browsers do. */
+/** How often the simulated browser reports its presence, as the Lab's page does. */
 const presenceReportEveryMs = 5_000;
 
 const passLimit = 1_000;

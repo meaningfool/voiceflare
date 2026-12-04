@@ -31,7 +31,7 @@ import { readHandle, storedHandle } from "./handle.ts";
 import type { SessionConfig } from "./messages.ts";
 
 /**
- * A Run's settings: the turn detection they choose, package 7's semantic VAD and its eagerness,
+ * A Run's settings: the turn detection they choose, a semantic VAD and its eagerness,
  * and whether the participant may interrupt the interviewer, which Start sets for every
  * execution (D9).
  */
@@ -144,12 +144,12 @@ export type RealtimeState = Readonly<{
   ignoringReply: boolean;
   /**
    * The event ids of the speech starts the side connection has carried, so that a start arriving
-   * again is told apart (package 7's provider event identities, D22).
+   * again is told apart (D22).
    */
   speechStarts: readonly string[];
   /**
    * The item last committed, while its transcript has not arrived: the answer Ending waits for
-   * when no speech is buffered (package 7's held answer, `activeInputItemId`).
+   * when no speech is buffered (the held answer).
    */
   awaitingTranscript: string | null;
   inputClosed: boolean;
@@ -174,7 +174,7 @@ export type RealtimeState = Readonly<{
   sideOpen: boolean;
   /**
    * Events the side connection carried may be missing: it closed when nothing asked for it, or
-   * it was open when the Runtime restarted (package 7's `provider_observation_gap`).
+   * it was open when the Runtime restarted (`provider_observation_gap`).
    */
   observationGap: boolean;
   /** The Run went live, as Carry out was told: only then is there a last answer to settle. */
@@ -182,7 +182,7 @@ export type RealtimeState = Readonly<{
   /**
    * The side connection closed while live, before the closing or Ending closed input: no session
    * carries the settlement of the last answer, so the final input may be incomplete whatever
-   * Ending learns (package 7's drain, `settleFinalInputAtDrain`).
+   * Ending learns.
    */
   lostWhileLive: boolean;
   /** Ending has sent its operations: a closed side connection no longer fails the Run. */
@@ -203,8 +203,8 @@ export type RealtimeState = Readonly<{
 const restoredItem = "restored-input";
 
 /**
- * The turn detection when no setting chooses it (`prepareTurnDetection`): package 7's semantic
- * VAD, with low eagerness in place of its medium (#1231).
+ * The turn detection when no setting chooses it (`prepareTurnDetection`): semantic VAD, with low
+ * eagerness in place of medium (#1231).
  */
 export const defaultRealtimeSettings: RealtimeSettings = {
   turnDetection: { type: "semantic_vad", eagerness: "low" },
@@ -251,7 +251,7 @@ export function initialState(settings: RealtimeSettings): RealtimeState {
 
 /**
  * A fresh Performer's state after a restart: what the stored handle keeps. The side connection
- * is not opened again, as in package 7: the fresh Performer has none, so nothing it would carry,
+ * is not opened again: the fresh Performer has none, so nothing it would carry,
  * such as a transcript, can arrive, and one that was open may have carried events now missing.
  */
 export function restoredState(settings: RealtimeSettings, stored: string | null): RealtimeState {

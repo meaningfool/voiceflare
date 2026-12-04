@@ -7,7 +7,7 @@
  *
  * Waking with a Run in storage is a restart, which the Run handles before any entry runs (D14,
  * D21). The host keeps its own clock and the object's one native alarm (D26, R11), and registers
- * no Alchemy callback (`docs/plans/alchemy-migration.md`, decision 5).
+ * no Alchemy callback.
  *
  * Piece: host
  * Implements: D14, D21
@@ -55,7 +55,7 @@ export type HostLayers = Partial<
 
 /**
  * What the local Runtime hosts beyond production's (`worker/runtime.ts`): the Run's log with its
- * reader, which the local diagnostics read reads (`docs/plans/runtime-diagnostics.md`, slice 4).
+ * reader, which the local diagnostics read reads.
  * Production's entry hosts the log without one, so its read refuses.
  */
 export const localHostLayers: HostLayers = { diagnosticLog: RunDiagnosticLog.readable };

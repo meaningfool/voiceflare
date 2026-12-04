@@ -1,8 +1,8 @@
 /**
- * The Runtime's selections, as package 7's registry offered them and the Runtime worker serves
- * them before any Run (`/_runtime/conversation-selections`, the input check and the connection
- * check; `docs/operations/adding-a-combination.md`): the combinations the Runtime's entry declares
- * (`declaration.ts`), with package 7's ids, names, selections, input contracts, connection
+ * The Runtime's selections, as the Runtime worker serves them before any Run
+ * (`/_runtime/conversation-selections`, the input check and the connection check): the
+ * combinations the Runtime's entry declares (`declaration.ts`), with their ids, names,
+ * selections, input contracts, connection
  * profiles, usage and result warnings, and whether each can start with the Runtime's credentials.
  * The catalog decides which design may run on which execution and checks the input with the
  * design's strict contract, as Start does (D11); each execution prepares the Start's settings as

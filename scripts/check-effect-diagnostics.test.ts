@@ -221,10 +221,10 @@ function crossingProbe(crossing: string) {
 }
 
 const crossingReport = (file: string, line: number, within: string, text: string) =>
-  `${file}:${line} (${within}) ${text}; Runtime and kit code crosses between promises and ` +
+  `${file}:${line} (${within}) ${text}; Runtime and provider code crosses between promises and ` +
   "Effect only at a listed edge (effectEdges).";
 
-describe("Runtime and kit Effect edge", () => {
+describe("Runtime and provider Effect edge", () => {
   it("reports each crossing in every style of Effect code and outside it, in Runtime code only", async () => {
     for (const { code, text } of crossingForms) {
       const root = await temporaryRoot();

@@ -1,6 +1,6 @@
 /**
- * Realtime's closing, built from the farewell (X6, #1025, R7), after package 7's
- * (`worker/providers/openaiRealtime/closing.ts`). Input closes when closing starts (D5): the
+ * Realtime's closing, built from the farewell (X6, #1025, R7). Input closes when closing starts
+ * (D5): the
  * session update that stops automatic turns also removes the tools, and speech still buffered is
  * committed, so the last answer settles before the closing. Realtime cannot speak a given text
  * without its model, so the model repeats the farewell: one reply with its own instructions, the
@@ -21,9 +21,7 @@ import type { Procedure, ProcedureStep } from "./state.ts";
 
 /**
  * The instruction the closing reply is given before its sentence, a blank line between them,
- * approved by the user on 2026-11-05 (#1025). Copied verbatim from package 7's
- * `closingInstruction` (`worker/providers/openaiRealtime/closing.ts` until #1080); a test fails
- * if it changes.
+ * approved by the user on 2026-11-05 (#1025); a test fails if it changes.
  */
 export const closingInstruction =
   "Speak only the following closing message, verbatim. Do not add, omit, or rephrase any words. Do not ask a question, request confirmation, or call a tool.";
@@ -53,7 +51,7 @@ export function closingProcedure(farewell: Farewell): Procedure {
   ]);
 }
 
-/** The closing reply, as package 7 asks for it. */
+/** The closing reply, as Carry out asks for it. */
 export function closingResponse(eventId: string, sentence: string): ClosingResponse {
   return {
     type: "response.create",

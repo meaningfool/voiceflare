@@ -6,14 +6,13 @@
  * names. The Run itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query
- * stores package 7's fence, so no later Start is accepted. The alarm also wakes for the expiry of
+ * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
  * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
  *
  * A Run package 7's runtime stored in the object before the switch-over (#1080) is ended on
  * waking and never resumed: its tables are dropped and its run id fenced (`store.ts`), and a
  * Realtime call it had not ended is hung up, as its Ending would have. Nothing is delivered for
- * it: the switch-over deploys only once no such Run is unfinished
- * (`docs/operations/deployment.md`).
+ * it.
  *
  * Piece: host
  * Implements: D14, D21
@@ -60,7 +59,7 @@ export type HostRunService = Readonly<{
   mediaReady(runId: string): Effect.Effect<void, RequestFailure>;
   /** The browser's media attachment, which the Run's execution accepts or refuses. */
   attach(runId: string, request: Request): Effect.Effect<Response, RequestFailure>;
-  /** The Product's required stop, acknowledged as package 7 acknowledges it. */
+  /** An application's required stop, acknowledged with the Run's acceptance. */
   requiredStop(
     runId: string,
   ): Effect.Effect<Readonly<{ acceptance: "accepted" | "not_accepted" }>, RequestConflict>;
@@ -141,7 +140,7 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     /** The last Run whose Start failed before creating it, which keeps that failure's record. */
     let refused: HostedRun | null = null;
 
-    /** Whatever the Run answers, or what package 7 answers before any Run. */
+    /** Whatever the Run answers, or what the host answers before any Run. */
     const withRun = <A, E>(
       answer: (run: HostedRun) => Effect.Effect<A, E>,
     ): Effect.Effect<A, E | RunNotStarted> =>

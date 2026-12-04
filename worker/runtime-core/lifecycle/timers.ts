@@ -11,7 +11,7 @@
 import { Schema } from "effect";
 
 export const LifecycleTimer = Schema.TaggedUnion({
-  /** The execution connects, then browser audio is ready, within package 7's bounds (D20). */
+  /** The execution connects, then browser audio is ready, within their bounds (D20). */
   Starting: {},
   /** The presence deadline, renewed by browser presence reports (D20). */
   PresenceGrace: {},

@@ -6,7 +6,7 @@
  * (R2, D15). The Record is rebuilt after a restart by replaying its changes on an empty Record.
  *
  * The store counts what it saves for the Run: each transaction or statement that writes, and the
- * bytes of the rows it holds, so the Run's summary can compare its cost with package 7's (D13).
+ * bytes of the rows it holds, so the Run's summary can report its cost (D13).
  *
  * Every row is read through its versioned codec (`storedState.ts`). A row that does not decode
  * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
@@ -94,9 +94,9 @@ export type RunStoreService = Readonly<{
   keepCall(call: StoredCall): void;
   /** Ends a Run whose stored state no longer decodes, so it is never resumed. */
   keepFailure(failure: StoredFailure): void;
-  /** Stores package 7's acceptance fence: no later Start is accepted on this object. */
+  /** Stores the acceptance fence: no later Start is accepted on this object. */
   keepFence(fence: StoredFence): void;
-  /** Whether a fence is stored; its presence alone refuses a Start, as package 7's does. */
+  /** Whether a fence is stored; its presence alone refuses a Start. */
   fenced(): boolean;
   /**
    * Ends a Run package 7 stored here, never resuming it: drops package 7's tables in one
@@ -291,7 +291,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         keep("interview_failure", encodeFailure(failure));
       },
       keepFence(fence) {
-        // The first fence stays: package 7 keeps the first run id it fenced.
+        // The first fence stays: the first run id fenced is kept.
         const row = encodeFence(fence);
         storage.sql.exec("INSERT OR IGNORE INTO interview_fence (id, row) VALUES (1, ?)", row);
         counted(row.length);

@@ -65,7 +65,7 @@ export type CarryOut<Raw, Command> = Readonly<{
   commands: readonly Command[];
   clock: readonly ClockRequest[];
   cut: readonly CutOutput[];
-  /** Package 7's result warnings that carrying out this pass's directives gives rise to (D22). */
+  /** The result warnings that carrying out this pass's directives gives rise to (D22). */
   warnings: readonly ResultWarning[];
 }>;
 
@@ -84,7 +84,7 @@ export interface Execution<Raw, Command> {
   readonly name: string;
   /** Whether the Run lets the participant interrupt the interviewer, which it honours (D9). */
   readonly interruption: Interruption;
-  /** The result warnings it may report: package 7's for this execution, by name (D22). */
+  /** The result warnings it may report, by name (D22). */
   readonly resultWarnings: readonly ResultWarning[];
   create(): Performer<Raw, Command>;
   /** A Performer for a Run that restarted: it knows nothing but the stored handle. */

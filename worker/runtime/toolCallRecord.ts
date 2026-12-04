@@ -8,8 +8,8 @@ const identifier = Schema.NonEmptyString;
 
 /**
  * Where the interview stood, in the live events' vocabulary (#1257): live, the design's step
- * label; in the closing, whether it speaks a farewell. A record stored before #1257 names package
- * 7's state instead, which this reader keeps as stored: `question` does not say which question.
+ * label; in the closing, whether it speaks a farewell. A record stored before #1257 names an
+ * older state instead, which this reader keeps as stored: `question` does not say which question.
  * Lab keeps a Run's records for 30 days, so that variant can go 30 days after the
  * release that ships #1257.
  */
@@ -21,7 +21,7 @@ const stateSchema = Schema.Union([
 /**
  * Where the interview stood when Runtime received the call. For Questions, `context` carries the
  * Question index. Arguments are never stored, only their UTF-8 byte length. Records before #1272
- * also carried package 7's `visitId` and `operationId`, always null; the owned value excludes them.
+ * also carried `visitId` and `operationId`, always null; the owned value excludes them.
  */
 const callFields = {
   toolName: Schema.String,

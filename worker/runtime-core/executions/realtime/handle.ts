@@ -1,15 +1,13 @@
 /**
  * Realtime's execution handle (R12): what a fresh Performer needs to carry out Ending after a
- * restart. The call's id, to hang up that exact call; the two facts package 7's Realtime kit
- * keeps in Runtime's storage for executions (`worker/providers/openaiRealtime/executionState.ts`):
- * whether the participant's speech was buffered and not yet committed, and whether the side
- * connection was open, so that the events it carried during the restart may be missing; and
- * the answer last committed while it still awaits its transcript, by its item, which package 7's
- * Runtime keeps with its final input (`activeInputItemId`), so that Ending knows that answer may
- * be lost and that a commit holds it. The Run stores it as opaque text, through this codec; the
+ * restart. The call's id, to hang up that exact call; whether the participant's speech was
+ * buffered and not yet committed, and whether the side connection was open, so that the events
+ * it carried during the restart may be missing; and the answer last committed while it still
+ * awaits its transcript, by its item, so that Ending knows that answer may be lost and that a
+ * commit holds it. The Run stores it as opaque text, through this codec; the
  * Performer updates it as its reports change these facts.
  *
- * A handle the codec cannot read keeps nothing, as package 7 reads a record it cannot decode:
+ * A handle the codec cannot read keeps nothing:
  * no call to hang up by id, no speech, no answer awaiting its transcript, no open side
  * connection.
  *

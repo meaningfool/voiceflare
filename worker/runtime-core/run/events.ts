@@ -17,7 +17,7 @@ import { lifecycleTimerTags, type LifecycleTimerTag } from "../lifecycle/timers.
 
 export type BrowserEvent =
   | Readonly<{ source: "browser"; kind: "browser_audio_ready" }>
-  /** A Stop, with the end reason package 7 gives the request that asked for it (D12). */
+  /** A Stop, with the end reason of the request that asked for it (D12). */
   | Readonly<{ source: "browser"; kind: "stop"; cause: StopCause }>
   /** The browser is still there; `mediaPresent` says whether the participant's media is (D20). */
   | Readonly<{ source: "browser"; kind: "browser_presence_report"; mediaPresent: boolean }>;

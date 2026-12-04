@@ -1,9 +1,8 @@
 /**
  * The Record's usage account (D29): what each execution reported of its providers' consumption,
- * kept as package 7's Runtime keeps it (`worker/runtime/runtimeUsage.ts`, which this folder may
- * not import): the operations expected to report usage, the ones settled, the entries summed
- * per component, provider, model, measure and unit, and whether usage may be missing. Sealed,
- * it is package 7's `runtimeUsage`: incomplete when an expected operation never settled, when a
+ * kept as the operations expected to report usage, the ones settled, the entries summed per
+ * component, provider, model, measure and unit, and whether usage may be missing. Sealed, it is
+ * the result's `runtimeUsage`: incomplete when an expected operation never settled, when a
  * settled one had unknown usage, or when usage may have gone unreported.
  *
  * The Record declares its own input: the evidence below mirrors the execution contract's, and
@@ -54,7 +53,7 @@ export function addUsage(account: UsageAccount, evidence: readonly UsageEvidence
   return evidence.reduce(applyOne, account);
 }
 
-/** The usage as the result carries it: package 7's `runtimeUsage` (`sealRuntimeUsage`). */
+/** The usage as the result carries it: `runtimeUsage`. */
 export function sealUsage(account: UsageAccount): RuntimeUsageAggregate {
   return {
     completeness: account.incomplete || account.pending.length > 0 ? "incomplete" : "complete",

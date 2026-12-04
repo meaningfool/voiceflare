@@ -1,6 +1,5 @@
 /**
- * The usage declarations check, as package 7 applies it (`admitDeclaredUsage` in
- * `worker/runtime/conversationUsage.ts`): an execution's usage reports keep only the entries
+ * The usage declarations check: an execution's usage reports keep only the entries
  * its providers declare, and a report that carried any other entry marks the Run's usage as
  * possibly incomplete (D29). The core does not model provider declarations, so the host applies
  * the check to every usage event its execution's Translate reports, before the Record files it.

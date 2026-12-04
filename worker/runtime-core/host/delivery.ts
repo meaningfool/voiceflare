@@ -1,9 +1,9 @@
 /**
  * One delivery attempt of the frozen result (D27), over the host's delivery transport
- * (`createRuntimeHostDelivery`, the applications' RPC methods), in package 7's callback formats
- * and with its receipt rules (`worker/runtime/runtimePublicationOutbox.ts`, which this replaces):
+ * (`createRuntimeHostDelivery`, the applications' RPC methods), in the callback formats and with
+ * the receipt rules of the delivery contract:
  *
- * - The transcript goes first, as package 7's version 2 snapshot callback, then the result: the
+ * - The transcript goes first, as the version 2 snapshot callback, then the result: the
  *   terminal result for a Run that went live, or the failed-start result, which carries no
  *   transcript. Both go to the Start's delivery target, to its `recordTranscript` and
  *   `completeRun` methods (`ApplicationCallbacks`, #1104): a Run with a target receives every
@@ -12,13 +12,13 @@
  *   makes the same deliveries, so a receiver that already stored it answers that nothing changed.
  * - A receipt delivers when the receiver says it stored exactly that snapshot or result. A
  *   refusal it would give again (a refusal's status, a contradictory or invalid receipt) is
- *   permanent, as package 7 blocks it; a retryable status (408, 429, 5xx), the deadline and a
+ *   permanent; a retryable status (408, 429, 5xx), the deadline and a
  *   transport failure are temporary.
  * - A transport failure is classified from the properties Cloudflare sets where it sets them:
  *   `overloaded` is temporary, so the receiver gets D27's retries within the limit (decided on
  *   2026-11-06), and `retryable: false` is permanent. On workerd a receiver's exception crosses a
  *   service binding with `remote` and with its own properties, and nothing sets `retryable`, so
- *   such a failure keeps package 7's mapping: temporary.
+ *   such a failure counts as temporary.
  * - A live transcript revision goes out the same way, best effort: its outcome changes nothing.
  *
  * Piece: host
@@ -42,7 +42,7 @@ import type {
 } from "../../shared/runtimeTranscriptSnapshot.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 
-/** What one attempt came to: the Lifecycle's outcome, and package 7's error text when it failed. */
+/** What one attempt came to: the Lifecycle's outcome, and the error's text when it failed. */
 export type AttemptOutcome = Readonly<{ outcome: DeliveryOutcome; error: string | null }>;
 
 /** Where and what to deliver: the Start's target, and the frozen result. */
@@ -80,7 +80,7 @@ const fromFields = (failure: typeof FailureFields.Type): TransportFailure => ({
 /**
  * A failure to reach the receiver, as the platform throws it: an `Error` whose own properties
  * may carry Cloudflare's `overloaded` and `retryable`. Anything else is a failure with nothing
- * more to say, which keeps package 7's mapping (temporary). A thrown value that is not an object,
+ * more to say, which counts as temporary. A thrown value that is not an object,
  * or whose fields are not of these types, throws.
  */
 export function decodeTransportFailure(cause: unknown): TransportFailure {
@@ -112,7 +112,7 @@ const decodeReceipt = Schema.decodeUnknownSync(
 );
 
 /**
- * A receiver's acknowledgement, as package 7 reads it (`readCallbackAcknowledgement`): one of the
+ * A receiver's acknowledgement: one of the
  * receipts above, or refused: an answer that holds neither throws.
  */
 export function decodeCallbackReceipt(answer: unknown) {
@@ -167,7 +167,7 @@ export function deliverResult(
   });
 }
 
-/** One transcript revision, as package 7's version 2 snapshot callback. */
+/** One transcript revision, as the version 2 snapshot callback. */
 export function deliverSnapshot(
   transport: RuntimeDelivery,
   runId: string,
@@ -239,7 +239,7 @@ function callback<Callback extends "recordTranscript" | "completeRun">(
   );
 }
 
-/** A failure to reach the receiver, or package 7's mapping when it says nothing more. */
+/** A failure to reach the receiver, temporary when it says nothing more. */
 function transportFailure(cause: unknown): TransportFailure {
   return Option.match(readFailureFields(cause), {
     onNone: () => ({ message: "callback_failed", permanent: false }),
@@ -284,7 +284,7 @@ function classify(
   )
     return { delivered: true };
 
-  // A contradictory or unknown receipt would be given again: package 7 blocks it.
+  // A contradictory or unknown receipt would be given again: it is permanent.
   return {
     delivered: false,
     error: `callback_${receipt.status ?? "invalid_status"}`,

@@ -66,12 +66,12 @@ export type HostedContext<Raw> = Readonly<{
     at: number,
     payload: DiagnosticPayload<Kind>,
   ): void;
-  /** A browser event in package 7's envelope: one of the live stream's declared events. */
+  /** A browser event in its envelope: one of the live stream's declared events. */
   publish<Data extends object>(name: LiveEventName, at: number, data: Data): void;
   /**
    * A browser event of a command the pass's commands carried out, sent once that pass's own events
-   * are, as package 7 sent its opening's events after the Run's move to live was announced
-   * (measured at 2332efbb, #1170); at once outside a pass's commands.
+   * are, so that the opening's events follow the announcement of the Run's move to live (#1170);
+   * at once outside a pass's commands.
    */
   publishAfterPass<Data extends object>(name: LiveEventName, at: number, data: Data): void;
   /** Records a startup stage as `runtime.startup`. */
@@ -83,11 +83,11 @@ export type HostedContext<Raw> = Readonly<{
   /** A command of the procedure named went out at `at`, for the Run's summary (D13). */
   procedureCommand(procedure: string, at: number): void;
   /**
-   * Records package 7's `runtime.live_degraded` for a failure the execution observed outside the
+   * Records `runtime.live_degraded` for a failure the execution observed outside the
    * Run's events, such as an OpenAI error or an error event on the side connection, once per kind,
    * from the moment the execution connected, while the Run still waits for browser audio, through
-   * live, closing and ending, as package 7's Realtime Run is live from its side connection's
-   * opening (#1160).
+   * live, closing and ending: a Realtime Run counts as live from its side connection's opening
+   * (#1160).
    */
   degrade(named: Degradation, at: number): void;
 }>;
@@ -106,7 +106,7 @@ export type Connected = Readonly<{
 }>;
 
 /**
- * How package 7 names a failure in its `runtime.live_degraded` record: the degradation's kind, the
+ * How a `runtime.live_degraded` record names a failure: the degradation's kind, the
  * source it names, its error text and, for a provider's error, the provider's code.
  */
 export type Degradation = Readonly<{
@@ -128,7 +128,7 @@ export type ToolCallSource = Readonly<{ responseId: string | null; bytes: number
 export type ExecutionHost<Raw, Command> = Readonly<{
   /**
    * Refusals before any Run: the profile's and the selection's execution, the execution
-   * settings, the connection input and the credentials, in package 7's order.
+   * settings, the connection input and the credentials, in that order.
    */
   prepare(request: RuntimeStartRequest): Effect.Effect<PreparedStart<Raw, Command>, StartFailure>;
   /** The execution a stored Start runs on. */
@@ -144,7 +144,7 @@ export type ExecutionHost<Raw, Command> = Readonly<{
   ): Effect.Effect<Connected, StartFailure>;
   /**
    * A repeated exchange's answer, from the Start kept: the first answer's reply and diagnostics,
-   * as package 7 answers a Start whose reply was lost; none while the first is not answered.
+   * for a Start whose reply was lost; none while the first is not answered.
    */
   replay(
     kept: StoredStart,
@@ -164,8 +164,8 @@ export type ExecutionHost<Raw, Command> = Readonly<{
   sessionId(): string | null;
   toolCall(callId: string): ToolCallSource | null;
   /**
-   * Package 7's degradation for a provider failure the Run heard in `phase`: `code` is the
-   * failure's, or null for a lost connection. Null where package 7 records none for that failure.
+   * The degradation for a provider failure the Run heard in `phase`: `code` is the failure's, or
+   * null for a lost connection. Null where none is recorded for that failure.
    */
   degradation(code: string | null, phase: Phase): Degradation | null;
   /** The browser's media attachment request. */
