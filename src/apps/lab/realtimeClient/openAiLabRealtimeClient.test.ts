@@ -272,14 +272,14 @@ describe("Lab application conversation adapter", () => {
     await vi.advanceTimersByTimeAsync(500);
     await ending;
   });
-  it("rejects a retired Conversation, which Lab has no input for, before requesting microphone or signaling", async () => {
+  it("rejects a Conversation Lab has no input for, before requesting microphone or signaling", async () => {
     const h = harness();
     await expect(
       h.client.start({
         runtimeConfig: {
           ...defaultRuntimeConfig,
           selection: {
-            conversation: { id: "goodbye-interview", version: 1 },
+            conversation: { id: "unlisted-interview", version: 1 },
             execution: { id: "realtime", version: 1 },
           },
         },
@@ -395,11 +395,11 @@ describe("Lab application conversation adapter", () => {
       await session.cancel();
     },
   );
-  it("does not stop the microphone on a retired sideband event", async () => {
+  it("does not stop the microphone on a sideband event it does not know", async () => {
     const h = harness();
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
     h.peer.ready();
-    h.source.emit("sideband.goodbye_started");
+    h.source.emit("sideband.unknown_event");
     expect(h.stream.track.readyState).toBe("live");
     expect(h.peer.close).not.toHaveBeenCalled();
     await session.cancel();

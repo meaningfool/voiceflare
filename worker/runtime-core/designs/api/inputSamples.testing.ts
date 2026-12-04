@@ -31,31 +31,6 @@ export const withFarewell = Object.freeze({
   farewell: sampleFarewell,
 });
 
-/**
- * The retired Original and Goodbye inputs, as their former contracts took them: provider-led
- * replaces both and accepts neither.
- */
-export const retiredInputs: Readonly<Record<string, Json>> = Object.freeze({
-  "original-interview-input/v1": {
-    contract: "original-interview-input/v1",
-    interviewingDurationMs: 60_000,
-    interviewing: {
-      instructions: { kind: "literal", text: "Sample instructions." },
-      toolDescriptions: { finish_interview: "Sample finish description." },
-    },
-  },
-  "goodbye-interview-input/v1": {
-    contract: "goodbye-interview-input/v1",
-    interviewingDurationMs: 60_000,
-    maximumClosingDurationMs: 45_000,
-    interviewing: {
-      instructions: { kind: "literal", text: "Sample instructions." },
-      toolDescriptions: { finish_interview: "Sample finish description." },
-    },
-    goodbye: { closingSentence: sampleFarewell },
-  },
-});
-
 export const conversationInputSamples: Readonly<Record<string, Json>> = Object.freeze({
   "provider-led-input/v1": withoutFarewell,
 });

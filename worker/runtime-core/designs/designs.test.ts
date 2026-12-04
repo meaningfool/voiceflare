@@ -2,12 +2,7 @@ import assert from "node:assert/strict";
 import { Result, Schema } from "effect";
 import { test } from "vitest";
 import { providerLedInputSchema } from "../../shared/contracts/providerLedInput.ts";
-import {
-  retiredInputs,
-  sampleFarewell,
-  withFarewell,
-  withoutFarewell,
-} from "./api/inputSamples.testing.ts";
+import { sampleFarewell, withFarewell, withoutFarewell } from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
 import { defaultRealtime } from "../executions/realtime/performer.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
@@ -37,16 +32,7 @@ const contractCases: readonly (readonly [string, Json, boolean])[] = [
   ["with a farewell", withFarewell, true],
   ["with a closing cap", edited(withoutFarewell, "maximumClosingDurationMs", 12_000), true],
   ["an excess property", edited(withoutFarewell, "extra", "<extra>"), false],
-  [
-    "Original's retired contract name",
-    edited(withoutFarewell, "contract", "original-interview-input/v1"),
-    false,
-  ],
-  [
-    "Goodbye's retired contract name",
-    edited(withoutFarewell, "contract", "goodbye-interview-input/v1"),
-    false,
-  ],
+  ["another contract's name", edited(withoutFarewell, "contract", "unlisted-input/v1"), false],
   ["no instructions", edited(withoutFarewell, "instructions"), false],
   ["blank instructions", edited(withoutFarewell, "instructions", "   "), false],
   [
@@ -66,13 +52,10 @@ const contractCases: readonly (readonly [string, Json, boolean])[] = [
   ["a negative closing cap", edited(withoutFarewell, "maximumClosingDurationMs", -1), false],
   ["a fractional closing cap", edited(withoutFarewell, "maximumClosingDurationMs", 1.5), false],
   ["a closing cap as text", edited(withoutFarewell, "maximumClosingDurationMs", "12000"), false],
-  ...Object.entries(retiredInputs).map(
-    ([contract, input]) => [`the retired ${contract} input`, input, false] as const,
-  ),
   ["no object", null, false],
 ];
 
-test("D11 · provider-led's input contract is strict: optional farewell and closing cap, no excess property, no retired contract", () => {
+test("D11 · provider-led's input contract is strict: optional farewell and closing cap, no excess property, no other contract", () => {
   assert.deepEqual(
     Object.fromEntries(contractCases.map(([name, input]) => [name, accepted(input)])),
     Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])),
@@ -119,14 +102,8 @@ test("D6 · the time limit closes with no farewell when the input sets none, and
   );
 });
 
-test("D5 · only finish closes: the retired finish_interview and other tools change nothing", () => {
-  assert.deepEqual(
-    [requestOf(withFarewell, toolCall("finish_interview")), requestOf(withFarewell, toolCall("x"))],
-    [
-      { kind: "moves", moves: [] },
-      { kind: "moves", moves: [] },
-    ],
-  );
+test("D5 · only finish closes: any other tool changes nothing", () => {
+  assert.deepEqual(requestOf(withFarewell, toolCall("other_tool")), { kind: "moves", moves: [] });
 });
 
 test("D11 · the time limit is the input's duration, and the closing allowance its cap, 45 s when it sets none", () => {
@@ -153,17 +130,11 @@ test("D11 · the catalog starts provider-led by its input's contract, only on an
   });
 });
 
-test("the catalog holds provider-led only: the retired Original, Goodbye and Questions contracts are refused", () => {
-  const retired = [
-    "original-interview-input/v1",
-    "goodbye-interview-input/v1",
-    "questions-interview-input/v1",
-  ];
+test("D11 · the catalog refuses an input contract it does not hold", () => {
+  const contract = "unlisted-input/v1";
 
   assert.deepEqual(
-    retired.map((contract) =>
-      startFromCatalog(defaultRealtime, contract, edited(withoutFarewell, "contract", contract), 0),
-    ),
-    retired.map((contract) => ({ kind: "refused", cause: "catalog", contract })),
+    startFromCatalog(defaultRealtime, contract, edited(withoutFarewell, "contract", contract), 0),
+    { kind: "refused", cause: "catalog", contract },
   );
 });

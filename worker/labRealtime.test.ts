@@ -1067,34 +1067,6 @@ describe("Lab Worker routes", () => {
       error: "The boundary schema rejected the input",
     },
     {
-      name: "a retired Original input",
-      selection: providerLedRealtimeSelection,
-      agentInput: {
-        contract: "original-interview-input/v1",
-        interviewingDurationMs: 300_000,
-        interviewing: { instructions: { kind: "literal", text: "Lab prompt" } },
-      },
-      error: "The boundary schema rejected the input",
-    },
-    {
-      name: "the retired Goodbye Conversation",
-      selection: {
-        conversation: { id: "goodbye-interview", version: 1 },
-        execution: { id: "realtime", version: 1 },
-      },
-      agentInput: createProviderLedInput("Lab prompt"),
-      error: "conversation_selection_unavailable",
-    },
-    {
-      name: "the retired Questions Conversation",
-      selection: {
-        conversation: { id: "questions-interview", version: 1 },
-        execution: { id: "realtime", version: 1 },
-      },
-      agentInput: { contract: "questions-interview-input/v1", questions: [] },
-      error: "conversation_selection_unavailable",
-    },
-    {
       name: "an unknown Conversation",
       selection: {
         conversation: { id: "unknown-interview", version: 1 },
@@ -1104,10 +1076,10 @@ describe("Lab Worker routes", () => {
       error: "conversation_selection_unavailable",
     },
     {
-      name: "the retired Cascade execution",
+      name: "an unknown execution",
       selection: {
         conversation: { id: "provider-led", version: 1 },
-        execution: { id: "cascade", version: 1 },
+        execution: { id: "unknown-execution", version: 1 },
       },
       agentInput: createProviderLedInput("Lab prompt"),
       error: "conversation_selection_unavailable",

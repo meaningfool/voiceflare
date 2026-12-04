@@ -1167,13 +1167,10 @@ describe("Interview Lab editors and execution panels", () => {
     };
   }
 
-  it("offers exactly the catalog entries whose input format has an editor: never Questions or a retired format", async () => {
+  it("offers exactly the catalog entries whose input format has an editor", async () => {
     const page = await mountCombinations([
       providerLed,
       { ...providerLed, id: "later", inputContract: "later-input/v1" },
-      catalogEntry("questions-interview"),
-      catalogEntry("original-interview"),
-      catalogEntry("goodbye-interview"),
       other,
     ]);
 

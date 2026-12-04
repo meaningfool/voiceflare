@@ -70,14 +70,6 @@ export function safeString<Value>(value: Value, fallback = ""): string {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
-export function clampInteger(value: string, fallback: number, max: number): number {
-  const parsed = Number.parseInt(value, 10);
-
-  if (!Number.isFinite(parsed)) return fallback;
-
-  return Math.max(1_000, Math.min(max, parsed));
-}
-
 export function withoutUndefined<Value>(object: UndefinedEntries<Value>): DefinedEntries<Value> {
   const definedEntries: DefinedEntries<Value> = {};
 

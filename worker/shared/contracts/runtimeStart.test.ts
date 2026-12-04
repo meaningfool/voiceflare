@@ -134,7 +134,7 @@ describe("Runtime start contract", () => {
     expect(parseRuntimeStartRequest(inherited)).toMatchObject({ ok: false });
   });
 
-  it("uses one creation timestamp for both applications and retires startedAt", () => {
+  it("carries the Start's creation time for both applications", () => {
     for (const request of [
       buildApplicationRuntimeStartRequest({ ...applicationInput, createdAt: 1_700_000_000_123 }),
       buildLabRuntimeStartRequest({ ...labInput, createdAt: 1_700_000_000_123 }),
@@ -143,9 +143,6 @@ describe("Runtime start contract", () => {
       expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(request)))).toEqual({
         ok: true,
         value: request,
-      });
-      expect(parseRuntimeStartRequest({ ...request, startedAt: 1_700_000_000_123 })).toMatchObject({
-        ok: false,
       });
 
       for (const createdAt of ["1700000000123", null, 1.5])
@@ -281,27 +278,6 @@ describe("Runtime start contract", () => {
         startupExpiresAt: 30_000,
       },
     });
-
-    // The retired top-level duration copy is an unknown field, not a second duration source.
-    expect(
-      parseRuntimeStartRequest({
-        ...buildApplicationRuntimeStartRequest(applicationInput),
-        maxDurationMs: 300_000,
-      }),
-    ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
-  });
-
-  it("does not expose callback protocol selection on application, Lab, or Runtime starts", () => {
-    expect(buildApplicationRuntimeStartRequest(applicationInput)).not.toHaveProperty(
-      "runtimeCallbackVersion",
-    );
-    expect(buildLabRuntimeStartRequest(labInput)).not.toHaveProperty("runtimeCallbackVersion");
-    expect(
-      parseRuntimeStartRequest({
-        ...buildLabRuntimeStartRequest(labInput),
-        runtimeCallbackVersion: 2,
-      }),
-    ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
   });
 
   it("rejects unknown fields at every closed contract level", () => {
@@ -327,12 +303,10 @@ describe("Runtime start contract", () => {
     ).toEqual({ ok: false, error: "invalid_execution" });
   });
 
-  it("rejects retired execution formats and malformed opaque input", () => {
+  it("rejects an execution without its agent input, or with input that is not JSON, and carries any JSON input", () => {
     const request = buildLabRuntimeStartRequest(labInput);
 
     for (const execution of [
-      { kind: "configured_interview", agentInput: applicationInput.agentInput },
-      { kind: "raw_instructions", instructions: labInput.agentInput },
       {},
       { agentInput: undefined },
       { agentInput: () => null },

@@ -7,7 +7,6 @@ import { serialized } from "../structs.ts";
  * conversation's duration, an optional farewell, the exact sentence the closing speaks, and an
  * optional cap on the closing, which Runtime reads as 45 s when it is absent. Runtime's
  * provider-led design checks the same contract (`worker/runtime-core/designs/providerLed/design.ts`).
- * Former formats (`original-interview-input/v1`, `goodbye-interview-input/v1`) are not accepted.
  */
 const text = Schema.String.check(
   Schema.makeFilter((value: string) => value.trim().length > 0, { expected: "a non-blank text" }),
