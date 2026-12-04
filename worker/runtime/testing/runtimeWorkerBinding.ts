@@ -12,17 +12,7 @@ const localRuntime = localRuntimeHarness(fullRuntime);
  */
 export function runtimeBindingWithCatalogCheck(
   fetch: (request: Request) => Response | Promise<Response>,
-  credentials: Readonly<{
-    OPENAI_API_KEY?: string;
-    SONIOX_API_KEY?: string;
-    GRADIUM_API_KEY?: string;
-    CEREBRAS_API_KEY?: string;
-  }> = {
-    OPENAI_API_KEY: "sk-test",
-    SONIOX_API_KEY: "soniox-test",
-    GRADIUM_API_KEY: "gradium-test",
-    CEREBRAS_API_KEY: "cerebras-test",
-  },
+  credentials: Readonly<{ OPENAI_API_KEY?: string }> = { OPENAI_API_KEY: "sk-test" },
 ) {
   return {
     fetch: async (request: Request): Promise<Response> =>

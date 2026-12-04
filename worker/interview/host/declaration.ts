@@ -3,7 +3,7 @@
  * executions it runs that interview on. The entry plugs each execution into the host with its
  * part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
  * nothing of an execution it does not declare: the full Runtime (`worker/runtime.ts`) declares
- * every pairing the catalog lists, on Realtime and Cascade, and production
+ * every pairing the catalog lists, on Realtime, and production
  * (`worker/runtime.production.ts`) Original on Realtime alone. The host starts only a declared
  * combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
@@ -24,7 +24,7 @@ import type { HostCredentials, HostGate, HostPlatform } from "./services.ts";
 import type { RunStore } from "./store.ts";
 
 /**
- * One part of an execution, such as Cascade's speech input, with the providers it may run on and
+ * One part of an execution, such as Realtime's model, with the providers it may run on and
  * the credential each needs: any one whose credential the Runtime holds can serve the part.
  */
 export type ExecutionPart = Readonly<{

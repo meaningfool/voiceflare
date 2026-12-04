@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import { originalRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
 import {
@@ -27,32 +27,7 @@ import {
   summarizePreparedModelSession,
 } from "./providers/openaiRealtime/preparedModelSession.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
-import { createLabCascadeProviderOptionsStore } from "../src/apps/lab/data/cascadeProviderOptions.ts";
-import { labCascadeNumberChoices } from "../src/apps/lab/cascadeClient/labCascadeSettings.ts";
-import {
-  cascadeExecutionSettingsSchema,
-  cascadeProviderDeclarations,
-  resolveCascadeProviderSettings,
-  unsupportedCascadeLanguage,
-} from "./providers/cascade/settings.ts";
-import {
-  cascadeCombination,
-  prepareCascadeSettings,
-  summarizeCascadeSettings,
-} from "./providers/cascade/preparedSession.ts";
 import { createRuntimeTranscriptSnapshot } from "./shared/runtimeTranscriptSnapshot.ts";
-
-/** A Start's Cascade settings, as Cascade decodes them: an undeclared field is refused. */
-const decodeStartSettings = Schema.decodeUnknownSync(cascadeExecutionSettingsSchema, {
-  onExcessProperty: "error",
-});
-
-const decodeStartSettingsOption = Schema.decodeUnknownOption(cascadeExecutionSettingsSchema, {
-  onExcessProperty: "error",
-});
-
-const acceptsStartSettings = (settings: unknown) =>
-  Option.isSome(decodeStartSettingsOption(settings));
 
 type LabStartFixture = {
   profile: string;
@@ -1127,10 +1102,10 @@ describe("Lab Worker routes", () => {
       error: "The boundary schema rejected the input",
     },
     {
-      name: "Goodbye input for Questions on Cascade",
+      name: "Goodbye input for Questions",
       selection: {
         conversation: { id: "questions-interview", version: 1 },
-        execution: { id: "cascade", version: 1 },
+        execution: { id: "realtime", version: 1 },
       },
       agentInput: createGoodbyeConversationInput(
         goodbyeInterviewInstructions,
@@ -1149,10 +1124,10 @@ describe("Lab Worker routes", () => {
       error: "conversation_selection_unavailable",
     },
     {
-      name: "an unknown execution",
+      name: "the retired Cascade execution",
       selection: {
         conversation: { id: "original-interview", version: 1 },
-        execution: { id: "cascade", version: 2 },
+        execution: { id: "cascade", version: 1 },
       },
       agentInput: createInterviewConversationInput("Lab prompt"),
       error: "conversation_selection_unavailable",
@@ -1228,14 +1203,11 @@ describe("Lab Worker routes", () => {
         {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(
-            (request) => {
-              starts.push(new URL(request.url).pathname);
+          RUNTIME_WORKER: runtimeBindingWithCatalogCheck((request) => {
+            starts.push(new URL(request.url).pathname);
 
-              return Response.json({ accepted: true });
-            },
-            { SONIOX_API_KEY: "soniox-test" },
-          ),
+            return Response.json({ accepted: true });
+          }, {}),
         },
       );
 
@@ -1801,384 +1773,7 @@ function sse<Data>(event: string, data: Data): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-describe("Lab Cascade participation routes", () => {
-  /** A Cascade Start's settings naming Gradium, OpenAI and Gradium with their defaults. */
-  const gradiumAndOpenAi = {
-    speechInput: { provider: "gradium" },
-    languageModel: { provider: "openai" },
-    speechOutput: { provider: "gradium" },
-  };
-
-  it.each([
-    ["Original", "original-interview", createInterviewConversationInput("Ask what worked well.")],
-    [
-      "Goodbye",
-      "goodbye-interview",
-      createGoodbyeConversationInput(
-        goodbyeInterviewInstructions,
-        goodbyeFinishDescription,
-        defaultClosingSentence,
-      ),
-    ],
-    [
-      "Questions",
-      "questions-interview",
-      createQuestionsConversationInput(
-        questionPromptPresets,
-        nextQuestionDescription,
-        goodbyeFinishDescription,
-        defaultClosingSentence,
-      ),
-    ],
-  ])(
-    "starts Cascade %s with its media profile and no Realtime settings",
-    async (_, id, agentInput) => {
-      const cascadeSelection = {
-        conversation: { id, version: 1 },
-        execution: { id: "cascade", version: 1 },
-      };
-
-      const database = createTestLabD1Database();
-      const dispatched: { url: string; body: unknown }[] = [];
-
-      try {
-        const response = await labWorker.fetch(
-          new Request(`${labUrl}/_api/runtime/runs`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              attemptId: "4c8f4f2e-41c6-4c3c-9a3e-3f6b8d1b0c11",
-              profile: "cascade-media-v1",
-              connection: { exchangeId: "cascade-start", input: {} },
-              selection: cascadeSelection,
-              agentInput,
-              reasoningEffort: "low",
-              executionSettings: gradiumAndOpenAi,
-            }),
-          }),
-          {
-            LAB_DB: database.d1,
-            LAB_STARTUP_DEADLINE: startupDeadline,
-            // Runtime holds only the keys of the providers the Start names.
-            RUNTIME_WORKER: runtimeBindingWithCatalogCheck(
-              async (request) => {
-                dispatched.push({
-                  url: new URL(request.url).pathname,
-                  body: await request.json(),
-                });
-
-                return Response.json({
-                  runId: "lab_4c8f4f2e-41c6-4c3c-9a3e-3f6b8d1b0c11",
-                  exchangeId: "cascade-start",
-                  acceptance: "accepted",
-                });
-              },
-              { OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gradium-test" },
-            ),
-          },
-        );
-
-        expect(response.status).toBe(200);
-        expect(dispatched).toHaveLength(1);
-        expect(dispatched[0]?.url).toBe(
-          "/_runtime/controllers/lab_4c8f4f2e-41c6-4c3c-9a3e-3f6b8d1b0c11/connection",
-        );
-        expect(dispatched[0]?.body).toMatchObject({
-          profile: "cascade-media-v1",
-          connection: { exchangeId: "cascade-start", input: {} },
-          selection: cascadeSelection,
-          execution: { agentInput },
-          executionSettings: gradiumAndOpenAi,
-        });
-      } finally {
-        database.close();
-      }
-    },
-  );
-
-  /** A Lab Cascade Start's groups by component, valid or not, each a provider's settings. */
-  type StartGroups = Readonly<
-    Partial<
-      Record<
-        "speechInput" | "languageModel" | "speechOutput",
-        Readonly<Partial<Record<"provider" | "model" | "voice", string>>>
-      >
-    >
-  >;
-
-  const cascadeOriginal = {
-    conversation: { id: "original-interview", version: 1 },
-    execution: { id: "cascade", version: 1 },
-  };
-
-  const cascadeStart = (executionSettings: StartGroups) =>
-    new Request(`${labUrl}/_api/runtime/runs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        attemptId: "6a1d0c55-0f7e-4f7c-8f43-2b1f0f6c9e21",
-        profile: "cascade-media-v1",
-        connection: { exchangeId: "cascade-start", input: {} },
-        selection: cascadeOriginal,
-        agentInput: createInterviewConversationInput("Ask what worked well."),
-        reasoningEffort: "low",
-        executionSettings,
-      }),
-    });
-
-  it("forwards a Cascade Start's settings to Runtime and keeps them with the Lab Run", async () => {
-    const database = createTestLabD1Database();
-    const dispatched: unknown[] = [];
-
-    const chosen = {
-      speechInput: { provider: "soniox", model: "stt-rt-v6" },
-      languageModel: { provider: "cerebras" },
-      speechOutput: { provider: "soniox", voice: "Nina" },
-    };
-
-    try {
-      const response = await labWorker.fetch(cascadeStart(chosen), {
-        LAB_DB: database.d1,
-        LAB_STARTUP_DEADLINE: startupDeadline,
-        RUNTIME_WORKER: runtimeBindingWithCatalogCheck(async (request) => {
-          const start = Schema.decodeUnknownSync(
-            Schema.Struct({
-              executionSettings: Schema.Json,
-              reasoningEffort: Schema.Literal("low"),
-            }),
-          )(await request.json());
-
-          dispatched.push(start.executionSettings);
-
-          // Runtime's summary of the settings its Cascade session prepared from this Start.
-          const summary = summarizeCascadeSettings(
-            prepareCascadeSettings(cascadeCombination("original-interview"), {
-              requested: start.executionSettings,
-              reasoningEffort: start.reasoningEffort,
-            }),
-          );
-
-          // Runtime's Start answer, whose diagnostics carry the summary.
-          return Response.json({
-            runId: "lab_6a1d0c55-0f7e-4f7c-8f43-2b1f0f6c9e21",
-            exchangeId: "cascade-start",
-            acceptance: "accepted",
-            diagnostics: { settingsSummary: summary },
-          });
-        }),
-      });
-
-      expect(response.status).toBe(200);
-      expect(dispatched).toEqual([chosen]);
-      const runId = requireResponseHeader(response, "X-Lab-Run-Id");
-
-      const saved = await labWorker.fetch(
-        new Request(`${labUrl}/_api/runs/${runId}/start-request`),
-        { LAB_DB: database.d1 },
-      );
-
-      await expect(saved.json()).resolves.toMatchObject({ executionSettings: chosen });
-    } finally {
-      database.close();
-    }
-  });
-
-  const { speechOutput: _speechOutput, ...withoutSpeechOutput } = gradiumAndOpenAi;
-  it.each([
-    [
-      "another provider's field",
-      { ...gradiumAndOpenAi, speechInput: { provider: "soniox", voice: "Nina" } },
-    ],
-    [
-      "an unregistered provider",
-      { ...gradiumAndOpenAi, languageModel: { provider: "unregistered" } },
-    ],
-    [
-      "a value outside its provider's list",
-      { ...gradiumAndOpenAi, speechOutput: { provider: "soniox", voice: "X" } },
-    ],
-    // Runtime chooses no provider for a Start that names none.
-    ["no speech output provider", withoutSpeechOutput],
-    ["a group that names no provider", { ...gradiumAndOpenAi, speechOutput: { voice: "Nina" } }],
-  ])(
-    "refuses Cascade settings with %s through Runtime's input check, with no Runtime start",
-    async (_, executionSettings) => {
-      const database = createTestLabD1Database();
-      const starts: string[] = [];
-
-      try {
-        const response = await labWorker.fetch(cascadeStart(executionSettings), {
-          LAB_DB: database.d1,
-          LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck((request) => {
-            starts.push(new URL(request.url).pathname);
-
-            return Response.json({ accepted: true });
-          }),
-        });
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toEqual({ error: "invalid_execution_settings" });
-        expect(starts).toEqual([]);
-      } finally {
-        database.close();
-      }
-    },
-  );
-
-  // Runtime refuses a Start whose named providers lack their keys; Lab answers the same.
-  it("refuses a Cascade Start naming providers Runtime holds no key for, naming only their keys, with no Runtime start", async () => {
-    const database = createTestLabD1Database();
-    const starts: string[] = [];
-
-    try {
-      const response = await labWorker.fetch(
-        cascadeStart({
-          speechInput: { provider: "soniox" },
-          languageModel: { provider: "openai" },
-          speechOutput: { provider: "gradium" },
-        }),
-        {
-          LAB_DB: database.d1,
-          LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(
-            (request) => {
-              starts.push(new URL(request.url).pathname);
-
-              return Response.json({ accepted: true });
-            },
-            { OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gradium-test" },
-          ),
-        },
-      );
-
-      expect(response.status).toBe(503);
-      await expect(response.json()).resolves.toEqual({
-        error: "missing_credentials:SONIOX_API_KEY",
-      });
-      expect(starts).toEqual([]);
-    } finally {
-      database.close();
-    }
-  });
-
-  /** The Cascade providers Lab's page reads from Lab's Worker, through its API client. */
-  const offeredCascadeProviders = () =>
-    createLabCascadeProviderOptionsStore(labUrl, (input, init) =>
-      labWorker.fetch(new Request(input, init), {}),
-    ).load();
-
-  it("offers exactly the providers and listed values Cascade declares, in its order", async () => {
-    const offered = await offeredCascadeProviders();
-
-    for (const component of ["speechInput", "languageModel", "speechOutput"] as const) {
-      expect(offered[component].map(({ provider }) => provider)).toEqual(
-        cascadeProviderDeclarations[component].map(({ provider }) => provider),
-      );
-
-      for (const { provider, lists } of offered[component]) {
-        // Each provider's listed defaults are what Runtime uses for a Start naming it alone.
-        const start = decodeStartSettings({
-          ...gradiumAndOpenAi,
-          [component]: { provider },
-        });
-
-        const decided = resolveCascadeProviderSettings(start, "en")[component];
-        expect(decided).toMatchObject(
-          Object.fromEntries(
-            Object.entries(lists).map(([setting, list]) => [setting, list?.default]),
-          ),
-        );
-
-        // Runtime accepts every value the page can choose.
-        for (const [setting, list] of Object.entries(lists))
-          for (const value of list?.values ?? [])
-            expect(
-              acceptsStartSettings({
-                ...gradiumAndOpenAi,
-                [component]: { provider, [setting]: value },
-              }),
-            ).toBe(true);
-      }
-    }
-
-    // Soniox speech output offers its voices.
-    expect(
-      offered.speechOutput.find(({ provider }) => provider === "soniox")?.lists.voice?.values
-        .length,
-    ).toBeGreaterThan(1);
-  });
-
-  it("offers Gradium's voices by language, each language's default the voice Runtime gives a Run in it", async () => {
-    const offered = await offeredCascadeProviders();
-    const voices = offered.speechOutput.find(({ provider }) => provider === "gradium")?.lists.voice;
-
-    // The user's choices: Everly in English (2026-11-06), Manon in French (2026-11-24).
-    expect(voices?.languages).toEqual({
-      en: { values: ["Everly"], default: "Everly" },
-      fr: { values: ["Manon"], default: "Manon" },
-    });
-
-    for (const language of ["en", "fr"] as const) {
-      const spoken = voices?.languages?.[language];
-
-      const decide = (voice: string | undefined) =>
-        resolveCascadeProviderSettings(
-          decodeStartSettings({
-            ...gradiumAndOpenAi,
-            speechOutput:
-              voice === undefined ? { provider: "gradium" } : { provider: "gradium", voice },
-          }),
-          language,
-        );
-
-      expect(decide(undefined).speechOutput.voice).toBe(spoken?.default);
-
-      // Runtime accepts every voice the page offers in the language.
-      for (const voice of spoken?.values ?? [])
-        expect(unsupportedCascadeLanguage(decide(voice))).toBeNull();
-    }
-
-    // Soniox's voices name no language: the page offers them in every one.
-    expect(
-      offered.speechOutput.find(({ provider }) => provider === "soniox")?.lists.voice?.languages,
-    ).toBeUndefined();
-  });
-
-  it("offers Gradium speech input's turn rule with Cascade's limits and defaults", async () => {
-    const offered = await offeredCascadeProviders();
-    const gradium = offered.speechInput.find(({ provider }) => provider === "gradium");
-    expect(gradium?.numbers).toEqual({
-      turnHorizon: { values: [0.5, 1, 2, 3], default: 2 },
-      turnThreshold: { minimum: 0, maximum: 1, integer: false, default: 0.5 },
-      turnSteps: { minimum: 1, maximum: 10, integer: true, default: 3 },
-    });
-
-    // Only Gradium's turn rule: Soniox's numeric endpoint settings stay off the page.
-    for (const component of ["speechInput", "languageModel", "speechOutput"] as const)
-      for (const option of offered[component])
-        if (option !== gradium) expect(option.numbers).toEqual({});
-
-    // Runtime accepts every value the panel offers and refuses just beyond each limit.
-    const accepts = (setting: string, value: number) =>
-      acceptsStartSettings({
-        ...gradiumAndOpenAi,
-        speechInput: { provider: "gradium", [setting]: value },
-      });
-
-    for (const [setting, option] of Object.entries(gradium?.numbers ?? {})) {
-      if (option === undefined) continue;
-
-      for (const value of labCascadeNumberChoices(option))
-        expect(accepts(setting, value)).toBe(true);
-
-      if (!("values" in option)) {
-        expect(accepts(setting, option.minimum - 0.01)).toBe(false);
-        expect(accepts(setting, option.maximum + 0.01)).toBe(false);
-      }
-    }
-  });
-
+describe("Lab media attachment route", () => {
   it("forwards a media attachment upgrade only for an existing Lab Run", async () => {
     const database = createTestLabD1Database();
     const forwarded: { path: string; upgrade: string | null }[] = [];

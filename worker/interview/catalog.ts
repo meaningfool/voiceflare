@@ -18,7 +18,7 @@ import type { Design } from "./designs/api/design.ts";
 import type { Execution } from "./executions/contract/performer.ts";
 import { startRun, type Started } from "./run/start.ts";
 
-export type ExecutionName = "cascade" | "realtime";
+export type ExecutionName = "realtime";
 
 /** A design's input as Start carries it: JSON, in package 7's Start contract. */
 export type DesignInput = InterviewExecution["agentInput"];
@@ -45,9 +45,9 @@ function entry<State, Input, Caps extends readonly AnyCapability[], Timer>(
 }
 
 export const catalog: readonly CatalogEntry[] = [
-  entry(originalDesign, ["cascade", "realtime"]),
-  entry(goodbyeDesign, ["cascade", "realtime"]),
-  entry(questionsDesign, ["cascade", "realtime"]),
+  entry(originalDesign, ["realtime"]),
+  entry(goodbyeDesign, ["realtime"]),
+  entry(questionsDesign, ["realtime"]),
 ];
 
 /** The designs by input contract, for the check that starts nothing. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { questionsDesign } from "../../designs/questions/design.ts";
-import { sample } from "../../run/cascade.testing.ts";
+import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,

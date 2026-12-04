@@ -6,15 +6,7 @@ import { questionsDesign } from "../designs/questions/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
 import type { DesignInput } from "../catalog.ts";
 import type { DeliveredResult } from "../record/result.ts";
-import {
-  answerEnding,
-  feed,
-  goLive as goLiveOnCascade,
-  onCascade,
-  recorded,
-  sample,
-  sampleWithClosingCap,
-} from "./cascade.testing.ts";
+import { sample, sampleWithClosingCap } from "../designs/api/inputSamples.testing.ts";
 import { fakeOpenAi, goLive as goLiveOnRealtime, onRealtime } from "./realtime.testing.ts";
 
 const input = () => sample("questions-interview-input/v1");
@@ -26,16 +18,7 @@ const cutReply = {
   cut: true,
 };
 
-test("D28 · X3 · a reply still being produced when the closing's cutoff ends the Run is cut there and stays filed under the step it was created in, with the text it had submitted, on both executions", () => {
-  const cascade = onCascade(questionsDesign, input());
-  goLiveOnCascade(cascade);
-  feed(cascade, recorded.modelReply("out-1", ["<question 1>"]), recorded.delivered("out-1", 1_000));
-  cascade.advance(1_000);
-  feed(cascade, recorded.participantTurn(["<answer 1>"]));
-  feed(cascade, recorded.modelReply("out-2", ["<follow-up, half>"]).slice(0, 1));
-  cascade.advance(60_000 - cascade.now());
-  feed(cascade, recorded.finalized());
-
+test("D28 · X3 · a reply still being produced when the closing's cutoff ends the Run is cut there and stays filed under the step it was created in, with the text it had submitted", () => {
   const realtime = onRealtime(questionsDesign, input());
   const openai = fakeOpenAi(realtime);
   goLiveOnRealtime(realtime);
@@ -49,54 +32,32 @@ test("D28 · X3 · a reply still being produced when the closing's cutoff ends t
   openai.settle();
 
   // The closing lets the reply play on (D5); the sample's 45 s cap runs out before it ends.
-  assert.deepEqual(
-    [cascade, realtime].map((sim) => sim.stored().lifecycle.phase),
-    ["closing", "closing"],
-  );
-  cascade.advance(45_000);
+  assert.equal(realtime.stored().lifecycle.phase, "closing");
   realtime.advance(45_000);
+  assert.equal(realtime.stored().lifecycle.phase, "ending");
   assert.deepEqual(
-    [cascade, realtime].map((sim) => sim.stored().lifecycle.phase),
-    ["ending", "ending"],
-  );
-  assert.deepEqual(
-    [
-      cascade
-        .stored()
-        .record.transcript.find(
-          (entry) => entry.role === "interviewer" && entry.outputId === "out-2",
-        ),
-      realtime
-        .stored()
-        .record.transcript.find(
-          (entry) => entry.role === "interviewer" && entry.outputId === reply,
-        ),
-    ],
-    [
-      { ...cutReply, outputId: "out-2" },
-      { ...cutReply, outputId: reply },
-    ],
+    realtime
+      .stored()
+      .record.transcript.find((entry) => entry.role === "interviewer" && entry.outputId === reply),
+    { ...cutReply, outputId: reply },
   );
 });
 
-/** Each design, its sample's contract, and how a Run of it starts on each execution. */
+/** Each design, its sample's contract, and how a Run of it starts. */
 const designs = [
   {
     name: "original",
     contract: "original-interview-input/v1",
-    cascade: (given: DesignInput) => onCascade(originalDesign, given),
     realtime: (given: DesignInput) => onRealtime(originalDesign, given),
   },
   {
     name: "goodbye",
     contract: "goodbye-interview-input/v1",
-    cascade: (given: DesignInput) => onCascade(goodbyeDesign, given),
     realtime: (given: DesignInput) => onRealtime(goodbyeDesign, given),
   },
   {
     name: "questions",
     contract: "questions-interview-input/v1",
-    cascade: (given: DesignInput) => onCascade(questionsDesign, given),
     realtime: (given: DesignInput) => onRealtime(questionsDesign, given),
   },
 ] as const;
@@ -105,13 +66,8 @@ type DesignEntry = (typeof designs)[number];
 
 /** When each Run's closing cutoff falls, counted from its closing's start at the time limit. */
 function closingCaps(inputOf: (contract: string) => DesignInput): readonly number[] {
-  return designs.flatMap((entry) => {
+  return designs.map((entry) => {
     // The opening is spoken and played, then the time limit falls while nobody speaks.
-    const cascade = entry.cascade(inputOf(entry.contract));
-    goLiveOnCascade(cascade);
-    feed(cascade, recorded.modelReply("out-1", ["<question 1>"]), recorded.delivered("out-1", 0));
-    cascade.advance(60_000);
-
     const realtime = entry.realtime(inputOf(entry.contract));
     const openai = fakeOpenAi(realtime);
     goLiveOnRealtime(realtime);
@@ -119,25 +75,23 @@ function closingCaps(inputOf: (contract: string) => DesignInput): readonly numbe
     openai.reply(openai.latest(), ["<question 1>"]);
     realtime.advance(60_000);
 
-    return [cascade, realtime].map((sim) => {
-      const { lifecycle } = sim.stored();
+    const { lifecycle } = realtime.stored();
 
-      if (lifecycle.phase !== "closing") throw new Error(`${entry.name} did not close`);
+    if (lifecycle.phase !== "closing") throw new Error(`${entry.name} did not close`);
 
-      return (timerAt(lifecycle, "ClosingCutoff") ?? Number.NaN) - 60_000;
-    });
+    return (timerAt(lifecycle, "ClosingCutoff") ?? Number.NaN) - 60_000;
   });
 }
 
-test("D5 · D6 · the closing's cap: every design, Original included, closes on the time limit, on both executions; Original's is 45 s when its input sets none, and each design's is its input's maximum closing duration when it sets one", () => {
+test("D5 · D6 · the closing's cap: every design, Original included, closes on the time limit; Original's is 45 s when its input sets none, and each design's is its input's maximum closing duration when it sets one", () => {
   assert.deepEqual(
     closingCaps(sample),
     // Goodbye's and Questions' samples set 45 s, as Lab does by default; Original's sets none.
-    [45_000, 45_000, 45_000, 45_000, 45_000, 45_000],
+    [45_000, 45_000, 45_000],
   );
   assert.deepEqual(
     closingCaps((contract) => sampleWithClosingCap(contract, 12_000)),
-    [12_000, 12_000, 12_000, 12_000, 12_000, 12_000],
+    [12_000, 12_000, 12_000],
   );
 });
 
@@ -165,45 +119,10 @@ function endingOf(sim: Readonly<{ deliveries(): readonly DeliveredResult[] }>): 
 }
 
 /**
- * On Cascade: the opening plays, the participant answers, and the reply to the answer has
- * produced its first half when the interview ends, by that reply's own `finish_interview` call
- * or by the time limit. The rest of the reply follows and the browser plays it, then the closing.
+ * The opening plays, the participant answers, and the reply OpenAI started at the answer's end
+ * is speaking when the interview ends, by that reply's own `finish_interview` call or by the
+ * time limit. The rest of the reply follows and the browser plays it, then the closing.
  */
-function endWhileSpeakingOnCascade(entry: DesignEntry, trigger: Trigger): Ending {
-  const sim = entry.cascade(sample(entry.contract));
-  goLiveOnCascade(sim);
-  feed(sim, recorded.modelReply("out-1", ["<question 1>"]), recorded.delivered("out-1", 1_000));
-  sim.advance(1_000);
-  feed(sim, recorded.participantTurn(["<answer 1>"]));
-  const calls = trigger === "finish_interview" ? [{ callId: "call-1", name: trigger }] : [];
-  const [half, ...rest] = recorded.modelReply("out-2", ["<words, half>", "<words, end>"], calls);
-  feed(sim, half === undefined ? [] : [half]);
-
-  // The time limit, or the call after the reply's words.
-  if (trigger === "time_limit") sim.advance(60_000 - sim.now());
-  else feed(sim, rest.slice(0, 2));
-
-  assert.equal(sim.stored().lifecycle.phase, "closing");
-  const closed = sim.commands().length;
-
-  const farewell = () =>
-    sim
-      .commands()
-      .some((command) => command.op === "synthesize" && command.outputId === "run:closing");
-
-  feed(sim, recorded.finalized(), trigger === "time_limit" ? rest : rest.slice(2));
-  // The farewell waits for the reply's end to be delivered.
-  assert.equal(farewell(), false, "a farewell before the reply's end");
-  feed(sim, recorded.delivered("out-2", sim.now() + 4_000));
-
-  if (farewell()) feed(sim, recorded.delivered("run:closing", sim.now() + 6_000));
-  sim.advance(8_000);
-  answerEnding(sim, closed);
-
-  return endingOf(sim);
-}
-
-/** On Realtime, the same: the reply OpenAI started at the answer's end is speaking. */
 function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Ending {
   const sim = entry.realtime(sample(entry.contract));
   const openai = fakeOpenAi(sim);
@@ -236,7 +155,7 @@ function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Endin
   return endingOf(sim);
 }
 
-test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: on every design and both executions, finish_interview and the time limit while the model speaks let its words finish, then the closing sentence plays if the design has one, and the end reason names the cause", () => {
+test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: on every design, finish_interview and the time limit while the model speaks let its words finish, then the closing sentence plays if the design has one, and the end reason names the cause", () => {
   for (const entry of designs)
     for (const trigger of ["finish_interview", "time_limit"] as const) {
       const step = entry.name === "questions" ? "question-1" : "interviewing";
@@ -254,8 +173,8 @@ test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: on every design an
       };
 
       assert.deepEqual(
-        [endWhileSpeakingOnCascade(entry, trigger), endWhileSpeakingOnRealtime(entry, trigger)],
-        [expected, expected],
+        endWhileSpeakingOnRealtime(entry, trigger),
+        expected,
         `${entry.name}, ${trigger}`,
       );
     }

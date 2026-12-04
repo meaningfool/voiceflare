@@ -51,21 +51,6 @@ export function labMissingKeyAlternatives(
   return [...alternatives.values()];
 }
 
-/**
- * The providers Runtime can run one part of the entry's execution on: those whose credential it
- * holds, in its order. Undefined when Runtime names no such part, as on stand-ins, which need no
- * key: then every provider can run it.
- */
-export function labRunnableProviders(
-  option: Pick<LabConversationOption, "availability">,
-  part: string,
-): readonly string[] | undefined {
-  return option.availability.parts
-    .find((candidate) => candidate.part === part)
-    ?.providers.filter(({ held }) => held)
-    .map(({ provider }) => provider);
-}
-
 export function createLabConversationStore(baseUrl: string, fetchImpl?: LabFetch) {
   return {
     list: () =>

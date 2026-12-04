@@ -77,7 +77,7 @@ const run = promisify(execFile);
  */
 export async function describeStack(
   stage: string,
-  options: LocalStageOptions = { cascadeStandIns: false },
+  options: LocalStageOptions = { realtimeStandIn: false },
 ): Promise<StackDescription> {
   const env = localStageEnvironment(process.env, checkout, options);
   const textModules = new NodeUrl("./textModules.register.ts", import.meta.url).href;

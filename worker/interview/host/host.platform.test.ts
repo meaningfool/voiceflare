@@ -2096,6 +2096,53 @@ describe("E7 · Realtime · Start refusals through the host", () => {
     expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
   });
 
+  it("E7 · Cascade is retired: a Start selecting it, or its media profile, is refused, and nothing is created", async () => {
+    const cascadeRun = "host-cascade-selection";
+    const cascadeProfile = "host-cascade-profile";
+    await setClock(cascadeRun, now);
+    await setClock(cascadeProfile, now);
+
+    const bySelection = await post(
+      cascadeRun,
+      "connection",
+      startBody(
+        cascadeRun,
+        { ...originalSelection, execution: { id: "cascade", version: 1 } },
+        originalInput(),
+      ),
+    );
+
+    const byProfile = await post(cascadeProfile, "connection", {
+      ...startBody(cascadeProfile, originalSelection, originalInput()),
+      profile: "cascade-media-v1",
+      connection: { exchangeId: `exchange-${cascadeProfile}`, input: {} },
+    });
+
+    expect({ status: bySelection.status, body: await bySelection.json() }).toEqual({
+      status: 409,
+      body: {
+        runId: cascadeRun,
+        exchangeId: `exchange-${cascadeRun}`,
+        acceptance: "not_accepted",
+        error: "conversation_selection_unavailable",
+      },
+    });
+    expect({ status: byProfile.status, body: await byProfile.json() }).toEqual({
+      status: 409,
+      body: {
+        runId: cascadeProfile,
+        exchangeId: `exchange-${cascadeProfile}`,
+        acceptance: "not_accepted",
+        error: "connection_profile_unavailable",
+      },
+    });
+
+    for (const runId of [cascadeRun, cascadeProfile]) {
+      expect((await evidence(runId)).calls).toEqual([]);
+      expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
+    }
+  });
+
   it("E7 · Realtime · an input the design's contract refuses is refused at Start with invalid_conversation_input", async () => {
     const runId = "host-input";
     await setClock(runId, now);

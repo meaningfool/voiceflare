@@ -1,14 +1,12 @@
 /**
  * The transcript completeness and its reasons in the terminal result Lab and Product receive
- * (`src/browser/runtimeTerminalResult.ts`), compared with package 7's for each case, on both
- * executions. Each Run is driven through the pure pass runner with the drivers' messages; its
+ * (`src/browser/runtimeTerminalResult.ts`), compared with package 7's for each case, on Realtime.
+ * Each Run is driven through the pure pass runner with the drivers' messages; its
  * result is built as the host builds it, from the Lifecycle and the Record (`terminalResult`).
  *
- * Package 7's values were measured at fd2b58f5 on package 7's Runtime: Realtime through its
- * controller with a controlled side connection answering as OpenAI does, Cascade on its workerd
- * host with its stand-ins. They are kept here as fixed values. Realtime names a participant item
- * by OpenAI's item id, which the core's commit carries too; Cascade names it by an id of its own
- * (`cascade_input_<uuid>` in package 7, the commit's id in the core).
+ * Package 7's values were measured at fd2b58f5 on package 7's Runtime, through its controller
+ * with a controlled side connection answering as OpenAI does. They are kept here as fixed values.
+ * Realtime names a participant item by OpenAI's item id, which the core's commit carries too.
  */
 import assert from "node:assert/strict";
 import { Match } from "effect";
@@ -19,16 +17,7 @@ import { goodbyeDesign } from "../designs/goodbye/design.ts";
 import { originalDesign } from "../designs/original/design.ts";
 import { questionsDesign } from "../designs/questions/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
-import {
-  answerEnding,
-  answerEndingWithoutSession,
-  feed as feedCascade,
-  goLive as goLiveCascade,
-  onCascade,
-  recorded as cascadeRecorded,
-  sample,
-  type CascadeSimulation,
-} from "../run/cascade.testing.ts";
+import { sample } from "../designs/api/inputSamples.testing.ts";
 import type { Stored } from "../run/pass.ts";
 import {
   fakeOpenAi,
@@ -119,7 +108,7 @@ function realtimeEnds({ sim, openai }: RealtimeRun): Completeness {
   return completenessOf(sim);
 }
 
-function stop(sim: RealtimeSimulation | CascadeSimulation): void {
+function stop(sim: RealtimeSimulation): void {
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
 }
 
@@ -623,152 +612,9 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
 });
 
 /**
- * Goodbye's closing on Cascade when its speech output fails (#1154). Package 7, measured at
- * 87e5b04c on its workerd host with its stand-ins (`cascadeGoodbye.platform.test.ts`, its
- * synthesis failing and its media lost during the closing): the interview is interrupted with the
- * reason kept and `closing_response_failed`.
- */
-test("D12 · D22 · Cascade · Goodbye's closing whose speech output fails interrupts the interview and keeps the reason, as package 7's", () => {
-  const sim = onCascade(goodbyeDesign, sample("goodbye-interview-input/v1"));
-  goLiveCascade(sim);
-  feedCascade(sim, cascadeRecorded.modelReply("out-1", ["<question>"]));
-  // The question plays to its end before the participant answers.
-  feedCascade(sim, cascadeRecorded.delivered("out-1", sim.now()));
-  feedCascade(sim, cascadeRecorded.participantTurn(["<answer>"]));
-  feedCascade(
-    sim,
-    cascadeRecorded.modelReply(
-      "out-2",
-      ["<thanks>"],
-      [{ callId: "call-1", name: "finish_interview" }],
-    ),
-  );
-  // The reply that called finish_interview is delivered to its end, then the farewell starts.
-  feedCascade(
-    sim,
-    cascadeRecorded.finalized(),
-    cascadeRecorded.delivered("out-2", sim.now() + 1_000),
-  );
-  assert.equal(sim.stored().lifecycle.phase, "closing");
-  const before = sim.commands().length;
-  sim.raw({ driver: "output", type: "failed", outputId: "run:closing", code: "tts_failed" });
-  answerEnding(sim, before);
-
-  assert.deepEqual(productEnd(sim), [
-    "interrupted",
-    "agent_requested_end",
-    ["closing_response_failed"],
-  ]);
-});
-
-/** A Questions Run on Cascade whose first question was answered and second one played. */
-function cascadeAtQuestion2(): CascadeSimulation {
-  const sim = onCascade(questionsDesign, sample("questions-interview-input/v1"));
-  goLiveCascade(sim);
-  feedCascade(
-    sim,
-    cascadeRecorded.modelReply("out-1", ["<question 1>"]),
-    cascadeRecorded.delivered("out-1", 1_000),
-  );
-  sim.advance(1_000);
-  feedCascade(sim, cascadeRecorded.participantTurn(["<answer 1>"]));
-  feedCascade(
-    sim,
-    cascadeRecorded.modelReply("out-2", ["<question 2>"]),
-    cascadeRecorded.delivered("out-2", 2_000),
-  );
-  sim.advance(1_000);
-
-  return sim;
-}
-
-/** The speech-input driver reports words for the second answer and never settles them. */
-function wordsRecognized(sim: CascadeSimulation): void {
-  feedCascade(sim, cascadeRecorded.participantSpeech(["<last words>"]));
-}
-
-/**
- * Stop, with a settlement of the last answer that never answers: Ending's quiet second or drain
- * checkpoint bounds it, then the drivers answer what Ending sends next.
- */
-function cascadeStopped(sim: CascadeSimulation): void {
-  stop(sim);
-  const before = sim.commands().length;
-  sim.advance(9_000);
-  answerEnding(sim, before);
-}
-
-/** The Runtime restarts: the drivers of the fresh one hold no session. */
-function cascadeRestarted(sim: CascadeSimulation): void {
-  const before = sim.commands().length;
-  sim.restart();
-  answerEndingWithoutSession(sim, before);
-}
-
-const cascadeCases: readonly Case<CascadeSimulation>[] = [
-  {
-    name: "Stop with words recognized for the last answer, never settled",
-    run: (sim) => {
-      wordsRecognized(sim);
-      cascadeStopped(sim);
-    },
-    package7: incomplete(pending("commit-2")),
-  },
-  { name: "Stop with nothing recognized", run: cascadeStopped, package7: complete },
-  {
-    name: "a restart while live, with words recognized for the last answer",
-    run: (sim) => {
-      wordsRecognized(sim);
-      cascadeRestarted(sim);
-    },
-    package7: incomplete(pending("commit-2")),
-  },
-  { name: "a restart while live, nothing recognized", run: cascadeRestarted, package7: complete },
-];
-
-test("D12 · D22 · Cascade · the result's transcript completeness and its reasons are package 7's, under the same names, for each case", () => {
-  const measured = cascadeCases.map(({ name, run }) => {
-    const sim = cascadeAtQuestion2();
-    run(sim);
-
-    return { name, result: completenessOf(sim) };
-  });
-
-  assert.deepEqual(
-    measured,
-    cascadeCases.map(({ name, package7 }) => ({ name, result: package7 })),
-  );
-});
-
-test("D12 · D21 · Cascade · a restart during Goodbye's closing leaves the transcript incomplete with an evidence gap, as package 7's", () => {
-  const sim = onCascade(goodbyeDesign, sample("goodbye-interview-input/v1"));
-  goLiveCascade(sim);
-  feedCascade(
-    sim,
-    cascadeRecorded.modelReply("out-1", ["<question>"]),
-    cascadeRecorded.delivered("out-1", 1_000),
-  );
-  sim.advance(1_000);
-  feedCascade(sim, cascadeRecorded.participantTurn(["<answer>"]));
-  feedCascade(
-    sim,
-    cascadeRecorded.modelReply(
-      "out-2",
-      ["<reply>"],
-      [{ callId: "call-1", name: "finish_interview" }],
-    ),
-  );
-  assert.equal(sim.stored().lifecycle.phase, "closing");
-  cascadeRestarted(sim);
-
-  assert.deepEqual(completenessOf(sim), incomplete(gap));
-});
-
-/**
  * Where package 7 marks the transcript incomplete and the new runtime, by the decision on #1148,
  * keeps the words and marks it complete: a Realtime reply cut before its final transcript (package
- * 7: `conversation_evidence_gap` and the reply's item pending), and Cascade words recognized
- * before the attachment closed while live (package 7: `eligible_transcript_item_pending`).
+ * 7: `conversation_evidence_gap` and the reply's item pending).
  */
 test("D12 · D22 · X3 · the words package 7 leaves pending in these cases are kept, and the transcript is complete", () => {
   const realtime = (["Stop", "the side connection lost"] as const).map((end) => {
@@ -792,11 +638,6 @@ test("D12 · D22 · X3 · the words package 7 leaves pending in these cases are 
     };
   });
 
-  const cascade = cascadeAtQuestion2();
-  wordsRecognized(cascade);
-  feedCascade(cascade, [{ driver: "session", type: "detached" }]);
-  answerEnding(cascade, 0);
-
   assert.deepEqual(realtime, [
     {
       end: "Stop",
@@ -811,33 +652,18 @@ test("D12 · D22 · X3 · the words package 7 leaves pending in these cases are 
       cut: [false, true],
     },
   ]);
-  assert.deepEqual(
-    {
-      result: completenessOf(cascade),
-      turns: transcriptTurns(cascade.stored().record).map(({ text }) => text),
-    },
-    {
-      result: complete,
-      turns: ["<question 1>", "<answer 1>", "<question 2>", "<last words>"],
-    },
-  );
 });
 
 /**
  * A restart while the interviewer's reply is in progress (decided on #1148): words the reply had
  * produced and whose text lived only in the lost execution's memory are lost, so the transcript is
- * incomplete with `conversation_evidence_gap`, on both executions. A reply cut before the restart
- * keeps its words and leaves no gap, and so does a Cascade reply whose model had completed it:
- * its whole text was filed then, while synthesis still streamed.
+ * incomplete with `conversation_evidence_gap`. A reply cut before the restart keeps its words and
+ * leaves no gap.
  *
- * Package 7, for comparison: on Realtime it gives the gap and the reply's item pending, measured
- * on this pull request at fd2b58f5; the new runtime does not read OpenAI's item ids (drop 11).
- * On Cascade, measured at 87e5b04c, a restart while live gives `final_input_may_be_incomplete`
- * and a complete transcript in each case: without the reply's text while the model still
- * generated, with it once the model had completed and synthesis still streamed, and with it once
- * the output had ended.
+ * Package 7, for comparison, gives the gap and the reply's item pending, measured on this pull
+ * request at fd2b58f5; the new runtime does not read OpenAI's item ids (drop 11).
  */
-test("D12 · D14 · D22 · a restart while the interviewer's reply is in progress loses the words the Record does not have and leaves an evidence gap, on both executions; a reply cut before it, or completed by Cascade's model, keeps them", () => {
+test("D12 · D14 · D22 · a restart while the interviewer's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
   const realtime = (["in progress", "cut by Stop first"] as const).map((reply) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
@@ -855,60 +681,12 @@ test("D12 · D14 · D22 · a restart while the interviewer's reply is in progres
     };
   });
 
-  const cascade = (["model generating", "synthesis streaming", "output ended"] as const).map(
-    (reply) => {
-      const sim = cascadeAtQuestion2();
-      feedCascade(sim, cascadeRecorded.participantTurn(["<answer 2>"]));
-
-      if (reply === "model generating")
-        feedCascade(sim, cascadeRecorded.modelReply("out-3", ["<half a ", "reply>"]).slice(0, 2));
-      else
-        feedCascade(
-          sim,
-          cascadeRecorded.modelReply("out-3", ["<a whole reply>"]),
-          cascadeRecorded
-            .delivered("out-3", sim.now() + 3_000)
-            .slice(0, reply === "output ended" ? 2 : 1),
-        );
-      cascadeRestarted(sim);
-
-      return {
-        reply,
-        result: completenessOf(sim),
-        turns: transcriptTurns(sim.stored().record).map(({ text }) => text),
-        warnings: sim.stored().record.result?.warnings,
-      };
-    },
-  );
-
   assert.deepEqual(realtime, [
     { reply: "in progress", result: incomplete(gap), turns: ["<question>", "<answer>"] },
     {
       reply: "cut by Stop first",
       result: complete,
       turns: ["<question>", "<answer>", "<half a reply>"],
-    },
-  ]);
-  const answered = ["<question 1>", "<answer 1>", "<question 2>", "<answer 2>"];
-  const restartWarnings = ["final_input_may_be_incomplete"];
-  assert.deepEqual(cascade, [
-    {
-      reply: "model generating",
-      result: incomplete(gap),
-      turns: answered,
-      warnings: restartWarnings,
-    },
-    {
-      reply: "synthesis streaming",
-      result: complete,
-      turns: [...answered, "<a whole reply>"],
-      warnings: restartWarnings,
-    },
-    {
-      reply: "output ended",
-      result: complete,
-      turns: [...answered, "<a whole reply>"],
-      warnings: restartWarnings,
     },
   ]);
 });
@@ -943,29 +721,16 @@ function realtimeRestartWarnings(
   };
 }
 
-/** The Cascade Run restarts as the case says; its result's warnings. */
-function cascadeRestartWarnings(before: (sim: CascadeSimulation) => void) {
-  return () => {
-    const sim = cascadeAtQuestion2();
-    before(sim);
-    cascadeRestarted(sim);
-
-    return sim.stored().record.result?.warnings;
-  };
-}
-
 /**
  * Package 7 adds each warning as it arises (`addWarning`). After a Realtime restart while live,
  * with its alarms firing when they are due, its release starts at the drain checkpoint, nine
  * seconds after Ending starts, and reports what the side connection may have missed; at the
  * cutoff it gives up the final input that no session settled, and the session's close was never
  * confirmed. A restart during the closing gives the closing's warning first, then the release's.
- * On Cascade it gives up the final input before the released session closes with the words heard
- * still pending. Realtime was measured through package 7's controller with a controlled side
- * connection, firing each alarm when it was due (a probe that fires them a second late skips the
- * drain checkpoint and reverses the two Realtime warnings); Cascade on its workerd host with its
- * stand-ins. A Realtime side connection lost while live gives the same warnings as a restart
- * while live (decided on #1153).
+ * It was measured through package 7's controller with a controlled side connection, firing each
+ * alarm when it was due (a probe that fires them a second late skips the drain checkpoint and
+ * reverses the two warnings). A side connection lost while live gives the same warnings as a
+ * restart while live (decided on #1153).
  *
  * The differences, decided on #1153: the new runtime takes the hang-up's answer as the session's
  * close, so it gives no `session_close_unconfirmed`, and with an answer awaiting its transcript
@@ -1022,21 +787,9 @@ const restartCases: readonly RestartCase[] = [
     package7: ["closing_recovery_uncertain", "provider_observation_gap"],
     differences: same,
   },
-  {
-    name: "Cascade · a restart while live, with words recognized for the last answer",
-    warnings: cascadeRestartWarnings(wordsRecognized),
-    package7: ["final_input_may_be_incomplete", "session_closed_with_pending_input"],
-    differences: same,
-  },
-  {
-    name: "Cascade · a restart while live, nothing recognized",
-    warnings: cascadeRestartWarnings(() => undefined),
-    package7: ["final_input_may_be_incomplete"],
-    differences: same,
-  },
 ];
 
-test("D22 · D14 · R12 · after a restart, on both executions, or a Realtime side connection lost while live, the warnings package 7 also gives come in package 7's order, the order in which they arose, and the differences are the ones listed", () => {
+test("D22 · D14 · R12 · after a restart, or a Realtime side connection lost while live, the warnings package 7 also gives come in package 7's order, the order in which they arose, and the differences are the ones listed", () => {
   const measured = restartCases.map(({ name, warnings, package7 }) => {
     const given = warnings() ?? [];
 

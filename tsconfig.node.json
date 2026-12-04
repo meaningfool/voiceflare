@@ -6,7 +6,6 @@
   },
   "include": [
     "worker/interview/host/diagnosticPage.ts",
-    "worker/shared/contracts/cascadeMedia.ts",
     "worker/shared/contracts/conversationSelection.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/resultWarnings.ts",
@@ -23,7 +22,6 @@
     "worker/shared/structs.ts",
     "worker/runtime/nodeContentContracts.ts",
     "worker/providers/openaiRealtime/diagnostics.ts",
-    "worker/providers/cascade/diagnostics.ts",
     "src/apps/lab/content/presets.ts",
     "src/apps/lab/data/conversationPresets.ts",
     "src/browser/runtimeTerminalResult.ts",

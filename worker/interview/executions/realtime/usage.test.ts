@@ -13,7 +13,7 @@ import {
 } from "../../../runtime/runtimeUsage.ts";
 import { questionsDesign } from "../../designs/questions/design.ts";
 import { sealUsage } from "../../record/usage.ts";
-import { sample } from "../../run/cascade.testing.ts";
+import { sample } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
   feed,

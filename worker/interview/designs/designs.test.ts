@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { conversationInputSamples } from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
-import { cascadeExecution } from "../executions/cascade/performer.ts";
+import { defaultRealtime } from "../executions/realtime/performer.ts";
 import { strictProblems, type AnyCapability } from "../capabilities/capability.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
 import { startRun } from "../run/start.ts";
@@ -262,14 +262,14 @@ test("D24 · Original takes literal instructions only: package 7's literal input
   );
   const [withPrompt] = prompts;
   assert.equal(
-    startRun({ design: originalDesign, execution: cascadeExecution, input: withPrompt, now: 0 })
+    startRun({ design: originalDesign, execution: defaultRealtime, input: withPrompt, now: 0 })
       .kind,
     "refused",
   );
 });
 
 test("D11 · the catalog starts a design by its input's contract, only on an execution it lists", () => {
-  const onListed = startFromCatalog(cascadeExecution, "questions-interview-input/v1", questions, 0);
+  const onListed = startFromCatalog(defaultRealtime, "questions-interview-input/v1", questions, 0);
   const onUnlisted = startFromCatalog(fakeExecution, "questions-interview-input/v1", questions, 0);
 
   assert.equal(onListed.kind, "started");

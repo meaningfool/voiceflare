@@ -54,3 +54,25 @@ export const conversationInputSamples: Readonly<Record<string, InterviewExecutio
       goodbye: { closingSentence: "Thank you. Goodbye." },
     },
   });
+
+/** One of package 7's input samples, by its contract. */
+export function sample(contract: string): InterviewExecution["agentInput"] {
+  const found = conversationInputSamples[contract];
+
+  if (found === undefined) throw new Error(`no sample for ${contract}`);
+
+  return found;
+}
+
+/** One of package 7's input samples, by its contract, with its closing's maximum duration set. */
+export function sampleWithClosingCap(
+  contract: string,
+  maximumClosingDurationMs: number,
+): InterviewExecution["agentInput"] {
+  const found = sample(contract);
+
+  if (typeof found !== "object" || found === null || Array.isArray(found))
+    throw new Error(`the sample for ${contract} is not an object`);
+
+  return { ...found, maximumClosingDurationMs };
+}

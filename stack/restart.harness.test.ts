@@ -5,8 +5,6 @@ import * as Core from "@alchemy.run/test/Core";
 import { afterAll, expect, it } from "@effect/vitest";
 import type { StackEffect } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
 import Stack from "../alchemy.run.ts";
 import {
   decodeUrls,
@@ -49,14 +47,11 @@ it.live(
   "a Run live at a restart is ended on waking, and its result is delivered to Lab",
   () =>
     Effect.gen(function* () {
-      // The page's media attachment stays open while every Worker stops, as a page's does under
-      // `alchemy dev` after Ctrl-C. Closed first, it would let Runtime end the Run before the stop,
-      // leaving its result only the rest of D27's 30 s delivery limit across the restart (#1369).
-      const attachment = yield* Scope.make();
-
+      // Every Worker stops while the Run is live on the Realtime stand-in, within its presence
+      // grace: nothing ends the Run before the stop.
       const before = yield* whileRunning((urls) =>
-        Effect.map(goLive(urls), (run) => ({ urls, run })).pipe(Scope.provide(attachment)),
-      ).pipe(Effect.ensuring(Scope.close(attachment, Exit.void)));
+        Effect.map(goLive(urls), (run) => ({ urls, run })),
+      );
 
       expect(before.run.phase).toBe("live");
 

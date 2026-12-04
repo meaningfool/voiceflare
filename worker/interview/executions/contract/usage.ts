@@ -40,7 +40,7 @@ export type UsageEvidence =
 
 /**
  * The output tokens of one interviewer output's reply, as its provider accounted for them: on
- * Realtime, OpenAI's output tokens of the reply's response; on Cascade, the model's. Null when
+ * Realtime, OpenAI's output tokens of the reply's response. Null when
  * the provider gave no account, or one its decoder does not accept (#1273).
  */
 export type OutputUsage = Readonly<{ outputId: string; outputTokens: number | null }>;

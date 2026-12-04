@@ -366,48 +366,9 @@ export const effectEdges: readonly EffectEdge[] = [
     reason: "Realtime's side connection: its events re-enter the pass loop from native callbacks.",
   },
   {
-    file: "worker/interview/host/cascadeHost.ts",
-    crossings: ["promise"],
-    reason: "Cascade's Start: package 7's connection setup validates its input as a promise.",
-  },
-  {
-    file: "worker/interview/executions/cascade/driver.ts",
-    crossings: ["launch"],
-    reason:
-      "Cascade's media attachment: the browser closing it reaches the session as a native " +
-      "callback, which re-enters the pass loop.",
-  },
-  {
     file: "worker/interview/host/alarm.ts",
     crossings: ["promise"],
     reason: "The interview host's alarm: the Durable Object's alarm storage is a promise API.",
-  },
-  {
-    file: "worker/providers/cascade/sonioxSpeechInput.ts",
-    crossings: ["promise", "escape"],
-    reason:
-      "The Soniox speech-input adapter: its WebSocket's callbacks feed the transcript stream.",
-  },
-  {
-    file: "worker/providers/cascade/sonioxSpeechOutput.ts",
-    crossings: ["promise", "escape"],
-    reason: "The Soniox speech-output adapter: its WebSocket's callbacks feed the audio stream.",
-  },
-  {
-    file: "worker/providers/cascade/gradiumSpeechInput.ts",
-    crossings: ["promise", "escape"],
-    reason:
-      "The Gradium speech-input adapter: its WebSocket's callbacks feed the recognition stream.",
-  },
-  {
-    file: "worker/providers/cascade/gradiumSpeechOutput.ts",
-    crossings: ["promise", "escape"],
-    reason: "The Gradium speech-output adapter: its WebSocket's callbacks feed the audio stream.",
-  },
-  {
-    file: "worker/providers/cascade/mediaSession.ts",
-    crossings: ["escape"],
-    reason: "The browser's media WebSocket: its callbacks feed the participant's audio stream.",
   },
 ];
 
