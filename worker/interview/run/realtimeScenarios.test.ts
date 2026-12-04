@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { goodbyeDesign } from "../designs/goodbye/design.ts";
-import { originalDesign } from "../designs/original/design.ts";
+import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { closingInstruction } from "../executions/realtime/closing.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
-import { sample } from "../designs/api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "./claims.testing.ts";
 import {
   fakeOpenAi,
@@ -291,15 +290,15 @@ test("E3 · D5 · D28 · Realtime · the time limit while a question is spoken: 
   ]);
 });
 
-test("E5 · Realtime · Original's finish_interview: closing with agent_requested_end, the reply plays out, the margin, the end", () => {
-  const sim = onRealtime(originalDesign, sample("original-interview-input/v1"));
+test("E5 · Realtime · finish without a farewell: closing with agent_requested_end, the reply plays out, the margin, the end", () => {
+  const sim = onRealtime(providerLedDesign, withoutFarewell);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
   claimFirstAnswer(claims);
   const reply = openai.latest();
   openai.speak(reply, ["<last words>"]);
-  openai.call(reply, "finish_interview");
+  openai.call(reply, "finish");
   claims.commands(["answer call-1", "update closing.0: -, input closed"]);
   claims.writes(["output_words_produced", "tool_call"]);
   assert.equal(sim.stored().lifecycle.finalOutput?.outputId, reply);
@@ -321,14 +320,14 @@ test("E5 · Realtime · Original's finish_interview: closing with agent_requeste
   assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
     role: "interviewer",
     outputId: reply,
-    step: "interviewing",
+    step: "conversation",
     text: "<last words>",
     cut: false,
   });
 });
 
 test("E6 · Realtime · a restart while live ends the Run; a fresh Performer carries out Ending through the stored handle", () => {
-  const sim = onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
+  const sim = onRealtime(providerLedDesign, withFarewell);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);

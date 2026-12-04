@@ -11,10 +11,10 @@
  * Once closing has set the reason, it is kept: a later Stop, failure, restart, cutoff or the end of
  * a presence grace that started while live ends the closing early and adds the warning that says
  * why the closing was not heard (R8, D20, D22); a participant who left is treated as one who
- * stopped. When the
- * closing's final output is a reply left to finish rather than a farewell (Original), the warning
- * is package 7's `agent_output_not_fully_delivered` whatever the cause. After the final output
- * has played (during the margin) the closing was heard, so no warning is added (#1018).
+ * stopped. When the closing's final output is a reply left to finish rather than a farewell (the
+ * input sets none), the warning is package 7's `agent_output_not_fully_delivered` whatever the
+ * cause. After the final output has played (during the margin) the closing was heard, so no
+ * warning is added (#1018).
  *
  * The outcome Product receives is completed with the end reason when the participant, the time
  * limit or the interviewer ended the Run, and interrupted otherwise. A provider failure that ends

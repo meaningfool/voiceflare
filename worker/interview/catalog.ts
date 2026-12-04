@@ -1,16 +1,15 @@
 /**
  * The catalog: which design may run on which execution, found by the input contract the Lab or
- * Product sends. It is the only module that imports individual designs. Starting a Run through
- * it refuses an execution the design is not listed for, before the design's contract checks the
- * input (D11).
+ * an application sends; it lists one design, provider-led, on Realtime. It is the only module
+ * that imports individual designs. Starting a Run through it refuses an execution the design is
+ * not listed for, before the design's contract checks the input (D11).
  *
  * Piece: catalog
  * Implements: D11
  * Plan: ../../docs/plans/runtime-target-design.md#code-structure
  */
 import type { Schema } from "effect";
-import { goodbyeDesign } from "./designs/goodbye/design.ts";
-import { originalDesign } from "./designs/original/design.ts";
+import { providerLedDesign } from "./designs/providerLed/design.ts";
 import type { InterviewExecution } from "../shared/contracts/runtimeStart.ts";
 import type { Design } from "./designs/api/design.ts";
 import { strictProblems } from "./designs/api/strict.ts";
@@ -43,14 +42,11 @@ function entry<State, Input, Timer>(
   };
 }
 
-export const catalog: readonly CatalogEntry[] = [
-  entry(originalDesign, ["realtime"]),
-  entry(goodbyeDesign, ["realtime"]),
-];
+export const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime"])];
 
 /** The designs by input contract, for the check that starts nothing. */
 const inputSchemas: ReadonlyMap<string, Schema.Decoder<unknown>> = new Map(
-  [originalDesign, goodbyeDesign].map((design) => [design.input.version, design.input.schema]),
+  [providerLedDesign].map((design) => [design.input.version, design.input.schema]),
 );
 
 /** Whether the catalog lists the design of this input contract on the execution. */

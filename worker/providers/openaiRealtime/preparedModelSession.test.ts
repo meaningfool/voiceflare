@@ -40,7 +40,7 @@ function literalNode(text: string): PreparedConversationNode {
     tools: [
       {
         type: "function",
-        name: "finish_interview",
+        name: "finish",
         description: "Sample finish description.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
@@ -284,7 +284,7 @@ describe("PreparedModelSession", () => {
       tools: [
         {
           type: "function",
-          name: "finish_interview",
+          name: "finish",
           description: session.tools[0]?.description,
           parameters: {
             type: "object",

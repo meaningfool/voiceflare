@@ -106,7 +106,7 @@ function answer(
           proposal: propose({ kind: "speak" }),
         };
 
-      // The last `next_question` closes, as `finish_interview` does.
+      // The last `next_question` closes, as provider-led's `finish` does.
       return { state, proposal: requestClose(farewellOf(input)) };
     }
 

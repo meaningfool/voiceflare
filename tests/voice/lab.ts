@@ -66,9 +66,13 @@ export async function loadClip(
 
 /** How a test sets up Lab's page before Start. Anything not named keeps Lab's default. */
 export type RunPlan = Readonly<{
-  conversation: "original-interview-realtime" | "goodbye-interview-realtime";
-  /** The interviewer's instructions (./prompts.ts), in place of Lab's preset. */
+  conversation: "provider-led-realtime";
+  /** The interviewer's instructions (./prompts.ts), in place of Lab's saved prompt. */
   instructions: string;
+  /** The `finish` tool's description, in place of Lab's default. */
+  finishToolDescription?: string;
+  /** The closing's farewell; without one, the closing speaks none. */
+  farewell?: string;
   interruption?: "allowed" | "not_allowed";
   /** One of Lab's time limits, such as a minute. */
   maxDurationMs?: number;
@@ -139,13 +143,13 @@ const leakScript = `(() => {
 
 /**
  * Opens Lab's page and sets it up for `plan`; with `leak`, the page's microphone leaks. Answers
- * the closing sentence the page shows, empty for a Conversation without one.
+ * the farewell the page holds, `null` when it is blank: the closing then speaks none.
  */
 export async function prepareRun(
   session: VoiceBrowserSession,
   plan: RunPlan,
   options: Readonly<{ leak?: boolean }> = {},
-): Promise<string> {
+): Promise<string | null> {
   const { page } = session;
   await session.context.addInitScript({ content: timelineScript });
 
@@ -163,9 +167,14 @@ export async function prepareRun(
   if (plan.maximumClosingSeconds !== undefined)
     await page.locator("#maximum-closing-duration").fill(String(plan.maximumClosingSeconds));
   await page.locator("#live-prompt-editor").fill(plan.instructions);
-  const sentence = page.locator("#live-closing-sentence");
 
-  return (await sentence.count()) === 0 ? "" : sentence.inputValue();
+  if (plan.finishToolDescription !== undefined)
+    await page.locator("#live-finish-description").fill(plan.finishToolDescription);
+  const farewell = page.locator("#live-farewell");
+  await farewell.fill(plan.farewell ?? "");
+  const held = await farewell.inputValue();
+
+  return held.trim() === "" ? null : held;
 }
 
 /**

@@ -224,29 +224,30 @@ export function nothingCut(turns: readonly Turn[]): Check {
     : { ok: false, finding: `interviewer cut at ${quoted(cut.text)}` };
 }
 
-export type Design = "original" | "goodbye";
-
 /**
- * The closing's farewell. Original closes without one: no closing output, and the page never
- * announced one. Goodbye's is Lab's closing sentence: a closing output that says it, not cut, which
- * the page announced.
+ * The closing's farewell. A run without one (`null`) closes with no closing output, and the page
+ * never announced one. A run with one closes with a closing output that says it, not cut, which the
+ * page announced.
  */
 export function farewell(
-  design: Design,
-  observed: Readonly<{ turns: readonly Turn[]; sentence: string; announced: readonly string[] }>,
+  observed: Readonly<{
+    turns: readonly Turn[];
+    farewell: string | null;
+    announced: readonly string[];
+  }>,
 ): Check {
   const closing = interviewer(observed.turns).filter((turn) => turn.step === "closing");
   const announced = observed.announced.includes("true");
 
-  if (design === "original")
+  if (observed.farewell === null)
     return closing.length === 0 && !announced
-      ? { ok: true, finding: "no farewell, as Original closes without one" }
+      ? { ok: true, finding: "no farewell, as the run sets none" }
       : {
           ok: false,
-          finding: `Original played a farewell: ${closing.map((turn) => quoted(turn.text)).join(", ") || "the page announced one"}`,
+          finding: `a farewell played though the run sets none: ${closing.map((turn) => quoted(turn.text)).join(", ") || "the page announced one"}`,
         };
 
-  const sentence = transcriptCharacters(observed.sentence);
+  const sentence = transcriptCharacters(observed.farewell);
 
   const said =
     sentence === ""
@@ -260,7 +261,7 @@ export function farewell(
     ok: false,
     finding:
       said === undefined
-        ? `no closing output says ${quoted(observed.sentence)}; closing said ${closing.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
+        ? `no closing output says ${quoted(observed.farewell)}; closing said ${closing.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
         : said.cut
           ? `farewell cut at ${quoted(said.text)}`
           : "the page never announced the farewell",
@@ -270,10 +271,10 @@ export function farewell(
 /** 1. The interviewer finished on its own after the answer: with or without a farewell. */
 export function judgeFinish(
   observed: Readonly<{
-    design: Design;
     settled: Settlement;
     answer: string;
-    closingSentence: string;
+    /** The run's farewell, `null` for none. */
+    farewell: string | null;
     announced: readonly string[];
   }>,
 ): Check[] {
@@ -283,11 +284,7 @@ export function judgeFinish(
     settledCleanly(settled, "agent_requested_end"),
     answerCounted(settled.turns, observed.answer),
     nothingCut(settled.turns),
-    farewell(observed.design, {
-      turns: settled.turns,
-      sentence: observed.closingSentence,
-      announced: observed.announced,
-    }),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
   ];
 }
 
@@ -344,9 +341,9 @@ export function judgeStop(
 /** 3. The time limit is reached while the interviewer speaks. */
 export function judgeTimeLimit(
   observed: Readonly<{
-    design: Design;
     settled: Settlement;
-    closingSentence: string;
+    /** The run's farewell, `null` for none. */
+    farewell: string | null;
     /** When the page showed the Run live and its closing. */
     liveAt: number | null;
     closingAt: number | null;
@@ -399,11 +396,7 @@ export function judgeTimeLimit(
     settledCleanly(settled, "timebox_reached"),
     limit,
     inFlight,
-    farewell(observed.design, {
-      turns: settled.turns,
-      sentence: observed.closingSentence,
-      announced: observed.announced,
-    }),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
   ];
 }
 

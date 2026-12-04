@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { createInterviewConversationInput } from "../worker/runtime/testing/interviewConversationPreset.ts";
+import { createProviderLedInput } from "../worker/runtime/testing/providerLedSamples.ts";
 
 /** Local mode, local state, and a sidecar that inherits no credential (stack/harness.setup.ts). */
 export const harnessOptions = (stage: string): MakeOptions => ({
@@ -125,10 +125,10 @@ export const startLabRun = (lab: string, connectionInput: ConnectionInput = { sd
       profile: "realtime-v1",
       connection: { exchangeId: attemptId, input: connectionInput },
       selection: {
-        conversation: { id: "original-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createInterviewConversationInput("<interview instructions>"),
+      agentInput: createProviderLedInput("<interview instructions>"),
     });
 
     return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };

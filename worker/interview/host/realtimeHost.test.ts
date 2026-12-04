@@ -15,7 +15,7 @@ import type {
 } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
-import { createInterviewConversationInput } from "../../runtime/testing/interviewConversationPreset.ts";
+import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
@@ -121,13 +121,13 @@ const startBody: RuntimeStartRequest = {
   runId,
   profile: "realtime-v1",
   selection: {
-    conversation: { id: "original-interview", version: 1 },
+    conversation: { id: "provider-led", version: 1 },
     execution: { id: "realtime", version: 1 },
   },
   connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
   // Instructions no model receives: this test never reaches a provider.
   execution: {
-    agentInput: createInterviewConversationInput("<interview instructions>", "<finish>"),
+    agentInput: createProviderLedInput("<interview instructions>", "<finish>"),
   },
   startupExpiresAt: startedAt + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },
@@ -159,7 +159,7 @@ describe("R12 · Realtime's side connection, under the host's clock", () => {
         const layer = hostLayer(
           durableObjectState(),
           { OPENAI_API_KEY: "test-key" },
-          declareRuntime({ "original-interview": [hostedRealtime] }),
+          declareRuntime({ "provider-led": [hostedRealtime] }),
           { driver, delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
 

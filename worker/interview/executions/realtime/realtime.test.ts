@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { noTimers, propose, Schema, type Design } from "../../designs/api/design.ts";
-import { goodbyeDesign } from "../../designs/goodbye/design.ts";
-import { sample } from "../../designs/api/inputSamples.testing.ts";
+import { providerLedDesign } from "../../designs/providerLed/design.ts";
+import { withFarewell } from "../../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
@@ -21,13 +21,13 @@ import {
 } from "../../run/realtime.testing.ts";
 import { closingInstruction } from "./closing.ts";
 
-const goodbye = () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
+const withFarewellRun = () => onRealtime(providerLedDesign, withFarewell);
 
 const stepped = () => onSteps();
 
 /** The same designs on a Run that allows interruption (D9). */
 const interruptible = {
-  goodbye: () => onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"), "allowed"),
+  withFarewell: () => onRealtime(providerLedDesign, withFarewell, "allowed"),
   stepped: () => onSteps("allowed"),
 };
 
@@ -200,7 +200,7 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
 });
 
 test("X2 · Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, during a procedure, once the closing began", () => {
-  const starting = goodbye();
+  const starting = withFarewellRun();
   const startingClaims = claim(starting, label);
   feed(starting, recorded.connected("call-1"), recorded.responseCreated("resp-early", null));
   startingClaims.commands(["call create", "cancel resp-early", "clear output clear.resp-early"]);
@@ -285,7 +285,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
 });
 
 test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant speaking over the interviewer: OpenAI does not cut, Carry out does and the Record marks it cut, whatever the design; in closing input is closed", () => {
-  const cuts = [interruptible.goodbye(), interruptible.stepped()].map((sim) => {
+  const cuts = [interruptible.withFarewell(), interruptible.stepped()].map((sim) => {
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     goLive(sim);
@@ -308,12 +308,12 @@ test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant 
 
   const entry = { role: "interviewer", outputId: "reply-1", text: "<words so far>", cut: true };
   assert.deepEqual(cuts, [
-    { interrupts: false, entry: { ...entry, step: "interviewing" } },
+    { interrupts: false, entry: { ...entry, step: "conversation" } },
     { interrupts: false, entry: { ...entry, step: "step-1" } },
   ]);
 
   // In closing, turn detection is off: the farewell plays on.
-  const closing = interruptible.goodbye();
+  const closing = interruptible.withFarewell();
   const claims = claim(closing, label);
   const openai = fakeOpenAi(closing);
   openingPlayed(closing, openai);
@@ -353,7 +353,7 @@ function participantEntries(sim: RealtimeSimulation) {
 }
 
 test("D9 · X3 · Realtime · interruption not allowed, the default: speech over the interviewer cuts nothing, its commit reaches no Design, the reply OpenAI starts from it is cancelled before it is heard, the item leaves OpenAI's conversation once transcribed, and the Record keeps the words marked ignored", () => {
-  const sim = goodbye();
+  const sim = withFarewellRun();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
   openai.turn("<answer>");
@@ -410,7 +410,7 @@ test("D9 · X3 · Realtime · interruption not allowed, the default: speech over
 });
 
 test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no reply from the ignored commit, as it may while the model is responding, the reply to the participant's next turn still plays", () => {
-  const sim = goodbye();
+  const sim = withFarewellRun();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
   openai.turn("<answer>");
@@ -432,7 +432,7 @@ test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no re
 });
 
 test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer cuts it at once, OpenAI still cuts nothing itself, and the commit is a normal turn the next reply answers", () => {
-  const sim = interruptible.goodbye();
+  const sim = interruptible.withFarewell();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
   openai.turn("<answer>");
@@ -458,7 +458,7 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
   assert.deepEqual(participantEntries(sim).at(-1), {
     role: "participant",
     commitId: over,
-    step: "interviewing",
+    step: "conversation",
     text: "<words over the reply>",
     ignored: false,
   });
@@ -469,7 +469,7 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
     {
       role: "interviewer",
       outputId: reply,
-      step: "interviewing",
+      step: "conversation",
       text: "<reply so far>",
       cut: true,
     },
@@ -543,7 +543,7 @@ const MoveOn = Schema.TaggedUnion({ MoveOn: {} });
 
 /**
  * A design whose tools change with its step: step 1 offers `next_question`; its timer, set with
- * the opening, moves it to step 2, which offers `finish_interview` instead, without speaking.
+ * the opening, moves it to step 2, which offers `finish` instead, without speaking.
  * Every call it hears changes nothing.
  */
 const toolViewsDesign: Design<number, Steps, typeof MoveOn.Type> = {
@@ -565,7 +565,7 @@ const toolViewsDesign: Design<number, Steps, typeof MoveOn.Type> = {
   view: (step, input) => ({
     stepLabel: `step-${String(step)}`,
     instructions: input.steps[step - 1] ?? "",
-    tools: [{ name: step === 1 ? "next_question" : "finish_interview", description: "<tool>" }],
+    tools: [{ name: step === 1 ? "next_question" : "finish", description: "<tool>" }],
   }),
 };
 
@@ -585,14 +585,14 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
     "usage_reported",
     "output_words_produced",
   ]);
-  // The view moves to step 2, which offers finish_interview instead of next_question; with no
+  // The view moves to step 2, which offers finish instead of next_question; with no
   // procedure running, it reaches the session at once, for the next reply.
   sim.advance(moveOnAfterMs);
   claims.commands(["update view.1: <step 2>, automatic"]);
   claims.writes([]);
   openai.settle();
   openai.call(reply, "next_question");
-  openai.call(reply, "finish_interview");
+  openai.call(reply, "finish");
   claims.commands(["answer call-1", "answer call-2"]);
   claims.writes(repeated("tool_call", 2));
 
@@ -600,7 +600,7 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
     sim.stored().record.toolCalls.map(({ name, disposition }) => ({ name, disposition })),
     [
       { name: "next_question", disposition: "to_design" },
-      { name: "finish_interview", disposition: "not_offered" },
+      { name: "finish", disposition: "not_offered" },
     ],
   );
 });
@@ -649,7 +649,7 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
 });
 
 test("X6 · R7 · Realtime · the closing removes the tools and closes input, commits the last words, then has the model repeat the farewell with no history, no tools and the lowest reasoning", () => {
-  const sim = goodbye();
+  const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);

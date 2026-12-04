@@ -12,10 +12,9 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ResultWarning } from "../../shared/contracts/resultWarnings.ts";
 import type { TranscriptIncompleteReason } from "../../shared/contracts/runtimeTerminalResult.ts";
-import { goodbyeDesign } from "../designs/goodbye/design.ts";
-import { originalDesign } from "../designs/original/design.ts";
+import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
-import { sample } from "../designs/api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "../designs/api/inputSamples.testing.ts";
 import type { Stored } from "../run/pass.ts";
 import {
   fakeOpenAi,
@@ -81,12 +80,14 @@ const gap: TranscriptIncompleteReason = { kind: "conversation_evidence_gap" };
 
 type RealtimeRun = Readonly<{ sim: RealtimeSimulation; openai: OpenAiFake }>;
 
-/** An Original Run on Realtime whose opening was spoken and played. */
-function realtimeOpened(design: "original" | "goodbye" = "original"): RealtimeRun {
+/** A Run without a farewell on Realtime whose opening was spoken and played. */
+function realtimeOpened(
+  design: "without farewell" | "with farewell" = "without farewell",
+): RealtimeRun {
   const sim =
-    design === "original"
-      ? onRealtime(originalDesign, sample("original-interview-input/v1"))
-      : onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
+    design === "without farewell"
+      ? onRealtime(providerLedDesign, withoutFarewell)
+      : onRealtime(providerLedDesign, withFarewell);
 
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -280,8 +281,8 @@ type EndingCommit = Readonly<{
 /**
  * Ending commits the input buffer, and OpenAI makes an item from it whose transcript never
  * arrives (#1244, the eval `original-B` on 5b542219). With no participant speech started since
- * the answer before, as at the end of Original's closing, where turn detection is off, or at Stop,
- * the item holds no answer: the call is hung up at once and the transcript is complete. Speech
+ * the answer before, as at the end of a closing without farewell, where turn detection is off,
+ * or at Stop, the item holds no answer: the call is hung up at once and the transcript is complete. Speech
  * that started before Stop is an answer still being transcribed at the end, as before #1244: the
  * call waits for its words until the 9 s checkpoint, and the transcript is incomplete without
  * them.
@@ -298,7 +299,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
     if (cause === "the closing's end") {
       const reply = openai.latest();
       openai.speak(reply, ["<last words>"]);
-      openai.call(reply, "finish_interview");
+      openai.call(reply, "finish");
       openai.settle();
       openai.finish(reply);
       openai.play(reply);
@@ -351,15 +352,15 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
   ]);
 });
 
-test("D12 · D21 · Realtime · a restart during Goodbye's closing leaves the transcript incomplete with an evidence gap, as package 7's, whatever began the closing", () => {
-  const measured = (["finish_interview", "the time limit"] as const).map((cause) => {
-    const opened = realtimeOpened("goodbye");
+test("D12 · D21 · Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, as package 7's, whatever began the closing", () => {
+  const measured = (["finish", "the time limit"] as const).map((cause) => {
+    const opened = realtimeOpened("with farewell");
     const { sim, openai } = opened;
 
-    if (cause === "finish_interview") {
+    if (cause === "finish") {
       openai.turn("<answer>");
       openai.settle();
-      openai.call(openai.latest(), "finish_interview");
+      openai.call(openai.latest(), "finish");
       openai.settle();
     } else sim.advance((timerAt(sim.stored().lifecycle, "TimeLimit") ?? sim.now()) - sim.now());
     assert.equal(sim.stored().lifecycle.phase, "closing");
@@ -497,7 +498,7 @@ function productEnd(sim: Readonly<{ stored(): Stored }>): readonly unknown[] {
 }
 
 type ClosingFailure = Readonly<{
-  design: "goodbye" | "original";
+  design: "with farewell" | "without farewell";
   status: "cancelled" | "failed";
   end: readonly unknown[];
   completeness: Completeness;
@@ -505,8 +506,8 @@ type ClosingFailure = Readonly<{
 }>;
 
 /**
- * The participant answers, the interviewer's reply calls `finish_interview` and the closing
- * begins: Goodbye speaks its sentence in a reply of its own, Original lets the
+ * The participant answers, the interviewer's reply calls `finish` and the closing
+ * begins: a farewell is spoken in a reply of its own; without one, the closing lets the
  * reply that called it finish. OpenAI then ends that closing reply on its own as `status`, with
  * its final transcript, after its audio began or, with `audio` false, before.
  */
@@ -516,9 +517,9 @@ function closingReplyEnds(
   audio = true,
 ): ClosingFailure {
   const sim =
-    design === "goodbye"
-      ? onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"))
-      : onRealtime(originalDesign, sample("original-interview-input/v1"));
+    design === "with farewell"
+      ? onRealtime(providerLedDesign, withFarewell)
+      : onRealtime(providerLedDesign, withoutFarewell);
 
   const openai = fakeOpenAi(sim);
   goLive(sim);
@@ -527,18 +528,18 @@ function closingReplyEnds(
   openai.turn("<answer>");
   openai.settle();
   const answered = openai.latest();
-  const words = design === "original" ? ["<last ", "words>"] : ["<closing ", "sentence>"];
+  const words = design === "without farewell" ? ["<last ", "words>"] : ["<closing ", "sentence>"];
 
-  if (design === "original" && audio) openai.speak(answered, words);
-  openai.call(answered, "finish_interview");
+  if (design === "without farewell" && audio) openai.speak(answered, words);
+  openai.call(answered, "finish");
 
-  // The reply that called finish_interview ends with no words; the closing waits for it (D5).
-  if (design !== "original") openai.finish(answered);
+  // The reply that called finish ends with no words; the closing waits for it (D5).
+  if (design !== "without farewell") openai.finish(answered);
   openai.settle();
   assert.equal(sim.stored().lifecycle.phase, "closing");
-  const closing = design === "original" ? answered : openai.latest();
+  const closing = design === "without farewell" ? answered : openai.latest();
 
-  if (design !== "original" && audio) openai.speak(closing, words);
+  if (design !== "without farewell" && audio) openai.speak(closing, words);
   feed(sim, recorded.responseDone(closing, words.join(""), status));
   openai.settle();
 
@@ -557,15 +558,15 @@ function closingReplyEnds(
 /**
  * A closing reply OpenAI cancels or fails on its own (#1150, #1154). Package 7, measured at
  * 87e5b04c through its durable Realtime host with a controlled side connection, whatever the
- * status: the interview is interrupted and the reason stays `agent_requested_end`. Goodbye's
+ * status: the interview is interrupted and the reason stays `agent_requested_end`. A farewell's
  * closing reply warns `closing_response_failed`, then `post_end_output_leaked` when its
  * audio had begun: package 7 observes that closing inside its own Ending and counts its audio
- * there as leaked. Original's finishing reply warns `agent_output_not_fully_delivered` alone. The
- * transcript keeps the reply's words. Package 7 also reports Original's transcript incomplete with
+ * there as leaked. A finishing reply without farewell warns `agent_output_not_fully_delivered`
+ * alone. The transcript keeps the reply's words. Package 7 also reports that transcript incomplete with
  * an evidence gap, where the new runtime reports it complete with the words kept.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns as package 7's, on Goodbye's closing and on Original's finishing", () => {
-  const measured = (["goodbye", "original"] as const).flatMap((design) =>
+test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns as package 7's, on a farewell closing and on a closing without farewell", () => {
+  const measured = (["with farewell", "without farewell"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
 
@@ -586,16 +587,16 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
   };
 
   assert.deepEqual(measured, [
-    { design: "goodbye", status: "cancelled", ...farewellFailed },
-    { design: "goodbye", status: "failed", ...farewellFailed },
-    { design: "original", status: "cancelled", ...finishingFailed },
-    { design: "original", status: "failed", ...finishingFailed },
+    { design: "with farewell", status: "cancelled", ...farewellFailed },
+    { design: "with farewell", status: "failed", ...farewellFailed },
+    { design: "without farewell", status: "cancelled", ...finishingFailed },
+    { design: "without farewell", status: "failed", ...finishingFailed },
   ]);
 
   // Package 7: before the closing reply's audio began, nothing leaked.
   assert.deepEqual(
     (["cancelled", "failed"] as const).map(
-      (status) => closingReplyEnds("goodbye", status, false).end,
+      (status) => closingReplyEnds("with farewell", status, false).end,
     ),
     [
       ["interrupted", "agent_requested_end", ["closing_response_failed"]],
@@ -701,7 +702,7 @@ const same = { missing: [], added: [] } as const;
  */
 function realtimeRestartWarnings(
   before: (run: RealtimeRun) => void,
-  design?: "goodbye",
+  design?: "with farewell",
   lose: (run: RealtimeRun) => void = restart,
 ) {
   return () => {
@@ -770,13 +771,13 @@ const restartCases: readonly RestartCase[] = [
     ),
   ),
   {
-    name: "Realtime · a restart during Goodbye's closing, after finish_interview",
+    name: "Realtime · a restart during a farewell closing, after finish",
     warnings: realtimeRestartWarnings(({ openai }) => {
       openai.turn("<answer>");
       openai.settle();
-      openai.call(openai.latest(), "finish_interview");
+      openai.call(openai.latest(), "finish");
       openai.settle();
-    }, "goodbye"),
+    }, "with farewell"),
     package7: ["closing_recovery_uncertain", "provider_observation_gap"],
     differences: same,
   },

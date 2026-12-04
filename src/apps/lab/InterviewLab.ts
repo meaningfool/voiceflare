@@ -1,4 +1,4 @@
-import { defaultFinishInterviewDescription, defaultClosingSentence } from "./content/presets";
+import { defaultFinishToolDescription } from "./content/presets";
 import {
   canStartLabConversation,
   type LabConversationOption,
@@ -75,17 +75,10 @@ type AppState = {
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
   conversationError: string | null;
-  finishInterviewDescription: string;
-  closingSentence: string;
+  finishToolDescription: string;
+  /** The closing's farewell; blank means none. */
+  farewell: string;
   maximumClosingDurationMs: number;
-  conversationDrafts: Record<
-    string,
-    {
-      livePrompt: LiveInterviewPromptState;
-      finishInterviewDescription: string;
-      closingSentence: string;
-    }
-  >;
   errorText: string | null;
 };
 
@@ -181,12 +174,9 @@ async function loadLabPrompts(store: LabPromptStore | null): Promise<void> {
     setState({
       livePromptOptions: prompts,
       selectedPromptId: selectedPrompt?.id ?? null,
-      livePrompt: keepsPresetInstructions()
-        ? state.livePrompt
-        : createLivePromptState(selectedPrompt),
+      livePrompt: createLivePromptState(selectedPrompt),
     });
   } catch {
-    if (keepsPresetInstructions()) return;
     setState({
       livePrompt: {
         status: "unavailable",
@@ -235,10 +225,9 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     conversationOptions: [],
     selectedConversationId: null,
     conversationError: null,
-    finishInterviewDescription: defaultFinishInterviewDescription,
-    closingSentence: defaultClosingSentence,
+    finishToolDescription: defaultFinishToolDescription,
+    farewell: "",
     maximumClosingDurationMs: 45_000,
-    conversationDrafts: {},
     errorText: null,
   };
 }
@@ -421,21 +410,16 @@ function selectedCanStart(): boolean {
   return option !== undefined && canStartLabConversation(option);
 }
 
-/** The selected Conversation's editor; Original's until an entry is selected. */
+/** The selected Conversation's editor; the provider-led one until an entry is selected. */
 function selectedEditor(): LabConversationEditor {
   return findLabConversationEditor(selectedOption()) ?? defaultLabConversationEditor;
-}
-
-/** Whether loading saved prompts leaves the instructions alone: they are not a saved prompt's. */
-function keepsPresetInstructions(): boolean {
-  return selectedEditor().instructions !== "savedPrompt";
 }
 
 function conversationFields(): LabConversationFields {
   return {
     livePrompt: state.livePrompt,
-    finishInterviewDescription: state.finishInterviewDescription,
-    closingSentence: state.closingSentence,
+    finishToolDescription: state.finishToolDescription,
+    farewell: state.farewell,
     maximumClosingDurationMs: state.maximumClosingDurationMs,
   };
 }
@@ -491,22 +475,7 @@ function selectConversation(id: string): void {
 
   // An entry Runtime cannot start is offered disabled.
   if (option === undefined || !canStartLabConversation(option)) return;
-  const drafts = { ...state.conversationDrafts };
-
-  if (state.selectedConversationId !== null)
-    drafts[state.selectedConversationId] = {
-      livePrompt: state.livePrompt,
-      finishInterviewDescription: state.finishInterviewDescription,
-      closingSentence: state.closingSentence,
-    };
-
-  const draft =
-    drafts[id] ??
-    (findLabConversationEditor(option) ?? defaultLabConversationEditor).draft(
-      createLivePromptState(getSelectedLivePromptOption()),
-    );
-
-  setState({ selectedConversationId: id, conversationDrafts: drafts, ...draft });
+  setState({ selectedConversationId: id });
 }
 
 function createRuntimeConfigFromLabRunSettings(): LabInterviewConfig {

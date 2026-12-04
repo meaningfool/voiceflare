@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
 import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";
-import { conversationInputSamples } from "./interview/designs/api/inputSamples.testing.ts";
+import {
+  conversationInputSamples,
+  retiredInputs,
+  withoutFarewell,
+} from "./interview/designs/api/inputSamples.testing.ts";
 import { declareRuntime } from "./interview/host/declaration.ts";
 import { hostedRealtimeOn } from "./interview/host/realtimeHost.ts";
 import { selectionCatalog } from "./interview/host/selections.ts";
@@ -9,13 +13,13 @@ import { conversationModules } from "./shared/contracts/conversationRecords.ts";
 import {
   conversationInputCheckPath,
   decodeConversationCatalog,
-  originalRealtimeSelection,
+  providerLedRealtimeSelection,
 } from "./shared/contracts/conversationSelection.ts";
 import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
 
 /**
- * The Runtime worker's catalog, served before any Run: the combinations it lists with package
- * 7's ids, whether each can start, and its check of a selection's input and settings, which
+ * The Runtime worker's catalog, served before any Run: the combinations it lists with their
+ * ids, whether each can start, and its check of a selection's input and settings, which
  * answers as Start decides.
  */
 
@@ -98,33 +102,19 @@ const realtimeWarnings = [
   "provider_observation_gap",
 ];
 
-it("discovers delivered Original and Goodbye on Realtime alone without native acquisition", async () => {
+it("discovers the one provider-led combination on Realtime without native acquisition", async () => {
   expect(await discover()).toEqual({
     selections: [
       {
-        id: "original-interview-realtime",
+        id: "provider-led-realtime",
         version: 1,
-        name: "Original interview · Realtime",
+        name: "Provider-led · Realtime",
         selection: {
-          conversation: { id: "original-interview", version: 1 },
+          conversation: { id: "provider-led", version: 1 },
           execution: { id: "realtime", version: 1 },
         },
         connectionProfiles: ["realtime-v1"],
-        inputContract: "original-interview-input/v1",
-        usage: realtimeUsage,
-        warnings: realtimeWarnings,
-        availability: realtimeAvailability,
-      },
-      {
-        id: "goodbye-interview-realtime",
-        version: 1,
-        name: "Dedicated Goodbye · Realtime",
-        selection: {
-          conversation: { id: "goodbye-interview", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        connectionProfiles: ["realtime-v1"],
-        inputContract: "goodbye-interview-input/v1",
+        inputContract: "provider-led-input/v1",
         usage: realtimeUsage,
         warnings: realtimeWarnings,
         availability: realtimeAvailability,
@@ -204,8 +194,7 @@ it.each([
   const held = Object.entries(env).flatMap(([name, value]) => (value === "" ? [] : [name]));
   const realtime = availabilityOf(realtimeParts, held);
   expect(catalog.selections.map(({ id, availability }) => [id, availability])).toEqual([
-    ["original-interview-realtime", realtime],
-    ["goodbye-interview-realtime", realtime],
+    ["provider-led-realtime", realtime],
   ]);
 
   const unserved = catalog.selections.map(({ availability }) =>
@@ -214,21 +203,18 @@ it.each([
       .map(({ part }) => part),
   );
 
-  expect(unserved).toEqual([unservedParts, unservedParts]);
+  expect(unserved).toEqual([unservedParts]);
   expect(JSON.stringify(catalog)).not.toMatch(/sk-test/);
 });
 
 it("reports every combination on the Realtime stand-in as able to start without credentials", () => {
   const onStandIn = [hostedRealtimeOn({ standIn: true })];
 
-  const runtime = declareRuntime({
-    "original-interview": onStandIn,
-    "goodbye-interview": onStandIn,
-  });
+  const runtime = declareRuntime({ "provider-led": onStandIn });
 
-  expect(selectionCatalog(runtime, {}).selections.map(({ availability }) => availability)).toEqual(
-    Array.from({ length: 2 }, () => ({ parts: [] })),
-  );
+  expect(selectionCatalog(runtime, {}).selections.map(({ availability }) => availability)).toEqual([
+    { parts: [] },
+  ]);
 });
 
 /** The Runtime worker's catalog entries, as it lists them. */
@@ -304,6 +290,13 @@ it.each(entries)(
           status: 400,
           body: { error: "invalid_conversation_input" },
         });
+
+    // The retired Original and Goodbye inputs, and an excess property, are refused.
+    for (const agentInput of [...Object.values(retiredInputs), { ...withoutFarewell, extra: true }])
+      expect(await checkInput({ selection, agentInput })).toEqual({
+        status: 400,
+        body: { error: "invalid_conversation_input" },
+      });
   },
 );
 
@@ -360,8 +353,8 @@ it.each(entries)(
   },
 );
 
-it("refuses an unknown selection, a Cascade one, and a malformed check", async () => {
-  const agentInput = conversationInputSamples["original-interview-input/v1"];
+it("refuses an unknown selection, a retired one, a Cascade one, and a malformed check", async () => {
+  const agentInput = withoutFarewell;
 
   for (const selection of [
     {
@@ -369,12 +362,21 @@ it("refuses an unknown selection, a Cascade one, and a malformed check", async (
       execution: { id: "realtime", version: 1 },
     },
     {
-      conversation: { id: "original-interview", version: 2 },
+      conversation: { id: "provider-led", version: 2 },
+      execution: { id: "realtime", version: 1 },
+    },
+    // Original and Goodbye are retired: provider-led replaces both.
+    {
+      conversation: { id: "original-interview", version: 1 },
+      execution: { id: "realtime", version: 1 },
+    },
+    {
+      conversation: { id: "goodbye-interview", version: 1 },
       execution: { id: "realtime", version: 1 },
     },
     // Cascade is retired: Runtime lists no combination on it.
     {
-      conversation: { id: "original-interview", version: 1 },
+      conversation: { id: "provider-led", version: 1 },
       execution: { id: "cascade", version: 1 },
     },
   ])
@@ -385,9 +387,9 @@ it("refuses an unknown selection, a Cascade one, and a malformed check", async (
 
   for (const body of [
     { agentInput },
-    { selection: originalRealtimeSelection },
-    { selection: { conversation: { id: "original-interview" } }, agentInput },
-    { selection: originalRealtimeSelection, agentInput, extra: true },
+    { selection: providerLedRealtimeSelection },
+    { selection: { conversation: { id: "provider-led" } }, agentInput },
+    { selection: providerLedRealtimeSelection, agentInput, extra: true },
   ])
     expect(await checkInput(body)).toEqual({
       status: 400,

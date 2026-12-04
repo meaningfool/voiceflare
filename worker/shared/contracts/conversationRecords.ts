@@ -2,12 +2,10 @@ import { Schema } from "effect";
 import { closedStruct } from "../structs.ts";
 
 /**
- * The records each interview keeps of itself in its Run's diagnostics, under package 7's record
- * names, which the Runtime's host keeps (`worker/interview/host/hostedRun.ts`) and Lab's closing
- * review and the voice suite read. Where they name where the interview stands, they use the live
- * events' vocabulary (#1257, as `runtime.conversation_state` since #1230): live, the design's step
- * label; in the closing, whether it speaks a farewell. Records stored before #1257 name package
- * 7's states (`interviewing`, `question`, `goodbye`, `complete`) instead; their readers accept both.
+ * The records each conversation keeps of itself in its Run's diagnostics, which the Runtime's host
+ * keeps (`worker/interview/host/hostedRun.ts`). Where they name where the conversation stands,
+ * they use the live events' vocabulary (#1257, as `runtime.conversation_state` since #1230): live,
+ * the design's step label; in the closing, whether it speaks a farewell.
  */
 type ConversationIdentity = Readonly<{ id: string; version: number }>;
 
@@ -19,8 +17,8 @@ const closingPosition = closedStruct({
 });
 
 /**
- * Where the interview stands, as `runtime.conversation_state` names it without its deadline: live,
- * the design's step label (`interviewing`); in the closing, whether it speaks a farewell.
+ * Where the conversation stands, as `runtime.conversation_state` names it without its deadline:
+ * live, the design's step label (`conversation`); in the closing, whether it speaks a farewell.
  */
 export const conversationPositionSchema = Schema.Union([livePosition, closingPosition]);
 
@@ -40,8 +38,7 @@ const transitionSchema = closedStruct({
   to: conversationTransitionEndSchema,
 });
 
-export const originalInterviewIdentity = Object.freeze({ id: "original-interview", version: 1 });
-export const goodbyeInterviewIdentity = Object.freeze({ id: "goodbye-interview", version: 1 });
+export const providerLedIdentity = Object.freeze({ id: "provider-led", version: 1 });
 
 const closingLimitationSchema = Schema.Literals([
   "closing_response_failed",
@@ -59,27 +56,21 @@ const closingAssessmentSchema = closedStruct({
 /** The diagnostic an interview records when it assesses its closing. */
 export const closingAssessmentType = "conversation.closing_assessment";
 
-export const originalInterviewDiagnostics = Object.freeze({
-  "conversation.transition": transitionSchema,
-});
-
-export const goodbyeInterviewDiagnostics = Object.freeze({
+/** The records the provider-led conversation keeps: its transitions and its closing assessment. */
+export const providerLedDiagnostics = Object.freeze({
   [closingAssessmentType]: closingAssessmentSchema,
   "conversation.transition": transitionSchema,
 });
 
-/** Every interview, by identity, with the records it declares. */
+/** Every conversation, by identity, with the records it declares: provider-led alone. */
 export const conversationModules: readonly Readonly<{
   identity: ConversationIdentity;
   diagnostics: Readonly<Record<string, Schema.Top>>;
-}>[] = Object.freeze([
-  { identity: originalInterviewIdentity, diagnostics: originalInterviewDiagnostics },
-  { identity: goodbyeInterviewIdentity, diagnostics: goodbyeInterviewDiagnostics },
-]);
+}>[] = Object.freeze([{ identity: providerLedIdentity, diagnostics: providerLedDiagnostics }]);
 
 /**
- * The declaration of an interview's closing assessment, when it assesses its closing; none for
- * an interview that has no closing or is not listed here.
+ * The declaration of a conversation's closing assessment, when it assesses its closing; none for
+ * a conversation that has no closing or is not listed here.
  */
 export function closingAssessmentOf(conversation: ConversationIdentity): Schema.Top | undefined {
   const module = conversationModules.find(

@@ -2,7 +2,7 @@
  * The host's outward vocabulary: the Run as its browser events, controller state and completion
  * describe it. The live events take the core's own names (#1230, decided with the user on
  * 2026-11-23): the Run's phase as the Lifecycle names it (D23), and while live the design's own
- * step label (`interviewing`, `question-1`, …). The closing is the phase `closing`, saying
+ * step label (`conversation`). The closing is the phase `closing`, saying
  * whether it speaks a farewell; its outputs are filed under the step label `closing` (D28), which
  * the browser is not told. Lab and the attendee page stop the microphone when the closing starts.
  * Runtime's records name where the interview stands the same way (#1257, `conversationPosition`).

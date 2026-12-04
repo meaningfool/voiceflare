@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { goodbyeDesign } from "../designs/goodbye/design.ts";
-import { sample } from "../designs/api/inputSamples.testing.ts";
+import { providerLedDesign } from "../designs/providerLed/design.ts";
+import { withFarewell } from "../designs/api/inputSamples.testing.ts";
 import {
   feed as feedRealtime,
   goLive as goLiveOnRealtime,
@@ -168,7 +168,7 @@ test("D27 · D14 · after a restart a retry already set keeps its time, and deli
 });
 
 test("D12 · S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
-  const realtime = onRealtime(goodbyeDesign, sample("goodbye-interview-input/v1"));
+  const realtime = onRealtime(providerLedDesign, withFarewell);
   goLiveOnRealtime(realtime);
   feedRealtime(realtime, realtimeDrivers.sessionClosed());
   const end = realtime.stored().lifecycle.end;

@@ -24,8 +24,9 @@ export type LabLanguage = "en" | "fr";
 /** The interview a Lab client starts: the selected Conversation's fields and the run's limits. */
 export type LabInterviewConfig = {
   instructions: string;
-  finishInterviewDescription?: string | undefined;
-  closingSentence?: string | undefined;
+  finishToolDescription?: string | undefined;
+  /** The closing's farewell; blank or absent, the closing speaks none. */
+  farewell?: string | undefined;
   maximumClosingDurationMs?: number | undefined;
   selection?: ConversationSelection | undefined;
   maxDurationMs: number;
@@ -73,8 +74,8 @@ export type LabInterviewNotice = {
 
 /**
  * Runtime's accepted Conversation state (`runtime.conversation_state`): while live, the design's
- * step label, such as `interviewing` or `question-2`, and the time limit; in the closing, whether
- * it speaks a farewell, and its cutoff.
+ * step label, such as `conversation`, and the time limit; in the closing, whether it speaks a
+ * farewell, and its cutoff.
  */
 export type LabConversationState = Readonly<
   | { phase: "live"; step: string; deadlineAt: number | null }

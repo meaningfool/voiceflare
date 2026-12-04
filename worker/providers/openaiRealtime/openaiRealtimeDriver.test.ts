@@ -32,7 +32,7 @@ function preparedSession(
       tools: [
         {
           type: "function",
-          name: "finish_interview",
+          name: "finish",
           description: "Sample finish description.",
           parameters: { type: "object", properties: {}, additionalProperties: false },
         },
@@ -145,7 +145,7 @@ describe("OpenAI Realtime provider driver", () => {
               {
                 id: "item_finish",
                 type: "function_call",
-                name: "finish_interview",
+                name: "finish",
                 call_id: "call_finish",
               },
             ],
@@ -155,7 +155,7 @@ describe("OpenAI Realtime provider driver", () => {
     ).toEqual([
       {
         type: "response.done",
-        toolName: "finish_interview",
+        toolName: "finish",
         callId: "call_finish",
         itemId: "item_finish",
         responseId: "resp_finish",
@@ -168,12 +168,12 @@ describe("OpenAI Realtime provider driver", () => {
           type: "response.done",
           response: {
             id: "resp_incomplete_finish",
-            output: [{ type: "function_call", name: "finish_interview" }],
+            output: [{ type: "function_call", name: "finish" }],
           },
         }),
       ).toolInvocations,
     ).toEqual([
-      { type: "response.done", toolName: "finish_interview", responseId: "resp_incomplete_finish" },
+      { type: "response.done", toolName: "finish", responseId: "resp_incomplete_finish" },
     ]);
 
     expect(

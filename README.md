@@ -42,20 +42,21 @@ the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has two combinations: two interview designs, called
-Conversations, each on Realtime, OpenAI Realtime's one speech-to-speech model, with audio going
-directly between your browser and OpenAI. The Conversations:
+The Lab's "Conversation and execution" list has one combination, **Provider-led · Realtime**: the
+interviewer, OpenAI Realtime's one speech-to-speech model, leads the interview from its
+instructions, with audio going directly between your browser and OpenAI. It ends the interview by
+calling its `finish` tool. One form sets the interview up:
 
-- **Original interview.** The interviewer follows a prompt from the Lab's prompt library, says its
-  closing message and ends the interview.
-- **Dedicated Goodbye.** The interviewer follows its instructions and ends the interview. A fixed
-  closing sentence is then spoken.
+- the instructions, from the Lab's prompt library;
+- the `finish` tool's description;
+- an optional farewell: left blank, the interview closes with no farewell; set, that exact sentence
+  is spoken once the interview ends;
+- the duration, and the closing's maximum duration.
 
-Without the key, each combination is disabled and names it, for example "Dedicated Goodbye ·
-Realtime (missing OPENAI_API_KEY)". With the key set:
+Without the key, the combination is disabled and names it: "Provider-led · Realtime (missing
+OPENAI_API_KEY)". With the key set:
 
-1. Choose a combination. Its editor shows the texts the interview starts from, which you can
-   change.
+1. Fill in the form, starting from the texts it shows, which you can change.
 2. Press Start Interview and allow the microphone.
 3. Talk with the interviewer. The interview ends when the interviewer finishes, when its time limit
    is reached, or when you press End Interview.

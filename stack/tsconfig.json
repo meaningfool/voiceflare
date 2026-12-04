@@ -7,7 +7,7 @@
   "include": [
     "../alchemy.run.ts",
     "**/*.ts",
-    "../worker/runtime/testing/interviewConversationPreset.ts",
+    "../worker/runtime/testing/providerLedSamples.ts",
     "../worker/shared/structs.ts"
   ],
   "references": [

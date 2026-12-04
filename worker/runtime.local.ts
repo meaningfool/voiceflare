@@ -1,8 +1,8 @@
 /**
- * The full Runtime's combinations: Original and Goodbye on Realtime, with what a local
- * build configures (`runtimeLocalConfiguration.ts`). The stack runs them through
- * `worker/runtime.ts`; the tests and the test compositions host them from here, with no Alchemy
- * module (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
+ * The full Runtime's combination: provider-led on Realtime, with what a local build configures
+ * (`runtimeLocalConfiguration.ts`). The stack runs it through `worker/runtime.ts`; the tests and
+ * the test compositions host it from here, with no Alchemy module
+ * (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
  */
 import { declareRuntime } from "./interview/host/declaration.ts";
 import { gateLayer } from "./interview/host/gate.ts";
@@ -16,10 +16,7 @@ const { realtimeStandIn, gateTestOptions } = localRuntimeConfiguration;
 const executions = [hostedRealtimeOn({ standIn: realtimeStandIn !== undefined })];
 
 /** The full Runtime's declaration, which tests also host with some of the host's Layers replaced. */
-export const fullRuntime = declareRuntime({
-  "original-interview": executions,
-  "goodbye-interview": executions,
-});
+export const fullRuntime = declareRuntime({ "provider-led": executions });
 
 /**
  * What a local build configures of the host: the reader of the Run's log, which the local

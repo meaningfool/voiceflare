@@ -1,6 +1,7 @@
 // The suite's own interview instructions, test-only: each test types one into Lab's instructions
-// field in place of Lab's preset, and keeps Lab's tool descriptions and closing sentence. They ask
-// for fixed sentences so that what the interviewer says, and when, is predictable.
+// field in place of Lab's saved prompt, and keeps Lab's `finish` description unless it closes with a
+// farewell. They ask for fixed sentences so that what the interviewer says, and when, is
+// predictable.
 
 const preamble =
   "This is an automated test of a voice interview. Speak English. Say only what is written here, word for word, and nothing else.";
@@ -18,19 +19,29 @@ export const longPassage = `${shortPassage} On the second day, the program turne
 const question =
   'Begin with: "Welcome. What did you think of the talks?" Then wait for the answer.';
 
-/** Original, finishing on its own: the closing message is the model's, in its last reply. */
-export const originalFinishPrompt = `${preamble}
+/** Finishing on its own without a farewell: the closing message is the model's, in its last reply. */
+export const finishWithoutFarewellPrompt = `${preamble}
 
 ${question}
 
-After the participant's answer, say the closing message "Thank you. Goodbye." and call finish_interview in the same response. Do not ask anything else.`;
+After the participant's answer, say the closing message "Thank you. Goodbye." and call finish in the same response. Do not ask anything else.`;
 
-/** Goodbye, finishing on its own: Runtime then says Lab's closing sentence. */
-export const goodbyeFinishPrompt = `${preamble}
+/** Finishing on its own with a farewell: Runtime then says the farewell. */
+export const finishWithFarewellPrompt = `${preamble}
 
 ${question}
 
-After the participant's answer, call finish_interview at once, without saying anything. Do not ask anything else.`;
+After the participant's answer, call finish at once, without saying anything. Do not ask anything else.`;
+
+/** The `finish` tool's description for a run with a farewell: the model says no closing message. */
+export const farewellFinishDescription = `Ends the interview. Call it once the interview is complete, or as soon as the participant asks to stop, even if questions remain.
+
+Do not say a closing message or goodbye in the response that calls this tool. The farewell is spoken separately, after the call.
+
+Do not ask another question or ask the participant to confirm.`;
+
+/** The farewell a run with one closes with, which no model generates. */
+export const suiteFarewell = "That's all for today. Thank you, and goodbye.";
 
 /** A question the long answer answers, and no reply while it lasts. */
 export const longAnswerPrompt = `${preamble}
