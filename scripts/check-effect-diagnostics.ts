@@ -46,32 +46,31 @@ export const effectRulesOff = {
   "effecttsgo/crypto-random-uuid":
     "Workers, browsers, tests and scripts mint identifiers with the platform's crypto.randomUUID.",
   "effecttsgo/crypto-random-uuid-in-effect":
-    "Runtime and Administration Effect code mints identifiers with the platform's " +
-    "crypto.randomUUID (4 places); moving them to Effect's Random is a separate change.",
+    "Runtime, Lab Worker and stack test harness Effect code mints identifiers with the " +
+    "platform's crypto.randomUUID (6 places); moving them to Effect's Random is a separate change.",
   "effecttsgo/deterministic-keys":
     "Service identifiers follow the repository's <area>/<Name> scheme, not the " +
     "file-path scheme this rule derives (17 identifiers).",
   "effecttsgo/effect-try-without-catch":
     "Effect 4 types a failure without catch as UnknownError; the one use discards its failure.",
   "effecttsgo/extends-native-error":
-    "On in Runtime code (override). Elsewhere, 8 error classes in Organizer accounts, " +
-    "Lab and Product browser code and a script extend Error for promise code; " +
-    "converting them is a separate change.",
+    "On in Runtime and Lab Worker code (override). Elsewhere, one error class in the Lab page's " +
+    "Realtime client extends Error for promise code; converting it is a separate change.",
   "effecttsgo/global-console":
     "Worker, browser and script logging outside Effect code is console by design; " +
     "global-console-in-effect covers Effect code.",
   "effecttsgo/global-date":
-    "On in Runtime code (override). Product, Lab, Administration, browser, test and script code " +
-    "reads the platform clock.",
-  "effecttsgo/global-date-in-effect":
-    "On in Runtime code (override). Product, Lab and Administration Effect code may read the " +
+    "On in Runtime and Lab Worker code (override). Browser, test and script code reads the " +
     "platform clock.",
+  "effecttsgo/global-date-in-effect":
+    "On in Runtime and Lab Worker code (override). Effect code elsewhere may read the platform " +
+    "clock; none does today.",
   "effecttsgo/global-fetch":
-    "On in Runtime code (override). Product, Lab, browser, test and script code calls the " +
+    "On in Runtime and Lab Worker code (override). Browser, test and script code calls the " +
     "platform's fetch.",
   "effecttsgo/global-fetch-in-effect":
-    "On in Runtime code (override). Product, Lab and Administration Effect code may call the " +
-    "platform's fetch.",
+    "On in Runtime and Lab Worker code (override). The stack test harness's Effect code calls " +
+    "the platform's fetch.",
   "effecttsgo/global-json":
     "JSON.parse and JSON.stringify serialize at wire and storage edges, where Effect Schema " +
     "decodes validate what they parse.",
@@ -79,11 +78,11 @@ export const effectRulesOff = {
     "Effect code serializes at wire and storage edges, where Effect Schema decodes validate " +
     "what it parses (13 places).",
   "effecttsgo/global-random":
-    "On in Runtime code (override). Lab and Product browser code randomizes animations with " +
-    "Math.random.",
+    "On in Runtime and Lab Worker code (override). Code elsewhere may call Math.random; none " +
+    "does today.",
   "effecttsgo/global-timers":
-    "On in Runtime code (override). Product, Lab, browser, test and script code sets platform " +
-    "timers outside Effect code; global-timers-in-effect covers Effect code.",
+    "On in Runtime and Lab Worker code (override). Browser and test code sets platform timers " +
+    "outside Effect code; global-timers-in-effect covers Effect code.",
   "effecttsgo/missing-pipeable-signature":
     "Asks exported functions for data-last overloads, a library convention; the repository's " +
     "functions are called directly.",
@@ -91,7 +90,8 @@ export const effectRulesOff = {
     "Worker, browser and test code wraps platform callbacks in promises; Runtime's crossings " +
     "into Effect are checked by effectEdges.",
   "effecttsgo/node-builtin-import":
-    "On in Runtime code (override). Scripts, tests and Node tooling import Node built-ins.",
+    "On in Runtime and Lab Worker code (override). Scripts, tests and Node tooling import Node " +
+    "built-ins.",
   "effecttsgo/prefer-barrel-import":
     "Reports only packages listed in barrelImportPackages; the repository lists none, and " +
     "choosing one Effect import style is a separate decision.",
@@ -110,8 +110,8 @@ export const effectRulesOff = {
     "Errors are Data.TaggedError values; Schema.TaggedError adds the encoding only an error " +
     "that crosses a serialization boundary needs, and moving 58 errors is a separate change.",
   "effecttsgo/process-env":
-    "On in Runtime code (override). Scripts, tests and Vite and Playwright configuration read " +
-    "process.env.",
+    "On in Runtime and Lab Worker code (override). Scripts, tests and Vite and Playwright " +
+    "configuration read process.env.",
   "effecttsgo/schema-sync":
     "Runtime decodes stored rows and timer bodies inside synchronous storage reads and the pure " +
     "core, where no Effect runs.",

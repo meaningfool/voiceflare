@@ -1,0 +1,2344 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      name="description"
+      content="A visual explanation of concurrent audio, delayed evidence, stopping, state machines and crash recovery in voice agents."
+    />
+    <title>Why voice agents are hard to build</title>
+    <style>
+      :root {
+        --ink: #182831;
+        --muted: #4d626d;
+        --line: #c8d5dc;
+        --paper: #fff;
+        --wash: #f2f6f8;
+        --blue: #2158a3;
+        --blue-bg: #e9f1fc;
+        --teal: #006e67;
+        --teal-bg: #e6f4f1;
+        --purple: #714297;
+        --purple-bg: #f2ebf8;
+        --orange: #994518;
+        --orange-bg: #fff0e5;
+        --label: 142px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 26px;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 16px;
+        line-height: 1.55;
+      }
+      main,
+      header,
+      footer {
+        max-width: 1080px;
+        margin: auto;
+        padding-left: 38px;
+        padding-right: 38px;
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        color: var(--ink);
+      }
+      button,
+      input,
+      summary {
+        font: inherit;
+      }
+      button,
+      summary {
+        cursor: pointer;
+      }
+      button {
+        min-height: 44px;
+        padding: 9px 15px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: white;
+        color: var(--ink);
+      }
+      button:hover {
+        background: var(--wash);
+      }
+      button[aria-pressed="true"] {
+        color: white;
+        background: var(--ink);
+        border-color: var(--ink);
+      }
+      :focus-visible {
+        outline: 3px solid var(--blue);
+        outline-offset: 4px;
+      }
+      ::selection {
+        background: #cbdffc;
+        color: var(--ink);
+      }
+      body {
+        scrollbar-color: #8cabbc var(--wash);
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      figure {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3 {
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(34px, 4.4vw, 54px);
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+        font-weight: 750;
+        max-width: 850px;
+      }
+      h2 {
+        font-size: 30px;
+        line-height: 1.18;
+        letter-spacing: -0.025em;
+      }
+      h3 {
+        font-size: 18px;
+        line-height: 1.35;
+      }
+      p {
+        max-width: 73ch;
+      }
+      header {
+        padding-top: 42px;
+        padding-bottom: 25px;
+      }
+      .masthead {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        font-size: 13px;
+        color: var(--muted);
+        padding-bottom: 18px;
+        margin-bottom: 28px;
+        border-bottom: 1px solid var(--ink);
+      }
+      .intro {
+        margin-top: 18px;
+        max-width: 740px;
+        font-size: 18px;
+        line-height: 1.5;
+      }
+      nav {
+        display: flex;
+        gap: 22px;
+        flex-wrap: wrap;
+        margin-top: 24px;
+        font-size: 14px;
+      }
+      nav a {
+        color: var(--muted);
+      }
+      section {
+        padding: 34px 0 40px;
+        border-top: 1px solid var(--line);
+      }
+      section:first-child {
+        border-top: 0;
+        padding-top: 8px;
+      }
+      .section-head {
+        display: grid;
+        grid-template-columns: 1fr 1.1fr;
+        gap: 38px;
+        margin-bottom: 25px;
+        align-items: start;
+      }
+      .section-head p {
+        color: var(--muted);
+      }
+      .caption {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 12px;
+        line-height: 1.5;
+      }
+      .figure-title {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: baseline;
+        margin-bottom: 17px;
+      }
+      .figure-title strong {
+        font-size: 16px;
+      }
+      .figure-title span {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .plate {
+        background: var(--wash);
+        padding: 24px;
+      }
+      .small {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .source-ref {
+        font-size: 12px;
+        margin-left: 5px;
+        white-space: nowrap;
+      }
+      .skip {
+        visibility: hidden;
+        position: fixed;
+        top: -100px;
+        left: 12px;
+        background: #fff;
+        padding: 12px;
+        z-index: 20;
+      }
+      .skip:focus {
+        top: 12px;
+        visibility: visible;
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .teal {
+        color: var(--teal);
+      }
+      .purple {
+        color: var(--purple);
+      }
+      .orange {
+        color: var(--orange);
+      }
+      .routes {
+        display: grid;
+        grid-template-columns: 1fr 1.1fr 1fr;
+        gap: 0 20px;
+        margin-bottom: 27px;
+        align-items: center;
+      }
+      .endpoint {
+        padding: 13px 16px;
+        border: 1px solid var(--line);
+        background: white;
+      }
+      .endpoint strong {
+        display: block;
+        font-size: 17px;
+      }
+      .endpoint span {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .media-arrows {
+        text-align: center;
+        font-size: 13px;
+        color: var(--blue);
+      }
+      .media-arrow {
+        position: relative;
+        border-bottom: 2px solid var(--blue);
+        padding: 0 0 5px;
+        margin: 0 2px 13px;
+      }
+      .media-arrow:after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-top: 2px solid var(--blue);
+        border-right: 2px solid var(--blue);
+        transform: rotate(45deg);
+        position: absolute;
+        right: 0;
+        bottom: -5px;
+      }
+      .media-arrow.back {
+        color: var(--teal);
+        border-color: var(--teal);
+        margin-bottom: 0;
+      }
+      .media-arrow.back:after {
+        left: 0;
+        right: auto;
+        transform: rotate(225deg);
+        border-color: var(--teal);
+      }
+      .control-caption {
+        grid-column: 1/3;
+        padding: 14px 0 0;
+        max-width: 560px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .control-link {
+        height: 45px;
+        position: relative;
+        border-left: 1px dashed var(--purple);
+        margin-left: 50%;
+        font-size: 12px;
+        color: var(--purple);
+        display: flex;
+        align-items: center;
+        padding-left: 12px;
+        white-space: nowrap;
+      }
+      .control-link:before,
+      .control-link:after {
+        content: "";
+        position: absolute;
+        left: -4px;
+        width: 7px;
+        height: 7px;
+        border-top: 1px solid var(--purple);
+        border-left: 1px solid var(--purple);
+      }
+      .control-link:before {
+        top: 1px;
+        transform: rotate(45deg);
+      }
+      .control-link:after {
+        bottom: 1px;
+        transform: rotate(225deg);
+      }
+      .controller {
+        grid-column: 3;
+        background: var(--purple-bg);
+        border-color: #cbb8dc;
+      }
+      .control-block {
+        grid-column: 3;
+      }
+      .route-note {
+        grid-column: 1/3;
+        font-size: 13px;
+        align-self: center;
+        max-width: 520px;
+        padding-right: 24px;
+      }
+      .timeline {
+        position: relative;
+      }
+      .time-axis,
+      .lane {
+        display: grid;
+        grid-template-columns: var(--label) minmax(0, 1fr);
+        gap: 10px;
+      }
+      .time-axis {
+        margin-bottom: 7px;
+      }
+      .axis {
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .lane {
+        min-height: 48px;
+        align-items: center;
+      }
+      .lane-name {
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane-name small {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+      .track {
+        height: 35px;
+        position: relative;
+        background: white;
+        border-bottom: 1px solid var(--line);
+      }
+      .bar {
+        position: absolute;
+        height: 26px;
+        top: 4px;
+        background: var(--blue-bg);
+        border: 1px solid var(--blue);
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        padding: 0 8px;
+        gap: 3px;
+        white-space: nowrap;
+        color: var(--blue);
+      }
+      .bar:empty {
+        padding: 0;
+      }
+      .bar.answer {
+        background: var(--teal-bg);
+        color: var(--teal);
+        border-color: var(--teal);
+      }
+      .bar.text {
+        background: var(--purple-bg);
+        color: var(--purple);
+        border-color: var(--purple);
+      }
+      .tick-note {
+        position: absolute;
+        top: 7px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .tick-note.output {
+        left: 86.25%;
+        transform: translateX(-100%);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-direction: row-reverse;
+      }
+      .tick-note.output:before {
+        background: var(--teal);
+        margin: 0;
+      }
+      .tick-note:before {
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        background: var(--blue);
+        border-radius: 50%;
+        margin-right: 7px;
+      }
+      .playhead-zone {
+        position: absolute;
+        left: calc(var(--label) + 10px);
+        right: 0;
+        top: 22px;
+        bottom: 0;
+        pointer-events: none;
+      }
+      .playhead {
+        height: 100%;
+        border-left: 2px solid var(--orange);
+        position: absolute;
+        left: 56.25%;
+      }
+      .playhead:before {
+        content: "";
+        position: absolute;
+        top: -5px;
+        left: -5px;
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        border-top: 6px solid var(--orange);
+      }
+      .slider-row {
+        display: grid;
+        grid-template-columns: auto 1fr 48px;
+        align-items: center;
+        gap: 16px;
+        margin-top: 20px;
+        font-size: 13px;
+      }
+      .slider-row label {
+        font-weight: 600;
+      }
+      .slider-row output {
+        font-variant-numeric: tabular-nums;
+        color: var(--orange);
+        text-align: right;
+      }
+      input[type="range"] {
+        width: 100%;
+        min-width: 0;
+        height: 30px;
+        accent-color: var(--orange);
+        cursor: ew-resize;
+      }
+      .word-compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 28px;
+        margin-top: 20px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+      }
+      .word-label {
+        font-size: 12px;
+        color: var(--muted);
+        display: block;
+        margin-bottom: 8px;
+      }
+      .words {
+        font-size: 20px;
+        line-height: 1.7;
+        min-height: 36px;
+      }
+      .word {
+        color: #566971;
+        border-bottom: 1px dotted #90a3ad;
+        padding-bottom: 3px;
+      }
+      .word.known {
+        color: var(--teal);
+        border-bottom: 3px solid var(--teal);
+      }
+      .word.unplayed {
+        background: var(--orange-bg);
+        color: var(--orange);
+        text-decoration: line-through;
+        text-decoration-thickness: 1px;
+        border-bottom-color: transparent;
+      }
+      .live-note {
+        min-height: 45px;
+        margin-top: 15px;
+        font-size: 14px;
+      }
+      .live-note strong {
+        color: var(--orange);
+      }
+      .interrupt-row {
+        margin-top: 15px;
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .interrupt-row p {
+        font-size: 13px;
+        color: var(--muted);
+        max-width: 57ch;
+      }
+      .interrupt-row button {
+        flex-shrink: 0;
+      }
+      .no-js {
+        padding: 12px;
+        background: var(--orange-bg);
+      }
+      .end-figure {
+        display: grid;
+        grid-template-columns: minmax(0, 1.8fr) minmax(235px, 0.85fr);
+        gap: 30px;
+      }
+      .end-line {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 18px;
+        font-weight: 600;
+      }
+      .phase {
+        padding: 5px 10px;
+        font-size: 13px;
+        background: white;
+        border: 1px solid var(--line);
+      }
+      .phase.ending {
+        background: var(--purple-bg);
+        color: var(--purple);
+        border-color: var(--purple);
+      }
+      .arrow-text {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .race {
+        position: relative;
+        padding-top: 32px;
+      }
+      .race-row {
+        display: grid;
+        grid-template-columns: 74px minmax(0, 1fr);
+        gap: 10px;
+        align-items: center;
+        min-height: 67px;
+      }
+      .race-name {
+        font-size: 12px;
+        line-height: 1.25;
+      }
+      .race-track {
+        height: 58px;
+        position: relative;
+        border-bottom: 1px solid var(--line);
+      }
+      .wait-window {
+        position: absolute;
+        left: 0;
+        width: 83.333%;
+        height: 100%;
+        background: var(--purple-bg);
+        border-left: 2px solid var(--purple);
+        border-right: 2px dashed var(--purple);
+      }
+      .wait-label {
+        position: absolute;
+        left: 4%;
+        top: 18px;
+        font-size: 12px;
+        color: var(--purple);
+      }
+      .start-caption {
+        position: absolute;
+        top: 4px;
+        left: 84px;
+        font-size: 12px;
+        color: var(--purple);
+      }
+      .cutoff-caption {
+        position: absolute;
+        top: 4px;
+        left: calc(83.333% + 14px);
+        transform: translateX(-50%);
+        white-space: nowrap;
+        font-size: 12px;
+        color: var(--purple);
+        text-align: right;
+      }
+      .arrival {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 5.058%;
+        border-left: 2px solid var(--blue);
+        transition: left 0.12s;
+      }
+      .arrival-label {
+        position: absolute;
+        left: 8px;
+        top: 14px;
+        font-size: 12px;
+        background: #fff;
+        padding: 2px 5px;
+        white-space: nowrap;
+        color: var(--blue);
+      }
+      .arrival.align-end .arrival-label {
+        left: auto;
+        right: 8px;
+      }
+      .arrival.late .arrival-label {
+        color: var(--orange);
+      }
+      .arrival.late {
+        border-color: var(--orange);
+      }
+      .race-axis {
+        margin: 8px 0 0 84px;
+        font-size: 11px;
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+      }
+      .record {
+        border-top: 3px solid var(--purple);
+        background: white;
+        padding: 14px 16px;
+        align-self: stretch;
+      }
+      .record h3 {
+        font-size: 15px;
+        margin-bottom: 14px;
+      }
+      .record dl {
+        margin: 0;
+        font-size: 13px;
+      }
+      .record dl div {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .record dt {
+        color: var(--muted);
+      }
+      .record dd {
+        margin: 0;
+        font-weight: 600;
+      }
+      .record-quote {
+        font-size: 16px;
+        margin-top: 16px;
+        min-height: 65px;
+      }
+      .result-stamp {
+        font-size: 12px;
+        color: var(--teal);
+        margin-top: 8px;
+        font-weight: 600;
+      }
+      .end-rule {
+        font-size: 14px;
+        margin-top: 16px;
+      }
+      .bound {
+        color: var(--purple);
+        font-weight: 600;
+      }
+      .end-controls {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 20px;
+        align-items: end;
+      }
+      .end-controls .slider-row {
+        grid-template-columns: auto 1fr 58px;
+      }
+      .reset {
+        font-size: 12px;
+        padding: 6px 11px;
+        min-height: 36px;
+      }
+      .decision {
+        display: grid;
+        grid-template-columns: 1fr 50px 1fr 50px 1.2fr;
+        gap: 8px;
+        align-items: center;
+      }
+      .facts,
+      .result {
+        border-top: 2px solid var(--line);
+        padding: 14px 0;
+      }
+      .decision h3 {
+        font-size: 14px;
+        margin-bottom: 12px;
+      }
+      .fact-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 13px;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .fact-line b {
+        font-weight: 600;
+      }
+      .decision-arrow {
+        text-align: center;
+        font-size: 26px;
+        color: var(--purple);
+      }
+      .rule-engine {
+        border: 1px solid var(--purple);
+        background: var(--purple-bg);
+        padding: 19px 15px;
+        text-align: center;
+      }
+      .rule-engine strong {
+        display: block;
+        font-size: 20px;
+        color: var(--purple);
+      }
+      .rule-engine p {
+        font-size: 13px;
+        margin-top: 8px;
+      }
+      .event-strip {
+        margin-top: 12px;
+        font-size: 13px;
+        background: var(--blue-bg);
+        padding: 10px;
+        color: var(--blue);
+      }
+      .result small {
+        font-size: 12px;
+        color: var(--muted);
+        display: block;
+        margin-top: 8px;
+      }
+      .machine-map {
+        display: grid;
+        grid-template-columns: 1fr 1.6fr;
+        gap: 34px;
+        margin-top: 28px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line);
+      }
+      .mini-states {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 12px;
+        font-size: 13px;
+      }
+      .mini-states span {
+        border: 1px solid var(--line);
+        padding: 8px;
+      }
+      .machine-map p {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .machine-map strong {
+        color: var(--ink);
+      }
+      .save-strip {
+        margin-top: 22px;
+        background: var(--purple-bg);
+        padding: 13px 16px;
+        display: flex;
+        align-items: baseline;
+        gap: 20px;
+        font-size: 13px;
+      }
+      .save-strip strong {
+        white-space: nowrap;
+        color: var(--purple);
+      }
+      .histories {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 30px;
+      }
+      .history h3 {
+        font-size: 17px;
+        margin-bottom: 17px;
+      }
+      .history ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        position: relative;
+      }
+      .history li {
+        padding: 0 0 17px 30px;
+        position: relative;
+        font-size: 14px;
+        min-height: 54px;
+      }
+      .history li:before {
+        content: "";
+        position: absolute;
+        left: 5px;
+        top: 7px;
+        width: 8px;
+        height: 8px;
+        border: 1px solid var(--purple);
+        border-radius: 50%;
+        background: var(--purple-bg);
+        z-index: 1;
+      }
+      .history li:not(:last-child):after {
+        content: "";
+        position: absolute;
+        left: 9px;
+        top: 15px;
+        bottom: 0;
+        border-left: 1px solid var(--line);
+      }
+      .history li.crash {
+        color: var(--orange);
+        font-weight: 600;
+      }
+      .history li.crash:before {
+        border-color: var(--orange);
+        background: var(--orange-bg);
+        border-radius: 0;
+        transform: rotate(45deg);
+      }
+      .history small {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .converge {
+        height: 30px;
+        margin: 0 24%;
+        border: 1px solid var(--purple);
+        border-top: 0;
+        position: relative;
+      }
+      .converge:after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 29px;
+        height: 17px;
+        border-left: 1px solid var(--purple);
+      }
+      .same-record {
+        max-width: 490px;
+        margin: 16px auto 0;
+        border: 1px solid var(--purple);
+        padding: 16px 20px;
+        background: var(--purple-bg);
+        text-align: center;
+      }
+      .same-record strong {
+        font-size: 16px;
+        color: var(--purple);
+      }
+      .same-record code {
+        display: block;
+        font-size: 14px;
+        margin-top: 9px;
+        line-height: 1.8;
+        color: var(--ink);
+      }
+      .ambiguity-question {
+        text-align: center;
+        font-size: 19px;
+        margin: 22px auto 0;
+        max-width: 630px;
+      }
+      .ambiguity-explain {
+        text-align: center;
+        font-size: 14px;
+        color: var(--muted);
+        margin: 10px auto 0;
+        max-width: 650px;
+      }
+      .execution-loop {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 18px;
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+      .execution-loop li {
+        padding: 12px 0 0;
+        border-top: 2px solid var(--purple);
+        position: relative;
+      }
+      .execution-loop li:not(:last-child):after {
+        content: "→";
+        position: absolute;
+        right: -15px;
+        top: 10px;
+        color: var(--purple);
+      }
+      .execution-loop strong {
+        font-size: 15px;
+        display: block;
+      }
+      .execution-loop span {
+        font-size: 13px;
+        color: var(--muted);
+        display: block;
+        margin-top: 5px;
+      }
+      .recovery-band {
+        margin-top: 18px;
+        padding: 12px 16px;
+        background: var(--orange-bg);
+        color: var(--orange);
+        font-size: 14px;
+      }
+      .policy-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 24px;
+        font-size: 14px;
+      }
+      .policy-table th {
+        text-align: left;
+        color: var(--muted);
+        font-weight: 500;
+        font-size: 12px;
+        border-bottom: 1px solid var(--ink);
+        padding: 9px 12px 9px 0;
+      }
+      .policy-table td {
+        vertical-align: top;
+        padding: 14px 20px 14px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .policy-table td:first-child {
+        width: 29%;
+        font-weight: 600;
+      }
+      .policy-table td:nth-child(2) {
+        width: 24%;
+      }
+      .policy-table p {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .pi-note {
+        margin-top: 20px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .conclusion {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 38px;
+        background: var(--ink);
+        color: white;
+        padding: 26px 28px;
+        margin-top: 28px;
+      }
+      .conclusion h3 {
+        font-size: 23px;
+      }
+      .conclusion p {
+        font-size: 14px;
+        color: #d3e1e8;
+      }
+      .key {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 18px;
+        margin-top: 26px;
+      }
+      .key div {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .key strong {
+        display: block;
+        font-size: 13px;
+        color: var(--ink);
+        margin-bottom: 5px;
+      }
+      .source-details {
+        border-top: 1px solid var(--line);
+        margin-top: 10px;
+      }
+      .source-details > summary {
+        padding: 17px 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .source-details summary:hover {
+        color: var(--blue);
+      }
+      .source-content {
+        padding: 3px 0 20px;
+        max-width: 850px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .source-content p + p {
+        margin-top: 12px;
+      }
+      .source-content ol {
+        padding-left: 22px;
+      }
+      .source-content li {
+        padding: 0 0 13px 3px;
+      }
+      .source-content code {
+        font-size: 11px;
+        overflow-wrap: anywhere;
+      }
+      footer {
+        padding-top: 10px;
+        padding-bottom: 32px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      footer p {
+        max-width: 100%;
+      }
+      .print-button {
+        font-size: 13px;
+        min-height: 36px;
+        padding: 5px 12px;
+      }
+      .footer-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 20px;
+        margin-top: 10px;
+      }
+      @media (max-width: 760px) {
+        :root {
+          --label: 112px;
+        }
+        header,
+        main,
+        footer {
+          padding-left: 22px;
+          padding-right: 22px;
+        }
+        header {
+          padding-top: 25px;
+        }
+        h1 {
+          font-size: 38px;
+        }
+        .masthead {
+          font-size: 12px;
+          margin-bottom: 22px;
+        }
+        nav {
+          gap: 13px 20px;
+        }
+        .intro {
+          font-size: 16px;
+        }
+        .section-head {
+          grid-template-columns: 1fr;
+          gap: 12px;
+          margin-bottom: 21px;
+        }
+        h2 {
+          font-size: 27px;
+        }
+        .plate {
+          padding: 18px;
+        }
+        .routes {
+          gap: 0 12px;
+          grid-template-columns: 1fr 0.85fr 1fr;
+        }
+        .endpoint {
+          padding: 10px;
+        }
+        .endpoint strong {
+          font-size: 15px;
+        }
+        .endpoint span {
+          font-size: 12px;
+        }
+        .media-arrows {
+          font-size: 11px;
+        }
+        .route-note {
+          font-size: 12px;
+        }
+        .control-link {
+          font-size: 11px;
+          padding-left: 6px;
+        }
+        .end-figure {
+          grid-template-columns: 1fr;
+          gap: 25px;
+        }
+        .record {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 0 25px;
+        }
+        .record h3 {
+          grid-column: 1/-1;
+        }
+        .record-quote {
+          margin: 0;
+          min-height: 0;
+        }
+        .result-stamp {
+          grid-column: 2;
+        }
+        .decision {
+          grid-template-columns: 1fr 30px 1fr;
+          gap: 12px;
+        }
+        .decision .result {
+          grid-column: 1/-1;
+          padding: 12px 0 0;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 0 22px;
+        }
+        .result h3,
+        .result small {
+          grid-column: 1/-1;
+        }
+        .decision .to-result {
+          display: none;
+        }
+        .machine-map {
+          grid-template-columns: 1fr;
+          gap: 16px;
+        }
+        .save-strip {
+          align-items: start;
+          gap: 10px;
+          flex-direction: column;
+        }
+        .key {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .conclusion {
+          grid-template-columns: 1fr;
+          gap: 14px;
+        }
+        .bar {
+          font-size: 11px;
+          padding: 0 5px;
+        }
+        .word-compare {
+          gap: 20px;
+        }
+        .words {
+          font-size: 18px;
+        }
+        .slider-row {
+          grid-template-columns: 1fr 45px;
+          gap: 3px 12px;
+        }
+        .slider-row label {
+          grid-column: 1/-1;
+        }
+        .end-controls .slider-row {
+          grid-template-columns: 1fr 60px;
+        }
+        .tick-note {
+          font-size: 11px;
+        }
+        .figure-title {
+          display: block;
+        }
+        .figure-title span {
+          display: block;
+          margin-top: 3px;
+        }
+      }
+      @media (max-width: 480px) {
+        :root {
+          --label: 78px;
+        }
+        header,
+        main,
+        footer {
+          padding-left: 17px;
+          padding-right: 17px;
+        }
+        h1 {
+          font-size: 35px;
+        }
+        .masthead {
+          gap: 10px;
+          align-items: start;
+        }
+        .masthead span:last-child {
+          text-align: right;
+        }
+        nav {
+          font-size: 13px;
+        }
+        .plate {
+          padding: 14px;
+        }
+        .routes {
+          grid-template-columns: 1fr 0.8fr 1fr;
+          gap: 0 7px;
+        }
+        .endpoint {
+          padding: 8px;
+        }
+        .endpoint strong {
+          font-size: 14px;
+        }
+        .endpoint span {
+          font-size: 11px;
+          line-height: 1.3;
+          display: block;
+          margin-top: 4px;
+        }
+        .media-arrows {
+          font-size: 10px;
+        }
+        .control-link {
+          margin-left: 24%;
+          font-size: 10px;
+          height: 52px;
+          white-space: normal;
+        }
+        .route-note {
+          padding-right: 10px;
+          line-height: 1.45;
+        }
+        .control-caption {
+          font-size: 12px;
+        }
+        .figure-title strong {
+          font-size: 15px;
+        }
+        .lane-name {
+          font-size: 11px;
+        }
+        .lane-name small {
+          font-size: 10px;
+        }
+        .bar {
+          font-size: 10px;
+          padding: 0 3px;
+        }
+        .bar .long {
+          display: none;
+        }
+        .tick-note {
+          font-size: 10px;
+        }
+        .tick-note.output {
+          left: 86.25%;
+        }
+        .word-compare {
+          grid-template-columns: 1fr;
+          gap: 12px;
+        }
+        .words {
+          font-size: 19px;
+        }
+        .word-label {
+          margin-bottom: 3px;
+        }
+        .live-note {
+          font-size: 13px;
+          min-height: 66px;
+        }
+        .interrupt-row {
+          gap: 8px;
+        }
+        .record {
+          padding: 13px;
+          gap: 0 15px;
+          grid-template-columns: 1fr 1fr;
+        }
+        .record dl {
+          font-size: 12px;
+        }
+        .record-quote {
+          font-size: 14px;
+        }
+        .end-controls {
+          grid-template-columns: 1fr;
+          gap: 5px;
+        }
+        .reset {
+          justify-self: start;
+        }
+        .race-row {
+          grid-template-columns: 60px minmax(0, 1fr);
+          gap: 7px;
+        }
+        .race-name {
+          font-size: 11px;
+        }
+        .start-caption {
+          left: 67px;
+        }
+        .cutoff-caption {
+          left: calc(83.333% + 11.16px);
+        }
+        .race-axis {
+          margin-left: 67px;
+        }
+        .wait-label {
+          font-size: 11px;
+          left: 5%;
+          max-width: 130px;
+          top: 11px;
+        }
+        .arrival-label {
+          font-size: 11px;
+        }
+        .end-line {
+          gap: 7px;
+        }
+        .phase {
+          padding: 5px 8px;
+        }
+        .decision {
+          gap: 8px;
+          grid-template-columns: 1fr 20px 1fr;
+        }
+        .rule-engine {
+          padding: 13px 10px;
+        }
+        .rule-engine strong {
+          font-size: 17px;
+        }
+        .rule-engine p {
+          font-size: 12px;
+        }
+        .fact-line {
+          font-size: 12px;
+        }
+        .decision h3 {
+          font-size: 13px;
+        }
+        .result {
+          gap: 0 12px !important;
+        }
+        .histories {
+          gap: 20px;
+        }
+        .history h3 {
+          font-size: 15px;
+        }
+        .history li {
+          padding-left: 20px;
+          min-height: 76px;
+          font-size: 12px;
+        }
+        .history small {
+          font-size: 11px;
+        }
+        .same-record {
+          padding: 14px;
+        }
+        .same-record code {
+          font-size: 13px;
+        }
+        .ambiguity-question {
+          font-size: 18px;
+        }
+        .execution-loop {
+          grid-template-columns: 1fr 1fr;
+          gap: 24px 20px;
+        }
+        .execution-loop li:nth-child(2):after {
+          content: none;
+        }
+        .policy-table {
+          font-size: 12px;
+        }
+        .policy-table td {
+          padding: 12px 12px 12px 0;
+        }
+        .policy-table p {
+          font-size: 11px;
+        }
+        .policy-table th {
+          font-size: 11px;
+        }
+        .key {
+          grid-template-columns: 1fr 1fr;
+        }
+        .conclusion {
+          padding: 22px;
+        }
+        .conclusion h3 {
+          font-size: 22px;
+        }
+        .footer-row {
+          align-items: start;
+        }
+        .print-button {
+          white-space: nowrap;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+        .arrival {
+          transition: none;
+        }
+      }
+      @media print {
+        header,
+        main,
+        footer {
+          max-width: none;
+          padding-left: 0;
+          padding-right: 0;
+        }
+        body {
+          font-size: 11px;
+        }
+        h1 {
+          font-size: 34px;
+        }
+        h2 {
+          font-size: 23px;
+        }
+        nav,
+        .slider-row,
+        .interrupt-row,
+        .end-controls,
+        .print-button,
+        .skip {
+          display: none;
+        }
+        .plate,
+        .conclusion {
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        section {
+          break-inside: avoid;
+          padding: 22px 0;
+        }
+        .source-content {
+          font-size: 10px;
+        }
+        .caption {
+          font-size: 10px;
+        }
+        .source-details {
+          break-before: page;
+        }
+        .live-note {
+          min-height: 0;
+        }
+        .masthead {
+          margin-bottom: 18px;
+        }
+        a {
+          color: inherit;
+        }
+        .conclusion {
+          color: var(--ink);
+          background: var(--wash);
+        }
+        .conclusion p {
+          color: var(--ink);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+THESIS: A conversation has independent progress and incomplete evidence. Diagrams carry the explanation.
+OWN-WORLD: White technical reference sheet, blue input, teal output, violet decisions, rust uncertainty. Aligned tracks, annotations, thin rules; no decorative cards.
+STORY: Follow speech, interrupt playback, delay a transcript, apply a rule, inspect a crash, choose safe recovery.
+FIRST VIEWPORT: Compact title, actual media/control paths, then aligned timing tracks. A scrubber changes generated versus played words.
+FORM: User-pinned annotated reference sheet overrides seed 67e8f940, assigned index 7. Read mode, code-led geometry. Single dated report, no production design-system changes.
+FINISH: Independent visual teaching critique, desktop/mobile inspection, interaction checks, and source audit. Artifact-local design decisions recorded here under docs/research ownership.
+-->
+    <a class="skip" href="#main">Skip to the explanation</a>
+    <header>
+      <div class="masthead">
+        <span>A visual field guide to voice agents</span
+        ><span>2 October 2026 · About 6 minutes</span>
+      </div>
+      <h1>One conversation.<br />Several things happening at once.</h1>
+      <p class="intro">
+        A person speaks. An agent replies. Behind that simple exchange, audio, text, playback, and
+        decisions advance separately. The hard part is keeping those facts consistent as people
+        interrupt, messages arrive late, and processes fail.
+      </p>
+      <nav aria-label="Report sections">
+        <a href="#exchange">Follow the speech</a><a href="#ending">Try to stop</a
+        ><a href="#rules">Make decisions</a><a href="#crash">Survive a crash</a>
+      </nav>
+    </header>
+    <main id="main">
+      <section id="exchange" aria-labelledby="exchange-title">
+        <div class="section-head">
+          <h2 id="exchange-title">Start with the two connections.</h2>
+          <p>
+            The browser captures and plays audio. A provider runs the speech and model work. An app
+            controller manages the conversation through a separate control connection.<a
+              class="source-ref"
+              href="#source-1"
+              >[1]</a
+            >
+          </p>
+        </div>
+        <figure>
+          <div
+            class="routes"
+            aria-label="Audio flows directly between the browser and provider. A separate sideband connection joins the app controller to the provider."
+          >
+            <div class="endpoint">
+              <strong>Browser</strong><span>Microphone &amp; speaker</span>
+            </div>
+            <div class="media-arrows" aria-hidden="true">
+              <div class="media-arrow">Microphone audio</div>
+              <div class="media-arrow back">Reply audio</div>
+            </div>
+            <div class="endpoint"><strong>AI provider</strong><span>Speech &amp; model</span></div>
+            <p class="control-caption">The voice takes the direct path above.</p>
+            <div class="control-block"><div class="control-link">Commands &amp; reports</div></div>
+            <p class="route-note">
+              The controller sees reports and sends instructions. It does not sit between the
+              microphone and the provider. This second connection is called a
+              <strong>sideband</strong>.
+            </p>
+            <div class="endpoint controller">
+              <strong>App controller</strong><span>Rules &amp; saved progress</span>
+            </div>
+          </div>
+        </figure>
+        <figure class="plate" aria-labelledby="tracks-title">
+          <div class="figure-title">
+            <strong id="tracks-title">Follow “The workshop was useful.”</strong
+            ><span>Illustrative timing, not a recorded call</span>
+          </div>
+          <div
+            class="timeline"
+            id="exchange-timeline"
+            role="img"
+            aria-label="The person speaks from 0 to 2.2 seconds. Final input text arrives at 2.7 seconds. The provider creates the reply from 2.8 to 4.2 seconds. Browser playback runs from 3.6 to 6.6 seconds. The provider reports its output queue settled at 6.9 seconds. These activities overlap."
+          >
+            <div class="time-axis">
+              <span></span>
+              <div class="axis">
+                <span>0 s</span><span>2</span><span>4</span><span>6</span><span>8 s</span>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-name">Person speaks<small>Microphone</small></div>
+              <div class="track">
+                <div class="bar" style="left: 0; width: 27.5%">Input audio</div>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-name">Final input text<small>Transcription</small></div>
+              <div class="track">
+                <span class="tick-note" style="left: 33.75%">Text arrives</span>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-name">Provider replies<small>Text + audio generation</small></div>
+              <div class="track">
+                <div class="bar answer" id="generation-bar" style="left: 35%; width: 17.5%">
+                  Creates<span class="long"> reply</span>
+                </div>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-name">Browser plays<small>Output audio</small></div>
+              <div class="track">
+                <div class="bar answer" id="playback-bar" style="left: 45%; width: 37.5%">
+                  Plays<span class="long"> queued audio</span>
+                </div>
+              </div>
+            </div>
+            <div class="lane">
+              <div class="lane-name">Output settles<small>Provider report</small></div>
+              <div class="track">
+                <span class="tick-note output" id="output-settled">Queue settled</span
+                ><span
+                  id="output-pending"
+                  class="small"
+                  style="display: none; padding: 6px 8px; font-size: 11px"
+                  >Await new output report</span
+                >
+              </div>
+            </div>
+            <div class="playhead-zone" aria-hidden="true">
+              <div class="playhead" id="playhead"></div>
+            </div>
+          </div>
+          <div class="slider-row">
+            <label for="exchange-time">Move through the exchange</label
+            ><input
+              id="exchange-time"
+              type="range"
+              min="0"
+              max="8"
+              step="0.1"
+              value="4.5"
+              aria-describedby="exchange-note"
+            /><output id="exchange-value" for="exchange-time">4.5 s</output>
+          </div>
+          <div class="word-compare">
+            <div>
+              <span class="word-label" id="generation-label">Reply words generated so far</span>
+              <p class="words" id="generated-words">
+                <span class="word known">What</span> <span class="word known">made</span>
+                <span class="word known">the</span> <span class="word known">workshop</span>
+                <span class="word known">useful?</span>
+              </p>
+            </div>
+            <div>
+              <span class="word-label" id="playback-label">Reply words played so far</span>
+              <p class="words" id="played-words">
+                <span class="word known">What</span> <span class="word">made</span>
+                <span class="word">the</span> <span class="word">workshop</span>
+                <span class="word">useful?</span>
+              </p>
+            </div>
+          </div>
+          <p class="live-note" id="exchange-note" aria-live="polite">
+            <strong>Generation has finished. Playback has not.</strong> Audio already in the queue
+            can keep playing.
+          </p>
+          <div class="interrupt-row">
+            <button id="interrupt" type="button" aria-pressed="false">Interrupt at 4.5 s</button>
+            <p>
+              Try an interruption here. Words already played remain played; queued audio must be
+              stopped too.
+            </p>
+          </div>
+          <figcaption class="caption">
+            Solid underlines mark completed words. The provider’s output-settled report describes
+            its queue. Browser playback is another fact; neither proves physical hearing.
+            Transcription runs in parallel with the speech model. This is one possible ordering.<a
+              class="source-ref"
+              href="#source-2"
+              >[2]</a
+            >
+          </figcaption>
+        </figure>
+        <p class="caption">
+          Interrupting coordinates generation, queued playback, and the conversation record. In
+          EventPulse, a voice-feedback app, finalized assistant text can remain in the transcript
+          even when playback was cut short. A transcript is therefore not a record of exactly what
+          the listener heard.<a class="source-ref" href="#source-2">[2]</a>
+        </p>
+      </section>
+
+      <section id="ending" aria-labelledby="ending-title">
+        <div class="section-head">
+          <h2 id="ending-title">“End” is a decision.<br />The evidence can arrive later.</h2>
+          <p>
+            A person has already spoken, but the final text is still in flight. Closing the record
+            as soon as an end request arrives would lose that answer.
+          </p>
+        </div>
+        <figure class="plate" aria-labelledby="end-figure-title">
+          <div class="figure-title">
+            <strong id="end-figure-title">Delay the last transcription</strong
+            ><span>One already eligible input item · other completion checks omitted</span>
+          </div>
+          <div class="end-figure">
+            <div>
+              <div class="end-line">
+                <span class="phase">Live</span><span class="arrow-text">→</span
+                ><span class="phase ending">Ending</span><span class="arrow-text">→</span
+                ><span class="phase">Ended</span>
+              </div>
+              <div
+                class="race"
+                role="img"
+                aria-label="The end is accepted at zero. The controller can still admit eligible final text before a ten-second cutoff. Moving the slider shifts when the text arrives."
+              >
+                <span class="start-caption">End accepted</span
+                ><span class="cutoff-caption">10 s cutoff</span>
+                <div class="race-row">
+                  <span class="race-name">Controller</span>
+                  <div class="race-track">
+                    <div class="wait-window"></div>
+                    <span class="wait-label">Eligible evidence may still arrive</span>
+                  </div>
+                </div>
+                <div class="race-row">
+                  <span class="race-name">Final text</span>
+                  <div class="race-track">
+                    <div class="arrival" id="arrival">
+                      <span class="arrival-label" id="arrival-label">+0.607 s</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="race-axis">
+                <span>0</span><span>Elapsed time after end request</span><span>12 s</span>
+              </div>
+            </div>
+            <div class="record" aria-live="polite">
+              <h3>The controller’s transcript record</h3>
+              <dl>
+                <div>
+                  <dt>Input item</dt>
+                  <dd>A</dd>
+                </div>
+                <div>
+                  <dt>End reason</dt>
+                  <dd>Agent done</dd>
+                </div>
+              </dl>
+              <p class="record-quote" id="record-quote">“The workshop was useful.”</p>
+              <p class="result-stamp" id="arrival-status">Text admitted before cutoff</p>
+            </div>
+          </div>
+          <div class="end-controls">
+            <div class="slider-row">
+              <label for="text-delay">Final text arrives after</label
+              ><input
+                id="text-delay"
+                type="range"
+                min="0.1"
+                max="12"
+                step="0.001"
+                value="0.607"
+                aria-describedby="end-rule"
+              /><output id="delay-value" for="text-delay">0.607 s</output>
+            </div>
+            <button class="reset" id="reset-delay" type="button">Reset to 607 ms</button>
+          </div>
+          <p class="end-rule" id="end-rule" aria-live="polite">
+            <span class="bound">Same item, later evidence.</span> Its ID lets the text fill the
+            existing answer’s place. Arrival order does not create a new conversational turn.
+          </p>
+          <figcaption class="caption">
+            A regression test accepts text 607 ms after agent completion. The words here are
+            illustrative. EventPulse allows at most 10 seconds after the accepted end for
+            finalization; it can finish sooner when its checks settle. The slider isolates the
+            evidence cutoff, not the full finalization algorithm.<a
+              class="source-ref"
+              href="#source-3"
+              >[3]</a
+            >
+          </figcaption>
+        </figure>
+        <p class="caption">
+          The first valid end trigger that the controller saves wins. A later Finish action can
+          still stop closing audio without replacing that reason. Public states can stay simple
+          while “Ending” tracks pending text, output, connection closure, and the final snapshot.<a
+            class="source-ref"
+            href="#source-4"
+            >[4]</a
+          >
+        </p>
+      </section>
+
+      <section id="rules" aria-labelledby="rules-title">
+        <div class="section-head">
+          <h2 id="rules-title">Turn arriving facts into explicit decisions.</h2>
+          <p>
+            A <strong>state machine</strong> names the allowed states and moves. A
+            <strong>reducer</strong> is a function that applies those rules to one incoming event.
+            It returns updated facts and the work to request.
+          </p>
+        </div>
+        <figure class="plate" aria-labelledby="decision-title">
+          <div class="figure-title">
+            <strong id="decision-title">Example: accept an end request</strong
+            ><span>Simplified decision, not an implementation listing</span>
+          </div>
+          <div class="decision">
+            <div class="facts">
+              <h3>Facts now</h3>
+              <div class="fact-line"><span>Phase</span><b>Live</b></div>
+              <div class="fact-line"><span>Input A</span><b>Text pending</b></div>
+              <div class="event-strip">Incoming event<br /><strong>Agent asks to end</strong></div>
+            </div>
+            <span class="decision-arrow" aria-hidden="true">→</span>
+            <div class="rule-engine">
+              <strong>Reducer</strong>
+              <p>Is this event valid?<br />What changes?<br />What work is needed?</p>
+            </div>
+            <span class="decision-arrow to-result" aria-hidden="true">→</span>
+            <div class="result">
+              <h3>Decision</h3>
+              <div class="fact-line"><span>Phase</span><b>Ending</b></div>
+              <div class="fact-line"><span>End reason</span><b>Agent done</b></div>
+              <div class="fact-line"><span>Input A</span><b>Still pending</b></div>
+              <div class="fact-line"><span>Planned work</span><b>Set deadline</b></div>
+              <small>A planned action has not happened yet.</small>
+            </div>
+          </div>
+          <div class="machine-map">
+            <div>
+              <h3>The state machine is the rule map.</h3>
+              <div class="mini-states">
+                <span>Live</span><b aria-hidden="true">→</b><span>Ending</span
+                ><b aria-hidden="true">→</b><span>Ended</span>
+              </div>
+            </div>
+            <p>
+              <strong>The reducer takes one step through it.</strong> Keeping the decision free of
+              network calls makes event orderings easier to test. Neither a diagram nor a reducer
+              automatically saves anything.
+            </p>
+          </div>
+          <div class="save-strip">
+            <strong>Storage</strong
+            ><span
+              >Save the new facts and the planned work together. After a restart, neither should
+              exist without the other.</span
+            >
+          </div>
+          <figcaption class="caption">
+            State includes evidence and pending work, not only a phase name. EventPulse commits
+            accepted state and its effects in one local transaction. An effect is an action that
+            changes something outside the decision function.<a class="source-ref" href="#source-5"
+              >[5]</a
+            >
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="crash" aria-labelledby="crash-title">
+        <div class="section-head">
+          <h2 id="crash-title">Now add a crash.<br />One record can hide two histories.</h2>
+          <p>
+            Suppose the controller asks the provider to commit the last audio input. It saves
+            “sending” before the network call. Then the process dies before it saves an outcome.
+          </p>
+        </div>
+        <figure class="plate" aria-labelledby="histories-title">
+          <div class="figure-title">
+            <strong id="histories-title"
+              >Both histories leave exactly the same local evidence.</strong
+            ><span>Schematic crash windows</span>
+          </div>
+          <div class="histories">
+            <div class="history">
+              <h3>A · Nothing reached the provider</h3>
+              <ol>
+                <li>Save “sending”<small>Attempt claimed locally</small></li>
+                <li class="crash">Process crashes<small>Before the network send</small></li>
+                <li>Provider does nothing<small>It never received the command</small></li>
+              </ol>
+            </div>
+            <div class="history">
+              <h3>B · The provider acted</h3>
+              <ol>
+                <li>Save “sending”<small>The same local write</small></li>
+                <li>Send; provider commits input<small>A remote effect occurs</small></li>
+                <li class="crash">Process crashes<small>Before saving the outcome</small></li>
+              </ol>
+            </div>
+          </div>
+          <div class="converge" aria-hidden="true"></div>
+          <div class="same-record">
+            <strong>After restart, storage says only</strong
+            ><code>command: commit final input<br />status: sending<br />saved outcome: none</code>
+          </div>
+          <p class="ambiguity-question">Would sending again finish the job<br />or do it twice?</p>
+          <p class="ambiguity-explain">
+            The local record cannot answer. Even a saved “sent” result would describe transport
+            progress, not prove the provider completed the action.
+          </p>
+          <figcaption class="caption">
+            A local transaction cannot include the remote provider’s action. EventPulse marks these
+            interrupted sends as uncertain. It does not resend uncertain post-Live provider
+            effects.<a class="source-ref" href="#source-6">[6]</a>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="recovery" aria-labelledby="recovery-title">
+        <div class="section-head">
+          <h2 id="recovery-title">Durable execution needs a rule for what runs again.</h2>
+          <p>
+            Storage preserves known progress. <strong>Durable execution</strong> uses that progress
+            to manage unfinished work after failure. Its <strong>replay policy</strong> decides
+            whether an interrupted action may be attempted again.
+          </p>
+        </div>
+        <figure aria-labelledby="execution-title">
+          <h3 id="execution-title" style="margin-bottom: 16px">The execution cycle</h3>
+          <ol class="execution-loop">
+            <li><strong>Save intent</strong><span>Record the work to do.</span></li>
+            <li><strong>Claim attempt</strong><span>Save that execution is starting.</span></li>
+            <li>
+              <strong>Run the action</strong><span>Compute locally or contact a service.</span>
+            </li>
+            <li>
+              <strong>Save outcome</strong><span>Feed new evidence into the next decision.</span>
+            </li>
+          </ol>
+          <div class="recovery-band">
+            If execution is interrupted: read saved progress → apply replay policy → retry safe work
+            or retain uncertainty.
+          </div>
+        </figure>
+        <table class="policy-table">
+          <caption class="small" style="text-align: left; margin-top: 25px">
+            Recovery choices in the EventPulse implementation studied here
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Unfinished work</th>
+              <th scope="col">May it repeat?</th>
+              <th scope="col">Why?</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Compute a transcript fingerprint
+                <p>A value derived from fixed text</p>
+              </td>
+              <td class="teal">Yes</td>
+              <td>Repeating the same local calculation has no duplicate external effect.</td>
+            </tr>
+            <tr>
+              <td>
+                Send a provider command
+                <p>Already claimed; outcome unknown</p>
+              </td>
+              <td class="orange">No automatic resend</td>
+              <td>The provider may already have acted. Keep the uncertainty explicit.</td>
+            </tr>
+            <tr>
+              <td>
+                Deliver the frozen result
+                <p>To the application that stores it</p>
+              </td>
+              <td class="teal">Yes, within a bound</td>
+              <td>
+                The receiver recognizes matching repeats. Publication has a fixed deadline, so
+                retries cannot continue forever.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="pi-note">
+          <a href="https://earendil.com/posts/pi-durable/">Pi Durable</a> is a useful design
+          reference: tasks save checkpoints, and interrupted tools rerun only when their replay
+          policy allows it. A task can use a state machine without being a pure reducer. These are
+          separate choices, and none promises exactly-once remote effects.<a
+            class="source-ref"
+            href="#source-7"
+            >[7]</a
+          >
+        </p>
+        <div class="conclusion">
+          <h3>Recovering the work does not have to mean resuming the conversation.</h3>
+          <p>
+            Current EventPulse recovery ends an interrupted live interview. It keeps any previously
+            accepted end reason, finishes the permitted cleanup and result work, and reports the
+            evidence it has. The person’s live call does not resume.<a
+              class="source-ref"
+              style="color: #c8e0ff"
+              href="#source-8"
+              >[8]</a
+            >
+          </p>
+        </div>
+        <div class="key" aria-label="Five concepts to keep separate">
+          <div><strong>State machine</strong>Which moves are allowed?</div>
+          <div><strong>Reducer</strong>What does this event change?</div>
+          <div><strong>Storage</strong>What survives a restart?</div>
+          <div><strong>Durable execution</strong>How is unfinished work managed?</div>
+          <div><strong>Replay policy</strong>Which actions may run again?</div>
+        </div>
+      </section>
+
+      <details class="source-details" id="sources">
+        <summary>Sources, exact scope, and implementation notes</summary>
+        <div class="source-content">
+          <p>
+            EventPulse collects post-event feedback through voice interviews. It is the concrete
+            example in this article, not a prerequisite for reading it. This is a dated educational
+            report, not a current system specification. The exchange timing and crash histories are
+            illustrations. The 607 ms case comes from a regression test.
+          </p>
+          <p>
+            EventPulse links are pinned to <code>64482e5f363bddf9a4299f9319368873f52d025a</code>; Pi
+            links to <code>1c1e9c0efc18a3b2b7890267b6a5e747ecab0202</code>. Private source links may
+            require access. No runtime implementation was changed, and this report is not a runtime
+            test result.
+          </p>
+          <ol>
+            <li id="source-1">
+              <strong>Media and control paths.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/docs/research/voice-runtime-architecture.md#L63-L104"
+                >EventPulse architecture research</a
+              >
+              and
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/docs/plans/interview-runtime-finalization.md#L117-L177"
+                >ownership contract</a
+              >. The controller shown in the article is EventPulse Runtime. Browser/provider media
+              uses WebRTC; the controller uses a separate sideband connection.
+            </li>
+            <li id="source-2">
+              <strong>Generation, output, and playback.</strong>
+              <a href="https://developers.openai.com/api/docs/guides/realtime-conversations"
+                >OpenAI Realtime conversations</a
+              >;
+              <a href="https://developers.openai.com/api/docs/guides/realtime-transcription"
+                >transcription event ordering</a
+              >;
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/sidebandTranscript.test.ts#L129-L160"
+                >regression preserving finalized text after audio truncation</a
+              >. A provider output-settlement event is yet another fact, separate from generated
+              text and physical hearing. The interruption control illustrates stopping future
+              playback; it is not a packet-level simulation or a claim of playback-accurate
+              transcript reconstruction.
+            </li>
+            <li id="source-3">
+              <strong>Late final text.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationSequences.test.ts#L43-L89"
+                >607 ms regression</a
+              >,
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/shared/contracts/interviewLifecyclePolicy.ts#L1-L3"
+                >timing constants</a
+              >, and
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationAgentCompleted.test.ts#L177-L197"
+                >multiple output items</a
+              >. Eligibility also depends on identity, accepted generation, event admission, and
+              closure state. All eligible pending items matter. The six-second point is a
+              containment checkpoint; ten seconds is the finalization allowance. A timeout records
+              incomplete evidence when required facts remain unresolved. Arrival before ten seconds
+              alone does not guarantee admission in every real sequence.
+            </li>
+            <li id="source-4">
+              <strong>End winner and public state.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/docs/plans/interview-runtime-finalization.md#L186-L220"
+                >first-trigger contract</a
+              >,
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationLifecycleProjection.ts#L7-L60"
+                >Live / Ending / Ended projection</a
+              >, and
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewRuntimeController.ts#L851-L900"
+                >controller output</a
+              >. Finer internal stages remain useful for distinct obligations. Ended and successful
+              result publication are separate facts.
+            </li>
+            <li id="source-5">
+              <strong>Decision and local persistence.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationModel.ts#L23-L192"
+                >state model</a
+              >
+              and
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationRepository.ts#L817-L884"
+                >atomic persistence of accepted state and effects</a
+              >. The diagram compresses the decision to teach responsibilities. It does not
+              enumerate every emitted effect.
+            </li>
+            <li id="source-6">
+              <strong>Uncertain dispatch.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationEffectRunner.ts#L114-L183"
+                >persist claim before I/O</a
+              >
+              and
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationFSM.ts#L1792-L1825"
+                >interrupted-effect recovery</a
+              >. The no-resend claim concerns uncertain post-Live provider effects. Pending work can
+              still make an eligible first attempt.
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewAttemptCoordinator.ts#L137-L175"
+                >Pre-Live setup cleanup</a
+              >
+              has a separate hangup policy. This is not a universal prohibition on retries.
+            </li>
+            <li id="source-7">
+              <strong>Durable tasks and replay.</strong>
+              <a href="https://earendil.com/posts/pi-durable/">Pi Durable introduction</a>,
+              <a
+                href="https://github.com/earendil-works/pi/blob/1c1e9c0efc18a3b2b7890267b6a5e747ecab0202/packages/durable/src/types.ts#L141-L255"
+                >phase-based task definitions</a
+              >,
+              <a
+                href="https://github.com/earendil-works/pi/blob/1c1e9c0efc18a3b2b7890267b6a5e747ecab0202/packages/durable/src/harness/tool.ts#L85-L110"
+                >tool replay handling</a
+              >, and
+              <a
+                href="https://github.com/earendil-works/pi/blob/1c1e9c0efc18a3b2b7890267b6a5e747ecab0202/packages/durable/src/session/session.ts#L404-L443"
+                >commit implementation</a
+              >. Pi’s request IDs deduplicate submissions in a conversation; that does not imply
+              external exactly-once execution. Pi is a reference here, not a proposed dependency.
+              EventPulse’s
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/docs/plans/interview-delivery-slice-3.md#L151-L240"
+                >publication contract</a
+              >
+              bounds frozen-artifact publication to a durable 30-second window with matching
+              receipts.
+            </li>
+            <li id="source-8">
+              <strong>Recovery without live resumption.</strong>
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/worker/runtime/interviewFinalizationFSM.ts#L406-L429"
+                >Product reconstruction behavior</a
+              >
+              and the
+              <a
+                href="https://github.com/meaningfool/eventpulse/blob/64482e5f363bddf9a4299f9319368873f52d025a/docs/plans/interview-runtime-finalization.md#L186-L220"
+                >accepted end contract</a
+              >. Reconstruction does not replace a previously accepted winner. A recovered record
+              must not imply that uncertain actions succeeded.
+            </li>
+          </ol>
+          <p>
+            The file is self-contained and works offline. Only source links need a connection. Plain
+            language and annotated comparisons are inspired by technical reference sheets; no formal
+            ASD-STE100 compliance is claimed.
+          </p>
+        </div>
+      </details>
+    </main>
+    <footer>
+      <div class="footer-row">
+        <p>
+          The engineering problem is coordinating what happened, what is known, and what may happen
+          next.
+        </p>
+        <button class="print-button" id="print" type="button">Print / save PDF</button>
+      </div>
+    </footer>
+    <noscript
+      ><p class="no-js">
+        The diagrams show their default examples. Enable JavaScript to move the timelines. Source
+        links remain available in the notes.
+      </p></noscript
+    >
+    <script>
+      (() => {
+        "use strict";
+        const $ = (id) => document.getElementById(id);
+        document
+          .querySelectorAll(".source-ref")
+          .forEach((a) => a.addEventListener("click", () => ($("sources").open = true)));
+        if (location.hash.startsWith("#source")) $("sources").open = true;
+        const words = ["What", "made", "the", "workshop", "useful?"];
+        let interrupted = false;
+        const baselineDescription = $("exchange-timeline").getAttribute("aria-label");
+        const count = (t, start, duration) =>
+          Math.max(
+            0,
+            Math.min(words.length, Math.floor(((t - start) / duration) * words.length + 1e-9)),
+          );
+        function wordLine(known, cut) {
+          return words
+            .map(
+              (word, i) =>
+                `<span class="word ${i < known ? "known" : cut ? "unplayed" : ""}">${word}</span>`,
+            )
+            .join(" ");
+        }
+        function drawExchange() {
+          const t = Number($("exchange-time").value),
+            generated = count(t, 2.8, 1.4),
+            played = count(t, 3.6, 3);
+          $("exchange-value").textContent = t.toFixed(1) + " s";
+          $("exchange-timeline").setAttribute(
+            "aria-label",
+            interrupted
+              ? `Interrupted at ${t.toFixed(1)} seconds. ${generated} complete reply words generated, ${played} played. Future generation and playback are cut. ${t < 6.9 ? "An updated provider output report is still needed." : "The provider has already reported settled output."}`
+              : baselineDescription,
+          );
+          $("playhead").style.left = (t / 8) * 100 + "%";
+          $("generated-words").innerHTML = wordLine(generated, interrupted);
+          $("generation-label").textContent = interrupted
+            ? "Generated before interruption / remainder cancelled"
+            : "Reply words generated so far";
+          const generationWidth = interrupted
+            ? (Math.max(0, Math.min(1.4, t - 2.8)) / 8) * 100
+            : 17.5;
+          $("generation-bar").style.width = generationWidth + "%";
+          $("generation-bar").style.visibility = generationWidth === 0 ? "hidden" : "visible";
+          $("generation-bar").innerHTML =
+            generationWidth < 7
+              ? ""
+              : interrupted && t < 4.2
+                ? "Cut"
+                : 'Creates<span class="long"> reply</span>';
+          const pendingReport = interrupted && t < 6.9;
+          $("output-settled").style.display = pendingReport ? "none" : "flex";
+          $("output-pending").style.display = pendingReport ? "block" : "none";
+          $("played-words").innerHTML = wordLine(played, interrupted);
+          $("exchange-time").setAttribute(
+            "aria-valuetext",
+            `${t.toFixed(1)} seconds. ${generated} of 5 reply words generated; ${played} played.`,
+          );
+          $("interrupt").textContent = interrupted
+            ? "Restore uninterrupted exchange"
+            : `Interrupt at ${t.toFixed(1)} s`;
+          $("interrupt").setAttribute("aria-pressed", String(interrupted));
+          $("playback-label").textContent = interrupted
+            ? "Played before interruption / remainder cut"
+            : "Reply words played so far";
+          const width = interrupted ? (Math.max(0, Math.min(3, t - 3.6)) / 8) * 100 : 37.5;
+          $("playback-bar").style.width = width + "%";
+          $("playback-bar").style.visibility = width === 0 ? "hidden" : "visible";
+          $("playback-bar").innerHTML =
+            width < 7 ? "" : interrupted ? "Cut" : 'Plays<span class="long"> queued audio</span>';
+          let note;
+          if (interrupted && t >= 6.6)
+            note =
+              "<strong>The reply has already played.</strong> An interruption now cannot undo it.";
+          else if (interrupted && t < 3.6)
+            note =
+              "<strong>No reply audio has played yet.</strong> Cancel generation and prevent queued or arriving audio from playing.";
+          else if (interrupted)
+            note =
+              "<strong>Stop future generation and queued playback.</strong> Crossed-out words did not finish playing in this illustration. Already played words cannot be recalled.";
+          else if (t < 2.2)
+            note =
+              "<strong>The person is still speaking.</strong> Microphone audio streams to the provider as it is captured.";
+          else if (t < 2.7)
+            note =
+              "<strong>Speech has stopped. Final text is still pending.</strong> Silence and completed transcription are separate facts.";
+          else if (t < 3.6)
+            note =
+              "<strong>Final input text is available; the reply is being prepared.</strong> The browser has not played any of it yet.";
+          else if (t < 4.2)
+            note =
+              "<strong>Creation and playback overlap.</strong> The browser can play the start while the provider creates the rest.";
+          else if (t < 6.6)
+            note =
+              "<strong>Generation has finished. Playback has not.</strong> Audio already in the queue can keep playing.";
+          else if (t < 6.9)
+            note =
+              "<strong>Browser playback is finished.</strong> The provider’s output-settled report is still on its way in this example.";
+          else
+            note =
+              "<strong>The provider has reported settled output too.</strong> These separate reports describe system progress, not what the person physically heard.";
+          $("exchange-note").innerHTML = note;
+        }
+        $("exchange-time").addEventListener("input", () => {
+          interrupted = false;
+          drawExchange();
+        });
+        $("interrupt").addEventListener("click", () => {
+          interrupted = !interrupted;
+          drawExchange();
+        });
+        function drawDelay() {
+          const delay = Number($("text-delay").value),
+            late = delay >= 10;
+          const time = delay.toFixed(3);
+          $("delay-value").textContent = time + " s";
+          $("arrival-label").textContent = "+" + time + " s";
+          $("arrival").style.left = (delay / 12) * 100 + "%";
+          $("arrival").classList.toggle("align-end", delay > 7);
+          $("arrival").classList.toggle("late", late);
+          $("text-delay").setAttribute(
+            "aria-valuetext",
+            `${time} seconds after end accepted. ${late ? "Outside" : "Inside"} the illustrated evidence window.`,
+          );
+          $("record-quote").textContent = late
+            ? "Input A remains unresolved in the frozen record."
+            : "“The workshop was useful.”";
+          $("arrival-status").textContent = late
+            ? "Late text cannot rewrite the result"
+            : "Text admitted before cutoff";
+          $("arrival-status").style.color = late ? "var(--orange)" : "var(--teal)";
+          $("end-rule").innerHTML = late
+            ? '<span class="bound">A bounded wait has a cost.</span> This answer remains incomplete at cutoff. A late arrival cannot silently change a result already frozen.'
+            : '<span class="bound">Same item, later evidence.</span> Its ID lets the text fill the existing answer’s place. Arrival order does not create a new conversational turn.';
+        }
+        $("text-delay").addEventListener("input", drawDelay);
+        $("reset-delay").addEventListener("click", () => {
+          $("text-delay").value = ".607";
+          drawDelay();
+        });
+        let sourceWasOpen = false;
+        window.addEventListener("beforeprint", () => {
+          sourceWasOpen = $("sources").open;
+          $("sources").open = true;
+        });
+        window.addEventListener("afterprint", () => {
+          $("sources").open = sourceWasOpen;
+        });
+        $("print").addEventListener("click", () => window.print());
+        drawExchange();
+        drawDelay();
+      })();
+    </script>
+  </body>
+</html>
