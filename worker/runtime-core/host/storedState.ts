@@ -36,9 +36,10 @@ import type { RecordInput } from "../record/record.ts";
  * diagnostics, which a repeated exchange answers with; version 7 adds whether a participant
  * commit was ignored, spoken over the interviewer, and the Start's interruption setting (D9);
  * version 8 adds OpenAI's reply id to an output's first words and the output whose reply a usage
- * fact settles, with its output tokens (#1273).
+ * fact settles, with its output tokens (#1273); version 9 renames an output's facts from
+ * `interviewer_words` and `interviewer_text` to `agent_words` and `agent_text`.
  */
-export const storedVersion = 8;
+export const storedVersion = 9;
 
 const EndReason = Schema.Literals(runtimeEndReasons);
 const Outcome = Schema.Literals(runtimeTerminalOutcomes);
@@ -148,12 +149,12 @@ const RecordFact = Schema.Union([
     ignored: Schema.Boolean,
   }),
   Schema.Struct({
-    kind: Schema.Literal("interviewer_words"),
+    kind: Schema.Literal("agent_words"),
     outputId: Schema.String,
     replyId: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({
-    kind: Schema.Literal("interviewer_text"),
+    kind: Schema.Literal("agent_text"),
     outputId: Schema.String,
     step: Schema.String,
     text: Schema.String,

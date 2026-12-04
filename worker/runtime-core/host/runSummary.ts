@@ -1,6 +1,6 @@
 /**
  * One summary of what a Run cost in saves, recorded once, when its result froze, as the
- * `interview.run_summary` diagnostic: the passes it ran, the driver messages they took in, the
+ * `run.summary` diagnostic: the passes it ran, the driver messages they took in, the
  * saves the store made and their bytes, the alarm requests, and the gap between consecutive
  * commands of each Realtime procedure, with the saves made in between, and apart from those saves,
  * what the Run's diagnostic log wrote (`diagnosticLog.ts`): its rows, its failed writes and the
@@ -36,7 +36,7 @@ type Unclosed = Readonly<{
   fragmentCount: number;
 }>;
 
-/** The summary's payload, as the catalog declares `interview.run_summary` (`diagnosticCatalog.ts`). */
+/** The summary's payload, as the catalog declares `run.summary` (`diagnosticCatalog.ts`). */
 export type RunSummaryPayload = Readonly<{
   passes: number;
   /** Driver messages the passes took into the inbox. */

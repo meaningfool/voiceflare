@@ -74,7 +74,7 @@ describe("D30 · the host's stored shapes", () => {
   it("D30 · R12 · the Lifecycle is stored as its versioned shape, its timers in D26's encoded form", () => {
     expect(JSON.parse(encodeLifecycle(lifecycle))).toEqual({
       kind: "lifecycle",
-      version: 8,
+      version: 9,
       value: {
         phase: "starting",
         readiness: { browserAudio: false, execution: false },
@@ -104,7 +104,7 @@ describe("D30 · the host's stored shapes", () => {
 
     // An output's first words keep OpenAI's reply id, which its turn carries after a restart.
     const words: RecordInput = {
-      fact: { kind: "interviewer_words", outputId: "out-1", replyId: "resp-1" },
+      fact: { kind: "agent_words", outputId: "out-1", replyId: "resp-1" },
       cut: [],
       warnings: [],
       diagnostic: null,
@@ -123,7 +123,7 @@ describe("D30 · the host's stored shapes", () => {
   });
 
   it("D30 · a stored row of another version is refused at decode, naming the version", () => {
-    const later = encodeRecordChange(change).replace('"version":8', '"version":9');
+    const later = encodeRecordChange(change).replace('"version":9', '"version":10');
     expect(() => decodeStoredRecordChange(later)).toThrow();
     expect(refusalOf("record_change", later)).toContain("version");
   });

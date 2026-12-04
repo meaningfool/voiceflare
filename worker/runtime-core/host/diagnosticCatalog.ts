@@ -68,8 +68,8 @@ const filed = Schema.Struct({
   kind: Schema.Literals([
     "participant_commit",
     "participant_text",
-    "interviewer_words",
-    "interviewer_text",
+    "agent_words",
+    "agent_text",
     "tool_call",
     "usage",
     "restart",
@@ -114,7 +114,7 @@ const toolCallHandled = Schema.Union([
 
 /** The payload schemas of the kinds the host records itself, the interview's included. */
 export const hostDiagnostics = {
-  "interview.started": Schema.Struct({
+  "run.started": Schema.Struct({
     combination: Schema.Struct({ conversation: identity, execution: identity }),
     contract: Schema.String,
     requested: Schema.Struct({
@@ -143,21 +143,21 @@ export const hostDiagnostics = {
     /** The bytes the Run's creation stored. */
     bytes: count,
   }),
-  "interview.restarted": Schema.Struct({
+  "run.restarted": Schema.Struct({
     phase: Schema.String,
     workerVersion: Schema.NullOr(Schema.String),
   }),
-  "interview.stored_state_undecodable": Schema.Struct({
+  "run.stored_state_undecodable": Schema.Struct({
     kind: Schema.String,
     version: Schema.String,
     reason: Schema.String,
   }),
-  "interview.write_failed": Schema.Struct({ message: Schema.String }),
-  "interview.participant_speech_ignored": Schema.Struct({
+  "run.write_failed": Schema.Struct({ message: Schema.String }),
+  "run.participant_speech_ignored": Schema.Struct({
     commitId: Schema.String,
     step: Schema.String,
   }),
-  "interview.pass": Schema.Struct({
+  "run.pass": Schema.Struct({
     event: Schema.NullOr(Schema.String),
     /** OpenAI's event_id of the message the pass handled; null for any other event. */
     eventId: Schema.NullOr(Schema.String),
@@ -169,7 +169,7 @@ export const hostDiagnostics = {
     phase: Schema.String,
     phaseChanged: Schema.Boolean,
   }),
-  "interview.run_summary": Schema.Struct({
+  "run.summary": Schema.Struct({
     passes: count,
     driverMessages: count,
     saves: count,
@@ -235,25 +235,25 @@ type DiagnosticSchemas = typeof hostDiagnostics &
 
 /** Every kind a Run's diagnostic log holds. */
 export const diagnosticCatalog = {
-  "interview.started": declared(
+  "run.started": declared(
     "The Run was created: what it runs, the settings its Start asked for, its time limits, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
   ),
-  "interview.restarted": declared(
+  "run.restarted": declared(
     "The Durable Object woke with the Run in storage and its memory gone: the phase it found, and the Runtime's version now.",
   ),
-  "interview.stored_state_undecodable": declared(
+  "run.stored_state_undecodable": declared(
     "The Run's stored state no longer decodes, so the Run ends as runtime_failed: the shape, its version and why.",
   ),
-  "interview.write_failed": declared(
+  "run.write_failed": declared(
     "A pass's state write threw: nothing of that pass went out, and the Run ends from its last stored state.",
   ),
-  "interview.participant_speech_ignored": declared(
+  "run.participant_speech_ignored": declared(
     "The participant spoke over the interviewer in a Run that does not allow interruption: the commit ignored, and the step.",
   ),
-  "interview.pass": declared(
+  "run.pass": declared(
     "One pass of the Run: the event it handled, and for an OpenAI message its event_id; the stages it visited; whether it wrote and how many bytes; the commands it sent; what it filed in the Record; and the phase after it. A pass that only took in a fragment of an OpenAI message, and did nothing else, has none.",
   ),
-  "interview.run_summary": declared(
+  "run.summary": declared(
     "The Run's result froze: its passes, driver messages, saves, alarm requests and procedure gaps (D13), what its diagnostic log wrote by then, and the fragments of OpenAI messages that never closed.",
   ),
   "runtime.startup": declared("A startup stage the Runtime reached, or failed at."),

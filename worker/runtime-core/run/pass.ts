@@ -667,7 +667,7 @@ function recordFactOf(
       return beforeEnded(lifecycle.phase) ? { kind: "restart" } : null;
     case "output_words_produced":
       // An execution reports no words for an output already cut (X3).
-      return { kind: "interviewer_words", outputId: event.outputId, replyId: event.replyId };
+      return { kind: "agent_words", outputId: event.outputId, replyId: event.replyId };
     case "participant_turn_ended":
     case "participant_words_heard":
       return {
@@ -689,7 +689,7 @@ function recordFactOf(
       // A text known before the end is filed then; the end files the same text again (X3: an
       // execution reports none for an output already cut).
       return {
-        kind: "interviewer_text",
+        kind: "agent_text",
         outputId: event.outputId,
         step: event.step,
         text: event.text,

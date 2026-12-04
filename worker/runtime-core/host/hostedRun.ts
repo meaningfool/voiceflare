@@ -29,7 +29,7 @@
  * Lifecycle's `DeliveryRetry` timer is the only retry schedule. Each change of the transcript
  * goes out as a live revision, best effort. Every diagnostic is of a kind the catalog declares
  * (`diagnosticCatalog.ts`), under package 7's names wherever the core holds the same fact. The Run's
- * log opens with what ran (`interview.started`), and each pass has a record naming the provider
+ * log opens with what ran (`run.started`), and each pass has a record naming the provider
  * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
  * only took in a fragment of a provider message has none. Diagnostics stay in the Run's log: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
@@ -297,8 +297,8 @@ function factId(fact: RecordFact): string | null {
     case "participant_text":
     case "final_input":
       return fact.commitId;
-    case "interviewer_words":
-    case "interviewer_text":
+    case "agent_words":
+    case "agent_text":
       return fact.outputId;
     case "tool_call":
       return fact.callId;
@@ -739,7 +739,7 @@ function runOn<Raw, Command>(
           fact.ignored &&
           result.report.event === "participant_turn_ended"
         )
-          record("interview.participant_speech_ignored", at, {
+          record("run.participant_speech_ignored", at, {
             commitId: fact.commitId,
             step: fact.step,
           });
@@ -797,7 +797,7 @@ function runOn<Raw, Command>(
           diagnosticLog.write();
           diagnosticLog.retainFrom(lifecycle.delivery?.frozenAt ?? at);
           record(
-            "interview.run_summary",
+            "run.summary",
             at,
             summary.payload(
               store.saved(),
@@ -825,7 +825,7 @@ function runOn<Raw, Command>(
     const latch = (message: string, at: number) =>
       Effect.gen(function* () {
         latched = true;
-        record("interview.write_failed", at, { message });
+        record("run.write_failed", at, { message });
         diagnosticLog.write();
         yield* execution.close;
         // The next wake handles the Run from its last stored state, through the restart path.
@@ -906,7 +906,7 @@ function runOn<Raw, Command>(
             // A pass that only took in a fragment of a provider message, and did nothing else,
             // leaves no record: the message that closes it carries its fragments.
             if (handled?.fragment !== true || acted)
-              record("interview.pass", at, {
+              record("run.pass", at, {
                 event: result.report.event,
                 eventId: handled?.eventId ?? null,
                 stages: [...result.report.stages],
@@ -991,7 +991,7 @@ function runOn<Raw, Command>(
         store.keepFailure(failure);
         failed = failure;
         start = kept;
-        record("interview.stored_state_undecodable", at, undecodable);
+        record("run.stored_state_undecodable", at, undecodable);
         diagnosticLog.retainFrom(at);
         diagnosticLog.write();
         publish("runtime.ending", at, failedEndingPayload(at));
@@ -1019,7 +1019,7 @@ function runOn<Raw, Command>(
             start = loaded.start;
             const handle = loaded.stored.lifecycle.executionHandle;
             const at = yield* now;
-            record("interview.restarted", at, {
+            record("run.restarted", at, {
               phase: loaded.stored.lifecycle.phase,
               workerVersion: credentials.workerVersion,
             });
@@ -1186,7 +1186,7 @@ function runOn<Raw, Command>(
         run = started.run;
         // A Start refused earlier in this object no longer ends the log: this Run's result does.
         diagnosticLog.keep();
-        record("interview.started", at, {
+        record("run.started", at, {
           combination: {
             conversation: { id: conversation.id, version: conversation.version },
             execution: {

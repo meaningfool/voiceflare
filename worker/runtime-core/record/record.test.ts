@@ -14,19 +14,19 @@ const filing = (fact: RecordFact | null, cut: readonly CutFact[] = []) => ({
 
 test("X3 · #10 · an output cut before its end keeps the text it had then, marked cut: the text its end files later, the same cut again, or a later cut change neither", () => {
   const passes = [
-    filing({ kind: "interviewer_words", outputId: "out-1", replyId: "resp-1" }),
+    filing({ kind: "agent_words", outputId: "out-1", replyId: "resp-1" }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
-    filing({ kind: "interviewer_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing({ kind: "agent_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part> <more>" }]),
   ];
   const record = passes.reduce(recordStep, createRecord());
-  const entry = { role: "interviewer", outputId: "out-1", step: "step-1" } as const;
+  const entry = { role: "agent", outputId: "out-1", step: "step-1" } as const;
 
   assert.deepEqual(record.transcript, [{ ...entry, text: "<heard part>", cut: true }]);
 
   // An output whose text was filed before its cut keeps that text, marked cut.
   const ended = [
-    filing({ kind: "interviewer_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing({ kind: "agent_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
   ].reduce(recordStep, createRecord());
 
@@ -72,7 +72,7 @@ test("D12 · D14 · late provider facts after the Run ended change neither the f
   assert.deepEqual(sim.deliveries()[1], sim.deliveries()[0]);
   assert.deepEqual(sim.deliveries()[0]?.transcript, [
     {
-      role: "interviewer",
+      role: "agent",
       outputId: "out-1",
       step: "step-1",
       text: "<question>",
@@ -86,7 +86,7 @@ test("D12 · D14 · late provider facts after the Run ended change neither the f
       ignored: false,
     },
     {
-      role: "interviewer",
+      role: "agent",
       outputId: "out-2",
       step: "step-1",
       text: "",

@@ -255,7 +255,7 @@ test("D12 · the delivered result carries the outcome, the end reason, the warni
       warnings: ["final_input_may_be_incomplete"],
       transcript: [
         {
-          role: "interviewer",
+          role: "agent",
           outputId: "out-1",
           step: "step-1",
           text: "<question one>",
@@ -268,7 +268,7 @@ test("D12 · the delivered result carries the outcome, the end reason, the warni
           text: "<answer one>",
           ignored: false,
         },
-        { role: "interviewer", outputId: "out-2", step: "step-1", text: "", cut: true },
+        { role: "agent", outputId: "out-2", step: "step-1", text: "", cut: true },
       ],
       usage: { completeness: "complete", observations: [] },
     },

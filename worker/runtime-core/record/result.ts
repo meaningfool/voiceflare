@@ -34,9 +34,7 @@ export function freezeResult(
     outcome: ended.outcome,
     endReason: ended.reason,
     warnings: record.warnings,
-    transcript: record.transcript.filter(
-      (entry) => entry.role === "interviewer" || entry.text !== "",
-    ),
+    transcript: record.transcript.filter((entry) => entry.role === "agent" || entry.text !== ""),
     usage: sealUsage(record.usage),
   };
 }

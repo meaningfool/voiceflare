@@ -14,7 +14,7 @@ import { fakeOpenAi, goLive as goLiveOnRealtime, onRealtime } from "./realtime.t
 const input = () => withFarewell;
 
 const cutReply = {
-  role: "interviewer",
+  role: "agent",
   step: "conversation",
   text: "<follow-up, half>",
   cut: true,
@@ -40,7 +40,7 @@ test("D28 · X3 · a reply still being produced when the closing's cutoff ends t
   assert.deepEqual(
     realtime
       .stored()
-      .record.transcript.find((entry) => entry.role === "interviewer" && entry.outputId === reply),
+      .record.transcript.find((entry) => entry.role === "agent" && entry.outputId === reply),
     { ...cutReply, outputId: reply },
   );
 });
@@ -110,7 +110,7 @@ function endingOf(sim: Readonly<{ deliveries(): readonly DeliveredResult[] }>): 
     endReason: result.endReason,
     warnings: result.warnings,
     interviewer: result.transcript.flatMap((entry) =>
-      entry.role === "interviewer" ? [{ step: entry.step, text: entry.text, cut: entry.cut }] : [],
+      entry.role === "agent" ? [{ step: entry.step, text: entry.text, cut: entry.cut }] : [],
     ),
   };
 }

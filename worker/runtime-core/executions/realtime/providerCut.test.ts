@@ -51,11 +51,11 @@ function replyGoesOn(sim: RealtimeSimulation, reply: string): void {
 }
 
 /** The interviewer's entries in the Record, as the transcript delivers them. */
-function interviewerEntries(sim: RealtimeSimulation) {
+function agentEntries(sim: RealtimeSimulation) {
   return sim
     .stored()
     .record.transcript.flatMap((entry) =>
-      entry.role === "interviewer"
+      entry.role === "agent"
         ? [{ outputId: entry.outputId, text: entry.text, cut: entry.cut }]
         : [],
     );
@@ -85,7 +85,7 @@ test("#10 · X3 · D9 · Realtime · interruption not allowed: OpenAI clears and
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
   assert.deepEqual(labelsSince(sim, commands), []);
   assert.equal(providerCuts(sim), 1);
-  assert.deepEqual(interviewerEntries(sim).at(-1), {
+  assert.deepEqual(agentEntries(sim).at(-1), {
     outputId: reply,
     text: "<heard part>",
     cut: true,
@@ -111,14 +111,14 @@ test("#10 · X3 · D9 · Realtime · interruption not allowed: OpenAI clears and
   assert.notEqual(delivered, undefined);
   assert.deepEqual(
     delivered?.transcript.map((entry) =>
-      entry.role === "interviewer"
+      entry.role === "agent"
         ? { role: entry.role, text: entry.text, cut: entry.cut }
         : { role: entry.role, text: entry.text, ignored: entry.ignored },
     ),
     [
-      { role: "interviewer", text: "<question>", cut: false },
+      { role: "agent", text: "<question>", cut: false },
       { role: "participant", text: "<answer>", ignored: false },
-      { role: "interviewer", text: "<heard part>", cut: true },
+      { role: "agent", text: "<heard part>", cut: true },
       { role: "participant", text: "<leaked words>", ignored: true },
     ],
   );
@@ -153,7 +153,7 @@ test.each([
 
     assert.equal(providerCuts(sim), 1);
     assert.deepEqual(labelsSince(sim, commands), []);
-    assert.deepEqual(interviewerEntries(sim), [
+    assert.deepEqual(agentEntries(sim), [
       { outputId: "reply-1", text: "<question>", cut: false },
       { outputId: reply, text: "<heard part>", cut: true },
     ]);
@@ -170,7 +170,7 @@ test("#10 · X3 · Realtime · a clear or truncation of a reply that already pla
   feed(sim, recorded.cleared("resp-unknown"), recorded.truncated("item-unknown", 10));
 
   assert.equal(providerCuts(sim), 0);
-  assert.deepEqual(interviewerEntries(sim).at(-1), {
+  assert.deepEqual(agentEntries(sim).at(-1), {
     outputId: reply,
     text: "<heard part> <unheard>",
     cut: false,
@@ -190,7 +190,7 @@ test("#10 · X3 · Realtime · interruption allowed: the reply Carry out cut on 
   replyGoesOn(sim, reply);
 
   assert.equal(providerCuts(sim), 0);
-  assert.deepEqual(interviewerEntries(sim).at(-1), {
+  assert.deepEqual(agentEntries(sim).at(-1), {
     outputId: reply,
     text: "<heard part>",
     cut: true,
@@ -213,7 +213,7 @@ test("#10 · X9 · Realtime · the clear and truncation that answer Ending's sto
 
   assert.equal(providerCuts(sim), 0);
   assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
-    role: "interviewer",
+    role: "agent",
     outputId: reply,
     step: "conversation",
     text: "<heard part>",
@@ -243,7 +243,7 @@ test("#10 · X6 · D5 · Realtime · a closing waiting for the reply in flight g
     labelsSince(sim, waiting).map((label) => label.split(":")[0]),
     ["respond closing.5"],
   );
-  assert.deepEqual(interviewerEntries(sim).at(-1), {
+  assert.deepEqual(agentEntries(sim).at(-1), {
     outputId: reply,
     text: "<heard part> <unheard>",
     cut: true,

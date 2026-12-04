@@ -130,9 +130,9 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
   assert.deepEqual(
     sim.stored().record.transcript.map((entry) => ({ role: entry.role, step: entry.step })),
     [
-      { role: "interviewer", step: "step-1" },
+      { role: "agent", step: "step-1" },
       { role: "participant", step: "step-1" },
-      { role: "interviewer", step: "step-1" },
+      { role: "agent", step: "step-1" },
     ],
   );
   assert.deepEqual(sim.stored().record.transcript[1], {
@@ -276,7 +276,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
         .stored()
         .record.transcript.some(
           (entry) =>
-            entry.role === "interviewer" &&
+            entry.role === "agent" &&
             ["resp-early", "resp-race", "resp-handoff"].includes(entry.outputId),
         ),
     ),
@@ -306,7 +306,7 @@ test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant 
     return { interrupts: openai.interrupts(), entry: sim.stored().record.transcript.at(-1) };
   });
 
-  const entry = { role: "interviewer", outputId: "reply-1", text: "<words so far>", cut: true };
+  const entry = { role: "agent", outputId: "reply-1", text: "<words so far>", cut: true };
   assert.deepEqual(cuts, [
     { interrupts: false, entry: { ...entry, step: "conversation" } },
     { interrupts: false, entry: { ...entry, step: "step-1" } },
@@ -381,7 +381,7 @@ test("D9 · X3 · Realtime · interruption not allowed, the default: speech over
   assert.deepEqual(
     sim
       .stored()
-      .record.transcript.filter((entry) => entry.role === "interviewer")
+      .record.transcript.filter((entry) => entry.role === "agent")
       .map((entry) => ({ outputId: entry.outputId, text: entry.text, cut: entry.cut })),
     [
       { outputId: "reply-1", text: "<question>", cut: false },
@@ -465,9 +465,9 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
   assert.deepEqual(
     sim
       .stored()
-      .record.transcript.find((entry) => entry.role === "interviewer" && entry.outputId === reply),
+      .record.transcript.find((entry) => entry.role === "agent" && entry.outputId === reply),
     {
-      role: "interviewer",
+      role: "agent",
       outputId: reply,
       step: "conversation",
       text: "<reply so far>",
@@ -713,7 +713,7 @@ test("X6 · R7 · Realtime · the closing removes the tools and closes input, co
   assert.deepEqual(
     sim.stored().record.transcript.map(({ role, text }) => ({ role, text })),
     [
-      { role: "interviewer", text: "<question>" },
+      { role: "agent", text: "<question>" },
       { role: "participant", text: "<last words>" },
     ],
   );

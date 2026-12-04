@@ -37,7 +37,7 @@ import { freezeResult, type DeliveredResult } from "./result.ts";
 import { addUsage, emptyUsage, type UsageAccount, type UsageEvidence } from "./usage.ts";
 
 export type TranscriptEntry =
-  | Readonly<{ role: "interviewer"; outputId: string; step: string; text: string; cut: boolean }>
+  | Readonly<{ role: "agent"; outputId: string; step: string; text: string; cut: boolean }>
   | Readonly<{
       role: "participant";
       commitId: string;
@@ -118,8 +118,8 @@ export type RecordFact =
       text: string;
       ignored: boolean;
     }>
-  | Readonly<{ kind: "interviewer_words"; outputId: string; replyId: string | null }>
-  | Readonly<{ kind: "interviewer_text"; outputId: string; step: string; text: string }>
+  | Readonly<{ kind: "agent_words"; outputId: string; replyId: string | null }>
+  | Readonly<{ kind: "agent_text"; outputId: string; step: string; text: string }>
   | Readonly<{
       kind: "tool_call";
       callId: string;
@@ -204,14 +204,14 @@ function fileFact(record: RecordState, fact: RecordFact): RecordState {
         : { ...filled, transcribed: [...filled.transcribed, fact.commitId] };
     }
 
-    case "interviewer_words":
+    case "agent_words":
       return record.produced.includes(fact.outputId)
         ? record
         : {
             ...withReply(record, fact.outputId, { replyId: fact.replyId }),
             produced: [...record.produced, fact.outputId],
           };
-    case "interviewer_text":
+    case "agent_text":
       // A cut output keeps the text it had when it was cut, and stays cut (X3).
       return upsertInterviewer(record, fact.outputId, fact.step, (entry) =>
         entry.cut ? entry : { ...entry, text: fact.text },
@@ -244,9 +244,7 @@ function fileFact(record: RecordState, fact: RecordFact): RecordState {
       const lost = record.produced.filter(
         (outputId) =>
           !record.lostOutputs.includes(outputId) &&
-          !record.transcript.some(
-            (entry) => entry.role === "interviewer" && entry.outputId === outputId,
-          ),
+          !record.transcript.some((entry) => entry.role === "agent" && entry.outputId === outputId),
       );
 
       return {
@@ -290,7 +288,7 @@ function markCut(record: RecordState, output: CutFact): RecordState {
   }));
 }
 
-type InterviewerEntry = Extract<TranscriptEntry, { role: "interviewer" }>;
+type AgentEntry = Extract<TranscriptEntry, { role: "agent" }>;
 
 type ParticipantEntry = Extract<TranscriptEntry, { role: "participant" }>;
 
@@ -298,15 +296,14 @@ function upsertInterviewer(
   record: RecordState,
   outputId: string,
   step: string,
-  change: (entry: InterviewerEntry) => InterviewerEntry,
+  change: (entry: AgentEntry) => AgentEntry,
 ): RecordState {
   const existing = record.transcript.find(
-    (entry): entry is InterviewerEntry =>
-      entry.role === "interviewer" && entry.outputId === outputId,
+    (entry): entry is AgentEntry => entry.role === "agent" && entry.outputId === outputId,
   );
 
   if (existing === undefined) {
-    const created = change({ role: "interviewer", outputId, step, text: "", cut: false });
+    const created = change({ role: "agent", outputId, step, text: "", cut: false });
 
     return { ...record, transcript: [...record.transcript, created] };
   }

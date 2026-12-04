@@ -108,9 +108,9 @@ test("E1 · Realtime · next_question with speech beside it: the speech plays ou
   assert.deepEqual(
     sim
       .stored()
-      .record.transcript.find((entry) => entry.role === "interviewer" && entry.outputId === reply),
+      .record.transcript.find((entry) => entry.role === "agent" && entry.outputId === reply),
     {
-      role: "interviewer",
+      role: "agent",
       outputId: reply,
       step: "step-1",
       text: "<speech beside the move>",
@@ -147,7 +147,7 @@ test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once wi
   ]);
   assert.deepEqual(sim.deliveries()[0]?.transcript, [
     {
-      role: "interviewer",
+      role: "agent",
       outputId: "reply-1",
       step: "step-1",
       text: "<question 1, half>",
@@ -274,14 +274,14 @@ test("E3 · D5 · D28 · Realtime · the time limit while a question is spoken: 
   claims.deliveries(summary, [{ outcome: "ended", endReason: "timebox_reached", warnings: [] }]);
   assert.deepEqual(sim.deliveries()[0]?.transcript.slice(-2), [
     {
-      role: "interviewer",
+      role: "agent",
       outputId: reply,
       step: "step-1",
       text: "<question, half><question, end>",
       cut: false,
     },
     {
-      role: "interviewer",
+      role: "agent",
       outputId: "run:closing",
       step: "closing",
       text: "<farewell>",
@@ -318,7 +318,7 @@ test("E5 · Realtime · finish without a farewell: closing with agent_requested_
     { outcome: "ended", endReason: "agent_requested_end", warnings: [] },
   ]);
   assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
-    role: "interviewer",
+    role: "agent",
     outputId: reply,
     step: "conversation",
     text: "<last words>",

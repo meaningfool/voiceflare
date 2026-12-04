@@ -15,7 +15,7 @@
  *   without one, at most 2 seconds after the first waiting record, and at the end of the Run. A
  *   crash or restart loses at most those 2 seconds.
  * - **A ceiling of 10,000 rows per Run.** Later records are dropped and counted; the last row is
- *   kept for the Run's summary (`interview.run_summary`), which says how many were dropped.
+ *   kept for the Run's summary (`run.summary`), which says how many were dropped.
  * - **Retention.** 30 days after the Run's result is final, or after a Start was refused, the
  *   log expires: the Run's alarm wakes for it (`alarm.ts`), and the table is dropped in one
  *   statement. A small retention row remembers the expiry, so an expired log never opens again.
@@ -52,7 +52,7 @@ const waitMs = 2_000;
 const expiryRetryMs = 60 * 60 * 1_000;
 
 /** The Run's summary, which keeps the log's last row past the ceiling. */
-const summaryKind: DiagnosticKind = "interview.run_summary";
+const summaryKind: DiagnosticKind = "run.summary";
 
 /** One record as the log keeps it: a declared kind, and its payload's JSON. */
 export type LoggedRecord = Readonly<{ at: number; kind: DiagnosticKind; payload: string }>;

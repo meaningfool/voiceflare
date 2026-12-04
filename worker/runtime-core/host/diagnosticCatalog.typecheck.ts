@@ -18,8 +18,8 @@ export const undeclaredKind = () =>
 
 // D15 · a declared kind is recorded only with its own payload
 export const foreignPayload = () =>
-  // @ts-expect-error interview.write_failed carries its message, not a reason.
-  context.record("interview.write_failed", 0, { reason: "<reason>" });
+  // @ts-expect-error run.write_failed carries its message, not a reason.
+  context.record("run.write_failed", 0, { reason: "<reason>" });
 
 // D15 · a payload never carries package 7's envelope fields
 export const envelopeField = () =>

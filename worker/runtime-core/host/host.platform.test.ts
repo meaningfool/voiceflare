@@ -1048,7 +1048,7 @@ describe("E1 · Realtime · endings through the host", () => {
     await settleEnding(runId, openai);
 
     const records = await diagnostics(runId);
-    const at = records.findIndex(({ type }) => type === "interview.run_summary");
+    const at = records.findIndex(({ type }) => type === "run.summary");
 
     const summary = Schema.Struct({
       passes: Schema.Number,
@@ -1065,7 +1065,7 @@ describe("E1 · Realtime · endings through the host", () => {
 
     const passes = records
       .slice(0, at)
-      .filter(({ type }) => type === "interview.pass")
+      .filter(({ type }) => type === "run.pass")
       .map(({ payload }) =>
         Schema.Struct({ wrote: Schema.Boolean, bytes: Schema.Number }).pipe(read)(payload),
       );
@@ -1073,7 +1073,7 @@ describe("E1 · Realtime · endings through the host", () => {
     const written = passes.filter((pass) => pass.wrote);
 
     const started = Schema.Struct({ bytes: Schema.Number }).pipe(read)(
-      records.find(({ type }) => type === "interview.started")?.payload,
+      records.find(({ type }) => type === "run.started")?.payload,
     );
 
     const row = async (table: string) =>
@@ -1716,7 +1716,7 @@ describe("E6 · Realtime · restarts and storage", () => {
 
     await probe(runId, "row?table=interview_lifecycle", {
       method: "POST",
-      body: (row?.row ?? "").replace('"version":8', '"version":99'),
+      body: (row?.row ?? "").replace('"version":9', '"version":99'),
     });
 
     await restartRuntime();
@@ -1726,7 +1726,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     });
 
     const [undecodable] = (await diagnostics(runId)).filter(
-      ({ type }) => type === "interview.stored_state_undecodable",
+      ({ type }) => type === "run.stored_state_undecodable",
     );
 
     expect(undecodable?.payload).toMatchObject({ kind: "lifecycle", version: "99" });
@@ -1762,7 +1762,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(largest(turnWrites.slice(-10))).toBeLessThanOrEqual(largest(turnWrites.slice(0, 10)));
 
     const passes = (await diagnostics(runId))
-      .filter(({ type }) => type === "interview.pass")
+      .filter(({ type }) => type === "run.pass")
       .map(({ payload }) => payload);
 
     expect(passes.filter((pass) => pass.wrote === true).length).toBe(
@@ -2949,10 +2949,8 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
     const records = await diagnosticRecords(runId);
 
     const opening = records
-      .filter(({ type }) => type === "interview.started")
-      .map(({ payloadJson }) =>
-        hostDiagnostics["interview.started"].pipe(read)(JSON.parse(payloadJson)),
-      );
+      .filter(({ type }) => type === "run.started")
+      .map(({ payloadJson }) => hostDiagnostics["run.started"].pipe(read)(JSON.parse(payloadJson)));
 
     expect(opening.map(({ application }) => application)).toEqual([kept]);
 
@@ -3023,9 +3021,9 @@ describe("D12 · Realtime · package 7's diagnostics context and failure records
         }),
       );
     // A record under the bound keeps its payload, the context cut to 500 characters a field.
-    const started = (await diagnosticRecords(big)).find(({ type }) => type === "interview.started");
+    const started = (await diagnosticRecords(big)).find(({ type }) => type === "run.started");
     expect(
-      hostDiagnostics["interview.started"].pipe(read)(JSON.parse(started?.payloadJson ?? "null"))
+      hostDiagnostics["run.started"].pipe(read)(JSON.parse(started?.payloadJson ?? "null"))
         .application,
     ).toEqual({
       surface: `${"s".repeat(497)}...`,
@@ -3372,7 +3370,7 @@ const day = 24 * 60 * 60 * 1_000;
 
 /** The log's own account in the Run's final summary, and the summary's place in the log. */
 function loggedBySummary(rows: readonly LogRow[]) {
-  const summary = rows.find(({ kind }) => kind === "interview.run_summary");
+  const summary = rows.find(({ kind }) => kind === "run.summary");
 
   const logged = Schema.Struct({
     diagnosticLog: Schema.Struct({
@@ -3432,7 +3430,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
     expect(new Set(rows.map(({ version }) => version))).toEqual(new Set([2]));
-    expect(rows[0]?.kind).toBe("interview.started");
+    expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
     expect(logged.rowsWritten).toBe((logged.seq ?? 0) - 1);
@@ -3571,10 +3569,8 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     const kinds = answered.map(({ kind }) => kind);
     expect(answered.length).toBeGreaterThan(2_000);
     expect(answered.map(({ seq }) => seq)).toEqual(answered.map((_, index) => index + 1));
-    expect(kinds).toContain("interview.run_summary");
-    expect(kinds.indexOf("interview.restarted")).toBeGreaterThan(
-      kinds.indexOf("interview.run_summary"),
-    );
+    expect(kinds).toContain("run.summary");
+    expect(kinds.indexOf("run.restarted")).toBeGreaterThan(kinds.indexOf("run.summary"));
     expect(answered).toEqual(await logRows(runId));
 
     const unknown = await platform.dispatchFetch(`${controller(runId, "diagnostics")}?cursor=-1`);
@@ -3617,7 +3613,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
 
     const rows = (await logRows(runId)) ?? [];
     expect(rows.length).toBe(10_000);
-    expect(rows.at(-1)?.kind).toBe("interview.run_summary");
+    expect(rows.at(-1)?.kind).toBe("run.summary");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ seq: 10_000, rowsWritten: 9_999, failedWrites: 0 });
     expect(logged.droppedRecords).toBeGreaterThan(0);
@@ -3645,7 +3641,7 @@ function decodedRows(rows: readonly LogRow[]) {
   });
 }
 
-const passSchema = hostDiagnostics["interview.pass"];
+const passSchema = hostDiagnostics["run.pass"];
 
 const providerEventSchema = realtimeDiagnostics["realtime.provider_event_observed"];
 
@@ -3755,7 +3751,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
     const { text } = Schema.Struct({ text: Schema.String }).pipe(read)(call?.instructions);
     const fingerprint = createHash("sha256").update(text).digest("hex");
     expect(rows[0]).toMatchObject({
-      kind: "interview.started",
+      kind: "run.started",
       payload: {
         combination: providerLedSelection,
         contract: "provider-led-input/v1",
@@ -3813,7 +3809,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
       fragmentCount: 1,
     });
     // The message that never closed is counted at the end of the Run.
-    const summary = rows.find(({ kind }) => kind === "interview.run_summary");
+    const summary = rows.find(({ kind }) => kind === "run.summary");
     expect(summary?.payload).toMatchObject({
       unclosedFragments: [
         {
@@ -3828,7 +3824,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
     // Each pass that handled an OpenAI message names it, after the message's own record; a pass
     // that only took in a fragment has none.
     const passes = rows.flatMap(({ seq, kind, payload }) =>
-      kind === "interview.pass" ? [{ seq, ...passSchema.pipe(read)(payload) }] : [],
+      kind === "run.pass" ? [{ seq, ...passSchema.pipe(read)(payload) }] : [],
     );
 
     const seqOf = new Map(

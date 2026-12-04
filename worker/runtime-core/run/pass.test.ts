@@ -212,7 +212,7 @@ test("S5 · X7 · participant words are filed at their commit, under its step, w
   sim.raw({ type: "transcript", text: "<answer one>" });
 
   assert.deepEqual(sim.stored().record.transcript, [
-    { role: "interviewer", outputId: "out-1", step: "step-1", text: "<question one>", cut: false },
+    { role: "agent", outputId: "out-1", step: "step-1", text: "<question one>", cut: false },
     {
       role: "participant",
       commitId: "commit-1",
@@ -220,6 +220,6 @@ test("S5 · X7 · participant words are filed at their commit, under its step, w
       text: "<answer one>",
       ignored: false,
     },
-    { role: "interviewer", outputId: "out-2", step: "step-1", text: "<reply>", cut: false },
+    { role: "agent", outputId: "out-2", step: "step-1", text: "<reply>", cut: false },
   ]);
 });
