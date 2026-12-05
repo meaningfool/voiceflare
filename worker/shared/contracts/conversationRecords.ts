@@ -41,6 +41,7 @@ const transitionSchema = closedStruct({
 export const providerLedIdentity = Object.freeze({ id: "provider-led", version: 1 });
 
 const closingLimitationSchema = Schema.Literals([
+  "agent_output_not_fully_delivered",
   "closing_response_failed",
   "closing_cutoff_exhausted",
   "closing_recovery_uncertain",
