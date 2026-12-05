@@ -758,7 +758,7 @@ function stopResponse(
     : work;
 
   const otherPlaying = work.state.outputs.some(
-    (other) => other.outputId !== output.outputId && other.audio === "playing",
+    (other) => other.outputId !== output.outputId && inFlight(other) && other.audio === "playing",
   );
 
   const audible = output.audio === "playing" || (output.audio === "none" && !otherPlaying);

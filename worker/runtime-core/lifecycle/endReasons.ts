@@ -57,6 +57,7 @@ export type ClosingEndCause =
   | Readonly<{ kind: "failure"; detail: string }>
   | Readonly<{ kind: "restart" }>
   | Readonly<{ kind: "closing_cutoff" }>
+  | Readonly<{ kind: "output_cut" }>
   | Readonly<{ kind: "margin_end" }>;
 
 const reasonByCause = {
@@ -76,6 +77,7 @@ const closingWarningByCause = {
   failure: "closing_response_failed",
   restart: "closing_recovery_uncertain",
   closing_cutoff: "closing_cutoff_exhausted",
+  output_cut: "closing_interrupted",
   margin_end: null,
 } as const satisfies Record<ClosingEndCause["kind"], RuntimeWarning | null>;
 

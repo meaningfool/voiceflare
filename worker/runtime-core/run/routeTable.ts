@@ -171,7 +171,7 @@ export const routeTable = [
     keys: ["output_cut"],
     translate: "yes",
     design: "–",
-    lifecycle: "–",
+    lifecycle: "yes",
     carryOut: "yes",
     record: "yes",
   },

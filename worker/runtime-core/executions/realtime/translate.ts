@@ -716,7 +716,7 @@ function cutByProvider(state: RealtimeState, output: RealtimeOutput | null): Tra
   if (output === null || !inFlight(output)) return [state, []];
 
   return [
-    state,
+    withOutput(state, output.outputId, (current) => ({ ...current, audio: "cleared" })),
     [
       {
         source: "driver",

@@ -204,6 +204,7 @@ export type LifecycleEvent =
   | Readonly<{ kind: "stop"; cause: StopCause }>
   | Readonly<{ kind: "browser_presence_report"; mediaPresent: boolean }>
   | Readonly<{ kind: "timer_fired"; timer: FiredLifecycleTimer }>
+  | Readonly<{ kind: "output_cut"; outputId: string }>
   | Readonly<{ kind: "output_played"; outputId: string }>
   | Readonly<{ kind: "provider_failure"; code: string }>
   | Readonly<{ kind: "connection_lost" }>
@@ -297,6 +298,8 @@ export function lifecycleStep<M>(
       return presenceReported(state, event.mediaPresent, context);
     case "timer_fired":
       return timerFired(state, event.timer, proposal, context);
+    case "output_cut":
+      return finalOutputCut(state, event.outputId, context);
     case "output_played":
       return finalOutputPlayed(state, event.outputId, context);
     case "provider_failure":
@@ -520,6 +523,19 @@ function enterClosing<M>(
       },
     ],
   };
+}
+
+function finalOutputCut<M>(
+  state: LifecycleState,
+  outputId: string,
+  context: LifecycleContext,
+): LifecycleOutput<M> {
+  const final = state.finalOutput;
+
+  if (state.phase !== "closing" || final === null || final.played || final.outputId !== outputId)
+    return unchanged(state);
+
+  return endClosing(state, { kind: "output_cut" }, context);
 }
 
 function finalOutputPlayed<M>(

@@ -764,7 +764,7 @@ test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending inp
   claims.writes(["stop"]);
   // A reply OpenAI still starts in Ending is cancelled: nothing new starts.
   feed(sim, recorded.responseCreated("resp-late", null));
-  claims.commands(["cancel resp-late"]);
+  claims.commands(["cancel resp-late", "clear output clear.resp-late"]);
   claims.writes(["usage_reported"]);
   openai.settle();
 
