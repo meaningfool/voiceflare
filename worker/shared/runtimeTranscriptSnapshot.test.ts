@@ -3,13 +3,11 @@ import {
   canonicalizeRuntimeTranscript,
   computeRuntimeTranscriptDigest,
   createRuntimeTranscriptSnapshot,
-  matchesTranscriptSnapshotRef,
-  toTranscriptSnapshotRef,
 } from "./runtimeTranscriptSnapshot.ts";
 
 describe("Runtime Transcript snapshots", () => {
   // Literal UTF-8 canonical bytes and SHA-256 computed independently with Python hashlib.
-  it("matches the fixed ordered transcript vector and exact identity axes", async () => {
+  it("matches the fixed ordered transcript vector and its identity", async () => {
     const transcript = {
       turns: [
         { role: "conversationAgent" as const, text: "A closing question." },
@@ -29,17 +27,8 @@ describe("Runtime Transcript snapshots", () => {
     await expect(computeRuntimeTranscriptDigest(transcript)).resolves.toBe(reference.digest);
     const snapshot = await createRuntimeTranscriptSnapshot(7, transcript);
     expect(snapshot).toEqual({ ...reference, transcript });
-    expect(toTranscriptSnapshotRef(snapshot)).toEqual(reference);
-    expect(matchesTranscriptSnapshotRef(snapshot, reference)).toBe(true);
-
-    for (const mismatched of [
-      { ...reference, revision: 8 },
-      { ...reference, digest: "sha256:wrong" },
-      { ...reference, turnCount: 1 },
-    ])
-      expect(matchesTranscriptSnapshotRef(snapshot, mismatched)).toBe(false);
   });
-  // Lab and Product compute the digest of what a Runtime sends, so every version writes each
+  // Lab and an application compute the digest of what a Runtime sends, so every version writes each
   // turn's fields in its role's order, whatever order they arrive in (#1273).
   it("matches the fixed vector of turns with their step, ids and flags, in each role's field order", async () => {
     const transcript = {

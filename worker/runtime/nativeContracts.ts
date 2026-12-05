@@ -2,8 +2,7 @@ import type { RuntimeLanguage, RuntimeReasoningEffort } from "../shared/contract
 
 /**
  * What the provider connections share about a Run's settings and credentials, which the
- * interview host's executions prepare and read (`worker/interview/host/`). The rest of package
- * 7's native contracts went with its runtime (#1080).
+ * host's executions prepare and read (`worker/runtime-core/host/`).
  */
 export type ReasoningEffort = RuntimeReasoningEffort;
 
@@ -61,7 +60,7 @@ export function holdsCredential(name: string, credentials: ExecutionCredentials)
 export type ExecutionPartProvider = Readonly<{ provider: string; credential: string }>;
 
 /**
- * One part of an execution, such as Cascade's speech input, and the providers registered for it.
+ * One part of an execution, such as Realtime's model, and the providers registered for it.
  * A Run names one of them; any one whose credential Runtime holds can serve the part.
  */
 export type ExecutionPart = Readonly<{

@@ -41,7 +41,7 @@ describe("the evidence of a run", () => {
 });
 
 describe("the report", () => {
-  it("lists every scenario in order, with a reason for each that did not run, known gaps apart", () => {
+  it("lists every scenario in order, with a reason for each that did not run; with no known gap, all count", () => {
     const results = new Map<string, ScenarioResult>([
       [
         "stop-mid-speech",
@@ -69,23 +69,18 @@ describe("the report", () => {
 
     expect(formatReport(results, (id) => `no result for ${id}`)).toBe(
       [
-        "### Live voice suite: 1 of 7 scenarios passed",
+        "### Live voice suite: 1 of 8 scenarios passed",
         "",
         "| Scenario | Result | Finding |",
         "| --- | --- | --- |",
-        "| 1. Normal finish without a farewell (Original) | not run | no result for finish-without-farewell |",
-        "| 1. Normal finish with a farewell (Goodbye) | not run | no result for finish-with-farewell |",
+        "| 1. Normal finish without a farewell | not run | no result for finish-without-farewell |",
+        "| 1. Normal finish with a farewell | not run | no result for finish-with-farewell |",
         "| 2. Participant Stop mid-speech | **failed** (1.5 min) | settled as a\\|b then more |",
-        "| 3. Time limit without a farewell (Original) | not run | no result for time-limit-without-farewell |",
-        "| 3. Time limit with a farewell (Goodbye) | not run | no result for time-limit-with-farewell |",
+        "| 3. Time limit without a farewell | not run | no result for time-limit-without-farewell |",
+        "| 3. Time limit with a farewell | not run | no result for time-limit-with-farewell |",
         "| 4. Interruption allowed cuts the interviewer | passed (0.2 min) | cut |",
         "| 4. Interruption not allowed keeps the microphone off while the interviewer speaks | not run | no result for interruption-not-allowed |",
-        "",
-        "Known gaps, outside the default run and the count (`VOICE_KNOWN_GAPS=1` runs them):",
-        "",
-        "| Scenario | Result | Finding |",
-        "| --- | --- | --- |",
-        "| 4. Interruption not allowed ignores leaked speech (known gap #10) | **failed** (0.2 min) | audio stopped |",
+        "| 4. Interruption not allowed ignores leaked speech | **failed** (0.2 min) | audio stopped |",
         "",
       ].join("\n"),
     );

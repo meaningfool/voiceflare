@@ -1,7 +1,6 @@
 // Lab's startup deadline (#1328), an Alchemy Effect Durable Object, one instance per Lab Run: it
 // fails a start that did not become live before its deadline, and sends a failed start's required
-// stop until Runtime acknowledges it (`./labStartupWork.ts`), on Alchemy's durable callbacks
-// (docs/plans/alchemy-migration.md, decision 5).
+// stop until Runtime acknowledges it (`./labStartupWork.ts`), on Alchemy's durable callbacks.
 //
 // - The deadline is a callback at the Run's absolute expiry, scheduled once, in the same storage
 //   transaction that keeps the Run and its expiry; arming it with another expiry refuses, so a

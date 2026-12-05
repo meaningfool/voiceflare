@@ -4,7 +4,6 @@ import {
   decodeApplicationStartupDisposition,
   decodeRuntimeReadinessCallback,
   decodeRuntimeRequiredStopAcknowledgement,
-  decodeRuntimeRequiredStopRequest,
 } from "./applicationStartup.ts";
 
 describe("Application startup consumer contracts", () => {
@@ -28,9 +27,6 @@ describe("Application startup consumer contracts", () => {
       reason: "deadline_expired",
       stopRequired: true,
     });
-    expect(
-      decodeRuntimeRequiredStopRequest({ runId: "run_1", reason: "application_startup_failed" }),
-    ).toEqual({ runId: "run_1", reason: "application_startup_failed" });
     expect(
       decodeRuntimeRequiredStopAcknowledgement({
         runId: "run_1",
@@ -86,12 +82,7 @@ describe("Application startup consumer contracts", () => {
     expect(() => decodeApplicationStartupDisposition(value)).toThrow();
   });
 
-  it("requires stop protocol fields to be owned and exact", () => {
-    expect(() =>
-      decodeRuntimeRequiredStopRequest(
-        Object.create({ runId: "run_1", reason: "application_startup_failed" }),
-      ),
-    ).toThrow();
+  it("requires the stop acknowledgement's fields to be exact", () => {
     expect(() =>
       decodeRuntimeRequiredStopAcknowledgement({
         runId: "run_1",
@@ -112,18 +103,6 @@ describe("Application startup consumer contracts", () => {
   it.each([
     {},
     { runId: "run_1" },
-    { reason: "application_startup_failed" },
-    { runId: 42, reason: "application_startup_failed" },
-    { runId: "run_1", reason: 42 },
-    { runId: "run_1", reason: "participant_stopped" },
-    { runId: "run_1", reason: "application_startup_failed", extra: true },
-  ])("rejects malformed required-stop requests %j", (value) => {
-    expect(() => decodeRuntimeRequiredStopRequest(value)).toThrow();
-  });
-
-  it.each([
-    {},
-    { runId: "run_1" },
     { accepted: true, acceptance: "accepted" },
     { runId: "run_1", accepted: true },
     { runId: 42, accepted: true, acceptance: "accepted" },
@@ -135,24 +114,16 @@ describe("Application startup consumer contracts", () => {
     expect(() => decodeRuntimeRequiredStopAcknowledgement(value)).toThrow();
   });
 
-  it("keeps inherited extras outside owned stop protocol values", () => {
-    const request = { runId: "run_1", reason: "application_startup_failed" };
+  it("keeps inherited extras outside the owned stop acknowledgement", () => {
     const acknowledgement = { runId: "run_1", accepted: true, acceptance: "not_accepted" };
-    Object.setPrototypeOf(request, { extra: true });
     Object.setPrototypeOf(acknowledgement, { extra: true });
 
-    const ownedRequest = decodeRuntimeRequiredStopRequest(request);
     const ownedAcknowledgement = decodeRuntimeRequiredStopAcknowledgement(acknowledgement);
-    expect(ownedRequest).toEqual({
-      runId: "run_1",
-      reason: "application_startup_failed",
-    });
     expect(ownedAcknowledgement).toEqual({
       runId: "run_1",
       accepted: true,
       acceptance: "not_accepted",
     });
-    expect(ownedRequest).not.toHaveProperty("extra");
     expect(ownedAcknowledgement).not.toHaveProperty("extra");
   });
 

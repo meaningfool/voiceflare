@@ -30,22 +30,44 @@ stops at the first failure:
 7. `pnpm test:run`: the unit and platform suites (Vitest), including the live voice suite's
    keyless self-tests of its judgments and report.
 8. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
-   Each starts Runtime and the Lab locally with Alchemy on a stage of its own and runs interviews
-   through them on Runtime's stand-ins for the Cascade providers.
+   Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
+   on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
+   Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
+   recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
+   and a restart's recovery as `runtime_failed`, delivered to Lab.
+
+   The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
+   it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
+   connection that acknowledges what Runtime sends, and answers the hang-up. For the offer the
+   startup deadline's test sends, it opens that side connection 7.5 s before Runtime would stop
+   waiting for it, so Lab's deadline passes well before Runtime's own. Everything above it,
+   from the engine to Lab, runs as in a real Run. Only the harness selects it, through the build
+   constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`, the Lab smoke test
+   and the live voice suite never do.
 
 Besides the TypeScript and Effect rules, the lint policy holds:
 
 - the boundary rules (`tools/oxlint/boundary-aware/`): raw data, such as a request, a provider's
   message or a stored row, becomes a typed value once, through an Effect Schema decode;
-- a fence around the interview engine's pure core in `worker/interview/`: outside `host/` and the
-  execution drivers, a module reads no clock, timer, random source or I/O global and keeps no
-  module-level `let` or `var` (`tools/oxlint/runtime-core/`). This enforces invariant 2 of the
-  [runtime invariants](../invariants.md);
-- the engine's import rules, from the
-  [runtime target design](../plans/runtime-target-design.md#code-structure): which of its folders
-  may import which, what it imports from outside, and that outside it only Runtime's entry files
-  and tests import it, and only its `host/`. `scripts/runtime-core-lint.test.ts` lints fixture
-  modules with the real policy to show which imports pass and which fail.
+- a fence around the runtime core in `worker/runtime-core/`: outside `host/` and the execution
+  drivers (`executions/<execution>/driver*.ts`), a module reads no clock, timer, random source or
+  I/O global and keeps no module-level `let` or `var` (`tools/oxlint/runtime-core/`). This
+  enforces invariant 2 of the [runtime invariants](../invariants.md);
+- the core's import rules, one `no-restricted-imports` override per folder:
+  - a design imports only `designs/api/`, and only `catalog.ts` imports individual designs;
+  - `lifecycle/` and `record/` import nothing from `executions/` or `designs/`;
+  - an execution imports only its contract (`executions/contract/`), and only its driver reaches
+    the provider connections;
+  - outside `host/` and the drivers, the core imports no package but `effect`, neither `host/` nor
+    a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
+    numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
+    also import the provider connections and Runtime's delivery code;
+  - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
+    `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
+    the entry files import only its `host/`.
+
+  `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
+  imports pass and which fail.
 
 `pnpm install` sets up a git pre-commit hook (husky and lint-staged) that formats and lints the
 staged files. Do not bypass it.
@@ -53,14 +75,17 @@ staged files. Do not bypass it.
 ## Lab smoke test
 
 `pnpm test:lab-smoke` runs the Lab in Chromium with Playwright. It builds the Lab page, starts
-Runtime and the Lab on a stage of their own with the Cascade stand-ins and no provider key, and
-checks that:
+Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no stand-in and no
+provider key, and checks that:
 
-- the Lab page loads Runtime's combinations and shows Realtime as missing its key;
-- a Cascade interview runs on the stand-ins, with Chromium's fake microphone, to its result in
-  Transcripts.
+- the Lab page boots and reads Runtime's catalog through the Lab;
+- the catalog lists only the one combination, Provider-led · Realtime, disabled as
+  `(missing OPENAI_API_KEY)`;
+- the page shows the provider-led setup form, its farewell optional and blank;
+- the page blocks Start.
 
-It reaches no provider and no Cloudflare account. Install the browser once with
+It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
+voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 
 ## Checks on GitHub
@@ -86,21 +111,26 @@ without outbound UDP, such as Claude Code's cloud containers, cannot run Realtim
 Voice workflow there.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
-Runtime for the normal finishes, which need the model's `finish_interview`, then a Runtime built
-with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Seven
-tests cover four scenarios:
+Runtime for the normal finishes, which need the model's `finish`, then a Runtime built
+with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Eight
+tests cover four scenarios, each on Provider-led · Realtime:
 
-1. Normal finish after one answer: Original without a farewell, Goodbye with the Lab's closing
-   sentence as its farewell.
+1. Normal finish after one answer: without a farewell, then with one, which is spoken word for
+   word.
 2. The participant presses End in the middle of a long answer: the microphone goes off with the
    click, no interviewer audio plays after it, and the words said before End are kept.
 3. A one-minute time limit is reached while the interviewer reads a long passage: its words
-   finish, then Goodbye's farewell plays; Original has none.
+   finish, then the farewell plays when the run sets one, and nothing does when it sets none.
 4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
    interviewer and counts. With `not_allowed`, the page switches its microphone off while the
    interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the
    transcript holds none), and the interviewer's reply plays in full, its audio uninterrupted and
-   its turn not cut.
+   its turn not cut. Still with `not_allowed`, the test then makes the microphone leak past the
+   switch-off: the answer reaches the call (OpenAI hears it) and counts as no turn, the transcript
+   keeping its words marked ignored. If OpenAI cleared or truncated the interviewer's audio on
+   hearing it, as Realtime WebRTC does even with `interrupt_response` off, the transcript marks
+   the interviewer's reply cut; if it did not, the reply plays through, not cut
+   ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. The
@@ -133,15 +163,14 @@ evidence as the `voice-evidence` artifact for 14 days.
 Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio
 and Realtime client, once the change is reviewed, and only with the maintainer's approval.
 
-### The known gap
+### Known gaps
 
 A known gap's test, tagged `@known-gap`, fails until its issue is fixed, so the default run leaves
 it out and the report lists it apart, outside its count. `VOICE_KNOWN_GAPS=1` adds it to the run,
 and so does the workflow's `known_gaps` input. To run the known gaps alone:
 `VOICE_KNOWN_GAPS=1 pnpm test:voice --grep @known-gap`.
 
-The one known gap is [#10](https://github.com/meaningfool/voiceflare/issues/10): with
-`not_allowed`, speech that leaks past the page's switch-off (the test makes the microphone leak)
-should be ignored without cutting the interviewer, but OpenAI clears the interviewer's audio when
-it hears the speech, and the transcript misses the cut. Its test, "4. Interruption not allowed
-ignores leaked speech (known gap #10)", rejoins the default run once M1 fixes #10.
+There is none today. The last one,
+[#10](https://github.com/meaningfool/voiceflare/issues/10)'s leaked-speech test, "4. Interruption
+not allowed ignores leaked speech", is in the default run since #10's fix, so the default run has
+all eight tests.

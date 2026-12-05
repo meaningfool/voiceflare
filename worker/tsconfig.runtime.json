@@ -10,7 +10,7 @@
     "types": ["node"]
   },
   "include": [
-    "interview/**/*.ts",
+    "runtime-core/**/*.ts",
     "providers/**/*.ts",
     "generated/runtime.d.ts",
     "runtime.ts",
@@ -35,12 +35,10 @@
     "typecheck-contracts/runtime.typecheck.ts"
   ],
   "exclude": [
-    "interview/**/*.test.ts",
-    "interview/**/*.testing.ts",
-    "interview/**/*.typecheck.ts",
+    "runtime-core/**/*.test.ts",
+    "runtime-core/**/*.testing.ts",
+    "runtime-core/**/*.typecheck.ts",
     "providers/**/*.test.ts",
-    "providers/cascade/testing/cascadeRunClient.ts",
-    "providers/cascade/testing/providerAdaptersPlatform.ts",
     "runtime/**/*.test.ts",
     "runtime/testing/**/*.ts",
     "runtime/cloudflareWorkersTestShim.ts",

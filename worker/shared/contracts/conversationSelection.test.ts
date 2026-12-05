@@ -3,42 +3,42 @@ import {
   decodeConversationInputCheck,
   decodeConversationInputRefusal,
   missingCredentialsRefusal,
-  originalRealtimeSelection,
+  providerLedRealtimeSelection,
 } from "./conversationSelection.ts";
 
-const agentInput = { contract: "original-interview-input/v1", nested: [1, "two", null] };
+const agentInput = { contract: "provider-led-input/v1", nested: [1, "two", null] };
 
 it("decodes a catalog input check, keeping its input opaque", () => {
   expect(
-    decodeConversationInputCheck({ selection: originalRealtimeSelection, agentInput }),
-  ).toEqual({ selection: originalRealtimeSelection, agentInput });
+    decodeConversationInputCheck({ selection: providerLedRealtimeSelection, agentInput }),
+  ).toEqual({ selection: providerLedRealtimeSelection, agentInput });
 
   const inheritedExtra: unknown = Object.assign(Object.create({ extra: true }), {
-    selection: originalRealtimeSelection,
+    selection: providerLedRealtimeSelection,
     agentInput,
   });
 
   expect(decodeConversationInputCheck(inheritedExtra)).toStrictEqual({
-    selection: originalRealtimeSelection,
+    selection: providerLedRealtimeSelection,
     agentInput,
   });
   const executionSettings = { model: "any-model", nested: { voice: "any-voice" } };
   expect(
     decodeConversationInputCheck({
-      selection: originalRealtimeSelection,
+      selection: providerLedRealtimeSelection,
       agentInput,
       executionSettings,
     }),
-  ).toEqual({ selection: originalRealtimeSelection, agentInput, executionSettings });
+  ).toEqual({ selection: providerLedRealtimeSelection, agentInput, executionSettings });
 });
 
 it.each([
   { agentInput },
-  { selection: originalRealtimeSelection },
-  { selection: { conversation: { id: "original-interview" } }, agentInput },
-  { selection: { ...originalRealtimeSelection, extra: true }, agentInput },
-  { selection: originalRealtimeSelection, agentInput, extra: true },
-  Object.assign(Object.create({ selection: originalRealtimeSelection }), { agentInput }),
+  { selection: providerLedRealtimeSelection },
+  { selection: { conversation: { id: "provider-led" } }, agentInput },
+  { selection: { ...providerLedRealtimeSelection, extra: true }, agentInput },
+  { selection: providerLedRealtimeSelection, agentInput, extra: true },
+  Object.assign(Object.create({ selection: providerLedRealtimeSelection }), { agentInput }),
 ])("refuses a missing, malformed, unknown or inherited check field: %j", (value) => {
   expect(() => decodeConversationInputCheck(value)).toThrow();
 });

@@ -85,16 +85,6 @@ export const executionDiagnostics = Object.freeze({
     status: Schema.optional(Schema.Int),
     code: text,
   }),
-  /**
-   * The Gate's supplied reply answered the opening phase's first participant turn in place of
-   * the model's: a reply with the named tool call and no speech, which OpenAI never created.
-   */
-  "realtime.reply_supplied": Schema.Struct({
-    source: Schema.Literal("realtime_execution"),
-    provider: Schema.Literal("openai_realtime"),
-    responseId: Schema.String,
-    toolName: Schema.String,
-  }),
   ...gateTestOptionsDiagnostics,
   "realtime.provider_event_observed": providerEventObserved,
 });

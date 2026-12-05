@@ -13,7 +13,6 @@ import {
   defaultRuntimeLanguage,
   type RuntimeReasoningEffort,
 } from "../../shared/contracts/runtimeStart.ts";
-import type { PreparedConversationNode } from "../../runtime/nodeContentContracts.ts";
 import type { ExecutionSettingsPreparation } from "../../runtime/nativeContracts.ts";
 
 const decodeReasoningEffort = Schema.decodeUnknownSync(
@@ -235,10 +234,6 @@ const providerRealtimeSessionConfigSchema = Schema.Struct({
   input_audio_transcription: Schema.optionalKey(Schema.Unknown),
 });
 
-const decodeProviderRealtimeSessionConfig = Schema.decodeUnknownOption(
-  providerRealtimeSessionConfigSchema,
-);
-
 const decodeProviderRealtimeSessionEvent = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literals(["session.created", "session.updated"]),
@@ -248,10 +243,6 @@ const decodeProviderRealtimeSessionEvent = Schema.decodeUnknownOption(
 
 interface ProviderRealtimeSessionEventSummarizer {
   (event: unknown): ProviderRealtimeSessionSummary | null;
-}
-
-interface ProviderRealtimeSessionConfigSummarizer {
-  (value: unknown): ProviderRealtimeSessionSummary;
 }
 
 export function selectInterviewModels(): RealtimeUsageModels {
@@ -307,30 +298,6 @@ export function prepareRealtimeSettings(
     },
     include: [],
     tracing: null,
-  };
-}
-
-/** The session Realtime creates its call with: the opening content under its settings. */
-export function composeRealtimeSession(
-  runId: string,
-  content: PreparedConversationNode,
-  settings: RealtimeSessionSettings,
-): PreparedModelSession {
-  return {
-    runId,
-    model: settings.model,
-    instructions: content.instructions,
-    operationalInstructions: content.operationalInstructions,
-    reasoning: settings.reasoning,
-    outputModalities: settings.outputModalities,
-    tools: content.tools,
-    toolChoice: settings.toolChoice,
-    maxOutputTokens: settings.maxOutputTokens,
-    truncation: settings.truncation,
-    inputAudio: settings.inputAudio,
-    outputAudio: settings.outputAudio,
-    include: settings.include,
-    tracing: settings.tracing,
   };
 }
 
@@ -461,13 +428,6 @@ export const summarizeProviderRealtimeSessionEvent: ProviderRealtimeSessionEvent
   const summary = buildRealtimeSessionSummary(parsed.value.session);
 
   return Object.values(summary).every((field) => field === undefined) ? null : summary;
-};
-
-export const summarizeRealtimeSessionConfig: ProviderRealtimeSessionConfigSummarizer = (value) => {
-  return Option.match(decodeProviderRealtimeSessionConfig(value), {
-    onNone: () => ({}),
-    onSome: buildRealtimeSessionSummary,
-  });
 };
 
 function buildRealtimeSessionSummary(

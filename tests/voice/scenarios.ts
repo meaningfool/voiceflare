@@ -2,13 +2,13 @@ import type { GateTestOptions } from "../../worker/shared/contracts/gateTestOpti
 
 /**
  * The Runtimes the suite runs on, one stack after the other. `tools` is an ordinary Runtime: a
- * normal finish needs the model's `finish_interview`. `gate` has the voice Gate's no-tools option,
+ * normal finish needs the model's `finish`. `gate` has the voice Gate's no-tools option,
  * a local build constant (worker/shared/contracts/gateTestOptions.ts), so no model decision can
  * end a Run that the participant, the time limit or an interruption is meant to shape.
  */
 export const runtimes: Readonly<Record<"tools" | "gate", Readonly<{ gate?: GateTestOptions }>>> = {
   tools: {},
-  gate: { gate: { noTools: true, suppliedNextQuestion: false } },
+  gate: { gate: { noTools: true } },
 };
 
 export type RuntimeName = keyof typeof runtimes;
@@ -23,23 +23,23 @@ export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 export const scenarios = [
   {
     id: "finish-without-farewell",
-    title: "1. Normal finish without a farewell (Original)",
+    title: "1. Normal finish without a farewell",
     runtime: "tools",
   },
   {
     id: "finish-with-farewell",
-    title: "1. Normal finish with a farewell (Goodbye)",
+    title: "1. Normal finish with a farewell",
     runtime: "tools",
   },
   { id: "stop-mid-speech", title: "2. Participant Stop mid-speech", runtime: "gate" },
   {
     id: "time-limit-without-farewell",
-    title: "3. Time limit without a farewell (Original)",
+    title: "3. Time limit without a farewell",
     runtime: "gate",
   },
   {
     id: "time-limit-with-farewell",
-    title: "3. Time limit with a farewell (Goodbye)",
+    title: "3. Time limit with a farewell",
     runtime: "gate",
   },
   {
@@ -54,9 +54,8 @@ export const scenarios = [
   },
   {
     id: "leaked-speech-ignored",
-    title: "4. Interruption not allowed ignores leaked speech (known gap #10)",
+    title: "4. Interruption not allowed ignores leaked speech",
     runtime: "gate",
-    knownGap: 10,
   },
 ] as const satisfies readonly Readonly<{
   id: string;

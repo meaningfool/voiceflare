@@ -1,39 +1,30 @@
 /**
- * The full Runtime's combinations: Original, Goodbye and Questions on Realtime and on Cascade,
- * with what a local build configures (`runtimeLocalConfiguration.ts`). The stack runs them
- * through `worker/runtime.ts`; the tests and the test compositions host them from here, with no
- * Alchemy module (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
+ * The full Runtime's combination: provider-led on Realtime, with what a local build configures
+ * (`runtimeLocalConfiguration.ts`). The stack runs it through `worker/runtime.ts`; the tests and
+ * the test compositions host it from here, with no Alchemy module
+ * (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
  */
-import { hostedCascade, HostCascadeProviders } from "./interview/host/cascadeHost.ts";
-import { declareRuntime } from "./interview/host/declaration.ts";
-import { gateLayer } from "./interview/host/gate.ts";
-import { localHostLayers, type HostLayers } from "./interview/host/hostLayer.ts";
-import { hostedRealtime } from "./interview/host/realtimeHost.ts";
+import { declareRuntime } from "./runtime-core/host/declaration.ts";
+import { gateLayer } from "./runtime-core/host/gate.ts";
+import { localHostLayers, type HostLayers } from "./runtime-core/host/hostLayer.ts";
+import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { localRuntimeConfiguration } from "./runtimeLocalConfiguration.ts";
 
-const { cascadeProviders, gateTestOptions } = localRuntimeConfiguration;
+const { realtimeStandIn, gateTestOptions } = localRuntimeConfiguration;
 
-/** Cascade on its real providers, or on the stand-ins a local build selects, which need none. */
-const cascade = hostedCascade(
-  cascadeProviders === undefined
-    ? {}
-    : { providers: HostCascadeProviders.standIns(cascadeProviders), standIns: true },
-);
-
-const executions = [hostedRealtime, cascade];
+/** Realtime on OpenAI, or on the stand-in at its edge a local build selects, which needs no key. */
+const executions = [hostedRealtimeOn({ standIn: realtimeStandIn !== undefined })];
 
 /** The full Runtime's declaration, which tests also host with some of the host's Layers replaced. */
-export const fullRuntime = declareRuntime({
-  "original-interview": executions,
-  "goodbye-interview": executions,
-  "questions-interview": executions,
-});
+export const fullRuntime = declareRuntime({ "provider-led": executions });
 
 /**
  * What a local build configures of the host: the reader of the Run's log, which the local
- * `/diagnostics` route reads, and the voice Gate's test options, if selected.
+ * `/diagnostics` route reads, the Realtime stand-in as the host's driver, and the voice Gate's
+ * test options, each when selected.
  */
-export const localLayers: HostLayers =
-  gateTestOptions === undefined
-    ? localHostLayers
-    : { ...localHostLayers, gate: gateLayer(gateTestOptions) };
+export const localLayers: HostLayers = {
+  ...localHostLayers,
+  ...(realtimeStandIn === undefined ? {} : { driver: realtimeStandIn }),
+  ...(gateTestOptions === undefined ? {} : { gate: gateLayer(gateTestOptions) }),
+};

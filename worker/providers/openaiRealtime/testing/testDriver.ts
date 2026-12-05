@@ -23,8 +23,6 @@ type Scripted<A> = Promise<A> | Effect.Effect<A>;
  */
 export type RealtimeDriverScript = Partial<
   Readonly<{
-    normalizeEvent: RealtimeProviderDriver["normalizeEvent"];
-    normalizeRuntimeObservation: RealtimeProviderDriver["normalizeRuntimeObservation"];
     createCall(input: RealtimeCallRequest): Scripted<ProviderOutcome<ProviderCall>>;
     connectSideband(
       input: RealtimeSidebandRequest & Readonly<{ signal: AbortSignal }>,
@@ -43,7 +41,7 @@ class ScriptedConnectionRejected extends Data.TaggedError("ScriptedConnectionRej
 /**
  * The Realtime kit's test version of its driver, provided as the driver's service in place of
  * OpenAI's (`RuntimeHostConfiguration.realtimeDriver`, the host controller's `realtimeDriver`
- * option, or a session's `driver`), as Cascade's stand-ins replace its providers. A scripted
+ * option, or a session's `driver`). A scripted
  * promise that rejects is a defect. A scripted side connection that resolves with a socket
  * once its signal was aborted closes that socket, so a script that ignores abort leaks none.
  */
@@ -55,9 +53,6 @@ export function realtimeTestDriver(script: RealtimeDriverScript = {}): RealtimeD
       const { createCall, connectSideband, hangUp } = script;
 
       return RealtimeDriver.of({
-        normalizeEvent: script.normalizeEvent ?? openAi.normalizeEvent,
-        normalizeRuntimeObservation:
-          script.normalizeRuntimeObservation ?? openAi.normalizeRuntimeObservation,
         createCall:
           createCall === undefined
             ? openAi.createCall

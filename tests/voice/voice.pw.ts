@@ -9,7 +9,6 @@ import {
   judgeStop,
   judgeTimeLimit,
   type Check,
-  type Design,
 } from "./checks.ts";
 import {
   clickEnd,
@@ -32,12 +31,14 @@ import {
   type RunPlan,
 } from "./lab.ts";
 import {
-  goodbyeFinishPrompt,
+  farewellFinishDescription,
+  finishWithFarewellPrompt,
+  finishWithoutFarewellPrompt,
   longAnswerPrompt,
   longPassage,
-  originalFinishPrompt,
   passagePrompt,
   shortPassage,
+  suiteFarewell,
 } from "./prompts.ts";
 import { scenarios, scenarioTags, type Scenario, type ScenarioId } from "./scenarios.ts";
 
@@ -118,25 +119,34 @@ async function conclude({ session, evidence, scenario: declared }: Context, runI
   };
 }
 
-const designs = {
-  original: "original-interview-realtime",
-  goodbye: "goodbye-interview-realtime",
-} as const satisfies Readonly<Record<Design, RunPlan["conversation"]>>;
+/** Every scenario runs on the one combination, provider-led on Realtime. */
+const conversation = "provider-led-realtime";
+
+/** Whether a run closes with a farewell. */
+type Closing = "without-farewell" | "with-farewell";
+
+/** A run with a farewell sets it, and a `finish` description that leaves the farewell to it. */
+const closingPlan = (closing: Closing) =>
+  closing === "with-farewell"
+    ? { farewell: suiteFarewell, finishToolDescription: farewellFinishDescription }
+    : {};
 
 /**
- * 1. The interviewer asks one question; after the answer it finishes on its own: Original with
- * its last reply and no farewell, Goodbye with Lab's closing sentence as its farewell.
+ * 1. The interviewer asks one question; after the answer it finishes on its own: without a
+ * farewell with its last reply, with one with the run's farewell.
  */
-const normalFinish = (design: Design) => async (context: Context) => {
+const normalFinish = (closing: Closing) => async (context: Context) => {
   const { session } = context;
   const answer = await loadClip("normal-answer");
 
   const plan: RunPlan = {
-    conversation: designs[design],
-    instructions: design === "original" ? originalFinishPrompt : goodbyeFinishPrompt,
+    conversation,
+    instructions:
+      closing === "with-farewell" ? finishWithFarewellPrompt : finishWithoutFarewellPrompt,
+    ...closingPlan(closing),
   };
 
-  const closingSentence = await prepareRun(session, plan);
+  const farewell = await prepareRun(session, plan);
   const runId = await begin(context, plan);
   await waitForAnswerTurn(session);
   await (
@@ -146,16 +156,15 @@ const normalFinish = (design: Design) => async (context: Context) => {
   const run = await conclude(context, runId);
 
   return judgeFinish({
-    design,
     settled: run.settled,
     answer: answer.text,
-    closingSentence,
+    farewell,
     announced: timelineMoments(run.timeline).announced,
   });
 };
 
-scenario("finish-without-farewell", normalFinish("original"));
-scenario("finish-with-farewell", normalFinish("goodbye"));
+scenario("finish-without-farewell", normalFinish("without-farewell"));
+scenario("finish-with-farewell", normalFinish("with-farewell"));
 
 /**
  * 2. The participant presses End in the middle of the long answer's twelfth phrase: the page
@@ -170,7 +179,7 @@ scenario("stop-mid-speech", async (context) => {
   if (phrase === undefined) throw new Error("The long answer has no twelfth phrase");
   const stopAt = (phrase.startSeconds + phrase.endSeconds) / 2;
   const plan: RunPlan = {
-    conversation: designs.original,
+    conversation,
     instructions: longAnswerPrompt,
     interruption: "allowed",
   };
@@ -204,30 +213,30 @@ scenario("stop-mid-speech", async (context) => {
 
 /**
  * 3. A one-minute interview whose interviewer opens with a passage of well over a minute: the
- * time limit is reached while it speaks, its words finish, then Goodbye's farewell plays.
+ * time limit is reached while it speaks, its words finish, then the farewell plays, if any.
  */
-const timeLimit = (design: Design) => async (context: Context) => {
+const timeLimit = (closing: Closing) => async (context: Context) => {
   const { session } = context;
   const limitMs = 60_000;
 
   const plan: RunPlan = {
-    conversation: designs[design],
+    conversation,
     instructions: passagePrompt(longPassage),
     maxDurationMs: limitMs,
     unlimitedOutput: true,
     maximumClosingSeconds: 90,
+    ...closingPlan(closing),
   };
 
-  const closingSentence = await prepareRun(session, plan);
+  const farewell = await prepareRun(session, plan);
   const runId = await begin(context, plan);
   await waitForEnded(session.page, limitMs + 150_000);
   const run = await conclude(context, runId);
   const moments = timelineMoments(run.timeline);
 
   return judgeTimeLimit({
-    design,
     settled: run.settled,
-    closingSentence,
+    farewell,
     liveAt: moments.liveAt,
     closingAt: moments.closingAt,
     announced: moments.announced,
@@ -236,8 +245,8 @@ const timeLimit = (design: Design) => async (context: Context) => {
   });
 };
 
-scenario("time-limit-without-farewell", timeLimit("original"));
-scenario("time-limit-with-farewell", timeLimit("goodbye"));
+scenario("time-limit-without-farewell", timeLimit("without-farewell"));
+scenario("time-limit-with-farewell", timeLimit("with-farewell"));
 
 /**
  * 4. The participant answers four seconds into a half-minute passage, then presses End once the
@@ -253,7 +262,7 @@ async function answerOverPassage(
   const answer = await loadClip("normal-answer");
 
   const plan: RunPlan = {
-    conversation: designs.original,
+    conversation,
     instructions: passagePrompt(shortPassage),
     interruption,
     unlimitedOutput: true,
@@ -285,7 +294,7 @@ async function answerOverPassage(
 
 /** Allowed, the answer cuts the interviewer and counts. */
 scenario("interruption-allowed", async (context) => {
-  const { answer, clip, run, activity } = await answerOverPassage(context, "allowed");
+  const { answer, clip, click, run, activity } = await answerOverPassage(context, "allowed");
 
   return judgeInterruption({
     interruption: "allowed",
@@ -294,6 +303,8 @@ scenario("interruption-allowed", async (context) => {
     clip,
     activity,
     observedUntil: run.observedUntil,
+    providerEvents: providerEventsOf(run.diagnostics),
+    endAt: click.startedAt,
   });
 });
 
@@ -320,13 +331,12 @@ scenario("interruption-not-allowed", async (context) => {
 });
 
 /**
- * Known gap #10: not allowed, speech that leaks past the page's switch-off must be ignored without
- * cutting the interviewer. Today OpenAI clears the interviewer's audio when it hears the speech,
- * and the Record misses the cut, so this test fails until #10 is fixed; only
- * `VOICE_KNOWN_GAPS=1` runs it.
+ * Not allowed, speech that leaks past the page's switch-off reaches the call and counts as no
+ * turn (#10). OpenAI's WebRTC call may clear the interviewer's audio when it hears the speech:
+ * then the Record marks the reply cut; otherwise the reply plays through, not cut.
  */
 scenario("leaked-speech-ignored", async (context) => {
-  const { answer, clip, run, activity } = await answerOverPassage(context, "not_allowed", {
+  const { answer, clip, click, run, activity } = await answerOverPassage(context, "not_allowed", {
     leak: true,
   });
 
@@ -337,5 +347,7 @@ scenario("leaked-speech-ignored", async (context) => {
     clip,
     activity,
     observedUntil: run.observedUntil,
+    providerEvents: providerEventsOf(run.diagnostics),
+    endAt: click.startedAt,
   });
 });

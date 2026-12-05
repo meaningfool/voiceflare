@@ -1,53 +1,33 @@
-import type { CascadeProviders } from "./providers/cascade/adapters.ts";
-import { cascadeStandIns, type StandInUtterance } from "./providers/cascade/testing/standIns.ts";
-import { standInInterviewResponse } from "./runtimeLocalInterviewScript.ts";
+import type { RealtimeDriverLayer } from "./providers/openaiRealtime/openaiRealtimeDriver.ts";
+import { realtimeStandInDriver } from "./providers/openaiRealtime/testing/standInDriver.ts";
 import type { GateTestOptions } from "./shared/contracts/gateTestOptions.ts";
 
 /**
  * Build constants, not Worker settings: only a local stage's build defines them
  * (`alchemy.run.ts`, from `stack/environment.ts`), so no deployed variable, secret or
- * dashboard setting can select the Cascade stand-ins or a Gate test option.
+ * dashboard setting can select the Realtime stand-in or the Gate's test option. Only the stack's
+ * harness tests select the stand-in (`stack/harness.setup.ts`); `pnpm dev` never does.
  */
-declare const LOCAL_CASCADE_STAND_INS: boolean | undefined;
-declare const LOCAL_CASCADE_STAND_IN_UTTERANCES: readonly StandInUtterance[] | undefined;
+declare const LOCAL_REALTIME_STAND_IN: boolean | undefined;
 declare const LOCAL_GATE_NO_TOOLS: boolean | undefined;
-declare const LOCAL_GATE_SUPPLIED_NEXT_QUESTION: boolean | undefined;
 
-const cascadeStandInsSelected =
-  typeof LOCAL_CASCADE_STAND_INS !== "undefined" && LOCAL_CASCADE_STAND_INS === true;
+const realtimeStandInSelected =
+  typeof LOCAL_REALTIME_STAND_IN !== "undefined" && LOCAL_REALTIME_STAND_IN === true;
 
 const noToolsSelected = typeof LOCAL_GATE_NO_TOOLS !== "undefined" && LOCAL_GATE_NO_TOOLS === true;
 
-const suppliedNextQuestionSelected =
-  typeof LOCAL_GATE_SUPPLIED_NEXT_QUESTION !== "undefined" &&
-  LOCAL_GATE_SUPPLIED_NEXT_QUESTION === true;
-
-/** What a local build may configure: the Cascade stand-ins and the voice Gate's test options. */
+/** What a local build may configure: the Realtime stand-in and the voice Gate's test option. */
 export type RuntimeLocalConfiguration = Readonly<{
-  cascadeProviders: CascadeProviders | undefined;
+  /** The stand-in at OpenAI's edge, which needs no key, when a local build selects it. */
+  realtimeStandIn: RealtimeDriverLayer | undefined;
   gateTestOptions: GateTestOptions | undefined;
 }>;
 
 /**
- * This Runtime's configuration: the real Cascade providers unless a local build selects the
- * stand-ins, whose model then follows the local interview script, and the voice Gate's test
- * options only when a local build selects them.
+ * This Runtime's configuration: OpenAI's Realtime API unless a local build selects the stand-in
+ * at its edge, and the voice Gate's test option only when a local build selects it.
  */
 export const localRuntimeConfiguration: RuntimeLocalConfiguration = Object.freeze({
-  cascadeProviders: cascadeStandInsSelected
-    ? cascadeStandIns({
-        responses: standInInterviewResponse,
-        utterances:
-          typeof LOCAL_CASCADE_STAND_IN_UTTERANCES === "undefined"
-            ? []
-            : LOCAL_CASCADE_STAND_IN_UTTERANCES,
-      })
-    : undefined,
-  gateTestOptions:
-    noToolsSelected || suppliedNextQuestionSelected
-      ? Object.freeze({
-          noTools: noToolsSelected,
-          suppliedNextQuestion: suppliedNextQuestionSelected,
-        })
-      : undefined,
+  realtimeStandIn: realtimeStandInSelected ? realtimeStandInDriver : undefined,
+  gateTestOptions: noToolsSelected ? Object.freeze({ noTools: true }) : undefined,
 });

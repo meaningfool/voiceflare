@@ -26,17 +26,13 @@
     "../stack/stageVariables.ts",
     "../src/browser/runtimeTerminalResult.ts",
     "../src/apps/lab/content/promptLibrary.ts",
-    "providers/cascade/*.ts",
     "providers/providerHttpClient.ts",
-    "runtime/nativeContracts.ts",
-    "runtime/runtimeUsage.ts",
-    "runtime/toolCallRecord.ts"
+    "runtime/nativeContracts.ts"
   ],
   "exclude": [
     "lab/**/*.test.ts",
     "lab/testing/**/*.ts",
     "shared/**/*.test.ts",
-    "shared/testing/**/*.ts",
-    "providers/cascade/*.test.ts"
+    "shared/testing/**/*.ts"
   ]
 }

@@ -8,10 +8,10 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { Effect, type Layer } from "effect";
-import { openHost, type OpenHost } from "../../interview/host/hostLayer.ts";
-import type { RunControllerMethods } from "../../interview/host/operations.ts";
-import type { HostRun } from "../../interview/host/hostRun.ts";
-import type { HostEnvironment } from "../../interview/host/services.ts";
+import { openHost, type OpenHost } from "../../runtime-core/host/hostLayer.ts";
+import type { RunControllerMethods } from "../../runtime-core/host/operations.ts";
+import type { HostRun } from "../../runtime-core/host/hostRun.ts";
+import type { HostEnvironment } from "../../runtime-core/host/services.ts";
 import { overTheBridge } from "./rpcBridge.ts";
 
 type Methods = RunControllerMethods;

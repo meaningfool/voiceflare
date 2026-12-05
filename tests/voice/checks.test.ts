@@ -21,7 +21,7 @@ const failures = (checks: readonly Check[]) =>
 const interviewer = (text: string, more: Partial<Turn> = {}): Turn => ({
   role: "interviewer",
   text,
-  step: "interviewing",
+  step: "conversation",
   cut: false,
   ignored: false,
   ...more,
@@ -30,7 +30,7 @@ const interviewer = (text: string, more: Partial<Turn> = {}): Turn => ({
 const participant = (text: string, more: Partial<Turn> = {}): Turn => ({
   role: "participant",
   text,
-  step: "interviewing",
+  step: "conversation",
   cut: false,
   ignored: false,
   ...more,
@@ -57,12 +57,12 @@ const settlement = (
 });
 
 const answer = "The talks were clear and the room was quiet.";
-const sentence = "That's all for today. Thank you, and goodbye.";
+const farewell = "That's all for today. Thank you, and goodbye.";
 
 describe("a normal finish", () => {
   const question = interviewer("Welcome. What did you think of the talks?");
 
-  it("passes Goodbye when its farewell played in full after the answer", () => {
+  it("passes a run with a farewell when it played in full after the answer", () => {
     const turns = [
       question,
       participant("The talks were clear and the room was quiet."),
@@ -72,10 +72,9 @@ describe("a normal finish", () => {
     expect(
       failures(
         judgeFinish({
-          design: "goodbye",
           settled: settlement("agent_requested_end", turns),
           answer,
-          closingSentence: sentence,
+          farewell,
           announced: ["true"],
         }),
       ),
@@ -84,24 +83,23 @@ describe("a normal finish", () => {
 
   it.each([
     [
-      "Goodbye's farewell was cut",
-      "goodbye",
+      "the farewell was cut",
+      farewell,
       [interviewer("That's all for today.", { step: "closing", cut: true })],
     ],
-    ["Goodbye closed without its farewell", "goodbye", []],
+    ["a run with a farewell closed without it", farewell, []],
     [
-      "Original played a closing output",
-      "original",
+      "a run without a farewell played a closing output",
+      null,
       [interviewer("That's all for today. Thank you, and goodbye.", { step: "closing" })],
     ],
-  ] as const)("fails when %s", (_case, design, closing) => {
+  ] as const)("fails when %s", (_case, expected, closing) => {
     const turns = [question, participant(answer), ...closing];
     const checks = judgeFinish({
-      design,
       settled: settlement("agent_requested_end", turns),
       answer,
-      closingSentence: sentence,
-      announced: design === "goodbye" ? ["true"] : [],
+      farewell: expected,
+      announced: expected === null ? [] : ["true"],
     });
 
     expect(failures(checks)).not.toEqual([]);
@@ -126,10 +124,9 @@ describe("a normal finish", () => {
   ])("fails a Run that did not settle cleanly: %s", (_case, more) => {
     const turns = [question, participant(answer), interviewer("Thank you. Goodbye.")];
     const checks = judgeFinish({
-      design: "original",
       settled: settlement("agent_requested_end", turns, more),
       answer,
-      closingSentence: "",
+      farewell: null,
       announced: ["false"],
     });
 
@@ -182,7 +179,6 @@ describe("a time limit reached while the interviewer speaks", () => {
   const judge = (activity: Parameters<typeof activityOf>[0], turns: readonly Turn[]) =>
     failures(
       judgeTimeLimit({
-        design: "original",
         settled: settlement("timebox_reached", turns, {
           result: {
             outcome: "completed",
@@ -193,7 +189,7 @@ describe("a time limit reached while the interviewer speaks", () => {
             endedAt: liveAt + 85_000,
           },
         }),
-        closingSentence: "",
+        farewell: null,
         liveAt,
         closingAt,
         announced: ["false"],
@@ -243,10 +239,24 @@ describe("an answer over the interviewer", () => {
   const clip = { startedAt: 20_000, endedAt: 22_000, cutoffSeconds: null };
   const passage = "The conference took place in a bright hall near the river.";
 
+  const event = (type: string, atUnixMs: number) => ({ type, atUnixMs });
+  // OpenAI hears the answer that reaches the call; the participant presses End at 50 s.
+  const heard = [
+    event("output_audio_buffer.started", 16_000),
+    event("input_audio_buffer.speech_started", 20_100),
+  ];
+  // OpenAI's WebRTC call clears the interviewer's audio as it hears the answer.
+  const clearedOnSpeech = [
+    ...heard,
+    event("output_audio_buffer.cleared", 20_101),
+    event("conversation.item.truncated", 20_105),
+  ];
+
   const judge = (
     interruption: "allowed" | "not_allowed",
     transitions: Parameters<typeof activityOf>[0],
     turns: readonly Turn[],
+    providerEvents: readonly ReturnType<typeof event>[] = heard,
   ) =>
     failures(
       judgeInterruption({
@@ -256,6 +266,8 @@ describe("an answer over the interviewer", () => {
         clip,
         activity: activityOf(transitions),
         observedUntil: 60_000,
+        providerEvents,
+        endAt: 50_000,
       }),
     );
 
@@ -290,29 +302,96 @@ describe("an answer over the interviewer", () => {
     ).not.toEqual([]);
   });
 
-  it("passes not allowed when the leaked answer is ignored and nothing is cut", () => {
+  // #10: not allowed, the answer leaks past the page's switch-off and reaches the call.
+  const ignoredAnswer = participant(answer, { ignored: true });
+
+  it("passes not allowed when OpenAI cut nothing: the leaked answer is ignored and the reply plays through, not cut", () => {
+    expect(judge("not_allowed", spoken, [interviewer(passage), ignoredAnswer])).toEqual([]);
+  });
+
+  // Voice run 47372052765: OpenAI cleared the interviewer's audio at the answer's start and
+  // truncated its reply; Runtime ignored the answer. With #10 fixed, the Record marks the reply cut.
+  const clearedAt = [
+    { active: true, atUnixMs: 16_000 },
+    { active: false, atUnixMs: 20_180 },
+  ];
+
+  it("passes not allowed when OpenAI cleared the interviewer's audio and the Record marks the reply cut", () => {
     expect(
-      judge("not_allowed", spoken, [interviewer(passage), participant(answer, { ignored: true })]),
+      judge(
+        "not_allowed",
+        clearedAt,
+        [interviewer("The conference took place", { cut: true }), ignoredAnswer],
+        clearedOnSpeech,
+      ),
     ).toEqual([]);
   });
 
   it.each([
-    ["the leaked answer counted", [interviewer(passage), participant(answer)]],
     [
-      "the interviewer was cut",
-      [interviewer(passage, { cut: true }), participant(answer, { ignored: true })],
+      "OpenAI cleared the interviewer's audio, but the Record does not mark the reply cut (voice run 47372052765)",
+      clearedAt,
+      [interviewer(passage), ignoredAnswer],
+      clearedOnSpeech,
+      "OpenAI cut the interviewer's audio (output_audio_buffer.cleared, conversation.item.truncated), but the Record does not mark its reply cut",
     ],
-  ])("fails not allowed when %s", (_case, turns) => {
-    expect(judge("not_allowed", spoken, turns)).not.toEqual([]);
+    [
+      "OpenAI only truncated the reply, and the Record does not mark it cut",
+      clearedAt,
+      [interviewer(passage), ignoredAnswer],
+      [...heard, event("conversation.item.truncated", 20_105)],
+      "OpenAI cut the interviewer's audio (conversation.item.truncated), but the Record does not mark its reply cut",
+    ],
+    [
+      "the leaked answer counted as a turn",
+      clearedAt,
+      [interviewer(passage, { cut: true }), participant(answer)],
+      clearedOnSpeech,
+      `the leaked answer counted as a turn: "${answer}"`,
+    ],
+    [
+      "the Record lost the leaked answer's words",
+      clearedAt,
+      [interviewer(passage, { cut: true }), participant("", { ignored: true })],
+      clearedOnSpeech,
+      `no ignored turn keeps the answer's words; ignored ""`,
+    ],
+    [
+      "the interviewer's audio stopped though OpenAI cut nothing",
+      cutAt(20_900),
+      [interviewer(passage), ignoredAnswer],
+      heard,
+      "the interviewer's audio stopped during the leaked answer, though OpenAI cut nothing",
+    ],
+    [
+      "the Record marks the reply cut though OpenAI cut nothing",
+      spoken,
+      [interviewer(passage, { cut: true }), ignoredAnswer],
+      heard,
+      "the interviewer's reply is marked cut, though OpenAI cut nothing",
+    ],
+    [
+      "OpenAI never heard the leaked answer",
+      spoken,
+      [interviewer(passage), ignoredAnswer],
+      [event("output_audio_buffer.started", 16_000)],
+      "OpenAI heard no participant speech: the leak never reached the call",
+    ],
+  ])("fails not allowed, on that alone, when %s", (_case, transitions, turns, events, finding) => {
+    expect(judge("not_allowed", transitions, turns, events)).toEqual([finding]);
   });
 
-  it("fails not allowed when the interviewer's audio stopped during the answer", () => {
-    expect(
-      judge("not_allowed", cutAt(20_900), [
-        interviewer(passage),
-        participant(answer, { ignored: true }),
-      ]),
-    ).not.toEqual([]);
+  it("judges only what OpenAI did from the answer's start until End", () => {
+    // A clear before the answer, or after End (Ending's stop), is not OpenAI hearing the answer.
+    const outside = [
+      event("output_audio_buffer.cleared", 19_000),
+      ...heard,
+      event("output_audio_buffer.cleared", 50_200),
+    ];
+
+    expect(judge("not_allowed", spoken, [interviewer(passage), ignoredAnswer], outside)).toEqual(
+      [],
+    );
   });
 });
 

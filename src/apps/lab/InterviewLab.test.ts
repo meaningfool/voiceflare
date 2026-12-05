@@ -5,13 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readVitestAsymmetricMatcher, runInAct } from "@/test/domTestSetup";
 
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
-import {
-  questionPromptPresets,
-  nextQuestionDescription,
-  goodbyeInterviewInstructions,
-  goodbyeFinishDescription,
-  defaultClosingSentence,
-} from "./content/presets";
 import { addMissingKeys } from "./content/providerKeys";
 import type {
   LabInterviewClient,
@@ -24,7 +17,6 @@ import type {
   LabRealtimeClientConfig,
   LabRealtimeClientStartRequest,
 } from "./realtimeClient/labRealtimeClient";
-import type { LabCascadeClientConfig } from "./cascadeClient/labCascadeClient";
 import { createWorkerLabRunStore, type LabRunDetail, type LabRunStore } from "./data/labRunStore";
 import { RUNTIME_WORKER_UNAVAILABLE_MESSAGE } from "./realtimeClient/realtimeSignaling";
 import {
@@ -33,23 +25,24 @@ import {
   toLabRuntimeStatus,
 } from "./InterviewLab";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
-import type { LabCascadeProviderOptions } from "./data/cascadeProviderOptions";
-import { cascadeMediaConnectionProfile } from "../../../worker/shared/contracts/cascadeMedia.ts";
-import type { CombinationAvailability } from "../../../worker/shared/contracts/conversationSelection.ts";
+import type {
+  CombinationAvailability,
+  ConversationCatalog,
+} from "../../../worker/shared/contracts/conversationSelection.ts";
 
 const labConversationStore = {
   list: async () => ({
     selections: [
       {
-        id: "original-interview-realtime",
+        id: "provider-led-realtime",
         version: 1,
-        name: "Original interview · Realtime",
+        name: "Provider-led · Realtime",
         selection: {
-          conversation: { id: "original-interview", version: 1 },
+          conversation: { id: "provider-led", version: 1 },
           execution: { id: "realtime", version: 1 },
         },
         connectionProfiles: ["realtime-v1"],
-        inputContract: "original-interview-input/v1",
+        inputContract: "provider-led-input/v1",
         usage: [],
         warnings: [],
         availability: {
@@ -600,9 +593,9 @@ describe("Interview Lab status projection", () => {
     await flushPromises();
     expect(startRequests[0]?.runtimeConfig).toMatchObject({
       instructions: "Sample prompt",
-      finishInterviewDescription: "  Selected finish description.  ",
+      finishToolDescription: "  Selected finish description.  ",
       selection: {
-        conversation: { id: "original-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
     });
@@ -1067,8 +1060,6 @@ describe("Interview Lab status projection", () => {
 });
 
 describe("Interview Lab editors and execution panels", () => {
-  type Execution = "realtime" | "cascade";
-
   /**
    * Runtime's account of one part: each provider's key, and whether Runtime holds it, which it
    * does for the providers named in `held`.
@@ -1086,118 +1077,41 @@ describe("Interview Lab editors and execution panels", () => {
     })),
   });
 
-  /** Cascade's parts as Runtime reports them, holding the keys of these providers. */
-  const cascadeHolding = (held: readonly string[]): CombinationAvailability => ({
-    parts: [
-      part(
-        "speechInput",
-        [
-          ["soniox", "SONIOX_API_KEY"],
-          ["second-stt", "SECOND_STT_API_KEY"],
-        ],
-        held,
-      ),
-      part("languageModel", [["openai", "OPENAI_API_KEY"]], held),
-      part(
-        "speechOutput",
-        [
-          ["soniox", "SONIOX_API_KEY"],
-          ["second-tts", "SECOND_TTS_API_KEY"],
-        ],
-        held,
-      ),
-    ],
-  });
-
   const realtimeHolding = (held: boolean): CombinationAvailability => ({
     parts: [part("model", [["openai", "OPENAI_API_KEY"]], held ? ["openai"] : [])],
   });
 
-  const catalogEntry = (conversation: string, execution: Execution) => ({
-    id: `${conversation}-interview-${execution}`,
+  /** A Conversation's Realtime entry, as Runtime lists it holding OpenAI's key. */
+  const catalogEntry = (conversation: string, inputContract = `${conversation}-input/v1`) => ({
+    id: `${conversation}-realtime`,
     version: 1,
-    name: `${conversation} · ${execution}`,
+    name: `${conversation} · realtime`,
     selection: {
-      conversation: { id: `${conversation}-interview`, version: 1 },
-      execution: { id: execution, version: 1 },
+      conversation: { id: conversation, version: 1 },
+      execution: { id: "realtime", version: 1 },
     },
-    connectionProfiles: [execution === "cascade" ? cascadeMediaConnectionProfile : "realtime-v1"],
-    inputContract: `${conversation}-interview-input/v1`,
+    connectionProfiles: ["realtime-v1"],
+    inputContract,
     usage: [],
     warnings: [],
-    // Runtime holds every key.
-    availability:
-      execution === "cascade"
-        ? cascadeHolding(["soniox", "second-stt", "openai", "second-tts"])
-        : realtimeHolding(true),
+    availability: realtimeHolding(true),
   });
 
-  const sixCombinations = (["realtime", "cascade"] as const).flatMap((execution) =>
-    ["original", "goodbye", "questions"].map((conversation) =>
-      catalogEntry(conversation, execution),
-    ),
-  );
+  const providerLed = catalogEntry("provider-led");
+  // A second Conversation taking the provider-led input, which the same editor serves.
+  const other = catalogEntry("other", "provider-led-input/v1");
+  const combinations = [providerLed];
 
-  // Lab Worker's answer: two providers for each speech component, so a provider change shows. The
-  // second speech input declares Gradium's turn rule.
-  const cascadeProviders: LabCascadeProviderOptions = {
-    speechInput: [
-      {
-        provider: "soniox",
-        lists: { model: { values: ["stt-rt-v5", "stt-rt-v6"], default: "stt-rt-v5" } },
-        numbers: {},
-      },
-      {
-        provider: "second-stt",
-        lists: {},
-        numbers: {
-          turnHorizon: { values: [0.5, 1, 2, 3], default: 2 },
-          turnThreshold: { minimum: 0, maximum: 1, integer: false, default: 0.5 },
-          turnSteps: { minimum: 1, maximum: 10, integer: true, default: 3 },
-        },
-      },
-    ],
-    languageModel: [
-      {
-        provider: "openai",
-        lists: { model: { values: ["gpt-mini"], default: "gpt-mini" } },
-        numbers: {},
-      },
-    ],
-    speechOutput: [
-      {
-        provider: "soniox",
-        lists: {
-          model: { values: ["tts-rt-v2"], default: "tts-rt-v2" },
-          voice: { values: ["Adrian", "Nina"], default: "Adrian" },
-        },
-        numbers: {},
-      },
-      {
-        provider: "second-tts",
-        lists: { voice: { values: ["Alto", "Bass"], default: "Bass" } },
-        numbers: {},
-      },
-    ],
-  };
-
-  async function mountCombinations(
-    selections = sixCombinations,
-    providers: () => Promise<LabCascadeProviderOptions> = async () => cascadeProviders,
-  ) {
+  async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = document.createElement("div");
     document.body.append(root);
     const realtime = createControllableLabRealtimeClient();
-    const cascade = createControllableLabRealtimeClient<LabCascadeClientConfig>();
-    const providerLoads = vi.fn(providers);
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: realtime.runtime,
-      labCascadeClient: cascade.runtime,
       liveInterviewPrompts: createLabPromptOptions(),
       labConversationStore: { list: async () => ({ selections }) },
-      labCascadeProviderOptionsStore: { load: providerLoads },
     });
     await flushPromises();
 
@@ -1213,8 +1127,6 @@ describe("Interview Lab editors and execution panels", () => {
     return {
       root,
       realtime,
-      cascade,
-      providerLoads,
       startButton,
       offered: () => [...conversationSelect().options].map((option) => option.value),
       settingValues: (name: string) => [...setting(name).options].map((option) => option.value),
@@ -1257,27 +1169,37 @@ describe("Interview Lab editors and execution panels", () => {
 
   it("offers exactly the catalog entries whose input format has an editor", async () => {
     const page = await mountCombinations([
-      catalogEntry("original", "realtime"),
-      { ...catalogEntry("original", "realtime"), id: "later", inputContract: "later-input/v1" },
-      catalogEntry("questions", "cascade"),
+      providerLed,
+      { ...providerLed, id: "later", inputContract: "later-input/v1" },
+      other,
     ]);
 
-    expect(page.offered()).toEqual(["original-interview-realtime", "questions-interview-cascade"]);
+    expect(page.offered()).toEqual(["provider-led-realtime", "other-realtime"]);
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
   it("disables the entries Runtime reports it cannot start and starts only one it can", async () => {
-    const holding = (entry: ReturnType<typeof catalogEntry>, held: readonly string[]) => ({
-      ...entry,
-      availability: cascadeHolding(held),
-    });
-
     const page = await mountCombinations([
-      // Neither speech output provider has its key.
-      holding(catalogEntry("original", "cascade"), ["second-stt", "openai"]),
-      catalogEntry("original", "realtime"),
-      // No speech input or speech output provider, and no language model, has its key.
-      holding(catalogEntry("goodbye", "cascade"), []),
+      { ...providerLed, availability: realtimeHolding(false) },
+      other,
+      // A part a second provider could also serve, as the catalog's contract allows.
+      {
+        ...other,
+        id: "other-second",
+        name: "other · second",
+        availability: {
+          parts: [
+            part(
+              "model",
+              [
+                ["openai", "OPENAI_API_KEY"],
+                ["second", "SECOND_API_KEY"],
+              ],
+              [],
+            ),
+          ],
+        },
+      },
     ]);
 
     const options = () => [
@@ -1286,186 +1208,111 @@ describe("Interview Lab editors and execution panels", () => {
     ];
 
     expect(options().map((option) => [option.value, option.disabled])).toEqual([
-      ["original-interview-cascade", true],
-      ["original-interview-realtime", false],
-      ["goodbye-interview-cascade", true],
+      ["provider-led-realtime", true],
+      ["other-realtime", false],
+      ["other-second", true],
     ]);
-
     // Each disabled entry names the keys that would make it available, a part's alternatives
-    // together: any one of them serves the part, so parts with the same alternatives are one.
-    const keyGroups = (text: string | null) =>
-      (text ?? "").split(";").map((group) => group.match(/\w+_API_KEY/gu));
-
-    expect(options().map((option) => keyGroups(option.textContent))).toEqual([
-      [["SONIOX_API_KEY", "SECOND_TTS_API_KEY"]],
-      [null],
-      [
-        ["SONIOX_API_KEY", "SECOND_STT_API_KEY"],
-        ["OPENAI_API_KEY"],
-        ["SONIOX_API_KEY", "SECOND_TTS_API_KEY"],
-      ],
+    // together: any one of them serves the part.
+    expect(options().map((option) => option.textContent)).toEqual([
+      "provider-led · realtime (missing OPENAI_API_KEY)",
+      "other · realtime",
+      "other · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
     ]);
-    expect(options()[0]?.textContent).toMatch(/SONIOX_API_KEY or SECOND_TTS_API_KEY/u);
 
     // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
     const hint =
       requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement).textContent ?? "";
 
-    expect(hint).toContain(addMissingKeys);
-    expect(keyGroups(hint.replace(addMissingKeys, ""))).toEqual([
-      ["SONIOX_API_KEY", "SECOND_TTS_API_KEY"],
-      ["SONIOX_API_KEY", "SECOND_STT_API_KEY"],
-      ["OPENAI_API_KEY"],
-    ]);
+    expect(hint).toBe(
+      `Missing keys: OPENAI_API_KEY; OPENAI_API_KEY or SECOND_API_KEY. ${addMissingKeys}`,
+    );
     // The first entry it can start is selected, and choosing one it cannot start changes nothing.
-    await page.choose("goodbye-interview-cascade");
+    await page.choose("provider-led-realtime");
     await page.start();
-    expect(page.cascade.startRequests).toEqual([]);
     expect(page.realtime.startRequests.map(({ runtimeConfig }) => runtimeConfig.selection)).toEqual(
-      [catalogEntry("original", "realtime").selection],
+      [other.selection],
     );
   });
 
   it("offers no Start when Runtime can start none of the entries", async () => {
     const page = await mountCombinations([
-      { ...catalogEntry("original", "realtime"), availability: realtimeHolding(false) },
+      { ...providerLed, availability: realtimeHolding(false) },
     ]);
 
     expect(page.startButton().disabled).toBe(true);
   });
 
-  it.each(["realtime", "cascade"] as const)(
-    "edits Original on %s: its instructions, finish description and maximum closing duration, checked by its builder",
-    async (execution) => {
-      const page = await mountCombinations();
-      const { realtime, cascade } = page;
-      const client = execution === "realtime" ? realtime : cascade;
-      await page.choose(`original-interview-${execution}`);
-      expect(requiredElement(page.root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
-        "Sample prompt",
-      );
-      expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
-      expect(page.root.querySelector("#live-question-0")).toBeNull();
-      expect(
-        requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
-          .value,
-      ).toBe("45");
-      await page.fill('[data-testid="maximum-closing-duration"]', "20");
-      await page.fill("#live-prompt-editor", " ");
-      expect(page.startButton().disabled).toBe(true);
-      await page.fill("#live-prompt-editor", "Edited instructions");
-      await page.fill("#live-finish-description", "");
-      expect(page.startButton().disabled).toBe(true);
-      await page.fill("#live-finish-description", "Edited finish description");
-      await page.start();
-      expect(realtime.startRequests.length + cascade.startRequests.length).toBe(1);
-      const config = client.startRequests[0]?.runtimeConfig;
-      expect(config).toMatchObject({
-        instructions: "Edited instructions",
-        finishInterviewDescription: "Edited finish description",
-        maxDurationMs: 300_000,
-        maximumClosingDurationMs: 20_000,
-        selection: catalogEntry("original", execution).selection,
-      });
-      expect(config).not.toHaveProperty("closingSentence");
-      expect(config).not.toHaveProperty("questionPrompts");
-    },
-  );
+  it("edits the provider-led setup: its instructions, finish description and maximum closing duration, checked by its builder", async () => {
+    const page = await mountCombinations();
+    const client = page.realtime;
+    await page.choose("provider-led-realtime");
+    expect(requiredElement(page.root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
+      "Sample prompt",
+    );
+    // No farewell unless one is typed.
+    expect(requiredElement(page.root, "#live-farewell", HTMLInputElement).value).toBe("");
+    expect(
+      requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
+        .value,
+    ).toBe("45");
+    await page.fill('[data-testid="maximum-closing-duration"]', "20");
+    await page.fill("#live-prompt-editor", " ");
+    expect(page.startButton().disabled).toBe(true);
+    await page.fill("#live-prompt-editor", "Edited instructions");
+    await page.fill("#live-finish-description", "");
+    expect(page.startButton().disabled).toBe(true);
+    await page.fill("#live-finish-description", "Edited finish description");
+    await page.start();
+    expect(client.startRequests.length).toBe(1);
+    expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
+      instructions: "Edited instructions",
+      finishToolDescription: "Edited finish description",
+      farewell: "",
+      maxDurationMs: 300_000,
+      maximumClosingDurationMs: 20_000,
+      selection: providerLed.selection,
+    });
+  });
 
-  it.each(["realtime", "cascade"] as const)(
-    "edits Goodbye on %s from its presets, keeps its draft and submits only complete input",
-    async (execution) => {
-      const page = await mountCombinations();
-      const client = execution === "realtime" ? page.realtime : page.cascade;
-      await page.choose(`goodbye-interview-${execution}`);
-      expect(requiredElement(page.root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
-        goodbyeInterviewInstructions,
-      );
-      expect(
-        requiredElement(page.root, "#live-finish-description", HTMLTextAreaElement).value,
-      ).toBe(goodbyeFinishDescription);
-      await page.fill("#live-closing-sentence", " ");
-      expect(page.startButton().disabled).toBe(true);
-      const exactGoodbye = `  ${defaultClosingSentence}  `;
-      await page.fill("#live-closing-sentence", exactGoodbye);
-      await page.choose(`original-interview-${execution}`);
-      expect(page.root.querySelector("#live-closing-sentence")).toBeNull();
-      await page.choose(`goodbye-interview-${execution}`);
-      expect(requiredElement(page.root, "#live-closing-sentence", HTMLInputElement).value).toBe(
-        exactGoodbye,
-      );
-      expect(
-        requiredElement(page.root, '[data-testid="maximum-closing-duration"]', HTMLInputElement)
-          .value,
-      ).toBe("45");
-      await page.fill('[data-testid="maximum-closing-duration"]', "12");
-      await page.start();
-      expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
-        maxDurationMs: 300_000,
-        maximumClosingDurationMs: 12_000,
-        instructions: goodbyeInterviewInstructions,
-        finishInterviewDescription: goodbyeFinishDescription,
-        closingSentence: exactGoodbye,
-        selection: catalogEntry("goodbye", execution).selection,
-      });
-    },
-  );
-
-  it.each(["realtime", "cascade"] as const)(
-    "edits Questions on %s: its question list, next_question description and Goodbye",
-    async (execution) => {
-      const page = await mountCombinations();
-      const client = execution === "realtime" ? page.realtime : page.cascade;
-      await page.choose(`questions-interview-${execution}`);
-      expect(page.root.querySelector("#live-prompt-editor")).toBeNull();
-      expect(requiredElement(page.root, "#live-question-0", HTMLTextAreaElement).value).toBe(
-        questionPromptPresets[0],
-      );
-      await page.fill("#live-question-1", "");
-      expect(page.startButton().disabled).toBe(true);
-      await page.fill("#live-question-1", questionPromptPresets.at(1) ?? "");
-      await page.fill("#live-next-question-description", " ");
-      expect(page.startButton().disabled).toBe(true);
-      await page.fill("#live-next-question-description", nextQuestionDescription);
-      expect(page.root.querySelector('[data-testid="maximum-closing-duration"]')).not.toBeNull();
-      await page.start();
-      expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
-        instructions: questionPromptPresets[0],
-        questionPrompts: questionPromptPresets,
-        nextQuestionDescription,
-        finishInterviewDescription: goodbyeFinishDescription,
-        closingSentence: defaultClosingSentence,
-        maximumClosingDurationMs: 45_000,
-        selection: catalogEntry("questions", execution).selection,
-      });
-    },
-  );
+  it("sends the farewell exactly as typed, and a blank farewell as none without blocking the start", async () => {
+    const page = await mountCombinations();
+    const client = page.realtime;
+    await page.fill("#live-farewell", " ");
+    expect(page.startButton().disabled).toBe(false);
+    const farewell = "  Thank you for your time. Goodbye.  ";
+    await page.fill("#live-farewell", farewell);
+    await page.start();
+    expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
+      instructions: "Sample prompt",
+      farewell,
+      maximumClosingDurationMs: 45_000,
+      selection: providerLed.selection,
+    });
+  });
 
   it("shows the Realtime panel's settings for every Conversation and starts with them", async () => {
     const page = await mountCombinations();
 
-    for (const conversation of ["original", "goodbye", "questions"]) {
-      await page.choose(`${conversation}-interview-realtime`);
-      expect(page.settingNames()).toEqual([
-        "conversationSelection",
-        "maxDurationMs",
-        "interruption",
-        "language",
-        "realtimeModel",
-        "reasoningEffort",
-        "voice",
-        "inputNoiseReduction",
-        "semanticVadEagerness",
-        "outputCapMode",
-        "truncation",
-      ]);
-    }
+    await page.choose("provider-led-realtime");
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "realtimeModel",
+      "reasoningEffort",
+      "voice",
+      "inputNoiseReduction",
+      "semanticVadEagerness",
+      "outputCapMode",
+      "truncation",
+    ]);
 
     await page.fill("#output-token-cap", "0");
     expect(page.startButton().disabled).toBe(true);
     await page.fill("#output-token-cap", "512");
     await page.start();
-    expect(page.cascade.startRequests).toEqual([]);
     const config = page.realtime.startRequests[0]?.runtimeConfig;
     expect(config).toMatchObject({
       reasoningEffort: "low",
@@ -1478,220 +1325,24 @@ describe("Interview Lab editors and execution panels", () => {
         maxOutputTokens: 512,
       },
     });
-    expect(config).not.toHaveProperty("cascadeSettings");
-  });
-
-  it("offers Cascade's providers for every Conversation and starts naming each preselected one", async () => {
-    const page = await mountCombinations();
-    await page.fill("#output-token-cap", "0");
-
-    for (const conversation of ["original", "goodbye", "questions"]) {
-      await page.choose(`${conversation}-interview-cascade`);
-      expect(page.settingNames()).toEqual([
-        "conversationSelection",
-        "maxDurationMs",
-        "interruption",
-        "language",
-        "cascade.speechInput.provider",
-        "cascade.speechInput.model",
-        "cascade.languageModel.provider",
-        "cascade.languageModel.model",
-        "cascade.speechOutput.provider",
-        "cascade.speechOutput.model",
-        "cascade.speechOutput.voice",
-      ]);
-      expect(page.root.querySelector('select[name="promptId"]')).toBeNull();
-    }
-
-    expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["soniox", "second-tts"]);
-    expect(page.settingValue("cascade.speechOutput.voice")).toBe("Adrian");
-    // A Realtime output limit left invalid does not hold back a Cascade start.
-    await page.start();
-    expect(page.realtime.startRequests).toEqual([]);
-    const config = page.cascade.startRequests[0]?.runtimeConfig;
-    expect(config).toMatchObject({
-      reasoningEffort: "low",
-      selection: catalogEntry("questions", "cascade").selection,
-    });
-    expect(config).not.toHaveProperty("realtimeSettings");
-    // Runtime chooses no provider: the Start names each component's, with its defaults.
-    expect(config?.cascadeSettings).toEqual({
-      speechInput: { provider: "soniox", model: "stt-rt-v5" },
-      languageModel: { provider: "openai", model: "gpt-mini" },
-      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
-    });
-  });
-
-  it("lists only the providers whose key Runtime holds and preselects the first of them", async () => {
-    const page = await mountCombinations([
-      {
-        ...catalogEntry("original", "cascade"),
-        availability: cascadeHolding(["second-stt", "openai", "second-tts"]),
-      },
-    ]);
-
-    expect(page.settingValues("cascade.speechInput.provider")).toEqual(["second-stt"]);
-    expect(page.settingValues("cascade.languageModel.provider")).toEqual(["openai"]);
-    expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["second-tts"]);
-    await page.start();
-    expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
-      speechInput: { provider: "second-stt", turnHorizon: 2, turnThreshold: 0.5, turnSteps: 3 },
-      languageModel: { provider: "openai", model: "gpt-mini" },
-      speechOutput: { provider: "second-tts", voice: "Bass" },
-    });
-  });
-
-  it("lists every provider when Runtime places no requirement on Cascade, as on stand-ins", async () => {
-    const page = await mountCombinations([
-      { ...catalogEntry("original", "cascade"), availability: { parts: [] } },
-    ]);
-
-    expect(page.settingValues("cascade.speechInput.provider")).toEqual(["soniox", "second-stt"]);
-    expect(page.settingValues("cascade.speechOutput.provider")).toEqual(["soniox", "second-tts"]);
-  });
-
-  it("starts Cascade with the chosen providers, each new provider from its own defaults", async () => {
-    const page = await mountCombinations();
-    await page.choose("original-interview-cascade");
-    await page.set("cascade.speechInput.model", "stt-rt-v6");
-    await page.set("cascade.speechOutput.provider", "second-tts");
-    // The second provider declares no model and its own voices, Bass by default.
-    expect(page.root.querySelector('select[name="cascade.speechOutput.model"]')).toBeNull();
-    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Alto", "Bass"]);
-    expect(page.settingValue("cascade.speechOutput.voice")).toBe("Bass");
-    await page.set("cascade.speechOutput.voice", "Alto");
-    await page.start();
-    expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
-      speechInput: { provider: "soniox", model: "stt-rt-v6" },
-      languageModel: { provider: "openai", model: "gpt-mini" },
-      speechOutput: { provider: "second-tts", voice: "Alto" },
-    });
-  });
-
-  it("offers the voices of the chosen language where a speech output's voices each speak one, and starts with that language's", async () => {
-    const [soniox, second] = cascadeProviders.speechOutput;
-
-    if (soniox === undefined || second === undefined) throw new Error("Missing speech output");
-
-    // The second speech output's voices each speak one language, as Gradium's do.
-    const byLanguage = {
-      ...second,
-      lists: {
-        voice: {
-          values: ["Alto", "Bass"],
-          default: "Bass",
-          languages: {
-            en: { values: ["Bass"], default: "Bass" },
-            fr: { values: ["Alto"], default: "Alto" },
-          },
-        },
-      },
-    };
-
-    const page = await mountCombinations(sixCombinations, async () => ({
-      ...cascadeProviders,
-      speechOutput: [soniox, byLanguage],
-    }));
-
-    await page.choose("original-interview-cascade");
-    // Soniox's voices name no language: it offers them all in French.
-    await page.set("language", "fr");
-    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Adrian", "Nina"]);
-    await page.set("language", "en");
-    await page.set("cascade.speechOutput.provider", "second-tts");
-    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Bass"]);
-    // The English voice chosen gives way to the French one when the language changes.
-    await page.set("language", "fr");
-    expect(page.settingValues("cascade.speechOutput.voice")).toEqual(["Alto"]);
-    await page.start();
-    expect(page.cascade.startRequests[0]?.runtimeConfig).toMatchObject({
-      language: "fr",
-      cascadeSettings: { speechOutput: { provider: "second-tts", voice: "Alto" } },
-    });
-  });
-
-  it("offers the chosen speech input's turn rule from its defaults and starts with the values chosen", async () => {
-    const page = await mountCombinations();
-    await page.choose("original-interview-cascade");
-    await page.set("cascade.speechInput.provider", "second-stt");
-    expect(page.settingNames().slice(4, 8)).toEqual([
-      "cascade.speechInput.provider",
-      "cascade.speechInput.turnHorizon",
-      "cascade.speechInput.turnThreshold",
-      "cascade.speechInput.turnSteps",
-    ]);
-    expect(page.settingValues("cascade.speechInput.turnHorizon")).toEqual(["0.5", "1", "2", "3"]);
-    expect(page.settingValues("cascade.speechInput.turnThreshold")).toEqual(
-      Array.from({ length: 21 }, (_, step) => String(step / 20)),
-    );
-    expect(page.settingValues("cascade.speechInput.turnSteps")).toEqual(
-      Array.from({ length: 10 }, (_, index) => String(index + 1)),
-    );
-
-    const turnValues = () =>
-      ["turnHorizon", "turnThreshold", "turnSteps"].map((setting) =>
-        page.settingValue(`cascade.speechInput.${setting}`),
-      );
-
-    expect(turnValues()).toEqual(["2", "0.5", "3"]);
-    await page.set("cascade.speechInput.turnHorizon", "0.5");
-    await page.set("cascade.speechInput.turnThreshold", "0.75");
-    await page.set("cascade.speechInput.turnSteps", "6");
-    expect(turnValues()).toEqual(["0.5", "0.75", "6"]);
-    // Another speech input hides the turn rule; choosing it again starts from its defaults.
-    await page.set("cascade.speechInput.provider", "soniox");
-    expect(page.root.querySelector('select[name="cascade.speechInput.turnHorizon"]')).toBeNull();
-    await page.set("cascade.speechInput.provider", "second-stt");
-    expect(turnValues()).toEqual(["2", "0.5", "3"]);
-    await page.set("cascade.speechInput.turnThreshold", "0.9");
-    await page.set("cascade.speechInput.turnSteps", "1");
-    await page.start();
-    expect(page.cascade.startRequests[0]?.runtimeConfig.cascadeSettings).toEqual({
-      speechInput: { provider: "second-stt", turnHorizon: 2, turnThreshold: 0.9, turnSteps: 1 },
-      languageModel: { provider: "openai", model: "gpt-mini" },
-      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
-    });
-  });
-
-  it("loads Cascade's providers only for a catalog with a Cascade entry", async () => {
-    const page = await mountCombinations([catalogEntry("original", "realtime")]);
-    expect(page.providerLoads).not.toHaveBeenCalled();
-  });
-
-  it("offers no Cascade Start when its providers cannot load, since a Start names them", async () => {
-    const page = await mountCombinations(sixCombinations, async () => {
-      throw new Error("Interview Lab Worker request failed with status 503.");
-    });
-
-    await page.choose("original-interview-cascade");
-    expect(page.settingNames()).toEqual([
-      "conversationSelection",
-      "maxDurationMs",
-      "interruption",
-      "language",
-    ]);
-    expect(page.root.querySelector('.run-settings [role="alert"]')).not.toBeNull();
-    expect(page.startButton().disabled).toBe(true);
-    await page.start();
-    expect(page.cascade.startRequests).toEqual([]);
   });
 
   it("shows the credential a Start was refused for", async () => {
     const page = await mountCombinations();
-    await page.choose("original-interview-cascade");
+    await page.choose("provider-led-realtime");
     await page.start();
     await runInAct(() =>
-      page.cascade.emitStatus({
+      page.realtime.emitStatus({
         phase: "failed",
         failureKind: "setup",
         label: "Interview Failed",
         detail: "The experiment records contain the authoritative Runtime outcome.",
-        startRefusal: "missing_credentials:GRADIUM_API_KEY",
+        startRefusal: "missing_credentials:OPENAI_API_KEY",
       }),
     );
     await flushPromises();
     const status = requiredElement(page.root, '[role="status"]', HTMLElement);
-    expect(status.textContent).toContain("missing_credentials:GRADIUM_API_KEY");
+    expect(status.textContent).toContain("missing_credentials:OPENAI_API_KEY");
   });
 });
 
@@ -1724,14 +1375,14 @@ describe("Interview Lab runtime behavior contract", () => {
           }),
         );
 
-      await publish("question-1", 160_000);
+      await publish("step-1", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "60 seconds remaining",
       );
       await runInAct(async () => {
         await vi.advanceTimersByTimeAsync(10_000);
       });
-      await publish("question-2", 160_000);
+      await publish("step-2", 160_000);
       expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
         "50 seconds remaining",
       );

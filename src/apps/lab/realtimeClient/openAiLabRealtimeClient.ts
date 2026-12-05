@@ -28,7 +28,7 @@ import {
   findLabInterviewInputBuilder,
   type LabInterviewInputBuilder,
 } from "../data/conversationPresets";
-import { originalRealtimeSelection } from "../../../../worker/shared/contracts/conversationSelection.ts";
+import { providerLedRealtimeSelection } from "../../../../worker/shared/contracts/conversationSelection.ts";
 import type { LabStartupDisposition } from "../../../../worker/shared/contracts/labApi.ts";
 import { requestLab, type LabFetch } from "../data/labApiClient";
 
@@ -99,7 +99,7 @@ class LabParticipation implements LabInterviewSession {
   private readonly recovery = new AbortController();
   private readonly startupDeadline: number;
   private readonly outcomeDeadline: number;
-  /** The selected Conversation's input builder, found once; Original when none is selected. */
+  /** The selected Conversation's input builder, found once; provider-led when none is selected. */
   private readonly inputBuilder: LabInterviewInputBuilder | undefined;
   private readonly attemptId = crypto.randomUUID();
   private readonly exchangeId = crypto.randomUUID();
@@ -122,7 +122,7 @@ class LabParticipation implements LabInterviewSession {
   private rejectOutcome: ((error: Error) => void) | null = null;
   private ending: BrowserEndingStrategy | null = null;
   private microphoneStoppedAt: number | null = null;
-  private goodbyeCaptureStopped = false;
+  private closingCaptureStopped = false;
   private requestedEndReason: LabRunEndReason | null = null;
   private transcriptEvidence: LabInterviewTranscriptEvidence = {
     transcript: { turns: [] },
@@ -140,9 +140,9 @@ class LabParticipation implements LabInterviewSession {
     this.now = options.now ?? Date.now;
     this.startupDeadline = this.now() + 35_000;
     this.inputBuilder = findLabInterviewInputBuilder(
-      request.runtimeConfig.selection ?? originalRealtimeSelection,
+      request.runtimeConfig.selection ?? providerLedRealtimeSelection,
     );
-    // Every Conversation's closing follows interviewing, up to its maximum duration.
+    // Every Conversation's closing follows the conversation, up to its maximum duration.
     this.outcomeDeadline =
       this.now() +
       request.runtimeConfig.maxDurationMs +
@@ -458,7 +458,7 @@ class LabParticipation implements LabInterviewSession {
     this.pendingTerminal = null;
 
     // Polling can learn the result while the stream still queues this Run's earlier events, such
-    // as Goodbye's playback stop. Media stops now; the stream stays open until it delivers the
+    // as the farewell's playback stop. Media stops now; the stream stays open until it delivers the
     // Run's completion event, ends, or the bound passes.
     if (this.closeRuntimeEvents !== null && !this.runtimeEventsCompleted) {
       this.runtimeEventsDraining = true;
@@ -560,7 +560,7 @@ class LabParticipation implements LabInterviewSession {
 
         if (accepted.phase === "closing") {
           this.microphoneStoppedAt ??= this.now();
-          this.goodbyeCaptureStopped = true;
+          this.closingCaptureStopped = true;
           this.media.stopMicrophone();
         }
 
@@ -589,7 +589,7 @@ class LabParticipation implements LabInterviewSession {
     void (this.options.sendRuntimePresence ?? sendRuntimePresence)({
       endpointBaseUrl: this.options.labWorkerUrl,
       runId: this.handle.runId,
-      mediaPresent: this.goodbyeCaptureStopped ? this.media.liveReady : this.media.mediaPresent,
+      mediaPresent: this.closingCaptureStopped ? this.media.liveReady : this.media.mediaPresent,
       timeoutMs: 3_000,
     }).catch(() => undefined);
   }

@@ -224,29 +224,30 @@ export function nothingCut(turns: readonly Turn[]): Check {
     : { ok: false, finding: `interviewer cut at ${quoted(cut.text)}` };
 }
 
-export type Design = "original" | "goodbye";
-
 /**
- * The closing's farewell. Original closes without one: no closing output, and the page never
- * announced one. Goodbye's is Lab's closing sentence: a closing output that says it, not cut, which
- * the page announced.
+ * The closing's farewell. A run without one (`null`) closes with no closing output, and the page
+ * never announced one. A run with one closes with a closing output that says it, not cut, which the
+ * page announced.
  */
 export function farewell(
-  design: Design,
-  observed: Readonly<{ turns: readonly Turn[]; sentence: string; announced: readonly string[] }>,
+  observed: Readonly<{
+    turns: readonly Turn[];
+    farewell: string | null;
+    announced: readonly string[];
+  }>,
 ): Check {
   const closing = interviewer(observed.turns).filter((turn) => turn.step === "closing");
   const announced = observed.announced.includes("true");
 
-  if (design === "original")
+  if (observed.farewell === null)
     return closing.length === 0 && !announced
-      ? { ok: true, finding: "no farewell, as Original closes without one" }
+      ? { ok: true, finding: "no farewell, as the run sets none" }
       : {
           ok: false,
-          finding: `Original played a farewell: ${closing.map((turn) => quoted(turn.text)).join(", ") || "the page announced one"}`,
+          finding: `a farewell played though the run sets none: ${closing.map((turn) => quoted(turn.text)).join(", ") || "the page announced one"}`,
         };
 
-  const sentence = transcriptCharacters(observed.sentence);
+  const sentence = transcriptCharacters(observed.farewell);
 
   const said =
     sentence === ""
@@ -260,7 +261,7 @@ export function farewell(
     ok: false,
     finding:
       said === undefined
-        ? `no closing output says ${quoted(observed.sentence)}; closing said ${closing.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
+        ? `no closing output says ${quoted(observed.farewell)}; closing said ${closing.map((turn) => quoted(turn.text)).join(", ") || "nothing"}`
         : said.cut
           ? `farewell cut at ${quoted(said.text)}`
           : "the page never announced the farewell",
@@ -270,10 +271,10 @@ export function farewell(
 /** 1. The interviewer finished on its own after the answer: with or without a farewell. */
 export function judgeFinish(
   observed: Readonly<{
-    design: Design;
     settled: Settlement;
     answer: string;
-    closingSentence: string;
+    /** The run's farewell, `null` for none. */
+    farewell: string | null;
     announced: readonly string[];
   }>,
 ): Check[] {
@@ -283,11 +284,7 @@ export function judgeFinish(
     settledCleanly(settled, "agent_requested_end"),
     answerCounted(settled.turns, observed.answer),
     nothingCut(settled.turns),
-    farewell(observed.design, {
-      turns: settled.turns,
-      sentence: observed.closingSentence,
-      announced: observed.announced,
-    }),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
   ];
 }
 
@@ -344,9 +341,9 @@ export function judgeStop(
 /** 3. The time limit is reached while the interviewer speaks. */
 export function judgeTimeLimit(
   observed: Readonly<{
-    design: Design;
     settled: Settlement;
-    closingSentence: string;
+    /** The run's farewell, `null` for none. */
+    farewell: string | null;
     /** When the page showed the Run live and its closing. */
     liveAt: number | null;
     closingAt: number | null;
@@ -399,15 +396,29 @@ export function judgeTimeLimit(
     settledCleanly(settled, "timebox_reached"),
     limit,
     inFlight,
-    farewell(observed.design, {
-      turns: settled.turns,
-      sentence: observed.closingSentence,
-      announced: observed.announced,
-    }),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
   ];
 }
 
-/** 4. The participant speaks over the interviewer, with interruption allowed or not. */
+/** An OpenAI server event that Runtime observed, and when. */
+export type ProviderEvent = Readonly<{ type: string; atUnixMs: number }>;
+
+/** OpenAI's events for participant speech its turn detection heard. */
+const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_buffer.committed"]);
+
+/** OpenAI's events for interviewer audio it stopped or shortened. */
+const cutEvents = new Set(["output_audio_buffer.cleared", "conversation.item.truncated"]);
+
+const eventTypes = (events: readonly ProviderEvent[]) =>
+  [...new Set(events.map((event) => event.type))].join(", ");
+
+/**
+ * 4. The participant speaks over the interviewer, with interruption allowed or not. Not allowed,
+ * the answer leaks past the page's switch-off of its microphone (#10): it reaches the call and
+ * counts as no turn. OpenAI's WebRTC call may clear the interviewer's audio when it hears it, even
+ * with `interrupt_response` off: if it cleared or truncated it, the Record must mark the reply
+ * cut; if it did not, the reply plays through and is not marked cut.
+ */
 export function judgeInterruption(
   observed: Readonly<{
     interruption: "allowed" | "not_allowed";
@@ -416,6 +427,10 @@ export function judgeInterruption(
     clip: Readonly<{ startedAt: number; endedAt: number; cutoffSeconds: number | null }>;
     activity: Activity;
     observedUntil: number;
+    /** OpenAI's server events Runtime observed. */
+    providerEvents: readonly ProviderEvent[];
+    /** When the participant pressed End: what follows belongs to the Run's ending. */
+    endAt: number;
   }>,
 ): Check[] {
   const { settled, clip, activity } = observed;
@@ -463,22 +478,49 @@ export function judgeInterruption(
   });
 
   const kept = paused === null && playedDuring(activity, clip.endedAt + 3_000);
-  const notCut = kept && first !== undefined && !first.cut;
   const ignored = settled.turns.filter((turn) => turn.role === "participant" && turn.ignored);
   const keptWords = ignored.find((turn) => wordRecall(observed.answer, turn.text) >= 0.75);
   const countedTurns = counted(settled.turns);
 
+  // What OpenAI did from the answer's start until End.
+  const during = observed.providerEvents.filter(
+    (event) => event.atUnixMs >= clip.startedAt && event.atUnixMs < observed.endAt,
+  );
+
+  const heard = during.filter((event) => speechEvents.has(event.type));
+  const cut = during.filter((event) => cutEvents.has(event.type));
+
+  const reached: Check = {
+    ok: heard.length > 0,
+    finding:
+      heard.length > 0
+        ? `OpenAI heard the leaked answer: ${eventTypes(heard)}`
+        : "OpenAI heard no participant speech: the leak never reached the call",
+  };
+
+  const truthful: Check =
+    cut.length > 0
+      ? {
+          ok: first?.cut === true,
+          finding:
+            first?.cut === true
+              ? `OpenAI cut the interviewer's audio (${eventTypes(cut)}), and the Record marks its reply cut at ${quoted(first.text)}`
+              : `OpenAI cut the interviewer's audio (${eventTypes(cut)}), but the Record does not mark its reply cut`,
+        }
+      : {
+          ok: kept && first !== undefined && !first.cut,
+          finding: !kept
+            ? "the interviewer's audio stopped during the leaked answer, though OpenAI cut nothing"
+            : first === undefined || first.cut
+              ? "the interviewer's reply is marked cut, though OpenAI cut nothing"
+              : "interviewer kept speaking through the leaked answer, its reply not cut",
+        };
+
   return [
     settledCleanly(settled, "participant_stopped"),
     precondition,
-    {
-      ok: notCut,
-      finding: notCut
-        ? "interviewer kept speaking through the leaked answer, its reply not cut"
-        : !kept
-          ? "the interviewer's audio stopped during the leaked answer"
-          : "the interviewer's reply is marked cut",
-    },
+    reached,
+    truthful,
     {
       ok: keptWords !== undefined && countedTurns.length === 0,
       finding:
@@ -498,9 +540,6 @@ export type TrackTransition = Readonly<{
   readyState: string;
   atUnixMs: number;
 }>;
-
-/** An OpenAI server event that Runtime observed, and when. */
-export type ProviderEvent = Readonly<{ type: string; atUnixMs: number }>;
 
 /** Whether the page's microphone was on, a track enabled and live, at a moment from `from` to `to`. */
 export function microphoneOnDuring(
@@ -527,15 +566,6 @@ export function microphoneOnDuring(
 
   return on();
 }
-
-/** OpenAI's events for participant speech its turn detection heard. */
-const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_buffer.committed"]);
-
-/** OpenAI's events for interviewer audio it stopped or shortened. */
-const cutEvents = new Set(["output_audio_buffer.cleared", "conversation.item.truncated"]);
-
-const eventTypes = (events: readonly ProviderEvent[]) =>
-  [...new Set(events.map((event) => event.type))].join(", ");
 
 /**
  * 4. With interruption not allowed, the participant answers while the interviewer speaks: the page

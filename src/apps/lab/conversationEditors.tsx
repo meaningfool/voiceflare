@@ -1,19 +1,7 @@
 import type { ReactNode } from "react";
 
-import { Button } from "@/apps/lab/components/ui/button";
 import { Field, FieldLabel } from "@/apps/lab/components/ui/field";
-import {
-  defaultFinishInterviewDescription,
-  defaultClosingSentence,
-  goodbyeFinishDescription,
-  goodbyeInterviewInstructions,
-} from "./content/presets";
-import {
-  goodbyeInterviewInputBuilder,
-  originalInterviewInputBuilder,
-  questionsInterviewInputBuilder,
-  type LabInterviewInputBuilder,
-} from "./data/conversationPresets";
+import { providerLedInputBuilder, type LabInterviewInputBuilder } from "./data/conversationPresets";
 import type { LabInterviewConfig } from "./interviewClient";
 
 export type LiveInterviewPromptState =
@@ -26,31 +14,19 @@ export type LiveInterviewPromptState =
       message: string;
     };
 
-/** The Conversation fields the Lab page keeps; the selected Conversation's editor shows its own. */
+/** The Conversation fields the Lab page keeps; the selected Conversation's editor shows them. */
 export type LabConversationFields = Readonly<{
   livePrompt: LiveInterviewPromptState;
-  finishInterviewDescription: string;
-  questionPrompts: readonly string[];
-  nextQuestionDescription: string;
-  closingSentence: string;
+  finishToolDescription: string;
+  /** The closing's farewell; blank means none. */
+  farewell: string;
   maximumClosingDurationMs: number;
 }>;
-
-/** The fields a Conversation's first selection starts from; later selections keep their draft. */
-export type LabConversationDraft = Pick<
-  LabConversationFields,
-  "livePrompt" | "finishInterviewDescription" | "closingSentence"
->;
 
 /** What the selected Conversation's fields give the Lab client's config. */
 export type LabConversationConfig = Pick<
   LabInterviewConfig,
-  | "instructions"
-  | "finishInterviewDescription"
-  | "questionPrompts"
-  | "nextQuestionDescription"
-  | "closingSentence"
-  | "maximumClosingDurationMs"
+  "instructions" | "finishToolDescription" | "farewell" | "maximumClosingDurationMs"
 >;
 
 export type LabConversationEditorProps = Readonly<{
@@ -70,16 +46,8 @@ export type LabConversationEditorProps = Readonly<{
  */
 export type LabConversationEditor = Readonly<{
   builder: LabInterviewInputBuilder;
-  /**
-   * Where the instructions come from: the selected saved prompt, the Conversation's preset (which
-   * a saved prompt may replace), or nowhere, for a Conversation without a single instructions
-   * field.
-   */
-  instructions: "savedPrompt" | "preset" | "none";
-  /** The fields of the Conversation's first selection, from the selected saved prompt or presets. */
-  draft(savedPrompt: LiveInterviewPromptState): LabConversationDraft;
   config(fields: LabConversationFields): LabConversationConfig;
-  /** The Conversation's fields in the page's Settings, beside the interview duration. */
+  /** The Conversation's fields in the page's Settings, beside the duration. */
   Settings: ((props: LabConversationEditorProps) => ReactNode) | null;
   /** The Conversation's fields in the page's Prompt section. */
   Prompt: (props: LabConversationEditorProps) => ReactNode;
@@ -89,23 +57,16 @@ function readyPrompt(fields: LabConversationFields): string {
   return fields.livePrompt.status === "ready" ? fields.livePrompt.prompt : "";
 }
 
-const goodbyeDraft = (): LabConversationDraft => ({
-  livePrompt: { status: "ready", prompt: goodbyeInterviewInstructions },
-  finishInterviewDescription: goodbyeFinishDescription,
-  closingSentence: defaultClosingSentence,
-});
-
-const originalEditor: LabConversationEditor = {
-  builder: originalInterviewInputBuilder,
-  instructions: "savedPrompt",
-  draft: (savedPrompt) => ({
-    livePrompt: savedPrompt,
-    finishInterviewDescription: defaultFinishInterviewDescription,
-    closingSentence: defaultClosingSentence,
-  }),
+/**
+ * The provider-led setup: the instructions from Lab's saved prompts, the `finish` tool's
+ * description, an optional farewell and the closing's maximum duration.
+ */
+const providerLedEditor: LabConversationEditor = {
+  builder: providerLedInputBuilder,
   config: (fields) => ({
     instructions: readyPrompt(fields),
-    finishInterviewDescription: fields.finishInterviewDescription,
+    finishToolDescription: fields.finishToolDescription,
+    farewell: fields.farewell,
     maximumClosingDurationMs: fields.maximumClosingDurationMs,
   }),
   Settings: ClosingDurationField,
@@ -113,63 +74,18 @@ const originalEditor: LabConversationEditor = {
     <>
       <InstructionsField label="Working prompt" {...props} />
       <FinishDescriptionField {...props} />
-    </>
-  ),
-};
-
-const goodbyeEditor: LabConversationEditor = {
-  builder: goodbyeInterviewInputBuilder,
-  instructions: "preset",
-  draft: goodbyeDraft,
-  config: (fields) => ({
-    instructions: readyPrompt(fields),
-    finishInterviewDescription: fields.finishInterviewDescription,
-    closingSentence: fields.closingSentence,
-    maximumClosingDurationMs: fields.maximumClosingDurationMs,
-  }),
-  Settings: ClosingDurationField,
-  Prompt: (props) => (
-    <>
-      <InstructionsField label="Interviewing instructions" {...props} />
-      <FinishDescriptionField {...props} />
-      <ClosingSentenceField {...props} />
-    </>
-  ),
-};
-
-const questionsEditor: LabConversationEditor = {
-  builder: questionsInterviewInputBuilder,
-  instructions: "none",
-  draft: goodbyeDraft,
-  config: (fields) => ({
-    // The first question stands for the run's instructions, as its prompt provenance.
-    instructions: fields.questionPrompts.at(0) ?? "",
-    finishInterviewDescription: fields.finishInterviewDescription,
-    questionPrompts: fields.questionPrompts,
-    nextQuestionDescription: fields.nextQuestionDescription,
-    closingSentence: fields.closingSentence,
-    maximumClosingDurationMs: fields.maximumClosingDurationMs,
-  }),
-  Settings: ClosingDurationField,
-  Prompt: (props) => (
-    <>
-      <FinishDescriptionField {...props} />
-      <QuestionPromptFields {...props} />
-      <ClosingSentenceField {...props} />
+      <FarewellField {...props} />
     </>
   ),
 };
 
 /** Lab's editors by the input format each makes; Lab offers exactly the entries they accept. */
 const labConversationEditors: ReadonlyMap<string, LabConversationEditor> = new Map(
-  [originalEditor, goodbyeEditor, questionsEditor].map((editor) => [
-    editor.builder.inputContract,
-    editor,
-  ]),
+  [providerLedEditor].map((editor) => [editor.builder.inputContract, editor]),
 );
 
-/** The page shows Original's fields until the catalog is loaded and an entry selected. */
-export const defaultLabConversationEditor: LabConversationEditor = originalEditor;
+/** The page shows the provider-led fields until the catalog is loaded and an entry selected. */
+export const defaultLabConversationEditor: LabConversationEditor = providerLedEditor;
 
 /** The editor of a catalog entry's input format, or `undefined` when Lab has none. */
 export function findLabConversationEditor(
@@ -178,7 +94,7 @@ export function findLabConversationEditor(
   return entry === undefined ? undefined : labConversationEditors.get(entry.inputContract);
 }
 
-/** Whether the editor's fields make a complete input for an interview of this duration. */
+/** Whether the editor's fields make a complete input for a conversation of this duration. */
 export function isLabConversationComplete(
   editor: LabConversationEditor,
   fields: LabConversationFields,
@@ -232,38 +148,40 @@ function InstructionsField({
 function FinishDescriptionField({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
   return (
     <Field className="run-setting-field live-prompt-editor-field">
-      <FieldLabel htmlFor="live-finish-description">Finish interview tool description</FieldLabel>
+      <FieldLabel htmlFor="live-finish-description">Finish tool description</FieldLabel>
       <textarea
         id="live-finish-description"
         className="live-prompt-editor"
-        value={fields.finishInterviewDescription}
-        onChange={(event) =>
-          onFieldsChange({ finishInterviewDescription: event.currentTarget.value })
-        }
+        value={fields.finishToolDescription}
+        onChange={(event) => onFieldsChange({ finishToolDescription: event.currentTarget.value })}
         disabled={disabled}
       />
     </Field>
   );
 }
 
-/** The sentence Goodbye says to close, exactly: no model generates it. */
-function ClosingSentenceField({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
+/** The sentence the closing says, exactly: no model generates it. Blank means no farewell. */
+function FarewellField({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
   return (
     <Field className="run-setting-field">
-      <FieldLabel htmlFor="live-closing-sentence">Closing sentence</FieldLabel>
+      <FieldLabel htmlFor="live-farewell">Farewell (optional)</FieldLabel>
       <input
-        id="live-closing-sentence"
+        id="live-farewell"
         type="text"
-        value={fields.closingSentence}
-        onChange={(event) => onFieldsChange({ closingSentence: event.currentTarget.value })}
+        value={fields.farewell}
+        placeholder="No farewell"
+        aria-describedby="live-farewell-help"
+        onChange={(event) => onFieldsChange({ farewell: event.currentTarget.value })}
         disabled={disabled}
-        required
       />
+      <p id="live-farewell-help">
+        Spoken word for word once the conversation ends. Leave it blank for no farewell.
+      </p>
     </Field>
   );
 }
 
-/** The closing's own maximum duration, which follows interviewing time, for every Conversation. */
+/** The closing's own maximum duration, which follows the conversation's duration. */
 function ClosingDurationField({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
   return (
     <Field>
@@ -285,69 +203,5 @@ function ClosingDurationField({ fields, onFieldsChange, disabled }: LabConversat
         }}
       />
     </Field>
-  );
-}
-
-/** Each question's full instructions and the `next_question` tool description. */
-function QuestionPromptFields({ fields, onFieldsChange, disabled }: LabConversationEditorProps) {
-  const { questionPrompts } = fields;
-
-  return (
-    <>
-      {questionPrompts.map((prompt, index) => (
-        <Field key={index} className="run-setting-field live-prompt-editor-field">
-          <FieldLabel htmlFor={`live-question-${index}`}>
-            Full question {index + 1} instructions
-          </FieldLabel>
-          <textarea
-            id={`live-question-${index}`}
-            className="live-prompt-editor"
-            value={prompt}
-            disabled={disabled}
-            required
-            onChange={(event) =>
-              onFieldsChange({
-                questionPrompts: questionPrompts.map((text, position) =>
-                  position === index ? event.currentTarget.value : text,
-                ),
-              })
-            }
-          />
-          <Button
-            type="button"
-            disabled={disabled || questionPrompts.length <= 1}
-            onClick={() =>
-              onFieldsChange({
-                questionPrompts: questionPrompts.filter((_, position) => position !== index),
-              })
-            }
-          >
-            Remove question
-          </Button>
-        </Field>
-      ))}
-      <Button
-        type="button"
-        disabled={disabled || questionPrompts.length >= 16}
-        onClick={() => onFieldsChange({ questionPrompts: [...questionPrompts, ""] })}
-      >
-        Add question
-      </Button>
-      <Field>
-        <FieldLabel htmlFor="live-next-question-description">
-          next_question tool description
-        </FieldLabel>
-        <textarea
-          id="live-next-question-description"
-          className="live-prompt-editor"
-          value={fields.nextQuestionDescription}
-          required
-          disabled={disabled}
-          onChange={(event) =>
-            onFieldsChange({ nextQuestionDescription: event.currentTarget.value })
-          }
-        />
-      </Field>
-    </>
   );
 }

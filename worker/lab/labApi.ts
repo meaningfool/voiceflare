@@ -15,10 +15,9 @@ import * as Layer from "effect/Layer";
 import { LabApi } from "../shared/contracts/labApi.ts";
 import { corsHeaders, jsonResponse } from "../shared/http.ts";
 import { handleHealth } from "../shared/routes/health.ts";
-import { labJson, webRequest } from "./labAnswers.ts";
+import { webRequest } from "./labAnswers.ts";
 import { LabRequestsLive } from "./labRequests.ts";
 import { LabRoutes } from "./labRoutes.ts";
-import { labCascadeProviderOptions } from "./routes/labCascadeProviders.ts";
 import {
   attachLabRunMedia,
   continueLabRunConnection,
@@ -51,7 +50,6 @@ const RuntimeLive = HttpApiBuilder.group(LabApi, "runtime", (handlers) =>
 
     return handlers
       .handle("conversationSelections", () => listLabConversationSelections(env))
-      .handle("cascadeProviders", () => labJson(env, labCascadeProviderOptions))
       .handle("health", () => readLabRuntimeHealth(env))
       .handle("startRun", ({ payload }) => startLabRun(env, payload))
       .handle("continueConnection", ({ params, payload }) =>

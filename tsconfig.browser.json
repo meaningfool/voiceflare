@@ -12,8 +12,8 @@
   "include": [
     "worker/shared/contracts/conversationSelection.ts",
     "worker/shared/contracts/resultWarnings.ts",
-    "worker/shared/contracts/cascadeMedia.ts",
     "worker/shared/contracts/labApi.ts",
+    "worker/shared/contracts/providerLedInput.ts",
     "worker/shared/contracts/runtimeTerminalResult.ts",
     "worker/shared/structs.ts",
     "src/**/*.ts",

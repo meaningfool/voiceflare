@@ -18,8 +18,8 @@ export const conversationSelectionSchema = serialized(
 
 export type ConversationSelection = typeof conversationSelectionSchema.Type;
 
-export const originalRealtimeSelection: ConversationSelection = Object.freeze({
-  conversation: Object.freeze({ id: "original-interview", version: 1 }),
+export const providerLedRealtimeSelection: ConversationSelection = Object.freeze({
+  conversation: Object.freeze({ id: "provider-led", version: 1 }),
   execution: Object.freeze({ id: "realtime", version: 1 }),
 });
 
@@ -36,7 +36,7 @@ const uniqueBy = <A>(key: (item: A) => string, message: string) =>
   });
 
 /**
- * One part of a combination's execution, such as Cascade's speech input, and the providers
+ * One part of a combination's execution, such as Realtime's model, and the providers
  * registered for it in their registered order: each with the credential it needs and whether
  * Runtime holds it. Runtime names a credential it holds, never its value. Any one provider whose
  * credential Runtime holds can serve the part.

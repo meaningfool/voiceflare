@@ -4,7 +4,7 @@
 // from those methods' typed RPC stub. The application's refusal becomes `ApplicationRefused`, with
 // its status, and a call the application did not answer, `RpcCallError` on the stub, becomes
 // `ApplicationUnanswered` with the platform's failure as its cause, which the delivery classifies
-// as a transport failure (worker/interview/host/delivery.ts).
+// as a transport failure (worker/runtime-core/host/delivery.ts).
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect } from "effect";
 import {

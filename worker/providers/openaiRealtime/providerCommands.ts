@@ -69,13 +69,6 @@ export type ProviderCommandSocket = Readonly<{
   send(data: string): void;
 }>;
 
-export function buildInitialInterviewResponseCommand(now: number): InitialInterviewResponseCommand {
-  return {
-    event_id: `evt_initial_interview_response_${now}`,
-    type: "response.create",
-  };
-}
-
 export function buildDisableAutomaticTurnsCommand(eventId: string): DisableAutomaticTurnsCommand {
   return {
     event_id: eventId,

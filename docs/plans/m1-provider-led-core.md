@@ -2,8 +2,11 @@
 
 Parent roadmap: [m1-m2-provider-led-core.md](m1-m2-provider-led-core.md). Tracked under
 [#13](https://github.com/meaningfool/voiceflare/issues/13) (`#14` -> `#15` -> `#16` -> `#10` ->
-`#17` -> `#18`). Every slice keeps the [runtime invariants](../invariants.md) (with the
-maintainer-approved clarification to Invariant 8 for OpenAI Realtime WebRTC in `#10`).
+`#17` -> `#18`, delivered in PRs #20–#25; post-review follow-ups tracked in
+[#26](https://github.com/meaningfool/voiceflare/issues/26) and
+[#27](https://github.com/meaningfool/voiceflare/issues/27)). Every slice keeps the
+[runtime invariants](../invariants.md) (with the maintainer-approved clarification to Invariant 8
+for OpenAI Realtime WebRTC in `#10`).
 
 Scope: VoiceFlare only (Items 1–8 of M1, ending at VoiceFlare's M1 exit gate). Item 9 (the one-time
 port back to EventPulse) is tracked separately on the EventPulse side once M1 lands here.

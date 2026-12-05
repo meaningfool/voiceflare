@@ -17,18 +17,11 @@ This is a first version. The engine's core will be replaced in a later version.
 - Node 24 or later. The local commands run TypeScript files with Node directly.
 - pnpm 10. `package.json` names the version; `corepack enable` provides it.
 - A browser with a microphone, for interviews.
-- Provider keys, for real interviews. Without them the Lab runs, but it cannot start an interview.
+- An OpenAI key, `OPENAI_API_KEY`, for real interviews. Without it the Lab runs, but it cannot
+  start an interview.
 
-| Key                | Provider | Used by                                                                 |
-| ------------------ | -------- | ----------------------------------------------------------------------- |
-| `OPENAI_API_KEY`   | OpenAI   | Realtime. Cascade too, when a Run chooses OpenAI as its language model. |
-| `SONIOX_API_KEY`   | Soniox   | Cascade's default speech input and speech output.                       |
-| `GRADIUM_API_KEY`  | Gradium  | Cascade, when a Run chooses Gradium for speech input or output.         |
-| `CEREBRAS_API_KEY` | Cerebras | Cascade's default language model.                                       |
-
-A Realtime interview needs `OPENAI_API_KEY`. A Cascade interview always needs `SONIOX_API_KEY` and
-`CEREBRAS_API_KEY`, plus the key of any other provider the Run chooses. Each interview calls the
-providers with your keys, at your accounts' prices. No Cloudflare account is needed.
+Every interview runs on OpenAI Realtime and calls OpenAI with your key, at your account's prices.
+No Cloudflare account is needed.
 
 ## Run the Lab
 
@@ -39,7 +32,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for each provider key it has not saved yet; press Enter to skip one. Then it
+`pnpm dev` first asks for `OPENAI_API_KEY` if it has not saved it yet; press Enter to skip it. Then it
 starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
 and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
 address. Ctrl-C stops it.
@@ -49,28 +42,21 @@ the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has six combinations: three interview designs, called
-Conversations, each on two executions. The Conversations:
+The Lab's "Conversation and execution" list has one combination, **Provider-led · Realtime**: the
+interviewer, OpenAI Realtime's one speech-to-speech model, leads the interview from its
+instructions, with audio going directly between your browser and OpenAI. It ends the interview by
+calling its `finish` tool. One form sets the interview up:
 
-- **Original interview.** The interviewer follows a prompt from the Lab's prompt library, says its
-  closing message and ends the interview.
-- **Dedicated Goodbye.** The interviewer follows its instructions and ends the interview. A fixed
-  closing sentence is then spoken.
-- **Questions.** The interviewer asks one question at a time from a list, moves to the next when
-  the participant has answered, and ends with the same fixed closing.
+- the instructions, from the Lab's prompt library;
+- the `finish` tool's description;
+- an optional farewell: left blank, the interview closes with no farewell; set, that exact sentence
+  is spoken once the interview ends;
+- the duration, and the closing's maximum duration.
 
-The executions:
+Without the key, the combination is disabled and names it: "Provider-led · Realtime (missing
+OPENAI_API_KEY)". With the key set:
 
-- **Realtime.** OpenAI Realtime, one speech-to-speech model. Audio goes directly between your
-  browser and OpenAI.
-- **Cascade.** Speech-to-text, a text language model and text-to-speech, run by Runtime. Your
-  browser streams audio to Runtime, and you and the interviewer take turns.
-
-A combination whose keys are missing is disabled and names them, for example "Questions · Cascade
-(missing SONIOX_API_KEY, CEREBRAS_API_KEY)". With the keys set:
-
-1. Choose a combination. Its editor shows the texts the interview starts from, which you can
-   change.
+1. Fill in the form, starting from the texts it shows, which you can change.
 2. Press Start Interview and allow the microphone.
 3. Talk with the interviewer. The interview ends when the interviewer finishes, when its time limit
    is reached, or when you press End Interview.
@@ -83,7 +69,8 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 
 - `pnpm check` runs every keyless check: the format, lint, structure and type checks, the Lab
   build, the unit tests and the stack tests. It needs no provider key and no Cloudflare account.
-- `pnpm test:lab-smoke` runs the Lab in Chromium on Runtime's stand-ins, with no provider key.
+- `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key and checks that it lists the
+  combinations as missing their key.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime. It is paid.
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. A maintainer
@@ -95,8 +82,8 @@ suite runs.
 
 - `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
   database and the local stages.
-- `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the interview engine in
-  `worker/interview/`, with the providers' clients in `worker/providers/`.
+- `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the runtime core in
+  `worker/runtime-core/`, with the providers' clients in `worker/providers/`.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
   stores what they deliver. Its database schema is in `worker/migrations/`.
 - `src/apps/lab/`: the Lab page.
@@ -105,9 +92,7 @@ suite runs.
 
 - [Runtime invariants](docs/invariants.md): the nine rules every Run keeps.
 - [Plans](docs/plans/): the active [provider-led core plan](docs/plans/m1-m2-provider-led-core.md)
-  (M1 and M2), the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md), and the
-  [runtime target design](docs/plans/runtime-target-design.md), the design of the interview engine
-  inherited from EventPulse, kept until M1.
+  (M1 and M2) and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
 - [Operations](docs/operations/): [local development](docs/operations/local-dev.md) and
   [verification](docs/operations/verification.md).
 - [Research](docs/research/README.md): dated, read-only notes carried over from EventPulse.

@@ -13,7 +13,7 @@ import {
   type ConversationInputCheck,
   type ConversationSelection,
 } from "../../shared/contracts/conversationSelection.ts";
-import { applicationStartupBudgetMs as labStartupBudgetMs } from "../../shared/contracts/interviewLifecyclePolicy.ts";
+import { applicationStartupBudgetMs as labStartupBudgetMs } from "../../shared/contracts/runtimeLifecyclePolicy.ts";
 import type { LabRouteRefused, LabRunStart, LabRunStop } from "../../shared/contracts/labApi.ts";
 import type {
   RuntimeConnectionExchange,

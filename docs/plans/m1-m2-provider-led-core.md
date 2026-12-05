@@ -1,6 +1,10 @@
 # Provider-led core (M0, M1, M2)
 
-Status: M0, the cutover from EventPulse, is done. M1 is next. M1 and M2 are not built yet.
+Status: M0 is done. M1's VoiceFlare scope (items 1–8 under
+[#13](https://github.com/meaningfool/voiceflare/issues/13)) landed in PRs #20–#25, with post-review
+follow-ups [#26](https://github.com/meaningfool/voiceflare/issues/26) and
+[#27](https://github.com/meaningfool/voiceflare/issues/27) open before the one-time port back to
+EventPulse (item 9). M2 is not built yet.
 
 M0, M1 and M2 introduce **no runtime-led concepts**. They establish a clean, tested, provider-led
 runtime on voiceflare. Do not add speculative hooks for post-M2 features during these milestones;
@@ -15,8 +19,8 @@ milestone keeps the [runtime invariants](../invariants.md).
   core ports back to EventPulse once. EventPulse stays Realtime-only after that. Any sync after M2
   is optional and not assumed.
 - **Core names drop "interview" in M1**, before the port-back, since voiceflare covers more than
-  interviews: for example `worker/interview/` becomes `worker/runtime-core/`. The lint plugin is
-  already `tools/oxlint/runtime-core/`.
+  interviews: for example the core's folder is `worker/runtime-core/`, like its lint plugin,
+  `tools/oxlint/runtime-core/`.
 - **Local secrets stay in `.dev.vars`**, managed with `pnpm keys`. Varlock was dropped.
 
 ---
@@ -66,45 +70,53 @@ Goal: shrink the core down to a clean, minimal provider-led Realtime runtime and
 EventPulse once. See [m1-provider-led-core.md](m1-provider-led-core.md) for M1's boundary shape,
 chosen slices, and refinement decisions.
 
-1. **One provider-led set-up.**
-   - Merge Original and Goodbye into one set-up contract: `instructions`, `finish` tool
-     description, optional `farewell`, and `maximumClosingDurationMs` (default 45 s). No backward
-     compatibility with the old contracts.
-2. **Delete Cascade from the core.**
+1. **One provider-led set-up** (done in [#16](https://github.com/meaningfool/voiceflare/issues/16)).
+   - Merge Original and Goodbye into one set-up contract (`provider-led-input/v1`): `instructions`,
+     `finishToolDescription` (tool `finish`), `durationMs`, optional `farewell`, and optional
+     `maximumClosingDurationMs` (default 45 s). No backward compatibility with the old contracts.
+2. **Delete Cascade from the core** (done in
+   [#14](https://github.com/meaningfool/voiceflare/issues/14)).
    - Remove Cascade execution, Cascade providers, Cascade stand-ins, Lab Cascade panel, catalog
      entries, and Cascade tests.
-   - The keyless Lab smoke test and the stack tests run their interviews on Runtime's Cascade
-     stand-ins today. Deleting them removes that keyless path, so this step settles how those tests
-     keep running without a provider key.
-3. **Delete capability layer and unused preemptive machinery.**
+   - The Alchemy stack tests run keyless on a local-only fake Realtime driver, and the Chromium Lab
+     smoke test verifies boot, catalog, and missing `OPENAI_API_KEY` state without WebRTC.
+3. **Delete capability layer and unused preemptive machinery** (done in
+   [#15](https://github.com/meaningfool/voiceflare/issues/15)).
    - Remove `capabilities/`, per-capability conformance tests, `requires`, `View<Caps>`,
      `held_reply`, live `verbatim_sentence`, and the unused `tasks/` runner (`tasks/runner.ts`,
      `host/tasks.ts`).
-4. **Retire old Questions.**
+4. **Retire old Questions** (done in [#15](https://github.com/meaningfool/voiceflare/issues/15)).
    - Delete `designs/questions/`, its Lab preset, and catalog entry.
-5. **Simplify Realtime execution.**
+5. **Simplify Realtime execution** (done in
+   [#15](https://github.com/meaningfool/voiceflare/issues/15)).
    - Remove `moveProcedure`, `suppressed` turns, and cutting `speak` (`inFlight: "cut"`). Keep
      `reply`, `closing`, and `X2` cancellation for the finish hand-off only.
-6. **Fix [#10](https://github.com/meaningfool/voiceflare/issues/10).**
+6. **Fix [#10](https://github.com/meaningfool/voiceflare/issues/10)** (done in
+   [#10](https://github.com/meaningfool/voiceflare/issues/10), follow-up fixes in
+   [#26](https://github.com/meaningfool/voiceflare/issues/26)).
    - Accept OpenAI Realtime WebRTC's server-side audio-clear behavior (keeping browser microphone
      switch-off as Realtime WebRTC's audio-continuity protection and Runtime's phantom-turn
      suppression), fix Runtime's Record so unexpected `output_audio_buffer.cleared` or
      `conversation.item.truncated` events mark the reply `cut: true` without overwriting streamed
      text, and clarify Invariant 8 in [invariants.md](../invariants.md) accordingly.
-   - Update the known-gap test "4. Interruption not allowed ignores leaked speech (known gap #10)" to
-     verify zero counted participant turns and `cut: true` on OpenAI truncation, pass it on OpenAI
+   - Update the known-gap test "4. Interruption not allowed ignores leaked speech" to verify zero
+     counted participant turns and truthful `cut: true` on OpenAI truncation, pass it on OpenAI
      Realtime, drop its `@known-gap` tag, and return it to the default voice run.
-7. **Neutral core naming.**
-   - Rename `worker/interview/` and core internal "interview" references to a neutral runtime name
-     before the port-back. The overrides in `.oxlintrc.json` name the folder and its pieces, so
-     they move with it.
-   - Clean up the comments in `worker/interview/` during the rename, and the same leftovers
-     elsewhere in `worker/` and in `scripts/check-effect-diagnostics.ts`: references to EventPulse's
-     earlier runtime and to its application code, neither of which voiceflare has.
-8. **Retire the runtime target design.**
-   - Delete `docs/plans/runtime-target-design.md` together with the `Plan:` header comments in
-     `worker/interview/` that point to it (106 files today), and update the other files that link
-     to it. Until then it stays, so those links resolve.
+7. **Neutral core naming** (done in [#17](https://github.com/meaningfool/voiceflare/issues/17)).
+   - The core lives in `worker/runtime-core/`, with its overrides in `.oxlintrc.json`; its
+     diagnostics are `run.*`, and its Record's speaker is `agent`.
+   - The comments in the core's modules, elsewhere in `worker/` and in
+     `scripts/check-effect-diagnostics.ts` no longer refer to EventPulse's earlier runtime or to
+     its application code, neither of which voiceflare has. The test suite audit
+     ([#18](https://github.com/meaningfool/voiceflare/issues/18), second pass in
+     [#27](https://github.com/meaningfool/voiceflare/issues/27)) removed its last two traces: the
+     tests' comparisons with it, and the code that ended a Run it stored in a Durable Object,
+     which no voiceflare object holds. The port back to EventPulse (step 9) decides whether
+     EventPulse still needs that code.
+8. **Retire the runtime target design** (done in
+   [#17](https://github.com/meaningfool/voiceflare/issues/17)).
+   - The design inherited from EventPulse is deleted, together with the header comments in the
+     core that pointed to it. It stays readable at the `alchemy-cutover-baseline` tag.
 9. **One-time port back to EventPulse.**
    - Port M1's clean provider-led Realtime core into EventPulse and verify EventPulse's Realtime
      voice gate passes.

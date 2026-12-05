@@ -83,7 +83,7 @@ describe("Lab run store", () => {
           {
             role: "conversationAgent",
             text: "How did it go?",
-            step: "interviewing",
+            step: "conversation",
             outputId: "reply-1",
             replyId: "resp_1",
             cut: false,
@@ -92,7 +92,7 @@ describe("Lab run store", () => {
           {
             role: "participant",
             text: "It worked.",
-            step: "interviewing",
+            step: "conversation",
             commitId: "item_1",
             ignored: false,
           },
@@ -189,7 +189,7 @@ describe("Lab run store", () => {
     const reply = {
       role: "conversationAgent",
       text: "How did it go?",
-      step: "interviewing",
+      step: "conversation",
       outputId: "reply-1",
       replyId: null,
       cut: false,

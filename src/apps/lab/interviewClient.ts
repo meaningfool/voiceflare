@@ -4,9 +4,9 @@ import type { LabRunEndReason } from "./data/labRunStore";
 import type { Transcript, TranscriptCompletionReviewStatus } from "../../shared/browser/transcript";
 
 /**
- * What both Lab clients offer, the Realtime client and the Cascade client: the Lab page starts,
- * follows and ends an interview through this contract alone. Each client adds its own execution
- * settings to `LabInterviewConfig`.
+ * What a Lab client offers, as the Realtime client does: the Lab page starts, follows and ends
+ * an interview through this contract alone. A client adds its own execution settings to
+ * `LabInterviewConfig`.
  */
 export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
@@ -17,18 +17,16 @@ export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" 
 export type LabInterruption = "allowed" | "not_allowed";
 
 /**
- * The participant's language for the run: the Start's `language`, which speech recognition uses
- * on every execution, and speech output too on Cascade.
+ * The participant's language for the run: the Start's `language`, which speech recognition uses.
  */
 export type LabLanguage = "en" | "fr";
 
 /** The interview a Lab client starts: the selected Conversation's fields and the run's limits. */
 export type LabInterviewConfig = {
   instructions: string;
-  finishInterviewDescription?: string | undefined;
-  questionPrompts?: readonly string[] | undefined;
-  nextQuestionDescription?: string | undefined;
-  closingSentence?: string | undefined;
+  finishToolDescription?: string | undefined;
+  /** The closing's farewell; blank or absent, the closing speaks none. */
+  farewell?: string | undefined;
   maximumClosingDurationMs?: number | undefined;
   selection?: ConversationSelection | undefined;
   maxDurationMs: number;
@@ -76,8 +74,8 @@ export type LabInterviewNotice = {
 
 /**
  * Runtime's accepted Conversation state (`runtime.conversation_state`): while live, the design's
- * step label, such as `interviewing` or `question-2`, and the time limit; in the closing, whether
- * it speaks a farewell, and its cutoff.
+ * step label, such as `conversation`, and the time limit; in the closing, whether it speaks a
+ * farewell, and its cutoff.
  */
 export type LabConversationState = Readonly<
   | { phase: "live"; step: string; deadlineAt: number | null }
@@ -140,7 +138,7 @@ export type LabInterviewSession = {
   getTranscriptEvidence: () => LabInterviewTranscriptEvidence;
 };
 
-/** A Lab client: the Realtime client and the Cascade client each start with their own config. */
+/** A Lab client, which starts with its own config, as the Realtime client does. */
 export type LabInterviewClient<Config extends LabInterviewConfig = LabInterviewConfig> = {
   start: (request: LabInterviewStartRequest<Config>) => Promise<LabInterviewSession>;
 };

@@ -2,7 +2,7 @@
  * The deliveries every application Runtime delivers to answers, over the RPC methods of the
  * Worker Runtime binds for it (`worker/runtimeApplicationDelivery.ts`): typed values both ways,
  * with the application's refusal and a call it never answered as typed failures. No deadline
- * crosses a call: Runtime's delivery bounds its own wait (`worker/interview/host/delivery.ts`).
+ * crosses a call: Runtime's delivery bounds its own wait (`worker/runtime-core/host/delivery.ts`).
  */
 import { Data, type Effect } from "effect";
 import type { ApplicationStartupDisposition } from "../shared/contracts/applicationStartup.ts";

@@ -1,157 +1,72 @@
-import { defaultFinishInterviewDescription } from "../content/presets.ts";
+import type { ProviderLedInput } from "../../../../worker/shared/contracts/providerLedInput.ts";
+import { defaultFinishToolDescription } from "../content/presets.ts";
 
 /** A field the Conversation's input requires: present and not blank. */
 function complete(text: string | undefined): text is string {
   return text !== undefined && text.trim().length > 0;
 }
 
-export function createInterviewConversationInput(
+/**
+ * The provider-led input, `provider-led-input/v1`: the instructions, the `finish` tool's
+ * description, the duration and the closing's cap, and the farewell when it is not blank. A blank
+ * farewell means none: the closing then speaks nothing of its own.
+ */
+export function createProviderLedInput(
   instructions: string | undefined,
-  finishDescription: string | undefined = defaultFinishInterviewDescription,
-  interviewingDurationMs = 300_000,
+  finishToolDescription: string | undefined = defaultFinishToolDescription,
+  durationMs = 300_000,
   maximumClosingDurationMs = 45_000,
-) {
+  farewell?: string,
+): ProviderLedInput {
   if (!complete(instructions)) throw new Error("blank_raw_instructions");
 
-  if (!complete(finishDescription)) throw new Error("blank_finish_interview_description");
-
-  return {
-    contract: "original-interview-input/v1" as const,
-    interviewingDurationMs,
+  if (!complete(finishToolDescription)) throw new Error("blank_finish_tool_description");
+  const input: ProviderLedInput = {
+    contract: "provider-led-input/v1",
+    instructions,
+    finishToolDescription,
+    durationMs,
     maximumClosingDurationMs,
-    interviewing: {
-      instructions: { kind: "literal" as const, text: instructions },
-      toolDescriptions: { finish_interview: finishDescription },
-    },
   };
+
+  return complete(farewell) ? { ...input, farewell } : input;
 }
 
-export function createGoodbyeConversationInput(
-  instructions: string | undefined,
-  finishDescription: string | undefined,
-  closingSentence: string | undefined,
-  interviewingDurationMs = 300_000,
-  maximumClosingDurationMs = 45_000,
-) {
-  if (!complete(instructions) || !complete(finishDescription) || !complete(closingSentence))
-    throw new Error("missing_goodbye_input");
-
-  return {
-    contract: "goodbye-interview-input/v1" as const,
-    interviewingDurationMs,
-    maximumClosingDurationMs,
-    interviewing: {
-      instructions: { kind: "literal" as const, text: instructions },
-      toolDescriptions: { finish_interview: finishDescription },
-    },
-    goodbye: { closingSentence },
-  };
-}
-
-export function createQuestionsConversationInput(
-  questions: readonly string[] | undefined,
-  nextDescription: string | undefined,
-  finishDescription: string | undefined,
-  closingSentence: string | undefined,
-  interviewingDurationMs = 300_000,
-  maximumClosingDurationMs = 45_000,
-) {
-  if (
-    questions === undefined ||
-    questions.length === 0 ||
-    questions.length > 16 ||
-    !questions.every(complete) ||
-    !complete(nextDescription) ||
-    !complete(finishDescription) ||
-    !complete(closingSentence)
-  )
-    throw new Error("missing_questions_input");
-
-  return {
-    contract: "questions-interview-input/v1" as const,
-    interviewingDurationMs,
-    maximumClosingDurationMs,
-    questions: questions.map((text) => ({
-      instructions: { kind: "literal" as const, text },
-      toolDescriptions: { next_question: nextDescription, finish_interview: finishDescription },
-    })),
-    goodbye: { closingSentence },
-  };
-}
-
-/** The Lab settings a Conversation's interview input is built from. */
+/** The Lab settings a Conversation's input is built from. */
 export type LabInterviewInputFields = Readonly<{
   instructions?: string | undefined;
-  finishInterviewDescription?: string | undefined;
-  questionPrompts?: readonly string[] | undefined;
-  nextQuestionDescription?: string | undefined;
-  closingSentence?: string | undefined;
+  finishToolDescription?: string | undefined;
+  /** The closing's farewell; blank or absent, the closing speaks none. */
+  farewell?: string | undefined;
   maximumClosingDurationMs?: number | undefined;
-  /** The interviewing duration. */
+  /** The conversation's duration, before its closing. */
   maxDurationMs: number;
 }>;
 
-export type LabInterviewInput =
-  | ReturnType<typeof createInterviewConversationInput>
-  | ReturnType<typeof createGoodbyeConversationInput>
-  | ReturnType<typeof createQuestionsConversationInput>;
+export type LabInterviewInput = ProviderLedInput;
 
-/** One Conversation's interview-input builder, which both Lab clients and its Lab editor use. */
+/** One Conversation's input builder, which the Lab client and its Lab editor use. */
 export type LabInterviewInputBuilder = Readonly<{
   /** The input format the builder makes, which the Conversation's catalog entries accept. */
   inputContract: LabInterviewInput["contract"];
-  /**
-   * Whether the Conversation's closing says a Goodbye sentence. Every Conversation's closing has
-   * its own maximum duration, after interviewing time.
-   */
-  closesWithGoodbye: boolean;
   /** The Conversation's input; incomplete fields are refused with a clear error, never filled. */
   build(fields: LabInterviewInputFields): LabInterviewInput;
 }>;
 
-export const originalInterviewInputBuilder: LabInterviewInputBuilder = {
-  inputContract: "original-interview-input/v1",
-  closesWithGoodbye: false,
+export const providerLedInputBuilder: LabInterviewInputBuilder = {
+  inputContract: "provider-led-input/v1",
   build: (fields) =>
-    createInterviewConversationInput(
+    createProviderLedInput(
       fields.instructions,
-      fields.finishInterviewDescription,
+      fields.finishToolDescription,
       fields.maxDurationMs,
       fields.maximumClosingDurationMs,
-    ),
-};
-
-export const goodbyeInterviewInputBuilder: LabInterviewInputBuilder = {
-  inputContract: "goodbye-interview-input/v1",
-  closesWithGoodbye: true,
-  build: (fields) =>
-    createGoodbyeConversationInput(
-      fields.instructions,
-      fields.finishInterviewDescription,
-      fields.closingSentence,
-      fields.maxDurationMs,
-      fields.maximumClosingDurationMs,
-    ),
-};
-
-export const questionsInterviewInputBuilder: LabInterviewInputBuilder = {
-  inputContract: "questions-interview-input/v1",
-  closesWithGoodbye: true,
-  build: (fields) =>
-    createQuestionsConversationInput(
-      fields.questionPrompts,
-      fields.nextQuestionDescription,
-      fields.finishInterviewDescription,
-      fields.closingSentence,
-      fields.maxDurationMs,
-      fields.maximumClosingDurationMs,
+      fields.farewell,
     ),
 };
 
 const labInterviewInputBuilders: ReadonlyMap<string, LabInterviewInputBuilder> = new Map([
-  ["original-interview", originalInterviewInputBuilder],
-  ["goodbye-interview", goodbyeInterviewInputBuilder],
-  ["questions-interview", questionsInterviewInputBuilder],
+  ["provider-led", providerLedInputBuilder],
 ]);
 
 /** The selected Conversation's builder, or `undefined` when Lab has none for it. */

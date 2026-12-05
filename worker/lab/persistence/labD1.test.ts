@@ -85,7 +85,7 @@ describe("Lab D1 persistence", () => {
 
   it("reads a saved Start request only when it carries the admitted selection and inputs", async () => {
     const selection = {
-      conversation: { id: "original-interview", version: 1 },
+      conversation: { id: "provider-led", version: 1 },
       execution: { id: "realtime", version: 1 },
     };
 
@@ -93,7 +93,7 @@ describe("Lab D1 persistence", () => {
       profile: "realtime-v1",
       connection: { exchangeId: "start", input: { sdp: "private-offer" } },
       selection,
-      agentInput: { contract: "original-interview-input/v1" },
+      agentInput: { contract: "provider-led-input/v1" },
     };
 
     const readSaved = async (attemptId: string, requestJson: string) => {
@@ -112,7 +112,7 @@ describe("Lab D1 persistence", () => {
     ).resolves.toEqual({
       profile: "realtime-v1",
       selection,
-      agentInput: { contract: "original-interview-input/v1" },
+      agentInput: { contract: "provider-led-input/v1" },
     });
     const { selection: _selection, ...missingSelection } = saved;
 
@@ -142,7 +142,7 @@ describe("Lab D1 persistence", () => {
     const reply = {
       role: "conversationAgent",
       text: "What surprised you?",
-      step: "interviewing",
+      step: "conversation",
       outputId: "reply-1",
       replyId: "resp_1",
       cut: false,

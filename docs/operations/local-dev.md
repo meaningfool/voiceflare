@@ -6,7 +6,7 @@ stages and their state. What each check covers is in [verification](verification
 ## Setup
 
 The README's [What you need](../../README.md#what-you-need) lists the prerequisites: Node 24,
-pnpm 10, a browser with a microphone and the provider keys. Two more points:
+pnpm 10, a browser with a microphone and an OpenAI key. Two more points:
 
 - **Node 24 for every command.** CI runs on Node 24 too. With an older default `node`, put Node 24
   first on your `PATH` for every `pnpm` command, the commit hook included.
@@ -19,16 +19,21 @@ to approve.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 
-Real interviews need provider keys; the [README](../../README.md#what-you-need) lists which
-combination needs which.
+Real interviews need OpenAI's key, `OPENAI_API_KEY`, the only provider key Runtime reads
+(`runtimeSecretNames` in `stack/environment.ts`).
 
-`pnpm dev` first asks for each provider key it has not saved yet. Type or paste a key, or press
-Enter to skip it; input is hidden. The keys are saved in `.dev.vars`, which git ignores; never
-commit it. A skipped key is not asked for again. Runtime reads its keys only from `.dev.vars`, not
-from your shell's environment.
+`pnpm dev` first asks for `OPENAI_API_KEY` if it has not saved it yet. Type or paste it, or press
+Enter to skip it; input is hidden. It is saved in `.dev.vars`, which git ignores; never commit it.
+A skipped key is not asked for again. Runtime reads its key only from `.dev.vars`, not from your
+shell's environment.
 
-`pnpm keys` changes the saved keys, and `pnpm keys SONIOX_API_KEY` changes only that one. Press
-Enter to keep a key as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
+`pnpm keys` changes the saved key; `pnpm keys OPENAI_API_KEY` does the same. Press Enter to keep
+it as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
+
+Cascade, the execution that also read `SONIOX_API_KEY`, `GRADIUM_API_KEY` and `CEREBRAS_API_KEY`,
+is retired. Those keys stay in `.dev.vars` as they are, untouched on disk: neither `pnpm dev` nor
+`pnpm keys` asks for, binds or removes them. Delete their lines yourself if you no longer want
+them.
 
 The live voice suite is the one exception: `pnpm test:voice` takes `OPENAI_API_KEY` from the
 environment first, and from `.dev.vars` otherwise.

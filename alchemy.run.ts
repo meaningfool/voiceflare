@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import { runtimeDefines, runtimeSecretNames, stageVariables } from "./stack/environment.ts";
 import { RuntimeStageBindings } from "./stack/runtime.ts";
 import { physicalName, stackName } from "./stack/stages.ts";
@@ -24,42 +23,11 @@ export { physicalName };
 
 const flag = (name: string) => Config.Boolean(name).pipe(Config.withDefault(false));
 
-/** A JSON setting decoded with `schema`, when the environment sets it. */
-const jsonSetting = <A>(name: string, schema: Schema.Codec<A, string>) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed<A | undefined>(undefined),
-        onSome: (value) => Effect.orDie(Schema.decodeEffect(schema)(value)),
-      }),
-    ),
-  );
-
-const Phrase = Schema.Struct({
-  text: Schema.String,
-  startSeconds: Schema.Finite,
-  endSeconds: Schema.Finite,
-});
-
-const Utterances = Schema.Struct({
-  text: Schema.String,
-  durationSeconds: Schema.Finite,
-  segments: Phrase.pipe(Schema.Array, Schema.optionalKey),
-}).pipe(Schema.Array, Schema.fromJsonString);
-
 /** Runtime's build constants, from the variables the stage's caller sets (stack/environment.ts). */
 const localDefines = Effect.gen(function* () {
-  const cascadeStandIns = yield* flag(stageVariables.cascadeStandIns);
-
   return runtimeDefines({
-    cascadeStandIns,
-    cascadeStandInUtterances: cascadeStandIns
-      ? yield* jsonSetting(stageVariables.cascadeStandInUtterances, Utterances)
-      : undefined,
-    gate: {
-      noTools: yield* flag(stageVariables.gateNoTools),
-      suppliedNextQuestion: yield* flag(stageVariables.gateSuppliedNextQuestion),
-    },
+    realtimeStandIn: yield* flag(stageVariables.realtimeStandIn),
+    gate: { noTools: yield* flag(stageVariables.gateNoTools) },
   });
 });
 

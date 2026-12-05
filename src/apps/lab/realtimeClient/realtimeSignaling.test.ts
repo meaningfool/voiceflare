@@ -1,13 +1,11 @@
 import { Schema } from "effect";
 import { describe, expect, it, vi } from "vitest";
-import { createInterviewConversationInput } from "../data/conversationPresets";
+import { createProviderLedInput } from "../data/conversationPresets";
 import { sentRequest } from "../testing/sentRequest";
 
 import { readVitestAsymmetricMatcher } from "@/test/domTestSetup";
 
 import {
-  LAB_RUN_ID_HEADER,
-  LAB_RUN_STARTED_AT_HEADER,
   buildRuntimeEventsUrl,
   getProviderCallId,
   readRuntimeCompletion,
@@ -32,15 +30,15 @@ describe("Realtime signaling helpers", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("answer", {
         headers: {
-          [LAB_RUN_ID_HEADER]: "lab_replacement",
-          [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+          "X-Lab-Run-Id": "lab_replacement",
+          "X-Lab-Run-Started-At": "1700000000000",
         },
       }),
     );
 
     await expect(
       signalRealtimeCall({
-        agentInput: createInterviewConversationInput("  Ask why  "),
+        agentInput: createProviderLedInput("  Ask why  "),
         endpointBaseUrl: "https://lab.test",
         offerSdp: "v=0",
         attemptId: "2e949a49-15d5-49c3-8d82-5e7fc0f71fb5",
@@ -98,8 +96,8 @@ describe("Realtime signaling helpers", () => {
         },
         {
           headers: {
-            [LAB_RUN_ID_HEADER]: "lab_123",
-            [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+            "X-Lab-Run-Id": "lab_123",
+            "X-Lab-Run-Started-At": "1700000000000",
           },
         },
       );
@@ -108,7 +106,7 @@ describe("Realtime signaling helpers", () => {
     const start = signalRealtimeCall({
       endpointBaseUrl: "http://127.0.0.1:8795",
       offerSdp: "v=0",
-      agentInput: createInterviewConversationInput("  Ask why  ", undefined, 60_000),
+      agentInput: createProviderLedInput("  Ask why  ", undefined, 60_000),
       reasoningEffort: "high",
       executionSettings: settings,
       fetchImpl,
@@ -128,17 +126,15 @@ describe("Realtime signaling helpers", () => {
     });
     expect(sent.body).toEqual({
       selection: {
-        conversation: { id: "original-interview", version: 1 },
+        conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
       agentInput: {
-        contract: "original-interview-input/v1",
-        interviewingDurationMs: 60_000,
+        contract: "provider-led-input/v1",
+        instructions: "  Ask why  ",
+        finishToolDescription: readVitestAsymmetricMatcher(expect.any(String)),
+        durationMs: 60_000,
         maximumClosingDurationMs: 45_000,
-        interviewing: {
-          instructions: { kind: "literal", text: "  Ask why  " },
-          toolDescriptions: { finish_interview: readVitestAsymmetricMatcher(expect.any(String)) },
-        },
       },
       profile: "realtime-v1",
       connection: {
@@ -188,8 +184,8 @@ describe("Realtime signaling helpers", () => {
           },
           {
             headers: {
-              [LAB_RUN_ID_HEADER]: "lab_123",
-              [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+              "X-Lab-Run-Id": "lab_123",
+              "X-Lab-Run-Started-At": "1700000000000",
             },
           },
         );
@@ -197,7 +193,7 @@ describe("Realtime signaling helpers", () => {
 
       await expect(
         signalRealtimeCall({
-          agentInput: createInterviewConversationInput("  Ask why  "),
+          agentInput: createProviderLedInput("  Ask why  "),
           endpointBaseUrl: "http://127.0.0.1:8795",
           offerSdp: "v=0",
           fetchImpl,
@@ -219,14 +215,14 @@ describe("Realtime signaling helpers", () => {
           },
         }),
         {
-          headers: { [LAB_RUN_ID_HEADER]: "lab_123", [LAB_RUN_STARTED_AT_HEADER]: "1700000000000" },
+          headers: { "X-Lab-Run-Id": "lab_123", "X-Lab-Run-Started-At": "1700000000000" },
         },
       ),
     );
 
     await expect(
       signalRealtimeCall({
-        agentInput: createInterviewConversationInput("  Ask why  "),
+        agentInput: createProviderLedInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "v=0",
         fetchImpl,
@@ -241,7 +237,7 @@ describe("Realtime signaling helpers", () => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(
       signalRealtimeCall({
-        agentInput: createInterviewConversationInput("  Ask why  "),
+        agentInput: createProviderLedInput("  Ask why  "),
         endpointBaseUrl: "",
         offerSdp: "v=0",
         fetchImpl,
@@ -280,8 +276,8 @@ describe("Realtime signaling helpers", () => {
         {
           status: 503,
           headers: {
-            [LAB_RUN_ID_HEADER]: "lab_123",
-            [LAB_RUN_STARTED_AT_HEADER]: "1700000000000",
+            "X-Lab-Run-Id": "lab_123",
+            "X-Lab-Run-Started-At": "1700000000000",
           },
         },
       ),
@@ -289,7 +285,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
-        agentInput: createInterviewConversationInput("  Ask why  "),
+        agentInput: createProviderLedInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "offer-sdp",
         fetchImpl,

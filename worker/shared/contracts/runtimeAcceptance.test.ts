@@ -1,29 +1,14 @@
 import { describe, expect, it } from "vitest";
-import {
-  decodeRuntimeAcceptanceRequest,
-  decodeRuntimeAcceptanceResponse,
-} from "./runtimeAcceptance.ts";
+import { decodeRuntimeAcceptanceResponse } from "./runtimeAcceptance.ts";
 
 describe("acceptance HTTP consumer contracts", () => {
-  it("returns owned request and both finite response variants", () => {
-    expect(decodeRuntimeAcceptanceRequest({ runId: "attempt" })).toEqual({ runId: "attempt" });
-
+  it("returns both finite response variants", () => {
     for (const acceptance of ["accepted", "not_accepted"]) {
       expect(decodeRuntimeAcceptanceResponse({ runId: "attempt", acceptance })).toEqual({
         runId: "attempt",
         acceptance,
       });
     }
-  });
-  it.each([
-    {},
-    { runId: 42 },
-    { runId: { value: "attempt" } },
-    { runId: "" },
-    { runId: "attempt", extra: true },
-    Object.create({ runId: "attempt" }),
-  ])("rejects invalid request %j", (value) => {
-    expect(() => decodeRuntimeAcceptanceRequest(value)).toThrow();
   });
   it.each([
     {},
@@ -47,10 +32,5 @@ describe("acceptance HTTP consumer contracts", () => {
       runId: "attempt",
       acceptance: "accepted",
     });
-    expect(
-      decodeRuntimeAcceptanceRequest(
-        Object.assign(Object.create({ extra: true }), { runId: "attempt" }),
-      ),
-    ).toEqual({ runId: "attempt" });
   });
 });

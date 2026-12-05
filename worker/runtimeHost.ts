@@ -2,8 +2,8 @@
 // with the combinations it declares (`worker/runtime.ts`). The classes are
 // `worker/runtimeController.ts`.
 //
-// Each Run controller instance hosts one Run (`worker/interview/host/hostLayer.ts`) and serves its
-// operations as typed RPC methods (`worker/interview/host/operations.ts`); its `fetch` serves only
+// Each Run controller instance hosts one Run (`worker/runtime-core/host/hostLayer.ts`) and serves its
+// operations as typed RPC methods (`worker/runtime-core/host/operations.ts`); its `fetch` serves only
 // the browser's media attachment upgrade. The host keeps its own clock and the object's one native
 // alarm, through the `alarm` handler, and registers no Alchemy callback.
 //
@@ -23,9 +23,9 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { runtimeProps } from "../stack/runtime.ts";
-import type { RuntimeDeclaration } from "./interview/host/declaration.ts";
-import { hostLayer, openHost, type HostLayers } from "./interview/host/hostLayer.ts";
-import type { HostEnvironment } from "./interview/host/services.ts";
+import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
+import { hostLayer, openHost, type HostLayers } from "./runtime-core/host/hostLayer.ts";
+import type { HostEnvironment } from "./runtime-core/host/services.ts";
 import { Lab } from "./labWorker.ts";
 import type { ApplicationCallbacks } from "./runtime/applicationCallbacks.ts";
 import type { RuntimeKeys } from "./runtime/types.ts";

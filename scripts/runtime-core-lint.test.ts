@@ -15,9 +15,9 @@ const checkedRules = new Set([imports, globals, state]);
 type FixtureLine = readonly [code: string, rules: readonly string[]];
 
 /**
- * Fixture modules for the lint policy's fence around the core under `worker/interview/` and its
- * import rules (docs/plans/runtime-target-design.md#code-structure), linted with the repository's
- * `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none passes them all.
+ * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/` and its
+ * import rules (docs/operations/verification.md), linted with the repository's `.oxlintrc.json`.
+ * Each line lists the checked rules it breaks; a line with none passes them all.
  *
  * The import rules are `no-restricted-imports` patterns, one override per piece. They fail open:
  * oxlint keeps only the last matching override's patterns for a file, and a `!` pattern that
@@ -26,14 +26,14 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
-    "worker/interview/lifecycle/lifecycle.ts",
+    "worker/runtime-core/lifecycle/lifecycle.ts",
     [
       ['import { Effect } from "effect";', []],
       ['import { phases } from "./phases.ts";', []],
       ['import type { Callback } from "../../shared/runtimeControllerCallback.ts";', []],
-      ['import { margin } from "../../shared/contracts/interviewLifecyclePolicy.ts";', []],
-      // lifecycle/ imports nothing from capabilities/, executions/, tasks/ or designs/.
-      ['import { automaticReply } from "../capabilities/automaticReply.ts";', [imports]],
+      ['import { margin } from "../../shared/contracts/runtimeLifecyclePolicy.ts";', []],
+      // lifecycle/ imports nothing from executions/ or designs/.
+      ['import { providerLed } from "../designs/providerLed/design.ts";', [imports]],
       // The core does no I/O: not through host/, a driver, a package other than effect or Cloudflare.
       ['import { store } from "../host/store.ts";', [imports]],
       ['import { hangUpCall } from "../executions/realtime/driver.ts";', [imports]],
@@ -45,135 +45,110 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { fakeClock } from "../run/clock.testing.ts";', [imports]],
       ["export let passes = 0;", [state]],
       ["export const now = () => Date.now();", [globals]],
-      ["export const all = [Effect, phases, margin, automaticReply, store, hangUpCall];", []],
+      ["export const all = [Effect, phases, margin, providerLed, store, hangUpCall];", []],
       ["export const more = [Schema, env, withDeadline, fakeClock];", []],
       ["export type Types = Callback | LabRun;", []],
     ],
   ],
   [
-    "worker/interview/record/record.ts",
+    "worker/runtime-core/record/record.ts",
     [
-      ['import { runTasks } from "../tasks/runner.ts";', [imports]],
-      ["export const record = runTasks;", []],
+      ['import { carryOut } from "../executions/realtime/carryOut.ts";', [imports]],
+      ["export const record = carryOut;", []],
     ],
   ],
   [
-    "worker/interview/capabilities/automaticReply.ts",
-    [
-      ['import { pass } from "../run/pass.ts";', []],
-      // capabilities/ imports neither designs nor executions, types included.
-      ['import { design } from "../designs/api/design.ts";', [imports]],
-      ['import type { Events } from "../executions/contract/events.ts";', [imports]],
-      ["export const automaticReply = [pass, design];", []],
-      ["export type Reply = Events;", []],
-    ],
-  ],
-  [
-    "worker/interview/tasks/runner.ts",
-    [
-      ['import type { Design } from "../designs/api/design.ts";', []],
-      ['import { phases } from "../lifecycle/phases.ts";', [imports]],
-      ['import { questions } from "../designs/questions/design.ts";', [imports]],
-      ["export const runTasks = [phases, questions];", []],
-      ["export type Task = Design;", []],
-    ],
-  ],
-  [
-    "worker/interview/run/pass.ts",
+    "worker/runtime-core/run/pass.ts",
     [
       ['import { design } from "../designs/api/design.ts";', []],
       ['import { lifecycle } from "../lifecycle/lifecycle.ts";', []],
       ['import { carryOut } from "../executions/realtime/carryOut.ts";', []],
       // Only catalog.ts imports individual designs.
-      ['import { goodbye } from "../designs/goodbye/design.ts";', [imports]],
-      ["export const pass = [design, lifecycle, carryOut, goodbye];", []],
+      ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
+      ["export const pass = [design, lifecycle, carryOut, otherDesign];", []],
     ],
   ],
   [
-    "worker/interview/catalog.ts",
+    "worker/runtime-core/catalog.ts",
     [
-      ['import { original } from "./designs/original/design.ts";', []],
+      ['import { providerLed } from "./designs/providerLed/design.ts";', []],
       ['import type { RuntimeStart } from "../shared/contracts/runtimeStart.ts";', []],
       ['import { decodeStart } from "../shared/contracts/runtimeStart.ts";', [imports]],
       ['import { hostLayer } from "./host/hostLayer.ts";', [imports]],
-      ["export const catalog = [original, decodeStart, hostLayer];", []],
+      ["export const catalog = [providerLed, decodeStart, hostLayer];", []],
       ["export type Start = RuntimeStart;", []],
     ],
   ],
   [
-    "worker/interview/designs/original/design.ts",
+    "worker/runtime-core/designs/providerLed/design.ts",
     [
-      // A design imports only designs/api/ and capabilities/.
+      // A design imports only designs/api/.
       ['import { proposal } from "../api/proposal.ts";', []],
-      ['import { automaticReply } from "../../capabilities/automaticReply.ts";', []],
-      ['import { goodbye } from "../goodbye/design.ts";', [imports]],
-      ['import { cascadeExecution } from "../../executions/cascade/performer.ts";', [imports]],
+      ['import { otherDesign } from "../other/design.ts";', [imports]],
+      ['import { realtimeExecution } from "../../executions/realtime/performer.ts";', [imports]],
       ['import { Effect } from "effect";', [imports]],
       ['import type { RuntimeStart } from "../../../shared/contracts/runtimeStart.ts";', [imports]],
-      [
-        "export const original = [proposal, automaticReply, goodbye, cascadeExecution, Effect];",
-        [],
-      ],
+      ["export const providerLed = [proposal, otherDesign, realtimeExecution, Effect];", []],
       ["export type Start = RuntimeStart;", []],
     ],
   ],
   [
-    "worker/interview/designs/api/design.ts",
+    "worker/runtime-core/designs/api/design.ts",
     [
       ['import { Effect } from "effect";', []],
-      ['import { margin } from "../../../shared/contracts/interviewLifecyclePolicy.ts";', []],
-      ['import { questions } from "../questions/design.ts";', [imports]],
-      ['import { original } from "../../designs/original/design.ts";', [imports]],
-      ["export const design = [Effect, margin, questions, original];", []],
+      ['import { margin } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";', []],
+      ['import { otherDesign } from "../other/design.ts";', [imports]],
+      ['import { providerLed } from "../../designs/providerLed/design.ts";', [imports]],
+      ["export const design = [Effect, margin, otherDesign, providerLed];", []],
     ],
   ],
   [
-    "worker/interview/executions/cascade/carryOut.ts",
+    "worker/runtime-core/executions/realtime/carryOut.ts",
     [
-      // An execution imports its contract and capabilities/; only its driver reaches providers.
+      // An execution imports only its contract; only its driver reaches providers.
       ['import type { Events } from "../contract/events.ts";', []],
-      ['import { automaticReply } from "../../capabilities/automaticReply.ts";', []],
       ['import { translate } from "./translate.ts";', []],
-      ['import { realtimeState } from "../realtime/state.ts";', [imports]],
+      // Nor does it import another execution.
+      ['import { otherState } from "../other/state.ts";', [imports]],
       ['import { phases } from "../../lifecycle/phases.ts";', [imports]],
-      ['import { startCascade } from "./driver.ts";', [imports]],
-      ['import { connect } from "../../../providers/cascade/connection.ts";', [imports]],
-      ["export const carryOut = [automaticReply, translate, realtimeState, phases];", []],
-      ["export const more = [startCascade, connect];", []],
+      ['import { startRealtime } from "./driver.ts";', [imports]],
+      ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', [imports]],
+      ["export const carryOut = [translate, otherState, phases];", []],
+      ["export const more = [startRealtime, connect];", []],
       ["export type Carried = Events;", []],
     ],
   ],
   [
-    "worker/interview/executions/cascade/driver.ts",
+    "worker/runtime-core/executions/realtime/driver.ts",
     [
-      ['import { connect } from "../../../providers/cascade/connection.ts";', []],
-      ['import { decodeMedia } from "../../../shared/contracts/cascadeMedia.ts";', []],
+      ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', []],
+      ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
       ['import { carryOut } from "./carryOut.ts";', []],
-      ['import { realtimeState } from "../realtime/state.ts";', [imports]],
+      ['import { otherState } from "../other/state.ts";', [imports]],
       ['import { lab } from "../../../labWorker.ts";', [imports]],
       // The fence leaves the drivers their clock and module state.
       ["export let sockets = 0;", []],
       ["export const later = () => setTimeout(() => undefined, 1);", []],
-      ["export const startCascade = [connect, decodeMedia, carryOut, realtimeState, lab];", []],
+      ["export const startRealtime = [connect, decodeStart, carryOut, otherState, lab];", []],
     ],
   ],
   [
-    "worker/interview/host/store.ts",
+    "worker/runtime-core/host/store.ts",
     [
       ['import { lifecycle } from "../lifecycle/lifecycle.ts";', []],
       ['import { catalog } from "../catalog.ts";', []],
       ['import { deliver } from "../../runtimeHostDelivery.ts";', []],
       ['import { connect } from "../../providers/openaiRealtime/connection.ts";', []],
       ['import { controller } from "../../runtimeController.ts";', [imports]],
-      ['import { questions } from "../designs/questions/design.ts";', [imports]],
-      ['import { fakeDrivers } from "../executions/cascade/fakeDrivers.testing.ts";', [imports]],
+      ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
+      ['import { fakeDrivers } from "../executions/realtime/fakeDrivers.testing.ts";', [imports]],
       ["export let cache = 0;", []],
-      ["export const store = [lifecycle, catalog, deliver, connect, controller, questions];", []],
+      ["export const store = [lifecycle, catalog, deliver, connect, controller, otherDesign];", []],
       ["export const more = [fakeDrivers, Date.now()];", []],
     ],
   ],
   [
-    "worker/interview/run/pass.test.ts",
+    "worker/runtime-core/run/pass.test.ts",
     [
       // Tests may import any piece and keep state.
       ['import { store } from "../host/store.ts";', []],
@@ -185,33 +160,33 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     "worker/runtime.local.ts",
     [
       // Outside, only the Runtime worker's entries import the folder, and only host/.
-      ['import { hostLayer } from "./interview/host/hostLayer.ts";', []],
-      ['import { pass } from "./interview/run/pass.ts";', [imports]],
+      ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', []],
+      ['import { pass } from "./runtime-core/run/pass.ts";', [imports]],
       ["export const entry = [hostLayer, pass];", []],
     ],
   ],
   [
     "worker/runtimeHostDelivery.ts",
     [
-      ['import type { HostRun } from "./interview/host/hostRun.ts";', [imports]],
+      ['import type { HostRun } from "./runtime-core/host/hostRun.ts";', [imports]],
       ["export type Delivery = HostRun;", []],
     ],
   ],
   [
     "worker/lab.ts",
     [
-      ['import { hostLayer } from "./interview/host/hostLayer.ts";', [imports]],
+      ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', [imports]],
       ["export const lab = hostLayer;", []],
     ],
   ],
   [
     "src/lab.ts",
-    [['export const load = () => import("../worker/interview/run/pass.ts");', [imports]]],
+    [['export const load = () => import("../worker/runtime-core/run/pass.ts");', [imports]]],
   ],
   [
     "worker/runtime/testing/platformHost.ts",
     [
-      ['import { pass } from "../../interview/run/pass.ts";', []],
+      ['import { pass } from "../../runtime-core/run/pass.ts";', []],
       ["export const platformHost = pass;", []],
     ],
   ],

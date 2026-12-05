@@ -88,29 +88,6 @@ export const failedToStartResultSchema = Schema.Struct({
 
 export type FailedToStartResult = typeof failedToStartResultSchema.Type;
 
-const decodeFailedToStartResult = Schema.decodeUnknownOption(
-  serialized(failedToStartResultSchema),
-  strict,
-);
-
-export const parseFailedToStartResult = (value: unknown): FailedToStartResult | null =>
-  Option.getOrNull(decodeFailedToStartResult(value));
-
-const runtimeStartFailureSchema = Schema.Struct({
-  error: Schema.NonEmptyString,
-  acceptance: Schema.Literals(["accepted", "not_accepted"]),
-});
-
-export type RuntimeStartFailure = typeof runtimeStartFailureSchema.Type;
-
-const decodeRuntimeStartFailure = Schema.decodeUnknownOption(
-  serialized(runtimeStartFailureSchema),
-  strict,
-);
-
-export const parseRuntimeStartFailure = (value: unknown): RuntimeStartFailure | null =>
-  Option.getOrNull(decodeRuntimeStartFailure(value));
-
 const transcriptItemRole = Schema.Literals(["participant", "conversationAgent"]);
 
 export const transcriptIncompleteReasonSchema = Schema.Union([
@@ -217,13 +194,6 @@ export const completedResultSchema = Schema.Struct({
 
 export type CompletedResult = typeof completedResultSchema.Type;
 
-export const liveTerminalResultSchema = Schema.Union([
-  interruptedResultSchema,
-  completedResultSchema,
-]);
-
-export type LiveTerminalResult = InterruptedResult | CompletedResult;
-
 export const runtimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
   interruptedResultSchema,
@@ -263,21 +233,3 @@ const decodeStoredRuntimeTerminalResult = Schema.decodeUnknownOption(
 export const parseStoredRuntimeTerminalResult = (
   value: unknown,
 ): StoredRuntimeTerminalResult | null => Option.getOrNull(decodeStoredRuntimeTerminalResult(value));
-
-const isInterrupted = (result: RuntimeTerminalResult): result is InterruptedResult =>
-  result.outcome === "interrupted";
-
-const isCompleted = (result: RuntimeTerminalResult): result is CompletedResult =>
-  result.outcome === "completed";
-
-const isLive = (result: RuntimeTerminalResult): result is LiveTerminalResult =>
-  isInterrupted(result) || isCompleted(result);
-
-export const parseInterruptedResult = (value: unknown): InterruptedResult | null =>
-  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isInterrupted));
-
-export const parseLiveTerminalResult = (value: unknown): LiveTerminalResult | null =>
-  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isLive));
-
-export const parseCompletedResult = (value: unknown): CompletedResult | null =>
-  Option.getOrNull(Option.filter(decodeRuntimeTerminalResult(value), isCompleted));

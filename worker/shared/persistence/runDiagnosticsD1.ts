@@ -4,7 +4,8 @@ import { redactSecrets } from "../http.ts";
  * The D1 capabilities the test databases implement (worker/shared/testing/d1.ts), which test
  * support writes through, and the diagnostics environment name Lab gives the Runtime's
  * Start. The Workers themselves read their databases through Effect SQL. Applications record no
- * diagnostics since #1274: each Run's log is the Runtime's (`docs/plans/runtime-diagnostics.md`).
+ * diagnostics since #1274: each Run's log is the Runtime's
+ * (`worker/runtime-core/host/diagnosticLog.ts`).
  */
 export type D1RunResultCapability = Readonly<{
   success?: boolean;

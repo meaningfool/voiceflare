@@ -36,7 +36,8 @@ research and code) and may not resolve here; follow them in EventPulse at the re
   signals, and Realtime's limits.
 - [where-the-flow-lives-2026-11-04.md](where-the-flow-lives-2026-11-04.md) (2026-11-04): Pipecat's
   frames and Flows compared with the runtime of the time, durability, and the design options that
-  led to the [runtime target design](../plans/runtime-target-design.md).
+  led to the runtime target design. M1 retired that design; it stays readable in
+  [`docs/plans/` at the `alchemy-cutover-baseline` tag](https://github.com/meaningfool/voiceflare/tree/alchemy-cutover-baseline/docs/plans).
 - [voice-agent-hard-parts.html](voice-agent-hard-parts.html) (2026-10-02): a visual explainer, to
   open in a browser, of why voice agents are hard to build, from the two connections to
   interruption, decisions and surviving a crash.

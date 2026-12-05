@@ -7,8 +7,8 @@
 // operation on a Run is refused as unavailable.
 import { makeRpcStub } from "@alchemy.run/cloudflare/Bridge";
 import { Effect } from "effect";
-import type { RuntimeDeclaration } from "../../interview/host/declaration.ts";
-import type { RunControllerMethods } from "../../interview/host/operations.ts";
+import type { RuntimeDeclaration } from "../../runtime-core/host/declaration.ts";
+import type { RunControllerMethods } from "../../runtime-core/host/operations.ts";
 import { labRuntimeMethods } from "../../runtimeLabMethods.ts";
 import { localRuntimeReads, runtimeOperations, type RunControllers } from "../../runtimeWorker.ts";
 import { RuntimeRefused, type RpcClient } from "../../shared/contracts/runtime.ts";

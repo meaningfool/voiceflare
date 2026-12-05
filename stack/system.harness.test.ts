@@ -16,6 +16,7 @@ import {
   postJson,
   request,
   runState,
+  sdpOfferLateSideConnection,
   startLabRun,
   until,
 } from "./harness.ts";
@@ -67,45 +68,45 @@ test(
 );
 
 test(
-  "a Run on the Cascade stand-ins started through Lab goes live, stops, and Lab records its result",
-  Effect.scoped(
-    Effect.gen(function* () {
-      const deployedUrls = yield* urls;
-      const run = yield* goLive(deployedUrls);
+  "a Realtime Run on the stand-in started through Lab goes live, stops, and Lab records its result",
+  Effect.gen(function* () {
+    const deployedUrls = yield* urls;
+    const run = yield* goLive(deployedUrls);
 
-      expect(run.started.status).toBe(200);
-      expect(run.mediaOpened).toBe(true);
-      expect(run.phase).toBe("live");
+    expect(run.started.status).toBe(200);
+    expect(run.phase).toBe("live");
 
-      const stopped = yield* postJson(
-        `${deployedUrls.lab}/_api/runtime/runs/${run.runId}/complete`,
-        { endReason: "participant_stopped" },
-      );
+    const stopped = yield* postJson(`${deployedUrls.lab}/_api/runtime/runs/${run.runId}/complete`, {
+      endReason: "participant_stopped",
+    });
 
-      const stored = yield* until(
-        labRun(deployedUrls.lab, run.runId),
-        (labRecord) => labRecord?.terminalResult !== undefined,
-      );
+    const stored = yield* until(
+      labRun(deployedUrls.lab, run.runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+    );
 
-      expect(stopped.status).toBe(202);
-      expect(stored?.endReason).toBe("participant_stopped");
-      expect(stored?.terminalResult).toMatchObject({
-        outcome: "completed",
-        reason: "participant_stopped",
-      });
-    }),
-  ),
+    expect(stopped.status).toBe(202);
+    expect(stored?.endReason).toBe("participant_stopped");
+    expect(stored?.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "participant_stopped",
+    });
+  }),
   60_000,
 );
 
-const Startup = Schema.Struct({ disposition: Schema.String, reason: Schema.NullOr(Schema.String) });
+const Startup = Schema.Struct({
+  disposition: Schema.String,
+  reason: Schema.NullOr(Schema.String),
+  stopRequired: Schema.Boolean,
+});
 
 test(
   "a Lab Start that Runtime refuses after Lab sent it is stopped by its startup deadline, and Lab records it failed_to_start",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
-    // An input Cascade's media connection refuses, which Runtime reads only once Lab sent the Start.
-    const { started, runId } = yield* startLabRun(lab, { unexpected: true });
+    // A malformed offer, which Runtime reads only once Lab sent the Start.
+    const { started, runId } = yield* startLabRun(lab, { sdp: "not a session description" });
 
     // Lab's startup deadline sends the required stop over Runtime's RPC method, from its
     // settlement callback; Runtime never accepted the Run, so Lab records the failed start itself.
@@ -115,27 +116,49 @@ test(
     );
 
     expect(started.status).toBe(400);
-    expect(yield* jsonBody(Refusal)(started.body)).toEqual({
-      error: "invalid_cascade_media_connection",
-    });
+    expect(yield* jsonBody(Refusal)(started.body)).toEqual({ error: "invalid_sdp_offer" });
     expect(stored?.terminalResult).toMatchObject({ outcome: "failed_to_start" });
     expect(yield* runState(runtime, runId)).toBeUndefined();
   }),
   60_000,
 );
 
+/** Runtime's records of a Run's passes: the event each pass handled and the phase it left. */
+const Diagnostics = Schema.Struct({
+  records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
+});
+
+const Pass = Schema.Struct({ event: Schema.NullOr(Schema.String), phase: Schema.String });
+
+/** The event of the pass that ended the Run's start, from Runtime's diagnostics. */
+const startEndedBy = (runtime: string, runId: string) =>
+  Effect.gen(function* () {
+    const read = yield* request(`${runtime}/_runtime/controllers/${runId}/diagnostics`);
+    const { records } = yield* jsonBody(Diagnostics)(read.body);
+
+    for (const record of records) {
+      if (record.kind !== "run.pass") continue;
+      const pass = yield* jsonBody(Pass)(record.payload);
+
+      if (pass.phase !== "starting") return pass.event;
+    }
+
+    return undefined;
+  });
+
 test(
   "a Lab Run that never goes live fails at its startup deadline, whose required stop ends it in Runtime",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
-    // Runtime accepts the Start; with no media attached, the Run never goes live.
-    const { started, runId } = yield* startLabRun(lab);
+    // Runtime accepts the Start; OpenAI opens the call's side connection late and no media is
+    // ready, so the Run stays starting. Runtime's own deadline then falls seconds after Lab's.
+    const { started, runId } = yield* startLabRun(lab, { sdp: sdpOfferLateSideConnection });
 
     expect(started.status).toBe(200);
     expect((yield* runState(runtime, runId))?.phase).not.toBe("live");
 
     // The deadline is a callback at the Start's expiry, 30 s after Lab allocated the Run: it
-    // fails the start and stops the Run, which then ends in Runtime.
+    // fails the start and sends the required stop, which ends the Run in Runtime.
     const ended = yield* until(
       runState(runtime, runId),
       (state) => state?.completion !== undefined,
@@ -144,11 +167,13 @@ test(
 
     const startup = yield* request(`${lab}/_api/runtime/runs/${runId}/startup`);
 
-    expect(ended?.completion?.endReason).toBe("runtime_failed");
     expect(yield* jsonBody(Startup)(startup.body)).toEqual({
       disposition: "failed",
       reason: "deadline_expired",
+      stopRequired: true,
     });
+    expect(ended?.completion?.endReason).toBe("runtime_failed");
+    expect(yield* startEndedBy(runtime, runId)).toBe("stop");
   }),
   90_000,
 );

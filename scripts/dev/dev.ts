@@ -71,7 +71,7 @@ runOwning(owned, async () => {
   // Runtime takes its keys from `.dev.vars` alone: the stage's environment holds no key of the
   // shell's (stack/environment.ts).
   const { urls, exited } = await startStack(owned, devStage, {
-    cascadeStandIns: false,
+    realtimeStandIn: false,
     labPort: port,
     secrets: Object.fromEntries(keys),
   });

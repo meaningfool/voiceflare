@@ -5,8 +5,10 @@ state corruption, ghost calls or lost results, so a change that would break one 
 a fix. Everything else, from exact timeout values to the list of end reasons, is a
 [changeable default](#changeable-defaults) kept in code and configuration.
 
-The runtime core is `worker/interview/` today; M1 gives it a neutral name (see the
-[plan](plans/m1-m2-provider-led-core.md)). Its I/O edges are `host/` and the execution drivers.
+The runtime core is `worker/runtime-core/`. Its I/O edges are `host/` and the execution drivers.
+Its comments and test names cite identifiers such as `D12`, `R4` or `X3` from the runtime target
+design inherited from EventPulse. M1 retired that design; it stays readable in
+[`docs/plans/` at the `alchemy-cutover-baseline` tag](https://github.com/meaningfool/voiceflare/tree/alchemy-cutover-baseline/docs/plans).
 
 1. **Single ordered pass per event.** Every event enters one ordered inbox and runs one synchronous
    pass (`Translate -> Design -> Lifecycle -> Carry out -> Record`) before the next event begins.
@@ -37,11 +39,17 @@ The runtime core is `worker/interview/` today; M1 gives it a neutral name (see t
    Durable Object alarm and return as typed inbox events. Never use `Effect.sleep` for Run state.
    _Why:_ deadlines survive Durable Object eviction/restarts and stay deterministic under
    `TestClock`.
-8. **The runtime enforces interruption and instant Stop.** Browser microphone muting is treated as
-   noise reduction only (leaks are assumed). The runtime enforces `allowed` vs. `not_allowed` on
-   every execution, keeps OpenAI's `interrupt_response` off, and Stop silences playback locally in
-   the browser immediately. _Why:_ prevents leaked audio from triggering phantom turns or
-   unintended cuts, while keeping Stop instantaneous.
+8. **The runtime enforces interruption and instant Stop.** The runtime enforces `allowed` vs.
+   `not_allowed` on every execution, keeps OpenAI's `interrupt_response` off, and Stop silences
+   playback locally in the browser immediately. Browser microphone muting is never trusted to keep
+   speech out of the call (leaks are assumed): under `not_allowed`, speech that leaks past it
+   never counts as a participant turn. On OpenAI Realtime WebRTC, OpenAI itself clears the
+   interviewer's playing audio when it hears speech, even with `interrupt_response` off, so the
+   browser's microphone switch-off is what protects the interviewer's audio under `not_allowed`.
+   The runtime does not fight that clear: it suppresses the phantom turn, and whenever OpenAI
+   clears or truncates a reply's audio on its own, the Record marks that reply `cut: true` with
+   the text it had produced by then. _Why:_ prevents leaked audio from triggering phantom turns,
+   keeps the transcript truthful about what was cut, and keeps Stop instantaneous.
 9. **Append-only Record, commit-ordered transcript, retried frozen delivery.** Record writes append
    incrementally rather than rewriting the whole history, participant words file by commit order
    rather than transcript arrival order, and the frozen terminal result retries delivery on a
@@ -50,12 +58,8 @@ The runtime core is `worker/interview/` today; M1 gives it a neutral name (see t
 
 ## Known gaps
 
-- **Invariant 8 does not hold on Realtime yet:
-  [#10](https://github.com/meaningfool/voiceflare/issues/10).** In a `not_allowed` Run, speech
-  that reaches OpenAI while the interviewer speaks makes OpenAI clear the interviewer's audio,
-  although `interrupt_response` is off, and the Record does not mark the reply cut. Until M1 fixes
-  it, the Lab page's microphone switch-off is the only protection. The live voice suite keeps a
-  known-gap test for it (see [verification](operations/verification.md#the-known-gap)).
+None. A gap found later is listed here with its issue, and the live voice suite keeps a test for
+it outside its default run (see [verification](operations/verification.md#known-gaps)).
 
 ## Changeable defaults
 
@@ -71,6 +75,6 @@ needed:
 - Exact-sentence closing mechanics and fixed tool-call outputs (until data-returning tools are
   shaped).
 
-Most of the values live in `worker/interview/lifecycle/lifecycle.ts` and
-`worker/shared/contracts/interviewLifecyclePolicy.ts`, and the end reasons in
+Most of the values live in `worker/runtime-core/lifecycle/lifecycle.ts` and
+`worker/shared/contracts/runtimeLifecyclePolicy.ts`, and the end reasons in
 `worker/shared/runtimeControllerCallback.ts`.

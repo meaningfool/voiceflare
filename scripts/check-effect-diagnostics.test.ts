@@ -151,11 +151,11 @@ describe("Runtime clock reads that lint does not see", () => {
       "export const later = (now = Date.now) => now();",
     ].join("\n");
 
-    await write(root, "worker/providers/cascade/probe.ts", source);
-    await write(root, "worker/interview/host/probe.ts", source);
+    await write(root, "worker/providers/openaiRealtime/probe.ts", source);
+    await write(root, "worker/runtime-core/host/probe.ts", source);
     await write(root, "worker/lab/probe.ts", source);
-    await write(root, "worker/providers/cascade/probe.test.ts", source);
-    await write(root, "worker/providers/cascade/testing/probe.ts", source);
+    await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
+    await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
 
     const reported = (file: string) => [
       `${file}:2 (reads) calls Date(); Runtime code reads the time from Effect's Clock.`,
@@ -169,8 +169,8 @@ describe("Runtime clock reads that lint does not see", () => {
 
     expect(collectRuntimeClockViolations({ root }).toSorted()).toEqual(
       [
-        ...reported("worker/interview/host/probe.ts"),
-        ...reported("worker/providers/cascade/probe.ts"),
+        ...reported("worker/runtime-core/host/probe.ts"),
+        ...reported("worker/providers/openaiRealtime/probe.ts"),
       ].toSorted(),
     );
   });
@@ -221,10 +221,10 @@ function crossingProbe(crossing: string) {
 }
 
 const crossingReport = (file: string, line: number, within: string, text: string) =>
-  `${file}:${line} (${within}) ${text}; Runtime and kit code crosses between promises and ` +
+  `${file}:${line} (${within}) ${text}; Runtime and provider code crosses between promises and ` +
   "Effect only at a listed edge (effectEdges).";
 
-describe("Runtime and kit Effect edge", () => {
+describe("Runtime and provider Effect edge", () => {
   it("reports each crossing in every style of Effect code and outside it, in Runtime code only", async () => {
     for (const { code, text } of crossingForms) {
       const root = await temporaryRoot();
@@ -283,7 +283,7 @@ describe("Runtime and kit Effect edge", () => {
 
   it("accepts the crossings a listed edge makes, in the module or the declaration it names", async () => {
     const root = await temporaryRoot();
-    const file = "worker/providers/cascade/probe.ts";
+    const file = "worker/providers/openaiRealtime/probe.ts";
     await write(
       root,
       file,

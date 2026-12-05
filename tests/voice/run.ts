@@ -43,7 +43,7 @@ const keyless = Object.fromEntries(
 /** Runs `name`'s scenarios on a stack of their own, which is stopped after them. */
 async function runOn(name: RuntimeName, labPort: number, key: string): Promise<number> {
   const stack = await startStack(owned, `voice-${name}`, {
-    cascadeStandIns: false,
+    realtimeStandIn: false,
     ...runtimes[name],
     labPort,
     secrets: { OPENAI_API_KEY: key },

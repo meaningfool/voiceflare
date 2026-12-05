@@ -1,12 +1,6 @@
-import {
-  defaultFinishInterviewDescription,
-  defaultClosingSentence,
-  questionPromptPresets,
-  nextQuestionDescription,
-} from "./content/presets";
+import { defaultFinishToolDescription } from "./content/presets";
 import {
   canStartLabConversation,
-  labRunnableProviders,
   type LabConversationOption,
   type LabConversationStore,
 } from "./data/conversationCatalog";
@@ -24,7 +18,6 @@ import type {
   LabInterviewStatus,
 } from "./interviewClient";
 import type { LabRealtimeClient } from "./realtimeClient/labRealtimeClient";
-import type { LabCascadeClient } from "./cascadeClient/labCascadeClient";
 import type { LabRunDetail, LabRunListItem, LabRunStore } from "./data/labRunStore";
 import { RUNTIME_WORKER_UNAVAILABLE_MESSAGE } from "./realtimeClient/realtimeSignaling";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
@@ -40,7 +33,6 @@ import {
 } from "./conversationEditors";
 import {
   applyRealtimeSettingsChange,
-  cascadeExecutionPanel,
   createRealtimeRunSettings,
   realtimeExecutionPanel,
   realtimeSettingsReady,
@@ -49,22 +41,7 @@ import {
   type RealtimeSettingsChange,
 } from "./executionPanels";
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
-import { cascadeMediaConnectionProfile } from "../../../worker/shared/contracts/cascadeMedia.ts";
 import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
-import type {
-  LabCascadeProviderOptions,
-  LabCascadeProviderOptionsStore,
-} from "./data/cascadeProviderOptions";
-import {
-  applyLabCascadeChange,
-  areLabCascadeChoicesOffered,
-  createLabCascadeChoices,
-  labCascadeChoicesAmong,
-  labCascadeExecutionSettings,
-  offeredLabCascadeOptions,
-  type LabCascadeChange,
-  type LabCascadeChoices,
-} from "./cascadeClient/labCascadeSettings";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
 
@@ -92,33 +69,16 @@ type AppState = {
   selectedInterruption: LabInterruption;
   /** The participant's language for the next run. */
   selectedLanguage: LabLanguage;
-  /** The Realtime panel's values; Cascade starts take its reasoning effort too, as before. */
+  /** The Realtime panel's values. */
   realtime: RealtimeRunSettings;
-  /** The Cascade providers Cascade declares, loaded once the catalog offers a Cascade entry. */
-  cascadeOptions: LabCascadeProviderOptions | null;
-  cascadeOptionsError: string | null;
-  /**
-   * The Cascade panel's values once the providers load: each component's first offered provider
-   * until the tester chooses another.
-   */
-  cascade: LabCascadeChoices | null;
   livePrompt: LiveInterviewPromptState;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
   conversationError: string | null;
-  finishInterviewDescription: string;
-  questionPrompts: readonly string[];
-  nextQuestionDescription: string;
-  closingSentence: string;
+  finishToolDescription: string;
+  /** The closing's farewell; blank means none. */
+  farewell: string;
   maximumClosingDurationMs: number;
-  conversationDrafts: Record<
-    string,
-    {
-      livePrompt: LiveInterviewPromptState;
-      finishInterviewDescription: string;
-      closingSentence: string;
-    }
-  >;
   errorText: string | null;
 };
 
@@ -126,21 +86,15 @@ export type InterviewLabDependencies = {
   appRoot: HTMLElement;
   labRunStore: LabRunStore | null;
   labRealtimeClient: LabRealtimeClient | null;
-  /** The Cascade client, which a Cascade selection's connection profile opens. */
-  labCascadeClient?: LabCascadeClient | null;
   liveInterviewPrompts?: readonly LabPromptOption[];
   labPromptStore?: LabPromptStore | null;
   labConversationStore?: LabConversationStore | null;
-  /** Lab Worker's list of the providers Cascade declares, which the Cascade panel offers. */
-  labCascadeProviderOptionsStore?: LabCascadeProviderOptionsStore | null;
 };
 
 let appRoot: HTMLElement | null = null;
 let labRunStore: LabRunStore | null = null;
 let labPromptStore: LabPromptStore | null = null;
 let labRealtimeClient: LabRealtimeClient | null = null;
-let labCascadeClient: LabCascadeClient | null = null;
-let labCascadeProviderOptionsStore: LabCascadeProviderOptionsStore | null = null;
 let liveRuntimeSession: LabInterviewSession | null = null;
 let liveStartController: AbortController | null = null;
 let liveStartGeneration = 0;
@@ -189,8 +143,6 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): void 
   labRunStore = dependencies.labRunStore;
   labPromptStore = dependencies.labPromptStore ?? null;
   labRealtimeClient = dependencies.labRealtimeClient;
-  labCascadeClient = dependencies.labCascadeClient ?? null;
-  labCascadeProviderOptionsStore = dependencies.labCascadeProviderOptionsStore ?? null;
   liveRuntimeSession = null;
   Object.assign(state, createInitialAppState(dependencies.liveInterviewPrompts ?? []));
   render();
@@ -222,12 +174,9 @@ async function loadLabPrompts(store: LabPromptStore | null): Promise<void> {
     setState({
       livePromptOptions: prompts,
       selectedPromptId: selectedPrompt?.id ?? null,
-      livePrompt: keepsPresetInstructions()
-        ? state.livePrompt
-        : createLivePromptState(selectedPrompt),
+      livePrompt: createLivePromptState(selectedPrompt),
     });
   } catch {
-    if (keepsPresetInstructions()) return;
     setState({
       livePrompt: {
         status: "unavailable",
@@ -272,19 +221,13 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedInterruption: "not_allowed",
     selectedLanguage: "en",
     realtime: createRealtimeRunSettings(),
-    cascadeOptions: null,
-    cascadeOptionsError: null,
-    cascade: null,
     livePrompt: createLivePromptState(selectedPrompt),
     conversationOptions: [],
     selectedConversationId: null,
     conversationError: null,
-    finishInterviewDescription: defaultFinishInterviewDescription,
-    questionPrompts: [...questionPromptPresets],
-    nextQuestionDescription,
-    closingSentence: defaultClosingSentence,
+    finishToolDescription: defaultFinishToolDescription,
+    farewell: "",
     maximumClosingDurationMs: 45_000,
-    conversationDrafts: {},
     errorText: null,
   };
 }
@@ -456,55 +399,8 @@ function changeRealtimeSettings(change: RealtimeSettingsChange): void {
   setState({ realtime: applyRealtimeSettingsChange(state.realtime, change) });
 }
 
-function changeCascadeSettings(change: LabCascadeChange): void {
-  const offered = offeredCascadeOptions();
-  const choices = offered === null ? null : cascadeChoices(offered);
-
-  if (offered === null || choices === null) return;
-  setState({ cascade: applyLabCascadeChange(offered, choices, change) });
-}
-
 function selectedOption(): LabConversationOption | undefined {
   return state.conversationOptions.find((option) => option.id === state.selectedConversationId);
-}
-
-function isCascadeEntry(
-  option: LabConversationOption | undefined,
-): option is LabConversationOption {
-  return option?.connectionProfiles?.includes(cascadeMediaConnectionProfile) === true;
-}
-
-/**
- * The providers the Cascade panel offers: for each component, those Runtime can run it on, as
- * the selected Cascade entry's availability reports, or before one is selected, the catalog's
- * first Cascade entry's, with the voices of the chosen language. Null until the providers load,
- * or when a component has none.
- */
-function offeredCascadeOptions(): LabCascadeProviderOptions | null {
-  const selected = selectedOption();
-
-  const entry = isCascadeEntry(selected)
-    ? selected
-    : state.conversationOptions.find((option) => isCascadeEntry(option));
-
-  if (state.cascadeOptions === null || entry === undefined) return null;
-
-  return offeredLabCascadeOptions(
-    state.cascadeOptions,
-    (component) => labRunnableProviders(entry, component),
-    state.selectedLanguage,
-  );
-}
-
-/**
- * The panel's values among the offered providers: the first of each until the tester chooses,
- * and a chosen value the language does not offer, such as Gradium's English voice in French,
- * replaced by its default in that language.
- */
-function cascadeChoices(offered: LabCascadeProviderOptions): LabCascadeChoices {
-  return state.cascade !== null && areLabCascadeChoicesOffered(offered, state.cascade)
-    ? labCascadeChoicesAmong(offered, state.cascade)
-    : createLabCascadeChoices(offered);
 }
 
 /** Whether an entry is selected and Runtime reports it can start. */
@@ -514,23 +410,16 @@ function selectedCanStart(): boolean {
   return option !== undefined && canStartLabConversation(option);
 }
 
-/** The selected Conversation's editor; Original's until an entry is selected. */
+/** The selected Conversation's editor; the provider-led one until an entry is selected. */
 function selectedEditor(): LabConversationEditor {
   return findLabConversationEditor(selectedOption()) ?? defaultLabConversationEditor;
-}
-
-/** Whether loading saved prompts leaves the instructions alone: they are not a saved prompt's. */
-function keepsPresetInstructions(): boolean {
-  return selectedEditor().instructions !== "savedPrompt";
 }
 
 function conversationFields(): LabConversationFields {
   return {
     livePrompt: state.livePrompt,
-    finishInterviewDescription: state.finishInterviewDescription,
-    questionPrompts: state.questionPrompts,
-    nextQuestionDescription: state.nextQuestionDescription,
-    closingSentence: state.closingSentence,
+    finishToolDescription: state.finishToolDescription,
+    farewell: state.farewell,
     maximumClosingDurationMs: state.maximumClosingDurationMs,
   };
 }
@@ -558,39 +447,6 @@ type LabSelectedExecution = Readonly<{
 }>;
 
 function selectedExecution(): LabSelectedExecution {
-  // The selected entry opens the Cascade client when it accepts the Cascade media profile.
-  if (isCascadeEntry(selectedOption())) {
-    const client = labCascadeClient;
-    // A Start names a provider for every component, so none starts until the providers load.
-    const offered = offeredCascadeOptions();
-    const choices = offered === null ? null : cascadeChoices(offered);
-
-    return {
-      panel: cascadeExecutionPanel({
-        options: offered,
-        optionsError:
-          state.cascadeOptions !== null && offered === null
-            ? "Runtime holds no key for one of Cascade's components."
-            : state.cascadeOptionsError,
-        choices,
-        disabled: areRunSettingsDisabled(),
-        onChange: changeCascadeSettings,
-      }),
-      ready: choices !== null,
-      start:
-        client === null || choices === null
-          ? null
-          : (request) =>
-              client.start({
-                ...request,
-                runtimeConfig: {
-                  ...request.runtimeConfig,
-                  cascadeSettings: labCascadeExecutionSettings(choices),
-                },
-              }),
-    };
-  }
-
   const client = labRealtimeClient;
   const realtimeSettings = { ...state.realtime.settings };
 
@@ -619,22 +475,7 @@ function selectConversation(id: string): void {
 
   // An entry Runtime cannot start is offered disabled.
   if (option === undefined || !canStartLabConversation(option)) return;
-  const drafts = { ...state.conversationDrafts };
-
-  if (state.selectedConversationId !== null)
-    drafts[state.selectedConversationId] = {
-      livePrompt: state.livePrompt,
-      finishInterviewDescription: state.finishInterviewDescription,
-      closingSentence: state.closingSentence,
-    };
-
-  const draft =
-    drafts[id] ??
-    (findLabConversationEditor(option) ?? defaultLabConversationEditor).draft(
-      createLivePromptState(getSelectedLivePromptOption()),
-    );
-
-  setState({ selectedConversationId: id, conversationDrafts: drafts, ...draft });
+  setState({ selectedConversationId: id });
 }
 
 function createRuntimeConfigFromLabRunSettings(): LabInterviewConfig {
@@ -1071,7 +912,6 @@ function render(): void {
             selectedPromptId: state.selectedPromptId,
             onPromptChange: selectLivePrompt,
             canSavePrompt:
-              selectedEditor().instructions !== "none" &&
               labPromptStore !== null &&
               state.livePrompt.status === "ready" &&
               state.livePrompt.prompt !== getSelectedLivePromptOption()?.content,
@@ -1158,33 +998,7 @@ async function loadConversations(store: LabConversationStore | null): Promise<vo
       conversationError:
         options.length === 0 ? "No supported conversation selections are available." : null,
     });
-
-    if (options.some((option) => isCascadeEntry(option)))
-      void loadCascadeProviderOptions(labCascadeProviderOptionsStore);
   } catch {
     setState({ conversationError: "Could not load conversation selections. Refresh to retry." });
-  }
-}
-
-/**
- * Loads the providers the Cascade panel offers; a Cascade Start waits for them, since it names a
- * provider for every component.
- */
-async function loadCascadeProviderOptions(
-  store: LabCascadeProviderOptionsStore | null,
-): Promise<void> {
-  if (store === null) return;
-
-  try {
-    const options = await store.load();
-
-    // A replaced Lab view has its own store.
-    if (store !== labCascadeProviderOptionsStore) return;
-    setState({ cascadeOptions: options, cascadeOptionsError: null, cascade: null });
-  } catch {
-    if (store !== labCascadeProviderOptionsStore) return;
-    setState({
-      cascadeOptionsError: "Could not load Cascade providers; refresh to retry before a Start.",
-    });
   }
 }

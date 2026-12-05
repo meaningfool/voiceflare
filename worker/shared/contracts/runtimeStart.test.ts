@@ -1,34 +1,22 @@
-import { originalRealtimeSelection } from "./conversationSelection.ts";
-import { createInterviewConversationInput } from "../../runtime/testing/interviewConversationPreset.ts";
+import { providerLedRealtimeSelection } from "./conversationSelection.ts";
+import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { describe, expect, it } from "vitest";
 
+import { parseRuntimeStartRequest } from "./runtimeStart";
 import {
   buildConfiguredInterviewExecution,
   buildLabRuntimeStartRequest,
   buildApplicationRuntimeStartRequest,
-  parseInterviewDefinition,
-  parseRuntimeStartRequest,
-  type InterviewDefinition,
   type LabRuntimeStartInput,
   type ApplicationRuntimeStartInput,
-} from "./runtimeStart";
-
-const definition: InterviewDefinition = {
-  warmUp: "  Start with this exact warm-up.  ",
-  followUpPolicy: { enabled: true },
-  questions: [
-    { id: "question_1", text: "First saved question", maxFollowUps: 1 },
-    { id: "question_2", text: "Second saved question", maxFollowUps: 1 },
-  ],
-  closing: "  End with this exact closing.  ",
-};
+} from "../testing/runtimeStartRequests.ts";
 
 const applicationInput = {
-  selection: originalRealtimeSelection,
+  selection: providerLedRealtimeSelection,
   runId: "response_1",
   profile: "realtime-v1",
   connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-  agentInput: createInterviewConversationInput("  Sample prompt.  "),
+  agentInput: createProviderLedInput("  Sample prompt.  "),
   startupExpiresAt: 30_000,
 } satisfies ApplicationRuntimeStartInput;
 
@@ -36,8 +24,8 @@ const labInput = {
   runId: "lab_1",
   profile: "realtime-v1",
   connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-  selection: originalRealtimeSelection,
-  agentInput: createInterviewConversationInput("Use this raw Lab instruction."),
+  selection: providerLedRealtimeSelection,
+  agentInput: createProviderLedInput("Use this raw Lab instruction."),
   startupExpiresAt: 30_000,
 } satisfies LabRuntimeStartInput;
 
@@ -53,7 +41,7 @@ describe("Runtime start contract", () => {
 
   it("carries opaque Agent/connection input and rejects malformed or inherited common identity fields", () => {
     const current = {
-      selection: originalRealtimeSelection,
+      selection: providerLedRealtimeSelection,
       runId: "run_probe",
       profile: "probe",
       connection: { exchangeId: "first", input: { challenge: 17 } },
@@ -146,7 +134,7 @@ describe("Runtime start contract", () => {
     expect(parseRuntimeStartRequest(inherited)).toMatchObject({ ok: false });
   });
 
-  it("uses one creation timestamp for both applications and retires startedAt", () => {
+  it("carries the Start's creation time for both applications", () => {
     for (const request of [
       buildApplicationRuntimeStartRequest({ ...applicationInput, createdAt: 1_700_000_000_123 }),
       buildLabRuntimeStartRequest({ ...labInput, createdAt: 1_700_000_000_123 }),
@@ -155,9 +143,6 @@ describe("Runtime start contract", () => {
       expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(request)))).toEqual({
         ok: true,
         value: request,
-      });
-      expect(parseRuntimeStartRequest({ ...request, startedAt: 1_700_000_000_123 })).toMatchObject({
-        ok: false,
       });
 
       for (const createdAt of ["1700000000123", null, 1.5])
@@ -190,7 +175,7 @@ describe("Runtime start contract", () => {
 
   it("rejects inherited selection identity at the actual Start ingress", () => {
     const request = buildApplicationRuntimeStartRequest(applicationInput);
-    const conversation = { id: originalRealtimeSelection.conversation.id };
+    const conversation = { id: providerLedRealtimeSelection.conversation.id };
     Object.setPrototypeOf(conversation, { version: 1 });
     expect(
       parseRuntimeStartRequest({ ...request, selection: { ...request.selection, conversation } }),
@@ -257,42 +242,13 @@ describe("Runtime start contract", () => {
     expect(parseRuntimeStartRequest({ ...request, ...fields })).toMatchObject({ ok: false });
   });
 
-  it("preserves authored definition strings while validating structure", () => {
-    expect(parseInterviewDefinition(definition)).toEqual(definition);
-    expect(
-      parseInterviewDefinition({
-        ...definition,
-        unexpected: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("rejects blank, duplicate, and unknown Question data", () => {
-    expect(parseInterviewDefinition({ ...definition, warmUp: "   " })).toBeNull();
-    expect(
-      parseInterviewDefinition({
-        ...definition,
-        questions: [
-          { id: "same", text: "One", maxFollowUps: 1 },
-          { id: " same ", text: "Two", maxFollowUps: 1 },
-        ],
-      }),
-    ).toBeNull();
-    expect(
-      parseInterviewDefinition({
-        ...definition,
-        questions: [{ id: "q", text: "Text", maxFollowUps: 1, required: true }],
-      }),
-    ).toBeNull();
-  });
-
   it("packages both applications into one execution envelope and preserves authored strings", () => {
     expect(buildApplicationRuntimeStartRequest(applicationInput)).toMatchObject({
       runId: "response_1",
       execution: { agentInput: applicationInput.agentInput },
     });
     expect(buildLabRuntimeStartRequest(labInput)).toEqual({
-      selection: originalRealtimeSelection,
+      selection: providerLedRealtimeSelection,
       runId: "lab_1",
       profile: "realtime-v1",
       connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -302,7 +258,7 @@ describe("Runtime start contract", () => {
 
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "  run_1  ",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -313,7 +269,7 @@ describe("Runtime start contract", () => {
     ).toEqual({
       ok: true,
       value: {
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -322,33 +278,12 @@ describe("Runtime start contract", () => {
         startupExpiresAt: 30_000,
       },
     });
-
-    // The retired top-level duration copy is an unknown field, not a second duration source.
-    expect(
-      parseRuntimeStartRequest({
-        ...buildApplicationRuntimeStartRequest(applicationInput),
-        maxDurationMs: 300_000,
-      }),
-    ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
-  });
-
-  it("does not expose callback protocol selection on application, Lab, or Runtime starts", () => {
-    expect(buildApplicationRuntimeStartRequest(applicationInput)).not.toHaveProperty(
-      "runtimeCallbackVersion",
-    );
-    expect(buildLabRuntimeStartRequest(labInput)).not.toHaveProperty("runtimeCallbackVersion");
-    expect(
-      parseRuntimeStartRequest({
-        ...buildLabRuntimeStartRequest(labInput),
-        runtimeCallbackVersion: 2,
-      }),
-    ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
   });
 
   it("rejects unknown fields at every closed contract level", () => {
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -359,7 +294,7 @@ describe("Runtime start contract", () => {
 
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -368,12 +303,10 @@ describe("Runtime start contract", () => {
     ).toEqual({ ok: false, error: "invalid_execution" });
   });
 
-  it("rejects retired execution formats and malformed opaque input", () => {
+  it("rejects an execution without its agent input, or with input that is not JSON, and carries any JSON input", () => {
     const request = buildLabRuntimeStartRequest(labInput);
 
     for (const execution of [
-      { kind: "configured_interview", agentInput: applicationInput.agentInput },
-      { kind: "raw_instructions", instructions: labInput.agentInput },
       {},
       { agentInput: undefined },
       { agentInput: () => null },
@@ -405,7 +338,7 @@ describe("Runtime start contract", () => {
     });
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -415,7 +348,7 @@ describe("Runtime start contract", () => {
     ).toEqual({ ok: false, error: "invalid_reasoning_effort" });
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
@@ -425,7 +358,7 @@ describe("Runtime start contract", () => {
     ).toEqual({ ok: false, error: "invalid_runtime_timestamp" });
     expect(
       parseRuntimeStartRequest({
-        selection: originalRealtimeSelection,
+        selection: providerLedRealtimeSelection,
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },

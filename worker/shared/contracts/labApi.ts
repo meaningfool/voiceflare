@@ -11,7 +11,6 @@ import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
-import { cascadeMediaStartReplySchema } from "./cascadeMedia.ts";
 import { conversationCatalogSchema } from "./conversationSelection.ts";
 import { runtimeTerminalResultSchema } from "./runtimeTerminalResult.ts";
 
@@ -106,107 +105,6 @@ export const LabRunDetail = Schema.Struct({
 
 /** Lab's acknowledgement of a change to a Run. */
 export const LabAcknowledgement = Schema.Struct({ ok: Schema.Literal(true) });
-
-// ---------------------------------------------------------------------------------------------
-// The Cascade providers Lab offers, as Lab's Worker reads them from Cascade's own declarations.
-
-const defaultIsListed = Schema.makeFilter(
-  (list: { readonly values: readonly unknown[]; readonly default: unknown }) =>
-    list.values.includes(list.default),
-  { expected: "a default among the values" },
-);
-
-/** A provider setting with a closed list of values, and the provider's default among them. */
-const ListedSetting = Schema.Struct({
-  values: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
-  default: Schema.NonEmptyString,
-}).check(defaultIsListed);
-
-/**
- * A voice list. One whose voices each speak one language, as Gradium's do, also lists them by
- * the participant language they speak, each language with the voice a Run in it gets by default.
- */
-const VoiceSetting = Schema.Struct({
-  values: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
-  default: Schema.NonEmptyString,
-  languages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, ListedSetting)),
-}).check(
-  defaultIsListed,
-  Schema.makeFilter(
-    (list) =>
-      Object.values(list.languages ?? {}).every((spoken) =>
-        spoken.values.every((value) => list.values.includes(value)),
-      ),
-    { expected: "each language's voices among the values" },
-  ),
-);
-
-/** A numeric setting with a closed list of values, such as Gradium's turn horizons. */
-const NumberValues = Schema.Struct({
-  values: Schema.Array(Schema.Finite).check(Schema.isMinLength(1)),
-  default: Schema.Finite,
-}).check(defaultIsListed);
-
-/** A numeric setting with inclusive limits, whole numbers only when `integer` is true. */
-const NumberRange = Schema.Struct({
-  minimum: Schema.Finite,
-  maximum: Schema.Finite,
-  integer: Schema.Boolean,
-  default: Schema.Finite,
-}).check(
-  Schema.makeFilter((range) => range.minimum < range.maximum, {
-    expected: "a minimum below the maximum",
-  }),
-  Schema.makeFilter((range) => range.default >= range.minimum && range.default <= range.maximum, {
-    expected: "a default within the limits",
-  }),
-  Schema.makeFilter(
-    (range) =>
-      !range.integer ||
-      [range.minimum, range.maximum, range.default].every((value) => Number.isInteger(value)),
-    { expected: "whole limits and default for an integer setting" },
-  ),
-);
-
-const NumberSetting = Schema.Union([NumberValues, NumberRange]);
-
-/**
- * One provider a component can run on: each listed setting's values, each numeric setting's
- * values or limits, and the provider's default for each.
- */
-export const LabCascadeProviderOption = Schema.Struct({
-  provider: Schema.NonEmptyString,
-  lists: Schema.Struct({
-    model: Schema.optionalKey(ListedSetting),
-    voice: Schema.optionalKey(VoiceSetting),
-  }),
-  numbers: Schema.Struct({
-    turnHorizon: Schema.optionalKey(NumberSetting),
-    turnThreshold: Schema.optionalKey(NumberSetting),
-    turnSteps: Schema.optionalKey(NumberSetting),
-  }),
-});
-
-const ProviderList = Schema.Array(LabCascadeProviderOption)
-  .check(Schema.isMinLength(1))
-  .check(
-    Schema.makeFilter(
-      (options) => new Set(options.map((option) => option.provider)).size === options.length,
-      { expected: "each provider once" },
-    ),
-  );
-
-/**
- * The Cascade providers Lab offers: one list per component, in registration order, each provider
- * with the settings it declares a closed list of values for, the numeric settings the page offers
- * with their values or limits, and its default for each, and, where its voices each speak one
- * language, its voices by language.
- */
-export const LabCascadeProviderOptions = Schema.Struct({
-  speechInput: ProviderList,
-  languageModel: ProviderList,
-  speechOutput: ProviderList,
-});
 
 // ---------------------------------------------------------------------------------------------
 // Lab's refusals.
@@ -319,9 +217,6 @@ export const RealtimeConnectionReply = Schema.Struct({
   }),
 });
 
-/** A Cascade Run's accepted connection, in the Cascade media contract. */
-const CascadeConnectionReply = cascadeMediaStartReplySchema;
-
 /** Whether a Run's start was decided, and how. */
 export const LabStartupDisposition = Schema.Struct({
   runId: Schema.NonEmptyString,
@@ -370,16 +265,11 @@ class RuntimeGroup extends HttpApiGroup.make("runtime")
       success: conversationCatalogSchema,
     }).annotate(HttpApi.SuccessParseOptions, strict),
   )
-  .add(
-    HttpApiEndpoint.get("cascadeProviders", "/_api/cascade-providers", {
-      success: LabCascadeProviderOptions,
-    }).annotate(HttpApi.SuccessParseOptions, strict),
-  )
   .add(HttpApiEndpoint.get("health", "/_api/runtime/health", { success: Schema.Json }))
   .add(
     HttpApiEndpoint.post("startRun", "/_api/runtime/runs", {
       payload: LabRunStart,
-      success: Schema.Union([RealtimeConnectionReply, CascadeConnectionReply]),
+      success: RealtimeConnectionReply,
     }).annotate(HttpApi.PayloadParseOptions, strict),
   )
   .add(

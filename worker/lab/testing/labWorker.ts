@@ -6,12 +6,10 @@
 import { Effect } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import type * as Schema from "effect/Schema";
-import type { ApplicationCallbacks } from "../../runtime/applicationCallbacks.ts";
 import { labStub } from "../../runtime/testing/applicationCallbacks.ts";
 import { deliveryAnswer, type DeliveryAnswer } from "../../runtime/testing/deliveryAnswer.ts";
 import { labRuntimeBinding } from "../../runtime/testing/labRuntimeBinding.ts";
 import { overTheBridge } from "../../runtime/testing/rpcBridge.ts";
-import { labCallbacks } from "../../runtimeLabDelivery.ts";
 import type { LabMethods, LabRefused } from "../../shared/contracts/lab.ts";
 import type { LabRuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
 import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
@@ -163,15 +161,4 @@ function labMethodsOver(
     completeRun: (result: Parameters<LabMethods["completeRun"]>[0]) =>
       call((lab) => lab.completeRun(result)),
   });
-}
-
-/**
- * Lab's deliveries as Runtime's Run controller reaches them: the callbacks Runtime makes from Lab's
- * RPC methods, over a test database. `wake` stands for the Run's startup deadline.
- */
-export function labCallbacksOver(
-  d1: D1DatabaseCapability,
-  wake: (runId: string) => Promise<void> = async () => undefined,
-): ApplicationCallbacks {
-  return labCallbacks(labMethodsOver(d1, wake));
 }

@@ -2,14 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { PreparedConversationNode } from "../../runtime/nodeContentContracts.ts";
 import type { ExecutionSettingsJson as ConversationCallbackJson } from "../../runtime/nativeContracts.ts";
 import type { RealtimeExecutionSettings } from "./settings.ts";
+import { preparedSession } from "./testing/preparedSession.ts";
 import {
-  composeRealtimeSession,
   decodeRealtimeSessionSettings,
   prepareRealtimeSettings,
   type ReasoningEffort,
   summarizePreparedModelSession,
   summarizeProviderRealtimeSessionEvent,
-  summarizeRealtimeSessionConfig,
   toProviderRealtimeSession,
 } from "./preparedModelSession.ts";
 
@@ -22,7 +21,7 @@ function prepareAgentModelSession(
   }>,
   node: PreparedConversationNode,
 ) {
-  return composeRealtimeSession(
+  return preparedSession(
     input.runId,
     node,
     prepareRealtimeSettings({
@@ -40,7 +39,7 @@ function literalNode(text: string): PreparedConversationNode {
     tools: [
       {
         type: "function",
-        name: "finish_interview",
+        name: "finish",
         description: "Sample finish description.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
@@ -50,7 +49,6 @@ function literalNode(text: string): PreparedConversationNode {
 
 describe("PreparedModelSession", () => {
   it("owns only supported diagnostic session fields", () => {
-    const config = summarizeRealtimeSessionConfig;
     const event = summarizeProviderRealtimeSessionEvent;
 
     const raw = {
@@ -70,14 +68,22 @@ describe("PreparedModelSession", () => {
       turnDetection: { type: "semantic_vad", createResponse: true },
     };
 
-    expect(config(raw)).toEqual(expected);
-    expect(config({ model: 42, voice: [], audio: { input: { turn_detection: 42 } } })).toEqual({});
-    expect(config(null)).toEqual({});
+    expect(
+      event({
+        type: "session.updated",
+        session: { model: 42, voice: [], audio: { input: { turn_detection: 42 } } },
+      }),
+    ).toBeNull();
     expect(event({ type: "session.updated", session: raw })).toEqual(expected);
     expect(event({ type: "session.created", session: raw })).toEqual(expected);
     expect(event({ type: "session.updated", session: null })).toBeNull();
     expect(event({ type: "unrecognized", session: raw })).toBeNull();
-    expect(config({ model: "native-model", __proto__: { ignored: "excluded" } })).toEqual({
+    expect(
+      event({
+        type: "session.updated",
+        session: { model: "native-model", __proto__: { ignored: "excluded" } },
+      }),
+    ).toEqual({
       model: "native-model",
     });
   });
@@ -121,7 +127,7 @@ describe("PreparedModelSession", () => {
   it("transcribes the participant in the Run's language, English when it names none", () => {
     const transcription = (language?: "en" | "fr") =>
       toProviderRealtimeSession(
-        composeRealtimeSession(
+        preparedSession(
           "run_language",
           literalNode("Ask why"),
           prepareRealtimeSettings(language === undefined ? {} : { language }),
@@ -284,7 +290,7 @@ describe("PreparedModelSession", () => {
       tools: [
         {
           type: "function",
-          name: "finish_interview",
+          name: "finish",
           description: session.tools[0]?.description,
           parameters: {
             type: "object",
