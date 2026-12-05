@@ -16,7 +16,7 @@ import {
 } from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
-import type { Check, Clip, ProviderEvent, Settlement, Turn } from "./checks.ts";
+import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
 
 /** Lab's origin, which serves the page, and Runtime's, as the runner (./run.ts) gives them. */
 export function origins(): Readonly<{ lab: string; runtime: string }> {
@@ -385,14 +385,55 @@ export function gateOptionsOf(rows: readonly DiagnosticRow[]) {
 }
 
 const decodeProviderEvent = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ providerEventType: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      providerEventType: Schema.String,
+      responseId: Schema.optional(Schema.String),
+      itemId: Schema.optional(Schema.String),
+    }),
+  ),
 );
 
 /** The OpenAI server events the Run's diagnostic log records Runtime observing, in order. */
 export function providerEventsOf(rows: readonly DiagnosticRow[]): ProviderEvent[] {
   return rows
     .filter((row) => row.kind === "realtime.provider_event_observed")
-    .map((row) => ({ type: decodeProviderEvent(row.payload).providerEventType, atUnixMs: row.at }));
+    .map((row) => {
+      const payload = decodeProviderEvent(row.payload);
+
+      return {
+        type: payload.providerEventType,
+        atUnixMs: row.at,
+        ...(payload.responseId === undefined ? {} : { responseId: payload.responseId }),
+        ...(payload.itemId === undefined ? {} : { itemId: payload.itemId }),
+      };
+    });
+}
+
+const decodeRunPassCommands = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      commands: Schema.Array(
+        Schema.Struct({
+          command: Schema.String,
+          id: Schema.NullOr(Schema.String),
+        }),
+      ),
+    }),
+  ),
+);
+
+/** The driver commands the Run's diagnostic log records Runtime issuing in each pass, in order. */
+export function runtimeCommandsOf(rows: readonly DiagnosticRow[]): RuntimeCommand[] {
+  return rows
+    .filter((row) => row.kind === "run.pass")
+    .flatMap((row) =>
+      decodeRunPassCommands(row.payload).commands.map((command) => ({
+        command: command.command,
+        id: command.id,
+        atUnixMs: row.at,
+      })),
+    );
 }
 
 /** How an ended Run settled, as Lab and Runtime recorded it, and its diagnostic log. */
@@ -409,6 +450,7 @@ export async function readSettlement(runId: string) {
     step: "step" in turn ? turn.step : null,
     cut: "cut" in turn ? turn.cut : false,
     ignored: "ignored" in turn ? turn.ignored : false,
+    ...("replyId" in turn ? { replyId: turn.replyId } : {}),
   }));
 
   const settled: Settlement = {
