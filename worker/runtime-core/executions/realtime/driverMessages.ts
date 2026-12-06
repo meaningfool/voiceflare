@@ -116,7 +116,10 @@ const serverEvent = Schema.Union([
   }),
   server({ type: Schema.Literal("output_audio_buffer.started"), response_id: id }),
   server({ type: Schema.Literal("output_audio_buffer.stopped"), response_id: id }),
-  server({ type: Schema.Literal("output_audio_buffer.cleared"), response_id: Schema.optional(id) }),
+  server({
+    type: Schema.Literal("output_audio_buffer.cleared"),
+    response_id: Schema.optional(Schema.NullOr(id)),
+  }),
   server({
     type: Schema.Literal("response.output_item.added"),
     response_id: id,

@@ -150,6 +150,7 @@ type ClosingLimitation = DiagnosticPayload<"conversation.closing_assessment">["w
 
 /** The closing limitations a conversation's closing assessment keeps. */
 const closingLimitations: readonly ClosingLimitation[] = [
+  "agent_output_not_fully_delivered",
   "closing_response_failed",
   "closing_cutoff_exhausted",
   "closing_recovery_uncertain",
@@ -715,6 +716,7 @@ function runOn<Raw, Command>(
           const completes =
             from.phase === "closing"
               ? event === "stop" ||
+                event === "output_cut" ||
                 event === "timer_fired:lifecycle:MarginEnd" ||
                 event === "timer_fired:lifecycle:ClosingCutoff"
               : event === "stop" && lifecycle.end?.reason === "participant_stopped";
@@ -802,12 +804,13 @@ function runOn<Raw, Command>(
           );
           yield* execution.close;
 
-          // The provider-led conversation assesses its closing, with or without a farewell.
-          record("conversation.closing_assessment", at, {
-            warnings: result_.warnings.filter(isClosingLimitation),
-            finalizedAt: lifecycle.delivery?.frozenAt ?? at,
-            endReason: result_.endReason,
-          });
+          // The provider-led conversation assesses its closing only when the Run entered closing.
+          if (lifecycle.finalOutput !== null)
+            record("conversation.closing_assessment", at, {
+              warnings: result_.warnings.filter(isClosingLimitation),
+              finalizedAt: lifecycle.delivery?.frozenAt ?? at,
+              endReason: result_.endReason,
+            });
           publish("session.closed", at, {});
           publish("runtime.controller_completed", at, {
             completion: completion(start.runId, result_),

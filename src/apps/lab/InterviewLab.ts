@@ -1,4 +1,7 @@
-import { defaultFinishToolDescription } from "./content/presets";
+import {
+  defaultFarewellFinishToolDescription,
+  defaultFinishToolDescription,
+} from "./content/presets";
 import {
   canStartLabConversation,
   type LabConversationOption,
@@ -469,6 +472,25 @@ function selectedExecution(): LabSelectedExecution {
   };
 }
 
+function changeConversationFields(change: Partial<LabConversationFields>): void {
+  const next: Partial<AppState> = { ...change };
+
+  if (change.farewell !== undefined && change.finishToolDescription === undefined) {
+    const hasFarewell = change.farewell.trim().length > 0;
+
+    if (hasFarewell && state.finishToolDescription === defaultFinishToolDescription) {
+      next.finishToolDescription = defaultFarewellFinishToolDescription;
+    } else if (
+      !hasFarewell &&
+      state.finishToolDescription === defaultFarewellFinishToolDescription
+    ) {
+      next.finishToolDescription = defaultFinishToolDescription;
+    }
+  }
+
+  setState(next);
+}
+
 function selectConversation(id: string): void {
   if (areRunSettingsDisabled() || id === state.selectedConversationId) return;
   const option = state.conversationOptions.find((entry) => entry.id === id);
@@ -906,7 +928,7 @@ function render(): void {
           panel: execution.panel,
           editor: selectedEditor(),
           fields: conversationFields(),
-          onFieldsChange: (change: Partial<LabConversationFields>) => setState(change),
+          onFieldsChange: changeConversationFields,
           savedPrompts: {
             options: state.livePromptOptions,
             selectedPromptId: state.selectedPromptId,

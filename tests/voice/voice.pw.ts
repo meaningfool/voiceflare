@@ -20,6 +20,7 @@ import {
   providerEventsOf,
   readSettlement,
   readTimeline,
+  runtimeCommandsOf,
   startRun,
   timelineMoments,
   waitFor,
@@ -304,6 +305,7 @@ scenario("interruption-allowed", async (context) => {
     activity,
     observedUntil: run.observedUntil,
     providerEvents: providerEventsOf(run.diagnostics),
+    runtimeCommands: runtimeCommandsOf(run.diagnostics),
     endAt: click.startedAt,
   });
 });
@@ -348,6 +350,7 @@ scenario("leaked-speech-ignored", async (context) => {
     activity,
     observedUntil: run.observedUntil,
     providerEvents: providerEventsOf(run.diagnostics),
+    runtimeCommands: runtimeCommandsOf(run.diagnostics),
     endAt: click.startedAt,
   });
 });

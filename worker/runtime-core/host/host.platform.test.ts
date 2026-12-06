@@ -1513,6 +1513,12 @@ describe("E6 · Realtime · restarts and storage", () => {
         },
       },
     ]);
+    // A Run that never entered closing records no closing assessment.
+    expect(
+      (await diagnosticRecords(live)).filter(
+        ({ type }) => type === "conversation.closing_assessment",
+      ),
+    ).toEqual([]);
 
     const closings = [];
 
@@ -1586,6 +1592,21 @@ describe("E6 · Realtime · restarts and storage", () => {
       },
       degradations: [],
     });
+    expect(
+      (await diagnosticRecords(finishing))
+        .filter(({ type }) => type === "conversation.closing_assessment")
+        .map(({ payloadJson }) =>
+          providerLedDiagnostics["conversation.closing_assessment"].pipe(read)(
+            JSON.parse(payloadJson),
+          ),
+        ),
+    ).toEqual([
+      {
+        warnings: ["agent_output_not_fully_delivered"],
+        finalizedAt: (await storedLifecycle(finishing)).delivery?.frozenAt,
+        endReason: "agent_requested_end",
+      },
+    ]);
   });
 
   it("D31 · Realtime · a pass whose write fails sends none of its commands, and the Run ends through the restart path", async () => {

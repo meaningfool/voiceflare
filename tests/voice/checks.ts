@@ -12,6 +12,8 @@ export type Turn = Readonly<{
   cut: boolean;
   /** Participant speech Runtime ignored: spoken over the interviewer when it may not interrupt. */
   ignored: boolean;
+  /** OpenAI's response id for an interviewer turn, when recorded. */
+  replyId?: string | null;
 }>;
 
 /** How a Run settled: as Lab stored it, with Runtime's terminal result, and Runtime's warnings. */
@@ -400,8 +402,20 @@ export function judgeTimeLimit(
   ];
 }
 
-/** An OpenAI server event that Runtime observed, and when. */
-export type ProviderEvent = Readonly<{ type: string; atUnixMs: number }>;
+/** An OpenAI server event that Runtime observed, with its ids when OpenAI named them. */
+export type ProviderEvent = Readonly<{
+  type: string;
+  atUnixMs: number;
+  responseId?: string | null;
+  itemId?: string | null;
+}>;
+
+/** A driver command Runtime sent in a pass, as `run.pass` records it. */
+export type RuntimeCommand = Readonly<{
+  command: string;
+  id: string | null;
+  atUnixMs: number;
+}>;
 
 /** OpenAI's events for participant speech its turn detection heard. */
 const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_buffer.committed"]);
@@ -409,15 +423,131 @@ const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_
 /** OpenAI's events for interviewer audio it stopped or shortened. */
 const cutEvents = new Set(["output_audio_buffer.cleared", "conversation.item.truncated"]);
 
+/** Driver commands Runtime uses to cancel or clear a reply's audio. */
+const cutCommands = new Set(["response.cancel", "output_audio_buffer.clear"]);
+
 const eventTypes = (events: readonly ProviderEvent[]) =>
   [...new Set(events.map((event) => event.type))].join(", ");
+
+/** The response id encoded in a Runtime cancel/clear command id, or null when none. */
+function commandResponseId(id: string | null): string | null {
+  if (id === null) return null;
+
+  for (const prefix of ["cut.", "clear.", "unexpected."]) {
+    if (id.startsWith(prefix)) {
+      const rest = id.slice(prefix.length);
+
+      return rest === "" ? null : rest;
+    }
+  }
+
+  return null;
+}
+
+/** Whether a Runtime command cancels or clears the active interviewer reply. */
+function cutsActiveReply(command: RuntimeCommand, targetResponseId: string | null): boolean {
+  if (!cutCommands.has(command.command)) return false;
+
+  if (command.id?.startsWith("cut.") === true) return true;
+
+  if (targetResponseId === null) return true;
+  const responseId = commandResponseId(command.id);
+
+  return responseId === null || responseId === targetResponseId;
+}
+
+/** OpenAI's `.cleared` and `.truncated` events attributed to the active reply, not a follow-up. */
+function targetCutEvents(
+  allEvents: readonly ProviderEvent[],
+  during: readonly ProviderEvent[],
+  otherClearCommands: readonly RuntimeCommand[],
+  targetResponseId: string | null,
+  clipStartedAt: number,
+  endAt: number,
+): ProviderEvent[] {
+  const itemResponse = new Map<string, string>();
+
+  for (const event of allEvents) {
+    if (
+      event.itemId !== undefined &&
+      event.itemId !== null &&
+      event.responseId !== undefined &&
+      event.responseId !== null
+    )
+      itemResponse.set(event.itemId, event.responseId);
+  }
+
+  const targetStoppedAt =
+    allEvents.find(
+      (event) =>
+        event.type === "output_audio_buffer.stopped" &&
+        event.atUnixMs >= clipStartedAt &&
+        event.atUnixMs < endAt &&
+        (targetResponseId === null || event.responseId === targetResponseId),
+    )?.atUnixMs ?? null;
+
+  const remainingOtherClears = [...otherClearCommands].sort((a, b) => a.atUnixMs - b.atUnixMs);
+  const matched: ProviderEvent[] = [];
+
+  for (const event of during) {
+    if (!cutEvents.has(event.type)) continue;
+
+    if (event.type === "output_audio_buffer.cleared") {
+      if (event.responseId !== undefined && event.responseId !== null) {
+        if (targetResponseId === null || event.responseId === targetResponseId) {
+          matched.push(event);
+        } else {
+          const index = remainingOtherClears.findIndex(
+            (command) =>
+              command.atUnixMs <= event.atUnixMs &&
+              commandResponseId(command.id) === event.responseId,
+          );
+
+          if (index !== -1) remainingOtherClears.splice(index, 1);
+        }
+
+        continue;
+      }
+
+      if (targetStoppedAt !== null && event.atUnixMs >= targetStoppedAt) continue;
+
+      const clearIndex = remainingOtherClears.findIndex(
+        (command) => command.atUnixMs <= event.atUnixMs,
+      );
+
+      if (clearIndex !== -1) {
+        remainingOtherClears.splice(clearIndex, 1);
+        continue;
+      }
+
+      matched.push(event);
+      continue;
+    }
+
+    const owner =
+      event.itemId !== undefined && event.itemId !== null
+        ? itemResponse.get(event.itemId)
+        : undefined;
+
+    if (owner !== undefined && targetResponseId !== null) {
+      if (owner === targetResponseId) matched.push(event);
+      continue;
+    }
+
+    if (targetStoppedAt !== null && event.atUnixMs >= targetStoppedAt) continue;
+    matched.push(event);
+  }
+
+  return matched;
+}
 
 /**
  * 4. The participant speaks over the interviewer, with interruption allowed or not. Not allowed,
  * the answer leaks past the page's switch-off of its microphone (#10): it reaches the call and
  * counts as no turn. OpenAI's WebRTC call may clear the interviewer's audio when it hears it, even
  * with `interrupt_response` off: if it cleared or truncated it, the Record must mark the reply
- * cut; if it did not, the reply plays through and is not marked cut.
+ * cut; if it did not, the reply plays through and is not marked cut. Runtime itself must never
+ * cancel or clear the active reply under `not_allowed`.
  */
 export function judgeInterruption(
   observed: Readonly<{
@@ -429,6 +559,8 @@ export function judgeInterruption(
     observedUntil: number;
     /** OpenAI's server events Runtime observed. */
     providerEvents: readonly ProviderEvent[];
+    /** Driver commands Runtime issued in `run.pass` diagnostics. */
+    runtimeCommands?: readonly RuntimeCommand[];
     /** When the participant pressed End: what follows belongs to the Run's ending. */
     endAt: number;
   }>,
@@ -487,8 +619,41 @@ export function judgeInterruption(
     (event) => event.atUnixMs >= clip.startedAt && event.atUnixMs < observed.endAt,
   );
 
+  const startedTarget = observed.providerEvents
+    .filter(
+      (event) =>
+        (event.type === "output_audio_buffer.started" || event.type === "response.created") &&
+        event.atUnixMs <= clip.startedAt &&
+        event.responseId !== undefined &&
+        event.responseId !== null,
+    )
+    .at(-1)?.responseId;
+
+  const targetResponseId = first?.replyId ?? startedTarget ?? null;
+
+  const beforeEndCommands = (observed.runtimeCommands ?? []).filter(
+    (command) => command.atUnixMs < observed.endAt,
+  );
+
+  const runtimeCut = beforeEndCommands.filter((command) =>
+    cutsActiveReply(command, targetResponseId),
+  );
+
+  const otherClearCommands = beforeEndCommands.filter(
+    (command) =>
+      command.command === "output_audio_buffer.clear" &&
+      !cutsActiveReply(command, targetResponseId),
+  );
+
   const heard = during.filter((event) => speechEvents.has(event.type));
-  const cut = during.filter((event) => cutEvents.has(event.type));
+  const cut = targetCutEvents(
+    observed.providerEvents,
+    during,
+    otherClearCommands,
+    targetResponseId,
+    clip.startedAt,
+    observed.endAt,
+  );
 
   const reached: Check = {
     ok: heard.length > 0,
@@ -496,6 +661,17 @@ export function judgeInterruption(
       heard.length > 0
         ? `OpenAI heard the leaked answer: ${eventTypes(heard)}`
         : "OpenAI heard no participant speech: the leak never reached the call",
+  };
+
+  const formatCommand = (command: RuntimeCommand) =>
+    command.id === null ? command.command : `${command.command} (${command.id})`;
+
+  const noRuntimeCut: Check = {
+    ok: runtimeCut.length === 0,
+    finding:
+      runtimeCut.length === 0
+        ? "Runtime issued no cancel or clear for the active reply"
+        : `Runtime cut the interviewer's active reply under not_allowed: ${runtimeCut.map(formatCommand).join(", ")}`,
   };
 
   const truthful: Check =
@@ -520,6 +696,7 @@ export function judgeInterruption(
     settledCleanly(settled, "participant_stopped"),
     precondition,
     reached,
+    noRuntimeCut,
     truthful,
     {
       ok: keptWords !== undefined && countedTurns.length === 0,

@@ -7,6 +7,8 @@ import {
   judgeStop,
   judgeTimeLimit,
   type Check,
+  type ProviderEvent,
+  type RuntimeCommand,
   type Settlement,
   type Turn,
 } from "./checks.ts";
@@ -239,24 +241,37 @@ describe("an answer over the interviewer", () => {
   const clip = { startedAt: 20_000, endedAt: 22_000, cutoffSeconds: null };
   const passage = "The conference took place in a bright hall near the river.";
 
-  const event = (type: string, atUnixMs: number) => ({ type, atUnixMs });
+  const event = (
+    type: string,
+    atUnixMs: number,
+    more: Readonly<{ responseId?: string | null; itemId?: string | null }> = {},
+  ): ProviderEvent => ({ type, atUnixMs, ...more });
+
+  const command = (name: string, id: string | null, atUnixMs: number): RuntimeCommand => ({
+    command: name,
+    id,
+    atUnixMs,
+  });
+
   // OpenAI hears the answer that reaches the call; the participant presses End at 50 s.
   const heard = [
-    event("output_audio_buffer.started", 16_000),
+    event("response.output_item.added", 15_900, { responseId: "resp-1", itemId: "item-1" }),
+    event("output_audio_buffer.started", 16_000, { responseId: "resp-1" }),
     event("input_audio_buffer.speech_started", 20_100),
   ];
   // OpenAI's WebRTC call clears the interviewer's audio as it hears the answer.
   const clearedOnSpeech = [
     ...heard,
-    event("output_audio_buffer.cleared", 20_101),
-    event("conversation.item.truncated", 20_105),
+    event("output_audio_buffer.cleared", 20_101, { responseId: "resp-1" }),
+    event("conversation.item.truncated", 20_105, { itemId: "item-1" }),
   ];
 
   const judge = (
     interruption: "allowed" | "not_allowed",
     transitions: Parameters<typeof activityOf>[0],
     turns: readonly Turn[],
-    providerEvents: readonly ReturnType<typeof event>[] = heard,
+    providerEvents: readonly ProviderEvent[] = heard,
+    runtimeCommands: readonly RuntimeCommand[] = [],
   ) =>
     failures(
       judgeInterruption({
@@ -267,6 +282,7 @@ describe("an answer over the interviewer", () => {
         activity: activityOf(transitions),
         observedUntil: 60_000,
         providerEvents,
+        runtimeCommands,
         endAt: 50_000,
       }),
     );
@@ -392,6 +408,76 @@ describe("an answer over the interviewer", () => {
     expect(judge("not_allowed", spoken, [interviewer(passage), ignoredAnswer], outside)).toEqual(
       [],
     );
+  });
+
+  it("fails not allowed, on that alone, when Runtime sends response.cancel or output_audio_buffer.clear for the active reply", () => {
+    expect(
+      judge(
+        "not_allowed",
+        clearedAt,
+        [interviewer("The conference took place", { cut: true, replyId: "resp-1" }), ignoredAnswer],
+        clearedOnSpeech,
+        [
+          command("response.cancel", "cut.resp-1", 20_100),
+          command("output_audio_buffer.clear", "clear.resp-1", 20_100),
+        ],
+      ),
+    ).toEqual([
+      "Runtime cut the interviewer's active reply under not_allowed: response.cancel (cut.resp-1), output_audio_buffer.clear (clear.resp-1)",
+    ]);
+  });
+
+  it("attributes provider clear and truncation to the target reply rather than an unrelated follow-up reply", () => {
+    const followUpCleared = [
+      ...heard,
+      event("response.created", 22_500, { responseId: "resp-2" }),
+      event("response.output_item.added", 22_505, { responseId: "resp-2", itemId: "item-2" }),
+      event("output_audio_buffer.cleared", 22_520, { responseId: "resp-2" }),
+      event("conversation.item.truncated", 22_525, { itemId: "item-2" }),
+    ];
+
+    const followUpCommands = [
+      command("response.cancel", "unexpected.resp-2", 22_510),
+      command("output_audio_buffer.clear", "clear.resp-2", 22_510),
+    ];
+
+    // Valid run: first played in full while Runtime cancelled/cleared the unexpected follow-up reply.
+    expect(
+      judge(
+        "not_allowed",
+        spoken,
+        [interviewer(passage, { replyId: "resp-1" }), ignoredAnswer],
+        followUpCleared,
+        followUpCommands,
+      ),
+    ).toEqual([]);
+
+    // Same when OpenAI answers Runtime's clear of the follow-up reply with an unnamed .cleared event.
+    const unnamedFollowUpCleared = [
+      ...heard,
+      event("response.created", 22_500, { responseId: "resp-2" }),
+      event("output_audio_buffer.cleared", 22_520),
+    ];
+    expect(
+      judge(
+        "not_allowed",
+        spoken,
+        [interviewer(passage, { replyId: "resp-1" }), ignoredAnswer],
+        unnamedFollowUpCleared,
+        followUpCommands,
+      ),
+    ).toEqual([]);
+
+    // Faulty run: follow-up clear must not excuse first being wrongly marked cut.
+    expect(
+      judge(
+        "not_allowed",
+        spoken,
+        [interviewer(passage, { cut: true, replyId: "resp-1" }), ignoredAnswer],
+        followUpCleared,
+        followUpCommands,
+      ),
+    ).toEqual(["the interviewer's reply is marked cut, though OpenAI cut nothing"]);
   });
 });
 

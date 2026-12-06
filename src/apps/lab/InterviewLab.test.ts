@@ -6,6 +6,10 @@ import { readVitestAsymmetricMatcher, runInAct } from "@/test/domTestSetup";
 
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
 import { addMissingKeys } from "./content/providerKeys";
+import {
+  defaultFarewellFinishToolDescription,
+  defaultFinishToolDescription,
+} from "./content/presets";
 import type {
   LabInterviewClient,
   LabInterviewConfig,
@@ -1285,10 +1289,40 @@ describe("Interview Lab editors and execution panels", () => {
     await page.start();
     expect(client.startRequests[0]?.runtimeConfig).toMatchObject({
       instructions: "Sample prompt",
+      finishToolDescription: defaultFarewellFinishToolDescription,
       farewell,
       maximumClosingDurationMs: 45_000,
       selection: providerLed.selection,
     });
+  });
+
+  it("swaps the default finish tool description when farewell is filled or cleared, without overwriting user edits", async () => {
+    const page = await mountCombinations();
+    const finishDescription = () =>
+      requiredElement(page.root, "#live-finish-description", HTMLTextAreaElement).value;
+
+    expect(finishDescription()).toBe(defaultFinishToolDescription);
+
+    // Whitespace-only farewell is treated as no farewell.
+    await page.fill("#live-farewell", "   ");
+    expect(finishDescription()).toBe(defaultFinishToolDescription);
+
+    // Entering a farewell switches to the farewell-appropriate default.
+    await page.fill("#live-farewell", "Thank you. Goodbye.");
+    expect(finishDescription()).toBe(defaultFarewellFinishToolDescription);
+
+    // Clearing farewell switches back to the without-farewell default.
+    await page.fill("#live-farewell", "");
+    expect(finishDescription()).toBe(defaultFinishToolDescription);
+
+    // Entering farewell again switches back, then a user edit is preserved when clearing or refilling.
+    await page.fill("#live-farewell", "Thank you. Goodbye.");
+    expect(finishDescription()).toBe(defaultFarewellFinishToolDescription);
+    await page.fill("#live-finish-description", "Custom finish description");
+    await page.fill("#live-farewell", "");
+    expect(finishDescription()).toBe("Custom finish description");
+    await page.fill("#live-farewell", "Another farewell.");
+    expect(finishDescription()).toBe("Custom finish description");
   });
 
   it("shows the Realtime panel's settings for every Conversation and starts with them", async () => {

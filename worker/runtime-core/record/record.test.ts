@@ -31,6 +31,19 @@ test("X3 · #10 · an output cut before its end keeps the text it had then, mark
   ].reduce(recordStep, createRecord());
 
   assert.deepEqual(ended.transcript, [{ ...entry, text: "<whole reply>", cut: true }]);
+
+  // An output cut before any words streamed keeps "" even if another CutFact arrives later.
+  const emptyCut = recordStep(
+    createRecord(),
+    filing(null, [{ outputId: "out-1", step: "step-1", text: "" }]),
+  );
+  const afterSecondCut = recordStep(
+    emptyCut,
+    filing(null, [{ outputId: "out-1", step: "step-1", text: "<late text>" }]),
+  );
+
+  assert.equal(afterSecondCut, emptyCut);
+  assert.deepEqual(afterSecondCut.transcript, [{ ...entry, text: "", cut: true }]);
 });
 
 test("D12 · D14 · late provider facts after the Run ended change neither the frozen result nor what a restart delivers again", () => {

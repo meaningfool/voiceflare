@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
-import { withFarewell } from "../../designs/api/inputSamples.testing.ts";
+import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
 import {
   fakeOpenAi,
   feed,
@@ -21,6 +21,7 @@ import type { RealtimeRaw } from "./messages.ts";
 
 const interruptible = () => onRealtime(providerLedDesign, withFarewell, "allowed");
 const notAllowed = () => onRealtime(providerLedDesign, withFarewell);
+const notAllowedWithoutFarewell = () => onRealtime(providerLedDesign, withoutFarewell);
 
 /** The item OpenAI adds to the reply's response, the one it truncates. */
 const replyItem = "item-reply";
@@ -248,4 +249,119 @@ test("#10 · X6 · D5 · Realtime · a closing waiting for the reply in flight g
     text: "<heard part> <unheard>",
     cut: true,
   });
+});
+
+test("#26 · D5 · Realtime · a provider cut of a no-farewell retained reply in closing leaves closing immediately with agent_output_not_fully_delivered instead of stalling until ClosingCutoff", () => {
+  const sim = notAllowedWithoutFarewell();
+  const openai = fakeOpenAi(sim);
+  const reply = replyPlaying(sim, openai);
+  // The reply is still playing when the time limit enters a no-farewell closing: it is the final output.
+  sim.advance(60_000 - sim.now());
+  openai.settle();
+  assert.equal(sim.stored().lifecycle.phase, "closing");
+  assert.equal(sim.stored().lifecycle.finalOutput?.outputId, reply);
+  const cutAt = sim.now();
+
+  feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
+
+  assert.equal(sim.stored().lifecycle.phase, "ending");
+  assert.equal(sim.now(), cutAt);
+  openai.settle();
+  assert.deepEqual(
+    sim.deliveries().map(({ endReason, warnings, transcript }) => ({
+      endReason,
+      warnings,
+      last: transcript.at(-1),
+    })),
+    [
+      {
+        endReason: "timebox_reached",
+        warnings: ["agent_output_not_fully_delivered"],
+        last: {
+          role: "agent",
+          outputId: reply,
+          step: "conversation",
+          text: "<heard part>",
+          cut: true,
+        },
+      },
+    ],
+  );
+});
+
+test("#26 · D5 · Realtime · a provider cut of the closing farewell leaves closing immediately with closing_interrupted instead of stalling until ClosingCutoff", () => {
+  const sim = notAllowed();
+  const openai = fakeOpenAi(sim);
+  const reply = replyPlaying(sim, openai);
+  replyGoesOn(sim, reply);
+  feed(sim, recorded.played(reply));
+  sim.advance(60_000 - sim.now());
+  openai.settle();
+  const farewell = openai.latest();
+  assert.notEqual(farewell, reply);
+  feed(sim, recorded.outputItemAdded(farewell, "item-farewell"));
+  openai.speak(farewell, ["Thank you."]);
+  assert.equal(sim.stored().lifecycle.phase, "closing");
+  const cutAt = sim.now();
+
+  feed(sim, recorded.clearedOnSpeech(farewell, "item-farewell", 1_200));
+
+  assert.equal(sim.stored().lifecycle.phase, "ending");
+  assert.equal(sim.now(), cutAt);
+  openai.settle();
+  assert.deepEqual(
+    sim.deliveries().map(({ endReason, warnings, transcript }) => ({
+      endReason,
+      warnings,
+      last: transcript.at(-1),
+    })),
+    [
+      {
+        endReason: "timebox_reached",
+        warnings: ["closing_interrupted"],
+        last: {
+          role: "agent",
+          outputId: "run:closing",
+          step: "closing",
+          text: "Thank you.",
+          cut: true,
+        },
+      },
+    ],
+  );
+});
+
+test("#26 · X3 · Realtime · conversation.item.truncated without output_audio_buffer.cleared clears output.audio so unexpected follow-up replies still get output_audio_buffer.clear and Ending sends no stop_output", () => {
+  const sim = notAllowed();
+  const openai = fakeOpenAi(sim);
+  const reply = replyPlaying(sim, openai);
+  const commands = sim.commands().length;
+
+  const leak = openai.startSpeaking("<leaked words>");
+  // OpenAI sends only conversation.item.truncated, without a preceding output_audio_buffer.cleared.
+  feed(sim, recorded.truncated(replyItem, 4_340));
+  assert.deepEqual(labelsSince(sim, commands), []);
+
+  replyGoesOn(sim, reply);
+  openai.endTurn(leak, "<leaked words>");
+  openai.settle();
+  const followUp = openai.latest();
+  assert.notEqual(followUp, reply);
+  // The truncated reply no longer counts as playing, so the unexpected follow-up still gets cleared.
+  assert.deepEqual(labelsSince(sim, commands), [
+    `cancel ${followUp}`,
+    `clear output clear.${followUp}`,
+    `delete ${leak}`,
+  ]);
+
+  const beforeStop = sim.commands().length;
+  sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+  openai.settle();
+  // Ending does not send an unnecessary stop_output for the already-truncated reply.
+  assert.equal(
+    labelsSince(sim, beforeStop).some((label) =>
+      label.startsWith("clear output ending:stop_output"),
+    ),
+    false,
+  );
 });

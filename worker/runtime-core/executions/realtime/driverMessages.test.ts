@@ -87,6 +87,8 @@ test("#10 · X3 · Realtime · the side driver reads OpenAI's truncation of a re
       item: { id: "item-1", type: "message", role: "assistant", status: "in_progress" },
     },
     { type: "output_audio_buffer.cleared", event_id: "evt-3", response_id: "resp-1" },
+    { type: "output_audio_buffer.cleared", event_id: "evt-4", response_id: null },
+    { type: "output_audio_buffer.cleared", event_id: "evt-5" },
     // Without the item, neither names the output it belongs to.
     { type: "conversation.item.truncated", audio_end_ms: 4340 },
     { type: "response.output_item.added", response_id: "resp-1", item: { type: "message" } },
@@ -108,6 +110,8 @@ test("#10 · X3 · Realtime · the side driver reads OpenAI's truncation of a re
       event_id: "evt-2",
     },
     { type: "output_audio_buffer.cleared", response_id: "resp-1", event_id: "evt-3" },
+    { type: "output_audio_buffer.cleared", response_id: null, event_id: "evt-4" },
+    { type: "output_audio_buffer.cleared", response_id: null, event_id: "evt-5" },
     null,
     null,
   ]);

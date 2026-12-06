@@ -483,6 +483,7 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "execution_connected":
     case "stop":
     case "browser_presence_report":
+    case "output_cut":
     case "output_played":
     case "provider_failure":
     case "connection_lost":
@@ -491,7 +492,6 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "restart":
       return event;
     case "acknowledgement":
-    case "output_cut":
     case "output_ended":
     case "output_started":
     case "output_text_final":

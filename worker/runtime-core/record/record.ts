@@ -280,11 +280,15 @@ function withReply(
 }
 
 function markCut(record: RecordState, output: CutFact): RecordState {
-  return upsertInterviewer(record, output.outputId, output.step, (entry) => ({
-    ...entry,
-    text: entry.text === "" ? output.text : entry.text,
-    cut: true,
-  }));
+  return upsertInterviewer(record, output.outputId, output.step, (entry) =>
+    entry.cut
+      ? entry
+      : {
+          ...entry,
+          text: entry.text === "" ? output.text : entry.text,
+          cut: true,
+        },
+  );
 }
 
 type AgentEntry = Extract<TranscriptEntry, { role: "agent" }>;
