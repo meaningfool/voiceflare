@@ -21,7 +21,6 @@
  *   A Run created after a refused Start keeps the log open until its own result is final.
  *
  * The tables are created with the first write, so an object that records nothing holds none.
- * `RunDiagnosticLog.off` records nothing at all: the Runtime's tests run once with it.
  *
  * Nothing in the Runtime reads the log. Only the local Runtime's `/diagnostics` route does, for
  * the voice suite's evidence (`tests/voice/lab.ts`): its entry hosts the
@@ -341,19 +340,5 @@ export class RunDiagnosticLog extends Context.Service<RunDiagnosticLog, Diagnost
     Effect.map(openLog, ({ log, reader }) =>
       Context.make(RunDiagnosticLog, log).pipe(Context.add(RunDiagnosticReader, reader)),
     ),
-  );
-
-  /** A log that records nothing, keeps nothing and never wakes the alarm. */
-  static readonly off = Layer.succeed(
-    RunDiagnosticLog,
-    RunDiagnosticLog.of({
-      record: () => undefined,
-      write: () => undefined,
-      tally: () => ({ rowsWritten: 0, failedWrites: 0, droppedRecords: 0 }),
-      retainFrom: () => undefined,
-      keep: () => undefined,
-      expiresAt: () => null,
-      expire: () => undefined,
-    }),
   );
 }

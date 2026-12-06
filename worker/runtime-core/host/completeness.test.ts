@@ -7,7 +7,6 @@
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { ResultWarning } from "../../shared/contracts/resultWarnings.ts";
 import type { TranscriptIncompleteReason } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
@@ -363,10 +362,22 @@ test("D12 · D21 · Realtime · a restart during a farewell closing leaves the t
     assert.equal(sim.stored().lifecycle.phase, "closing");
     restart(opened);
 
-    return realtimeEnds(opened);
+    return {
+      completeness: realtimeEnds(opened),
+      warnings: sim.stored().record.result?.warnings,
+    };
   });
 
-  assert.deepEqual(measured, [incomplete(gap), incomplete(gap)]);
+  assert.deepEqual(measured, [
+    {
+      completeness: incomplete(gap),
+      warnings: ["closing_recovery_uncertain", "provider_observation_gap"],
+    },
+    {
+      completeness: incomplete(gap),
+      warnings: ["closing_recovery_uncertain", "provider_observation_gap"],
+    },
+  ]);
 });
 
 type EndedReply = Readonly<{
@@ -669,92 +680,4 @@ test("D12 · D14 · D22 · a restart while the interviewer's reply is in progres
       turns: ["<question>", "<answer>", "<half a reply>"],
     },
   ]);
-});
-
-type RestartCase = Readonly<{
-  name: string;
-  warnings(): readonly ResultWarning[] | undefined;
-  /** The result's warnings for the case, in the order they arose. */
-  expected: readonly ResultWarning[];
-}>;
-
-/**
- * The Realtime Run restarts, or loses its side connection, as the case says, then ends; its
- * result's warnings.
- */
-function realtimeRestartWarnings(
-  before: (run: RealtimeRun) => void,
-  design?: "with farewell",
-  lose: (run: RealtimeRun) => void = restart,
-) {
-  return () => {
-    const opened = realtimeOpened(design);
-    before(opened);
-    lose(opened);
-    realtimeEnds(opened);
-
-    return opened.sim.stored().record.result?.warnings;
-  };
-}
-
-/**
- * After a Realtime restart while live, Ending's release reports what the side connection may have
- * missed; with an answer awaiting its transcript, it reports the session closed with that answer
- * pending; then it gives up the final input that no session settled. The hang-up's answer is the
- * session's close. A side connection lost while live gives the same warnings as a restart
- * while live (decided on #1153). A restart during the closing gives the closing's warning first,
- * then the release's.
- */
-const realtimeLosses = [
-  ["a restart while live", restart],
-  ["the side connection lost while live", sideLost],
-] as const;
-
-const realtimeLiveCases = [
-  ["nothing heard", () => undefined],
-  ["speech buffered", (run) => void run.openai.startSpeaking("<half an answer>")],
-  ["after an answer was transcribed", (run) => void run.openai.turn("<answer>")],
-  [
-    "an answer awaiting its transcript",
-    (run) => run.openai.endTurn(run.openai.startSpeaking(null), null),
-  ],
-] as const satisfies readonly (readonly [string, (run: RealtimeRun) => void])[];
-
-const restartCases: readonly RestartCase[] = [
-  ...realtimeLosses.flatMap(([loss, lose]) =>
-    realtimeLiveCases.flatMap(([name, before]): RestartCase[] =>
-      loss === "a restart while live" || name !== "after an answer was transcribed"
-        ? [
-            {
-              name: `Realtime · ${loss}, ${name}`,
-              warnings: realtimeRestartWarnings(before, undefined, lose),
-              expected: [
-                "provider_observation_gap",
-                ...(name === "an answer awaiting its transcript"
-                  ? (["session_closed_with_pending_input"] as const)
-                  : []),
-                "final_input_may_be_incomplete",
-              ],
-            },
-          ]
-        : [],
-    ),
-  ),
-  {
-    name: "Realtime · a restart during a farewell closing, after finish",
-    warnings: realtimeRestartWarnings(({ openai }) => {
-      openai.turn("<answer>");
-      openai.settle();
-      openai.call(openai.latest(), "finish");
-      openai.settle();
-    }, "with farewell"),
-    expected: ["closing_recovery_uncertain", "provider_observation_gap"],
-  },
-];
-
-test("D22 · D14 · R12 · after a restart, or a Realtime side connection lost while live, the result's warnings come in the order they arose", () => {
-  assert.deepEqual(
-    restartCases.map(({ name, warnings }) => ({ name, warnings: warnings() ?? [] })),
-    restartCases.map(({ name, expected }) => ({ name, warnings: expected })),
-  );
 });

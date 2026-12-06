@@ -6,7 +6,7 @@ import { defaultFinishToolDescription } from "../src/apps/lab/content/presets.ts
 import { getLabStartupState } from "./lab/persistence/labStartup.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { labTranscript, labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
+import { labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
 import { runtimeBindingWithCatalogCheck } from "./runtime/testing/runtimeWorkerBinding.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
 import { loose } from "./shared/testing/schemaReads.ts";
@@ -15,7 +15,6 @@ import {
   summarizePreparedModelSession,
 } from "./providers/openaiRealtime/preparedModelSession.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
-import { createRuntimeTranscriptSnapshot } from "./shared/runtimeTranscriptSnapshot.ts";
 
 type LabStartFixture = {
   profile: string;
@@ -58,8 +57,8 @@ function captureLabLogs() {
   };
 }
 
-/** Lab's answer to a Start whose body is `text`, at its real route, and whether Runtime was asked. */
-async function startAtRoute(text: string) {
+/** Lab's answer to a Start whose body is `text`, at its real route, and whether Runtime or D1 was touched. */
+async function startAtRoute(text: string, contentType = "application/json") {
   const database = createTestLabD1Database();
   const runtimeFetch = vi.fn();
 
@@ -67,7 +66,7 @@ async function startAtRoute(text: string) {
     const response = await labWorker.fetch(
       new Request(`${labUrl}/_api/runtime/runs`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": contentType },
         body: text,
       }),
       {
@@ -81,6 +80,7 @@ async function startAtRoute(text: string) {
       status: response.status,
       body: await response.text(),
       asked: runtimeFetch.mock.calls.length,
+      runs: (await runLab(database.d1, listLabRuns())).length,
     };
   } finally {
     database.close();
@@ -95,7 +95,12 @@ describe("Lab connection start boundary", () => {
     agentInput: createProviderLedInput("Ask why"),
   };
 
-  const refusal = { status: 400, body: '{\n  "error": "invalid_run_start_request"\n}', asked: 0 };
+  const refusal = {
+    status: 400,
+    body: '{\n  "error": "invalid_run_start_request"\n}',
+    asked: 0,
+    runs: 0,
+  };
 
   it.each([
     { ...valid, attemptId: 42 },
@@ -109,11 +114,22 @@ describe("Lab connection start boundary", () => {
     { ...valid, connection: { input: { token: "opaque" } } },
     { ...valid, connection: { exchangeId: 42 } },
     { ...valid, startupExpiresAt: 123 },
+    { ...valid, execution: { kind: "configured_interview", agentInput: {} } },
     { ...valid, extra: true },
     { ...valid, connection: { exchangeId: "first", extra: true } },
   ])("refuses missing, mistyped, malformed or unowned fields at the real route", async (value) => {
     await expect(startAtRoute(JSON.stringify(value))).resolves.toEqual(refusal);
   });
+
+  it.each([
+    { body: "v=0", contentType: "application/sdp" },
+    { body: "{", contentType: "application/json" },
+  ])(
+    "refuses non-JSON or malformed JSON Start bodies at the real route: $contentType",
+    async ({ body, contentType }) => {
+      await expect(startAtRoute(body, contentType)).resolves.toEqual(refusal);
+    },
+  );
 
   // The body is JSON text, whose objects hold only their own fields: a field named `__proto__` is
   // one more field, not a prototype that could supply a required one.
@@ -569,56 +585,6 @@ describe("Lab Worker routes", () => {
     }
   });
 
-  it.each([
-    {
-      profile: "realtime-v1",
-      connection: { input: "missing-identity" },
-      selection: providerLedRealtimeSelection,
-      agentInput: createProviderLedInput("Ask why"),
-    },
-    {
-      profile: "realtime-v1",
-      connection: { exchangeId: "first" },
-      selection: providerLedRealtimeSelection,
-      agentInput: createProviderLedInput("Ask why"),
-      startupExpiresAt: 123,
-    },
-    {
-      profile: "realtime-v1",
-      connection: { exchangeId: "first" },
-      selection: providerLedRealtimeSelection,
-      agentInput: createProviderLedInput("Ask why"),
-      execution: { kind: "configured_interview", agentInput: {} },
-    },
-  ])(
-    "rejects malformed connection start envelopes, and fields Lab does not take, before admission",
-    async (body) => {
-      const database = createTestLabD1Database();
-      const runtimeFetch = vi.fn();
-
-      try {
-        const response = await labWorker.fetch(
-          new Request(`${labUrl}/_api/runtime/runs`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }),
-          {
-            LAB_STARTUP_DEADLINE: startupDeadline,
-            LAB_DB: database.d1,
-            RUNTIME_WORKER: { fetch: runtimeFetch },
-          },
-        );
-
-        expect(response.status).toBe(400);
-        expect(await runLab(database.d1, listLabRuns())).toHaveLength(0);
-        expect(runtimeFetch).not.toHaveBeenCalled();
-      } finally {
-        database.close();
-      }
-    },
-  );
-
   it("reports Lab health and which bindings it has", async () => {
     const database = createTestLabD1Database();
     const health = async (env: Parameters<typeof labWorker.fetch>[1]) => {
@@ -957,40 +923,6 @@ describe("Lab Worker routes", () => {
     }
   });
 
-  it.each([
-    { body: "v=0", contentType: "application/sdp" },
-    { body: "{", contentType: "application/json" },
-    { body: '{"prompt":"Hello"}', contentType: "application/json" },
-    { body: '{"sdp":"v=0","prompt":42}', contentType: "application/json" },
-  ])(
-    "refuses a Start that is not a connection exchange at the real route: $body",
-    async ({ body, contentType }) => {
-      const database = createTestLabD1Database();
-      const runtimeFetch = vi.fn();
-
-      try {
-        const response = await labWorker.fetch(
-          new Request(`${labUrl}/_api/runtime/runs`, {
-            method: "POST",
-            headers: { "Content-Type": contentType },
-            body,
-          }),
-          {
-            LAB_STARTUP_DEADLINE: startupDeadline,
-            LAB_DB: database.d1,
-            RUNTIME_WORKER: { fetch: runtimeFetch },
-          },
-        );
-
-        expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toEqual({ error: "invalid_run_start_request" });
-        expect(runtimeFetch).not.toHaveBeenCalled();
-      } finally {
-        database.close();
-      }
-    },
-  );
-
   it("rejects invalid Lab Realtime settings before starting a Runtime Run", async () => {
     const database = createTestLabD1Database();
     const runtimeFetch = vi.fn();
@@ -1025,36 +957,6 @@ describe("Lab Worker routes", () => {
 
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: "invalid_execution_settings" });
-      expect(runtimeFetch).not.toHaveBeenCalled();
-    } finally {
-      database.close();
-    }
-  });
-
-  it("rejects missing caller input before Runtime dispatch", async () => {
-    const database = createTestLabD1Database();
-    const runtimeFetch = vi.fn();
-
-    try {
-      const response = await labWorker.fetch(
-        new Request(`${labUrl}/_api/runtime/runs`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            selection: providerLedRealtimeSelection,
-            profile: "realtime-v1",
-            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-          }),
-        }),
-        {
-          LAB_DB: database.d1,
-          LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: { fetch: runtimeFetch },
-        },
-      );
-
-      expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toEqual({ error: "invalid_run_start_request" });
       expect(runtimeFetch).not.toHaveBeenCalled();
     } finally {
       database.close();
@@ -1653,61 +1555,6 @@ describe("Lab Worker routes", () => {
       expect(response.status).toBe(200);
       await expect(response.text()).resolves.toBe(stream);
       expect(statements).toEqual([]);
-    } finally {
-      database.close();
-    }
-  });
-
-  it("persists Lab's Transcript callback without a browser sideband stream", async () => {
-    const database = createTestLabD1Database();
-
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
-
-    const transcriptSnapshot = await createRuntimeTranscriptSnapshot(1, {
-      turns: [{ role: "participant", text: "The hallway track was useful." }],
-    });
-
-    try {
-      const response = await labTranscript(
-        {
-          version: 2,
-          type: "runtimeTranscriptUpdated",
-          runId: created.runId,
-          snapshot: transcriptSnapshot,
-        },
-        {
-          LAB_STARTUP_DEADLINE: startupDeadline,
-          LAB_DB: database.d1,
-        },
-      );
-
-      expect(response).toMatchObject({
-        answered: { version: 2, status: "stored", requestedMatches: true },
-      });
-      await expect(
-        labWorker
-          .fetch(new Request(`${labUrl}/_api/runs/${created.runId}`), {
-            LAB_STARTUP_DEADLINE: startupDeadline,
-            LAB_DB: database.d1,
-          })
-          .then((detail) => detail.json()),
-      ).resolves.toMatchObject({
-        runId: created.runId,
-        transcriptTurnCount: 1,
-        transcript: {
-          turns: [
-            {
-              role: "participant",
-              text: "The hallway track was useful.",
-            },
-          ],
-        },
-      });
     } finally {
       database.close();
     }

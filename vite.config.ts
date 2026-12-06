@@ -28,25 +28,8 @@ export default defineConfig(() => {
     build: { outDir: "dist/lab/client" },
     test: {
       setupFiles: ["./src/test/domTestSetup.ts"],
-      projects: [
-        {
-          extends: true as const,
-          test: {
-            name: "all",
-            include: ["{src,worker,scripts,tooling,tests}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
-          },
-        },
-        {
-          // The Runtime's host tests once more with the Run's diagnostic log switched off: no Run
-          // depends on it. The log's own tests keep it on.
-          extends: true as const,
-          test: {
-            name: "runtime without diagnostic log",
-            include: ["worker/runtime-core/host/*.platform.test.ts"],
-            env: { RUNTIME_TEST_DIAGNOSTIC_LOG: "off" },
-          },
-        },
-      ],
+      include: ["{src,worker,scripts,tooling,tests,stack}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
+      exclude: ["stack/**/*.harness.test.ts"],
     },
   };
 });

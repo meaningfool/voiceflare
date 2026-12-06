@@ -275,56 +275,6 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
   );
 });
 
-test("X3 · D9 · R10 · Realtime · with interruption allowed, the participant speaking over the interviewer: OpenAI does not cut, Carry out does and the Record marks it cut, whatever the design; in closing input is closed", () => {
-  const cuts = [interruptible.withFarewell(), interruptible.stepped()].map((sim) => {
-    const claims = claim(sim, label);
-    const openai = fakeOpenAi(sim);
-    goLive(sim);
-    openai.settle();
-    openai.speak(openai.latest(), ["<words so far>"]);
-    claims.commands(["call create", "respond reply-1.3"]);
-    claims.writes([
-      "start",
-      "execution_connected",
-      "browser_audio_ready",
-      "usage_reported",
-      "output_words_produced",
-    ]);
-    openai.startSpeaking();
-    claims.commands(["cancel resp-1", "clear output clear.resp-1"]);
-    claims.writes(["participant_started_speaking"]);
-
-    return { interrupts: openai.interrupts(), entry: sim.stored().record.transcript.at(-1) };
-  });
-
-  const entry = { role: "agent", outputId: "reply-1", text: "<words so far>", cut: true };
-  assert.deepEqual(cuts, [
-    { interrupts: false, entry: { ...entry, step: "conversation" } },
-    { interrupts: false, entry: { ...entry, step: "step-1" } },
-  ]);
-
-  // In closing, turn detection is off: the farewell plays on.
-  const closing = interruptible.withFarewell();
-  const claims = claim(closing, label);
-  const openai = fakeOpenAi(closing);
-  openingPlayed(closing, openai);
-  claimOpening(claims);
-  closing.advance(60_000 - closing.now());
-  claims.commands(["update closing.0: -, input closed"]);
-  claims.writes(toTheTimeLimit);
-  openai.settle();
-  claims.commands([`respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`]);
-  claims.writes(["usage_reported"]);
-  openai.speak(openai.latest(), ["Thank you."]);
-  openai.startSpeaking();
-  claims.commands([]);
-  claims.writes(["output_words_produced"]);
-  assert.equal(
-    closing.stored().record.transcript.some((item) => "cut" in item && item.cut),
-    false,
-  );
-});
-
 /** The passes of a participant commit's two events, and whether the Design heard each. */
 function commitPasses(sim: RealtimeSimulation, since: number) {
   return sim
@@ -422,7 +372,7 @@ test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no re
   assert.deepEqual(openai.inProgress(), [answered]);
 });
 
-test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer cuts it at once, OpenAI still cuts nothing itself, and the commit is a normal turn the next reply answers", () => {
+test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the interviewer cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
   const sim = interruptible.withFarewell();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -464,6 +414,27 @@ test("D9 · X3 · Realtime · interruption allowed: speech over the interviewer 
       text: "<reply so far>",
       cut: true,
     },
+  );
+
+  // In closing, turn detection is off: the farewell plays on without being cut.
+  const closing = interruptible.withFarewell();
+  const closingClaims = claim(closing, label);
+  const closingOpenAi = fakeOpenAi(closing);
+  openingPlayed(closing, closingOpenAi);
+  claimOpening(closingClaims);
+  closing.advance(60_000 - closing.now());
+  closingClaims.commands(["update closing.0: -, input closed"]);
+  closingClaims.writes(toTheTimeLimit);
+  closingOpenAi.settle();
+  closingClaims.commands([`respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`]);
+  closingClaims.writes(["usage_reported"]);
+  closingOpenAi.speak(closingOpenAi.latest(), ["Thank you."]);
+  closingOpenAi.startSpeaking();
+  closingClaims.commands([]);
+  closingClaims.writes(["output_words_produced"]);
+  assert.equal(
+    closing.stored().record.transcript.some((item) => "cut" in item && item.cut),
+    false,
   );
 });
 

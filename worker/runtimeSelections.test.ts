@@ -1,5 +1,7 @@
+import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
+import { localRuntimeReads } from "./runtimeWorker.ts";
 import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";
 import {
   conversationInputSamples,
@@ -374,4 +376,24 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
       status: 400,
       body: { error: "invalid_conversation_input_check" },
     });
+});
+
+it("returns 404 on unknown local Runtime routes without native I/O or reaching a Run controller", async () => {
+  const nativeFetch = vi.fn();
+  vi.stubGlobal("fetch", nativeFetch);
+
+  const localReads = localRuntimeReads(
+    () => {
+      throw new Error("no Run controller is reached");
+    },
+    () => Effect.die(new Error("no Run controller is reached")),
+  );
+
+  const response = await Effect.runPromise(
+    localReads(new Request("https://runtime.test/_runtime/unknown-route")),
+  );
+
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: "not_found" });
+  expect(nativeFetch).not.toHaveBeenCalled();
 });
