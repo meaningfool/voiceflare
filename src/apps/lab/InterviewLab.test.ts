@@ -62,6 +62,29 @@ const labConversationStore = {
   }),
 };
 
+const runSettingSelectNames = [
+  "conversationSelection",
+  "maxDurationMs",
+  "interruption",
+  "language",
+  "realtimeModel",
+  "reasoningEffort",
+  "voice",
+  "inputNoiseReduction",
+  "semanticVadEagerness",
+  "outputCapMode",
+  "truncation",
+] as const;
+
+function runSettingDisabledByName(root: HTMLElement): Readonly<Record<string, boolean>> {
+  return Object.fromEntries(
+    runSettingSelectNames.map((name) => [
+      name,
+      requiredElement(root, `select[name="${name}"]`, HTMLSelectElement).disabled,
+    ]),
+  );
+}
+
 async function mountLab(dependencies: InterviewLabDependencies): Promise<void> {
   await runInAct(() => mountInterviewLab({ labConversationStore, ...dependencies }));
 }
@@ -707,11 +730,19 @@ describe("Interview Lab status projection", () => {
     expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
       "Short-form prompt",
     );
-    expect(
-      [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
-        (select) => select.disabled,
-      ),
-    ).toEqual([true, true, true, true, false, false, false, false, false, false, false]);
+    expect(runSettingDisabledByName(root)).toEqual({
+      conversationSelection: true,
+      maxDurationMs: true,
+      interruption: true,
+      language: true,
+      realtimeModel: false,
+      reasoningEffort: false,
+      voice: false,
+      inputNoiseReduction: false,
+      semanticVadEagerness: false,
+      outputCapMode: false,
+      truncation: false,
+    });
     await runInAct(() => {
       const model = root.querySelector<HTMLSelectElement>("select[name='realtimeModel']");
 
@@ -899,11 +930,19 @@ describe("Interview Lab status projection", () => {
     await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
     await Promise.resolve();
 
-    expect(
-      [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
-        (select) => select.disabled,
-      ),
-    ).toEqual([true, true, true, true, false, false, false, false, false, true, true]);
+    expect(runSettingDisabledByName(root)).toEqual({
+      conversationSelection: true,
+      maxDurationMs: true,
+      interruption: true,
+      language: true,
+      realtimeModel: false,
+      reasoningEffort: false,
+      voice: false,
+      inputNoiseReduction: false,
+      semanticVadEagerness: false,
+      outputCapMode: true,
+      truncation: true,
+    });
   });
 
   it("makes duration editable again after the Interview ends", async () => {
@@ -991,11 +1030,19 @@ describe("Interview Lab status projection", () => {
     });
 
     expect(root.querySelector<HTMLButtonElement>(".secondary-button")?.hidden).toBe(true);
-    expect(
-      [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
-        (select) => select.disabled,
-      ),
-    ).toEqual([false, false, false, false, false, false, false, false, false, false, false]);
+    expect(runSettingDisabledByName(root)).toEqual({
+      conversationSelection: false,
+      maxDurationMs: false,
+      interruption: false,
+      language: false,
+      realtimeModel: false,
+      reasoningEffort: false,
+      voice: false,
+      inputNoiseReduction: false,
+      semanticVadEagerness: false,
+      outputCapMode: false,
+      truncation: false,
+    });
     expect(root.querySelector('[role="status"]')?.textContent).toContain("Thank you");
   });
 

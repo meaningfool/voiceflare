@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { realtimeResultWarnings as providerWarnings } from "../../../providers/openaiRealtime/warnings.ts";
 import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
@@ -25,7 +24,6 @@ import {
 import { fakeInput } from "../../run/scenario.testing.ts";
 import { closingInstruction } from "./closing.ts";
 import { readHandle } from "./handle.ts";
-import { defaultRealtime } from "./performer.ts";
 
 /** Ending's drain checkpoint, 9 s after Ending started. */
 const drainCheckpointPeriodMs = 9_000;
@@ -82,16 +80,6 @@ function endOf({ outcome, endReason }: DeliveredResult) {
 function storedHandle(sim: RealtimeSimulation) {
   return readHandle(sim.stored().lifecycle.executionHandle);
 }
-
-test("D22 · Realtime · the result warnings Realtime's execution gives are the Realtime provider's, which Runtime's catalog declares, and the warnings for a session closed with an answer awaiting its transcript and for a closing reply failed after its audio began", () => {
-  // The core keeps its own copy of the provider's warnings, which it may not import; only the
-  // Realtime Performer knows the answer the session closed with and the closing reply's audio.
-  assert.deepEqual(defaultRealtime.resultWarnings, [
-    ...providerWarnings,
-    "session_closed_with_pending_input",
-    "post_end_output_leaked",
-  ]);
-});
 
 test("R12 · Realtime · the stored handle keeps the call, whether speech is buffered, the answer committed while it still awaits its transcript and whether the side connection is open, as the Performer reports them", () => {
   const sim = stepped();

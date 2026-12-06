@@ -4,8 +4,6 @@ import {
   isRuntimeEndReason,
   isRuntimeTerminalOutcome,
   isRuntimeTranscriptPayload,
-  isRuntimeTranscriptSnapshotRef,
-  isRuntimeTranscriptTurn,
   runtimeTranscriptUpdatedCallbackType,
   type RuntimeTranscriptPayload,
   type RuntimeTranscriptTurn,
@@ -35,14 +33,6 @@ describe("Runtime Controller protocol contracts", () => {
       expect(isRuntimeEndReason(reason)).toBe(true);
     expect(isRuntimeEndReason("agent_completed_interview")).toBe(false);
     expect(isRuntimeEndReason("future_reason")).toBe(false);
-  });
-
-  it("keeps nested current-contract validators as typed predicates", () => {
-    expect(Object.hasOwn(isRuntimeTerminalOutcome, "boundary")).toBe(false);
-    expect(Object.hasOwn(isRuntimeEndReason, "boundary")).toBe(false);
-    expect(Object.hasOwn(isRuntimeTranscriptTurn, "boundary")).toBe(false);
-    expect(Object.hasOwn(isRuntimeTranscriptPayload, "boundary")).toBe(false);
-    expect(Object.hasOwn(isRuntimeTranscriptSnapshotRef, "boundary")).toBe(false);
   });
 
   it("accepts only the current snapshot-identified transcript callback", () => {

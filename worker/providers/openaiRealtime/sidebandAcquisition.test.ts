@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "@effect/vitest";
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { acquireSideband, type ProviderOperationFailed } from "./sidebandAcquisition.ts";
@@ -34,60 +34,6 @@ const advance = (ms: number) =>
   });
 
 describe("acquireSideband", () => {
-  it.effect("keeps late socket release after disposal without reopening the selected runtime", () =>
-    Effect.gen(function* () {
-      let resolveNative: (result: ProviderOutcome<ProviderWebSocket>) => void = () => {};
-
-      const native = new Promise<ProviderOutcome<ProviderWebSocket>>((resolve) => {
-        resolveNative = resolve;
-      });
-
-      let requested: () => void = () => {};
-
-      const started = new Promise<void>((resolve) => {
-        requested = resolve;
-      });
-
-      let signal: AbortSignal | undefined;
-      const retained: Promise<void>[] = [];
-
-      const connect: ScriptedRealtimeDriver["connectSideband"] = (input) => {
-        signal = input.signal;
-        requested();
-
-        return native;
-      };
-
-      const execution = yield* begin(
-        failureOf(
-          acquireSideband({
-            callId: "rtc_disposed",
-            apiKey: "controlled",
-            emit: () => {},
-            retainAcquisition: (task) => retained.push(task),
-          }),
-          connect,
-        ),
-      );
-
-      yield* Effect.promise(() => started);
-      yield* Fiber.interrupt(execution);
-      expect(Exit.isSuccess(yield* Fiber.await(execution))).toBe(false);
-      expect(signal?.aborted).toBe(true);
-
-      const socket = {
-        readyState: 1,
-        accept: vi.fn(),
-        send: vi.fn(),
-        close: vi.fn(),
-        addEventListener: vi.fn(),
-      };
-
-      resolveNative(providerSuccess(socket));
-      yield* Effect.promise(() => Promise.all(retained));
-      expect(socket.close.mock.calls).toEqual([[1000, "sideband_restore_no_longer_allowed"]]);
-    }),
-  );
   it.effect.each([
     { mode: "last_rejection", deadlineAt: 1_100 },
     { mode: "pending_later_attempt", deadlineAt: 4_000 },

@@ -42,8 +42,8 @@ export type HostLayers = Partial<
   Readonly<{
     store: Layer.Layer<RunStore, never, HostPlatform>;
     /**
-     * The Run's diagnostic log; `RunDiagnosticLog.off` records nothing, and
-     * `RunDiagnosticLog.readable` also gives the local diagnostics read its reader.
+     * The Run's diagnostic log; `RunDiagnosticLog.readable` also gives the local diagnostics read
+     * its reader.
      */
     diagnosticLog: Layer.Layer<RunDiagnosticLog, never, HostPlatform>;
     driver: RealtimeDriverLayer;

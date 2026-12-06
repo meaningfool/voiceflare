@@ -68,17 +68,3 @@ export const conversationModules: readonly Readonly<{
   identity: ConversationIdentity;
   diagnostics: Readonly<Record<string, Schema.Top>>;
 }>[] = Object.freeze([{ identity: providerLedIdentity, diagnostics: providerLedDiagnostics }]);
-
-/**
- * The declaration of a conversation's closing assessment, when it assesses its closing; none for
- * a conversation that has no closing or is not listed here.
- */
-export function closingAssessmentOf(conversation: ConversationIdentity): Schema.Top | undefined {
-  const module = conversationModules.find(
-    ({ identity }) => identity.id === conversation.id && identity.version === conversation.version,
-  );
-
-  return module === undefined
-    ? undefined
-    : new Map(Object.entries(module.diagnostics)).get(closingAssessmentType);
-}

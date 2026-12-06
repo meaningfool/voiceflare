@@ -247,7 +247,7 @@ const Call = Schema.Struct({ callId: Schema.String });
 
 /**
  * A run id answered "not accepted" before any Run started here: the acceptance fence,
- * which refuses every later Start on this object (`applicationStartup.ts`, `runtimeAcceptance.ts`).
+ * which refuses every later Start on this object (`applicationStartup.ts`).
  */
 const Fence = Schema.Struct({ runId: Schema.String });
 

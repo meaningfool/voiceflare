@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
-import { closingInstruction } from "../executions/realtime/closing.ts";
-import { timerAt } from "../lifecycle/lifecycle.ts";
-import { withFarewell, withoutFarewell } from "../designs/api/inputSamples.testing.ts";
+import { withFarewell } from "../designs/api/inputSamples.testing.ts";
 import { claim, repeated, summary, type Claims } from "./claims.testing.ts";
 import {
   fakeOpenAi,
@@ -224,106 +222,6 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, an
   claims.deliveries(summary, [
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
-});
-
-test("E3 · D5 · D28 · Realtime · the time limit while a question is spoken: the question finishes, then the model repeats the closing sentence, filed under closing; the margin after it played, then the end", () => {
-  const sim = stepped();
-  const claims = claim(sim, label);
-  const openai = fakeOpenAi(sim);
-  firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
-  const reply = openai.latest();
-  openai.speak(reply, ["<question, half>"]);
-  sim.advance(60_000 - sim.now());
-  // Input closes; the question being spoken is neither cancelled nor cleared.
-  claims.commands(["update closing.0: -, input closed"]);
-  // The browser reports its presence every 5 s; each report moves the presence deadline (D20).
-  claims.writes([
-    "output_words_produced",
-    ...repeated("browser_presence_report", 11),
-    "timer_fired:lifecycle:TimeLimit",
-    "browser_presence_report",
-  ]);
-  assert.equal(sim.stored().lifecycle.end?.reason, "timebox_reached");
-  openai.settle();
-  // The closing sentence waits for the question to play to its end.
-  claims.commands([]);
-  openai.speak(reply, ["<question, end>"]);
-  openai.finish(reply);
-  sim.advance(3_000);
-  claims.commands([]);
-  openai.play(reply);
-  claims.commands([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
-  claims.writes(["usage_reported", "output_ended"]);
-  openai.settle();
-  openai.reply(openai.latest(), ["<farewell>"]);
-  sim.advance(1_999);
-  claims.writes([
-    "usage_reported",
-    "output_words_produced",
-    "usage_reported",
-    "output_ended",
-    "output_played",
-  ]);
-  assert.equal(sim.stored().lifecycle.phase, "closing");
-  sim.advance(1);
-  openai.settle();
-
-  claims.commands(releaseCommands);
-  claims.writes(["timer_fired:lifecycle:MarginEnd", ...repeated("ending_operation_outcome", 3)]);
-  claims.deliveries(summary, [{ outcome: "ended", endReason: "timebox_reached", warnings: [] }]);
-  assert.deepEqual(sim.deliveries()[0]?.transcript.slice(-2), [
-    {
-      role: "agent",
-      outputId: reply,
-      step: "step-1",
-      text: "<question, half><question, end>",
-      cut: false,
-    },
-    {
-      role: "agent",
-      outputId: "run:closing",
-      step: "closing",
-      text: "<farewell>",
-      cut: false,
-    },
-  ]);
-});
-
-test("E5 · Realtime · finish without a farewell: closing with agent_requested_end, the reply plays out, the margin, the end", () => {
-  const sim = onRealtime(providerLedDesign, withoutFarewell);
-  const claims = claim(sim, label);
-  const openai = fakeOpenAi(sim);
-  firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
-  const reply = openai.latest();
-  openai.speak(reply, ["<last words>"]);
-  openai.call(reply, "finish");
-  claims.commands(["answer call-1", "update closing.0: -, input closed"]);
-  claims.writes(["output_words_produced", "tool_call"]);
-  assert.equal(sim.stored().lifecycle.finalOutput?.outputId, reply);
-  openai.settle();
-  openai.finish(reply);
-  sim.advance(3_000);
-  openai.play(reply);
-  claims.commands([]);
-  claims.writes(["usage_reported", "output_ended", "output_played"]);
-  assert.equal(timerAt(sim.stored().lifecycle, "MarginEnd"), sim.now() + 2_000);
-  sim.advance(2_000);
-  openai.settle();
-
-  claims.commands(releaseCommands);
-  claims.writes(["timer_fired:lifecycle:MarginEnd", ...repeated("ending_operation_outcome", 3)]);
-  claims.deliveries(summary, [
-    { outcome: "ended", endReason: "agent_requested_end", warnings: [] },
-  ]);
-  assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
-    role: "agent",
-    outputId: reply,
-    step: "conversation",
-    text: "<last words>",
-    cut: false,
-  });
 });
 
 test("E6 · Realtime · a restart while live ends the Run; a fresh Performer carries out Ending through the stored handle", () => {

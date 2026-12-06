@@ -2,16 +2,7 @@
  * What a provider connection gives its model, as the host's executions prepare it: the
  * instructions, the tools, and a tool call as the provider reports it.
  */
-export type PreparedInstructions =
-  | Readonly<{ kind: "literal"; text: string }>
-  | Readonly<{
-      kind: "provider_prompt";
-      prompt: Readonly<{
-        id: string;
-        version?: string;
-        variables?: Readonly<Record<string, string | number | boolean>>;
-      }>;
-    }>;
+export type PreparedInstructions = Readonly<{ kind: "literal"; text: string }>;
 
 export type PreparedTool = Readonly<{
   type: "function";

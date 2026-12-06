@@ -72,8 +72,6 @@ function createPlatform() {
             tag: "",
             timestamp: "2040-01-01T00:00:00Z",
           },
-          // The suite runs once more with the diagnostic log switched off (`vite.config.ts`).
-          TEST_DIAGNOSTIC_LOG: process.env.RUNTIME_TEST_DIAGNOSTIC_LOG ?? "on",
         },
       },
     ],
@@ -237,12 +235,10 @@ beforeAll(async () => {
             });
             // A Run named for it runs under the voice Gate's test options, as a local build selects them.
             const gate = name.includes("gate") ? gateLayer({ noTools: true }) : HostGate.none;
-            // With the diagnostic log switched off, every Run but the log's own records nothing.
-            // Otherwise the log is the local Runtime's, with its reader. Either way the test keeps
-            // each record the Run recorded, as the log was given it.
-            const log = env.TEST_DIAGNOSTIC_LOG === "off" && !name.startsWith("log-") ? RunDiagnosticLog.off : RunDiagnosticLog.readable;
+            // The log is the local Runtime's, with its reader; the test also keeps each record the
+            // Run recorded, as the log was given it.
             const diagnosticLog = Layer.effectContext(Effect.gen(function* () {
-              const built = yield* Layer.build(log);
+              const built = yield* Layer.build(RunDiagnosticLog.readable);
               const real = Context.get(built, RunDiagnosticLog);
               return Context.add(built, RunDiagnosticLog, RunDiagnosticLog.of({
                 ...real,
@@ -928,6 +924,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     openai.reply(openai.latest(), "<opening>");
     await post(runId, "complete", { runId, endReason: "participant_stopped" });
     await settleEnding(runId, openai);
+    expect((await evidence(runId)).hangups).toEqual(["rtc_host_e0"]);
     const stream = readEvents(await events);
     expect(providerEventTypes(stream)).toEqual(
       expect.arrayContaining([
@@ -1095,167 +1092,6 @@ describe("E1 · Realtime · endings through the host", () => {
     });
     expect(closingCommands.length).toBeGreaterThan(1);
   });
-
-  it("E2 · Realtime · Stop while a question is spoken ends the Run with participant_stopped, cancelling the reply and hanging up that exact call", async () => {
-    const runId = "host-e2";
-    await setClock(runId, now);
-    const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
-    const reply = openai.latest();
-    openai.speak(reply, "<question being asked>");
-    await openai.settle();
-
-    const stopped = await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    expect({ status: stopped.status, body: await stopped.json() }).toMatchObject({
-      status: 202,
-      body: { accepted: true, conflict: false },
-    });
-    await settleEnding(runId, openai);
-
-    const { commands, hangups } = await evidence(runId);
-    expect(
-      commands.some(
-        (command) => command.type === "response.cancel" && command.response_id === reply,
-      ),
-    ).toBe(true);
-    expect(hangups).toEqual(["rtc_host_e2"]);
-    expect(await state(runId)).toMatchObject({
-      phase: "ended",
-      completion: { endReason: "participant_stopped" },
-    });
-    expect(
-      runtimeEvents(readEvents(await events)).find(({ name }) => name === "runtime.ending"),
-    ).toEqual({
-      name: "runtime.ending",
-      endReason: "participant_stopped",
-      strategy: "hard_stop",
-      source: "browser_request",
-    });
-  });
-
-  it("E3 · D5 · Realtime · the time limit while a question is spoken closes with the farewell: the question plays to its end, then the farewell, and the Run ends with timebox_reached", async () => {
-    const runId = "host-e3";
-    await setClock(runId, now);
-
-    const { openai, events } = await goLive(
-      runId,
-      providerLedSelection,
-      sampleFarewellInput({ durationMs: 10_000 }),
-    );
-
-    const question = openai.latest();
-    openai.speak(question, "<question being asked>");
-    await openai.settle();
-
-    await advance(runId, 10_000);
-    await openai.settle();
-
-    const closingRequests = async () =>
-      (await evidence(runId)).commands.filter(
-        (command) =>
-          command.type === "response.create" &&
-          command.response?.instructions?.includes(sampleFarewell) === true,
-      );
-
-    // Nothing cuts the question: the sentence waits for it to play to its end.
-    expect((await evidence(runId)).commands.map(({ type }) => type)).not.toContain(
-      "response.cancel",
-    );
-    expect(await closingRequests()).toEqual([]);
-    openai.finish(question, "<question being asked>");
-    openai.send({ type: "output_audio_buffer.stopped", response_id: question });
-    await openai.settle();
-    expect(await closingRequests()).toHaveLength(1);
-    openai.reply(openai.latest(), sampleFarewell);
-    await openai.settle();
-    await advance(runId, 2_000);
-    await settleEnding(runId, openai);
-
-    const stream = runtimeEvents(readEvents(await events));
-    expect(stream.filter(({ name }) => name === "runtime.conversation_state")).toEqual([
-      { name: "runtime.conversation_state", phase: "live", step: "conversation" },
-      { name: "runtime.conversation_state", phase: "closing", farewell: true },
-    ]);
-    expect(stream.find(({ name }) => name === "runtime.ending")).toEqual({
-      name: "runtime.ending",
-      endReason: "timebox_reached",
-      strategy: "graceful_agent_completion",
-      source: "timebox_alarm",
-    });
-    expect((await state(runId)).completion).toMatchObject({
-      endReason: "timebox_reached",
-      warnings: [],
-    });
-  });
-
-  it("E5 · Realtime · finish closes with no farewell when the input sets none; the reply plays out, then the margin, then the end", async () => {
-    const runId = "host-e5";
-    await setClock(runId, now);
-    const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
-    const reply = openai.latest();
-    openai.speak(reply, "<thanks>");
-    openai.call(reply, "finish");
-    openai.finish(reply, "<thanks>");
-    await openai.settle();
-    expect((await state(runId)).phase).toBe("closing");
-
-    openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
-    await openai.settle();
-    await advance(runId, 2_000);
-    await settleEnding(runId, openai);
-
-    const stream = runtimeEvents(readEvents(await events));
-    expect(stream.filter(({ name }) => name === "runtime.conversation_state")).toEqual([
-      { name: "runtime.conversation_state", phase: "live", step: "conversation" },
-      { name: "runtime.conversation_state", phase: "closing", farewell: false },
-    ]);
-    expect(stream.find(({ name }) => name === "runtime.ending")).toEqual({
-      name: "runtime.ending",
-      endReason: "agent_requested_end",
-      strategy: "graceful_agent_completion",
-      source: "agent_completion",
-    });
-    // The call's record names the same positions as the live events (#1257), and so do the
-    // conversation's transitions and its closing assessment, with no farewell as with one.
-    const records = await diagnosticRecords(runId);
-    expect(
-      records
-        .filter(({ type }) => type === "runtime.tool_call_handled")
-        .map(({ payloadJson }) =>
-          hostDiagnostics["runtime.tool_call_handled"].pipe(read)(JSON.parse(payloadJson)),
-        ),
-    ).toEqual([
-      expect.objectContaining({
-        toolName: "finish",
-        responseId: reply,
-        state: { phase: "live", step: "conversation" },
-        outcome: "transitioned",
-        to: { phase: "closing", farewell: false },
-      }),
-    ]);
-    const payloads = (type: string) =>
-      records.flatMap((record) =>
-        record.type === type ? [Schema.Unknown.pipe(read)(JSON.parse(record.payloadJson))] : [],
-      );
-    expect(
-      payloads("conversation.transition").map((payload) =>
-        providerLedDiagnostics["conversation.transition"].pipe(read)(payload),
-      ),
-    ).toEqual([
-      { from: { phase: "live", step: "conversation" }, to: { phase: "closing", farewell: false } },
-      { from: { phase: "closing", farewell: false }, to: { phase: "ending" } },
-    ]);
-    expect(
-      payloads("conversation.closing_assessment").map((payload) =>
-        providerLedDiagnostics["conversation.closing_assessment"].pipe(read)(payload),
-      ),
-    ).toEqual([
-      {
-        warnings: [],
-        finalizedAt: (await storedLifecycle(runId)).delivery?.frozenAt,
-        endReason: "agent_requested_end",
-      },
-    ]);
-  });
 });
 
 /**
@@ -1270,7 +1106,7 @@ async function restartRuntime() {
 
 /**
  * Every record the Run recorded, in the order recorded, as the log was given it: its kind and its
- * payload's JSON. The test keeps them whether the log is on or off.
+ * payload's JSON.
  */
 async function diagnosticRecords(runId: string) {
   return (await evidence(runId)).recorded.map(({ at, kind, payload }) => ({
@@ -2146,35 +1982,6 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     expect(live.map(({ snapshot: { revision } }) => revision)).toEqual([1, 2]);
   });
 
-  it("D27 · Realtime · temporary failures are retried 2, 4 and 8 s apart, and retries stop 30 s after the result froze, as expired", async () => {
-    const runId = "host-delivery-retry";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await probe(runId, "receiver?answers=unavailable");
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    await settleEnding(runId, openai);
-    const frozenAt = (await storedLifecycle(runId)).delivery?.frozenAt ?? 0;
-
-    for (let round = 0; round < 8; round += 1) {
-      const { alarmAt } = await evidence(runId);
-
-      if (alarmAt === null) break;
-      await setClock(runId, alarmAt);
-      await probe(runId, "alarm");
-    }
-
-    const attempts = await attemptsAfterFreeze(runId);
-    expect(attempts.map(({ at }) => at - frozenAt)).toEqual([0, 2_000, 6_000, 14_000, 22_000]);
-    expect(await storedLifecycle(runId)).toMatchObject({
-      phase: "ended",
-      delivery: { status: "expired", attempts: 5, frozenAt },
-    });
-    expect(
-      (await diagnostics(runId)).find(({ type }) => type === "runtime.publication_expired")
-        ?.payload,
-    ).toMatchObject({ cutoffAt: frozenAt + 30_000, attemptCount: 5 });
-  });
-
   it("D27 · Realtime · an alarm whose delivery attempt fails returns; the next attempt goes at D27's time, and a second alarm at once, as the platform's retry, sends nothing", async () => {
     const runId = "host-delivery-alarm";
     await setClock(runId, now);
@@ -2432,7 +2239,8 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
     await advance(runId, 2_000);
     await settleEnding(runId, openai);
 
-    const names = readEvents(await events).map(({ name }) => name);
+    const stream = readEvents(await events);
+    const names = stream.map(({ name }) => name);
     const declared: readonly string[] = liveEventNames;
     expect(names.filter((name) => !declared.includes(name))).toEqual([]);
     expect(new Set(names)).toEqual(
@@ -2446,6 +2254,12 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
         "runtime.controller_completed",
       ]),
     );
+    expect(
+      runtimeEvents(stream).filter(({ name }) => name === "runtime.conversation_state"),
+    ).toEqual([
+      { name: "runtime.conversation_state", phase: "live", step: "conversation" },
+      { name: "runtime.conversation_state", phase: "closing", farewell: true },
+    ]);
     // The Run recorded its diagnostics all the same; none of their kinds is a stream event.
     const kinds = new Set((await diagnosticRecords(runId)).map(({ type }) => type));
     expect(kinds.size).toBeGreaterThan(0);

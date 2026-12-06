@@ -135,6 +135,8 @@ function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Endin
   else openai.call(reply, trigger);
 
   assert.equal(sim.stored().lifecycle.phase, "closing");
+  if (entry.name === "without farewell")
+    assert.equal(sim.stored().lifecycle.finalOutput?.outputId, reply);
   openai.settle();
   openai.speak(reply, ["<words, end>"]);
   openai.finish(reply);
@@ -146,7 +148,10 @@ function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Endin
   openai.settle();
 
   if (openai.latest() !== reply) openai.reply(openai.latest(), ["Thank you. Goodbye."]);
-  sim.advance(2_000);
+  assert.equal(timerAt(sim.stored().lifecycle, "MarginEnd"), sim.now() + 2_000);
+  sim.advance(1_999);
+  assert.equal(sim.stored().lifecycle.phase, "closing");
+  sim.advance(1);
   openai.settle();
 
   return endingOf(sim);

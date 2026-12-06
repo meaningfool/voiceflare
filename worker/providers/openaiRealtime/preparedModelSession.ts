@@ -36,21 +36,10 @@ export type ReasoningEffort = RuntimeReasoningEffort;
 
 export type OutputModality = "audio" | "text";
 
-export type ProviderPromptReference = Readonly<{
-  id: string;
-  version?: string;
-  variables?: Readonly<Record<string, string | number | boolean>>;
+export type PreparedInstructions = Readonly<{
+  kind: "literal";
+  text: string;
 }>;
-
-export type PreparedInstructions =
-  | Readonly<{
-      kind: "literal";
-      text: string;
-    }>
-  | Readonly<{
-      kind: "provider_prompt";
-      prompt: ProviderPromptReference;
-    }>;
 
 export type PreparedTool = Readonly<{
   type: "function";
@@ -108,12 +97,6 @@ export type PreparedModelSession = Readonly<{
   include: readonly string[];
   tracing: Readonly<Record<string, unknown>> | null;
 }>;
-
-type MutableProviderPromptReference = {
-  id: string;
-  version?: string;
-  variables?: Readonly<Record<string, string | number | boolean>>;
-};
 
 export type ProviderRealtimeSession = Readonly<Record<string, unknown>>;
 
@@ -313,35 +296,11 @@ export function prepareTurnDetection(
 }
 
 export function toProviderRealtimeSession(session: PreparedModelSession): ProviderRealtimeSession {
-  const instructions =
-    session.instructions.kind === "literal"
-      ? session.instructions.text
-      : session.operationalInstructions;
-
-  let prompt: ProviderPromptReference | undefined;
-
-  if (session.instructions.kind === "provider_prompt") {
-    const providerPrompt: MutableProviderPromptReference = {
-      id: session.instructions.prompt.id,
-    };
-
-    if (session.instructions.prompt.version !== undefined) {
-      providerPrompt.version = session.instructions.prompt.version;
-    }
-
-    if (session.instructions.prompt.variables !== undefined) {
-      providerPrompt.variables = session.instructions.prompt.variables;
-    }
-
-    prompt = providerPrompt;
-  }
-
   return omitUndefined({
     type: "realtime",
     model: session.model,
     output_modalities: [...session.outputModalities],
-    instructions,
-    prompt,
+    instructions: session.instructions.text,
     reasoning: session.reasoning === null ? undefined : { effort: session.reasoning.effort },
     tools: session.tools.map((tool) => ({
       type: tool.type,

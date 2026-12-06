@@ -88,6 +88,20 @@ function requestOf(input: Json, event: DesignEvent) {
   return proposal.kind === "request" ? proposal.request : proposal;
 }
 
+test("D7 · provider-led's view gives the model its input's instructions and one finish tool, with or without a farewell", () => {
+  const views = [withoutFarewell, withFarewell].map((input) =>
+    designHarness(providerLedDesign, input).view(),
+  );
+
+  const view = {
+    stepLabel: "conversation",
+    instructions: "Sample instructions.",
+    tools: [{ name: "finish", description: "Sample finish description." }],
+  };
+
+  assert.deepEqual(views, [view, view]);
+});
+
 test("D5 · finish closes with no farewell when the input sets none, and with its farewell when it does", () => {
   assert.deepEqual(
     [requestOf(withoutFarewell, toolCall("finish")), requestOf(withFarewell, toolCall("finish"))],

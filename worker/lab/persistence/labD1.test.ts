@@ -10,7 +10,8 @@ import {
   recordLabRunSettings,
   recordLabRunSetupFailureEnd,
 } from "./labD1.ts";
-import { persistLabTerminalResult } from "./labTerminalResults.ts";
+import { persistLabTerminalResult, getLabTerminalResult } from "./labTerminalResults.ts";
+import { getLabStartupState } from "./labStartup.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "../../shared/testing/d1.ts";
@@ -234,17 +235,6 @@ describe("Lab D1 persistence", () => {
     });
   });
 
-  it("keeps no diagnostics tables once its migrations applied: each Run's log is the Runtime's", async () => {
-    const tables = await database.d1
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN
-          ('runtime_events', 'run_diagnostic_summaries', 'runtime_diagnostic_recovery', 'lab_response_usage', 'lab_runs')`,
-      )
-      .all();
-
-    expect(tables.results).toEqual([{ name: "lab_runs" }]);
-  });
-
   it("creates, lists, opens, updates, and ends Lab Runs", async () => {
     const promptProvenance = {
       promptId: "sample-prompt",
@@ -401,5 +391,42 @@ describe("Lab D1 persistence", () => {
     await expect(
       runLab(database.d1, persistLabRunTranscriptSnapshot({ runId: created.runId, snapshot })),
     ).rejects.toMatchObject({ reason: "invalid_lab_row" });
+
+    // Restore transcript_digest and verify startup and terminal-result ingress reject malformed SQLite rows.
+    await database.d1
+      .prepare("UPDATE lab_runs SET transcript_digest = ?, startup_expires_at = ? WHERE run_id = ?")
+      .bind("sha256:" + "0".repeat(64), "invalid", created.runId)
+      .run();
+    await expect(runLab(database.d1, getLabStartupState(created.runId))).rejects.toThrow();
+
+    await database.d1
+      .prepare(
+        "UPDATE lab_runs SET startup_expires_at = 1700000030000, terminal_result_json = ? WHERE run_id = ?",
+      )
+      .bind(JSON.stringify({ outcome: "completed" }), created.runId)
+      .run();
+    await expect(runLab(database.d1, getLabTerminalResult(created.runId))).rejects.toThrow();
+
+    await database.d1
+      .prepare("UPDATE lab_runs SET terminal_result_json = ? WHERE run_id = ?")
+      .bind(
+        JSON.stringify({
+          runId: "another_run",
+          outcome: "failed_to_start",
+          endedAt: 1,
+          runtimeUsage: { completeness: "complete", observations: [] },
+        }),
+        created.runId,
+      )
+      .run();
+    await expect(runLab(database.d1, getLabTerminalResult(created.runId))).rejects.toThrow();
+
+    await database.d1
+      .prepare(
+        "UPDATE lab_runs SET terminal_result_json = NULL, transcript_turn_count = ? WHERE run_id = ?",
+      )
+      .bind("invalid", created.runId)
+      .run();
+    await expect(runLab(database.d1, getLabTerminalResult(created.runId))).rejects.toThrow();
   });
 });

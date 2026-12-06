@@ -31,7 +31,6 @@
     "stack/stages.ts",
     "stack/stageVariables.ts",
     "stack/description.ts",
-    "tests/lab-content/presets.ts",
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",

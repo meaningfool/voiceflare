@@ -74,7 +74,6 @@ import { Effect, Layer } from "effect";
 import { InterviewHost } from "./worker/runtime/testing/platformHost.ts";
 import { hostLayer } from "./worker/runtime-core/host/hostLayer.ts";
 import { HostDelivery } from "./worker/runtime-core/host/services.ts";
-import { RunDiagnosticLog } from "./worker/runtime-core/host/diagnosticLog.ts";
 import { createRuntimeHostDelivery } from "./worker/runtimeHostDelivery.ts";
 import { ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";
 import { withApplicationCallbacks } from "./worker/runtime/testing/applicationCallbacks.ts";
@@ -107,8 +106,7 @@ export class Controller extends InterviewHost {
         });
       },
     });
-    const diagnosticLog = env.TEST_DIAGNOSTIC_LOG === "off" ? RunDiagnosticLog.off : RunDiagnosticLog.layer;
-    return hostLayer(ctx, env, fullRuntime, { driver: driverFor(env, name), delivery, diagnosticLog });
+    return hostLayer(ctx, env, fullRuntime, { driver: driverFor(env, name), delivery });
   }
   fetch(request) {
     const path = new URL(request.url).pathname;
@@ -160,8 +158,6 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
         compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
         bindings: {
           OPENAI_API_KEY: "synthetic-test",
-          // The suite runs once more with the diagnostic log switched off (`vite.config.ts`).
-          TEST_DIAGNOSTIC_LOG: process.env.RUNTIME_TEST_DIAGNOSTIC_LOG ?? "on",
         },
         durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "Controller" },
         serviceBindings: {
