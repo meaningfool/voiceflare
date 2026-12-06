@@ -7,7 +7,6 @@ import { readVitestAsymmetricMatcher } from "@/test/domTestSetup";
 
 import {
   buildRuntimeEventsUrl,
-  getProviderCallId,
   readRuntimeCompletion,
   requestRuntimeClose,
   RealtimeCallError,
@@ -253,16 +252,6 @@ describe("Realtime signaling helpers", () => {
     expect(() => buildRuntimeEventsUrl("http://127.0.0.1:8795", "abc123", "rtc_123", 0)).toThrow(
       "Realtime sideband duration must be a positive finite integer.",
     );
-  });
-
-  it("extracts the OpenAI provider call ID from the Location header shape proven in Spike 0003", () => {
-    expect(getProviderCallId("/v1/realtime/calls/rtc_u1_Dm0cLlND6egD2Zfd19qs8")).toBe(
-      "rtc_u1_Dm0cLlND6egD2Zfd19qs8",
-    );
-  });
-
-  it("rejects non-Realtime call IDs instead of persisting unrelated provider identifiers", () => {
-    expect(getProviderCallId("/v1/realtime/calls/sess_not_a_call")).toBeNull();
   });
 
   it("reports Runtime Worker binding failures as actionable setup errors", async () => {

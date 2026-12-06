@@ -6,8 +6,7 @@
  *   sets up; opens its side connection; hangs the exact call up to release it
  *   (`openaiRealtimeDriver.ts`).
  * - side: the call's side connection. It sends OpenAI's client events and delivers its server
- *   events, in the shapes the provider connections send (`providerCommands.ts`) and read
- *   (`providerEvents.ts`). On the WebRTC call, `output_audio_buffer.stopped` is the output played
+ *   events, in the shapes the provider connections send and read (`providerEvents.ts`). On the WebRTC call, `output_audio_buffer.stopped` is the output played
  *   at the browser, `output_audio_buffer.cleared` its audio cleared, and
  *   `conversation.item.truncated` an item of its output cut short at what had played.
  *
@@ -25,7 +24,7 @@
 
 import type { UsageReading } from "../contract/usage.ts";
 
-/** OpenAI's turn detection, as `TurnDetection` (`providerCommands.ts`). */
+/** OpenAI's turn detection configuration on the Realtime wire. */
 export type TurnDetection = Readonly<{
   type: string;
   eagerness: string;

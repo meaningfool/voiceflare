@@ -1,18 +1,17 @@
 import { describe, expect, it, vi } from "@effect/vitest";
-import { Cause, Effect, Exit, Fiber } from "effect";
+import { Cause, Clock, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 
 import {
   openAiRealtimeDriver,
   RealtimeDriver,
+  type ProviderSidebandAttemptObservation,
   type RealtimeCallRequest,
   type RealtimeHangupRequest,
   type RealtimeProviderDriver,
   type RealtimeSidebandRequest,
 } from "./openaiRealtimeDriver.ts";
 import { heldClock } from "./testing/heldClock.ts";
-import { openAiDriverOver } from "./testing/testDriver.ts";
-import type { RealtimeEndingCommand } from "./providerOperations.ts";
 import { prepareRealtimeSettings, type ReasoningEffort } from "./preparedModelSession.ts";
 import { preparedSession as composeSession } from "./testing/preparedSession.ts";
 
@@ -97,9 +96,6 @@ const advance = (ms: number, step = ms) =>
     yield* settleNative;
   });
 
-/** OpenAI's driver, for its synchronous operations. */
-const openAi = openAiDriverOver();
-
 describe("OpenAI Realtime provider driver", () => {
   it.effect("maps a prepared session without adding provider defaults", () =>
     Effect.gen(function* () {
@@ -110,7 +106,15 @@ describe("OpenAI Realtime provider driver", () => {
       });
 
       const fetchImpl: typeof fetch = vi.fn(
-        async (_input: RequestInfo | URL, init?: RequestInit) => {
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          expect(
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          ).toBe("https://api.openai.com/v1/realtime/calls");
+          const headers = new Headers(init?.headers);
+          expect(Object.fromEntries(headers.entries())).toEqual({
+            authorization: "Bearer sk-test-secret",
+            "openai-safety-identifier": "runtime-server-call",
+          });
           const body: unknown = init?.body;
 
           if (!(body instanceof FormData)) {
@@ -417,7 +421,7 @@ describe("OpenAI Realtime provider driver", () => {
           retryable: true,
         },
       });
-      expect(vi.mocked(fetchImpl).mock.calls.length).toBeGreaterThan(1);
+      expect(vi.mocked(fetchImpl).mock.calls).toHaveLength(38);
       expect(events.map(({ event }) => event)).toContain("sideband.connect_attempt_rejected");
       expect(JSON.stringify(events)).not.toContain("ek_test_secret");
 
@@ -434,6 +438,107 @@ describe("OpenAI Realtime provider driver", () => {
         "requestId",
         "retryable",
       ]);
+    }),
+  );
+
+  it.effect("caps sideband retries at 38 attempts every 2 s even with a distant deadline", () =>
+    Effect.gen(function* () {
+      const attempts: number[] = [];
+      const observed: ProviderSidebandAttemptObservation["kind"][] = [];
+      let currentTime = 0;
+
+      const fetchImpl: typeof fetch = () => {
+        attempts.push(currentTime);
+
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: "call_id_not_found" }), {
+            status: 404,
+            headers: { "x-request-id": "req_sideband" },
+          }),
+        );
+      };
+
+      const pending = yield* begin(
+        connectSideband({
+          callId: "rtc_provider_call",
+          apiKey: "sk-test-secret",
+          emit: () => undefined,
+          observeAttempt: ({ kind }) => observed.push(kind),
+          retryDeadlineAt: 1_000_000,
+          fetchImpl,
+        }),
+      );
+
+      while (pending.pollUnsafe() === undefined) {
+        yield* settleNative;
+        currentTime += 1_000;
+        yield* TestClock.adjust(1_000);
+      }
+
+      const result = yield* Fiber.join(pending);
+
+      expect(attempts).toEqual(Array.from({ length: 38 }, (_, n) => n * 2_000));
+      expect(observed).toEqual(Array.from({ length: 38 }, () => ["started", "failed"]).flat());
+      expect(result).toEqual({
+        ok: false,
+        failure: {
+          kind: "provider_failure",
+          stage: "session_setup",
+          code: "sideband_call_id_not_found",
+          providerStatus: 404,
+          requestId: "req_sideband",
+          retryable: true,
+        },
+      });
+    }),
+  );
+
+  it.effect("attempts a non-retryable sideband refusal once", () =>
+    Effect.gen(function* () {
+      const observed: ProviderSidebandAttemptObservation["kind"][] = [];
+      const fetchImpl: typeof fetch = vi.fn(async () => new Response("no", { status: 401 }));
+
+      const result = yield* connectSideband({
+        callId: "rtc_provider_call",
+        apiKey: "sk-test-secret",
+        emit: () => undefined,
+        observeAttempt: ({ kind }) => observed.push(kind),
+        retryDeadlineAt: 1_000_000,
+        fetchImpl,
+      });
+
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(observed).toEqual(["started", "failed"]);
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "sideband_connect_rejected", providerStatus: 401, retryable: false },
+      });
+    }),
+  );
+
+  it.effect("starts no sideband attempt once the deadline has passed", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(10_000);
+      const fetchImpl: typeof fetch = vi.fn(async () => new Response("no", { status: 404 }));
+
+      const result = yield* connectSideband({
+        callId: "rtc_provider_call",
+        apiKey: "sk-test-secret",
+        emit: () => undefined,
+        retryDeadlineAt: 10_000,
+        fetchImpl,
+      });
+
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        ok: false,
+        failure: {
+          kind: "provider_failure",
+          stage: "session_setup",
+          code: "sideband_connect_failed",
+          retryable: true,
+        },
+      });
     }),
   );
 
@@ -856,14 +961,73 @@ describe("OpenAI Realtime provider driver", () => {
     Effect.gen(function* () {
       const response = new Response(new ReadableStream({ start() {} }), { status: 200 });
       const read = vi.spyOn(response, "arrayBuffer");
+      const received: Readonly<{ url: string; headers: Record<string, string>; body: unknown }>[] =
+        [];
+
       expect(
         yield* hangUp({
           apiKey: "test",
           callId: "rtc_headers",
-          fetchImpl: vi.fn(async () => response),
+          fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            received.push({
+              url:
+                typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+              headers: Object.fromEntries(new Headers(init?.headers).entries()),
+              body: init?.body ?? null,
+            });
+
+            return response;
+          }),
         }),
       ).toEqual({ ok: true, value: { status: 200, upstreamRequestId: null } });
+      expect(received).toEqual([
+        {
+          url: "https://api.openai.com/v1/realtime/calls/rtc_headers/hangup",
+          headers: {
+            authorization: "Bearer test",
+            "openai-safety-identifier": "runtime-close",
+          },
+          body: null,
+        },
+      ]);
       expect(read).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("times a hang-up out at its 8 s default", () =>
+    Effect.gen(function* () {
+      const fetchImpl: typeof fetch = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      );
+
+      const startedAt = yield* Clock.currentTimeMillis;
+
+      const pending = yield* begin(
+        hangUp({
+          apiKey: "sk-test-secret",
+          callId: "rtc_provider_call",
+          fetchImpl,
+        }),
+      );
+
+      yield* advance(7_999, 1_000);
+      expect(pending.pollUnsafe()).toBeUndefined();
+      yield* advance(1);
+
+      expect(yield* Fiber.join(pending)).toEqual({
+        ok: false,
+        failure: {
+          kind: "provider_failure",
+          stage: "hangup",
+          code: "session_release_timed_out",
+          retryable: true,
+          timeoutMs: 8_000,
+        },
+      });
+      expect((yield* Clock.currentTimeMillis) - startedAt).toBe(8_000);
     }),
   );
 
@@ -1046,79 +1210,6 @@ describe("OpenAI Realtime provider driver", () => {
       });
     }),
   );
-
-  it.each([
-    [
-      { kind: "disable_automatic_turns", commandId: "run:1" },
-      '{"event_id":"run:1","type":"session.update","session":{"type":"realtime","audio":{"input":{"turn_detection":null}}}}',
-    ],
-    [
-      { kind: "commit_input", commandId: "run:2" },
-      '{"event_id":"run:2","type":"input_audio_buffer.commit"}',
-    ],
-    [
-      { kind: "clear_input", commandId: "run:3" },
-      '{"event_id":"run:3","type":"input_audio_buffer.clear"}',
-    ],
-    [
-      { kind: "cancel_response", commandId: "run:4", responseId: "response_named" },
-      '{"event_id":"run:4","type":"response.cancel","response_id":"response_named"}',
-    ],
-    [
-      { kind: "clear_output", commandId: "run:5" },
-      '{"event_id":"run:5","type":"output_audio_buffer.clear"}',
-    ],
-  ] satisfies readonly (readonly [RealtimeEndingCommand, string])[])(
-    "encodes the selected finalization operation %j at the socket boundary",
-    (operation, expectedWire) => {
-      const socket = { send: vi.fn() };
-      expect(openAi.sendFinalizationOperation({ socket, operation })).toEqual({
-        ok: true,
-        value: undefined,
-      });
-      expect(socket.send.mock.calls).toEqual([[expectedWire]]);
-    },
-  );
-
-  it("retains transport failure when finalization socket dispatch throws", () => {
-    const socket = {
-      send: vi.fn(() => {
-        throw new Error("connection_lost");
-      }),
-    };
-
-    expect(
-      openAi.sendFinalizationOperation({
-        socket,
-        operation: { kind: "commit_input", commandId: "run:2" },
-      }),
-    ).toEqual({
-      ok: false,
-      failure: {
-        kind: "provider_failure",
-        stage: "provider_command",
-        code: "provider_command_send_failed",
-        retryable: true,
-      },
-    });
-    expect(socket.send.mock.calls).toEqual([
-      ['{"event_id":"run:2","type":"input_audio_buffer.commit"}'],
-    ]);
-  });
-
-  it("keeps per-response commands outside the prepared session", () => {
-    const socket = { send: vi.fn() };
-
-    const result = openAi.sendCommand({
-      socket,
-      command: { type: "response.create", event_id: "evt_initial" },
-    });
-
-    expect(result).toEqual({ ok: true, value: undefined });
-    expect(socket.send).toHaveBeenCalledWith(
-      JSON.stringify({ type: "response.create", event_id: "evt_initial" }),
-    );
-  });
 });
 
 interface RecordGuard {

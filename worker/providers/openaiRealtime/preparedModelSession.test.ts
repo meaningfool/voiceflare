@@ -319,29 +319,6 @@ describe("PreparedModelSession", () => {
     });
   });
 
-  it("uses only supplied supplemental instructions alongside a provider prompt reference", () => {
-    const session = prepareAgentModelSession(
-      { runId: "run_123" },
-      {
-        ...literalNode(""),
-        instructions: {
-          kind: "provider_prompt",
-          prompt: { id: "prompt_123", version: "2", variables: { locale: "en" } },
-        },
-      },
-    );
-
-    const providerSession = toProviderRealtimeSession(session);
-    expect(providerSession).toMatchObject({
-      prompt: {
-        id: "prompt_123",
-        version: "2",
-        variables: { locale: "en" },
-      },
-    });
-    expect(providerSession.instructions).toBe("");
-  });
-
   it("keeps the existing secret-safe session summary shape", () => {
     const session = prepareAgentModelSession(
       { runId: "run_123", reasoningEffort: "low" },

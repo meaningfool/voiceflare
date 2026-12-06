@@ -1,6 +1,6 @@
 /**
  * The Runtime's selections, as the Runtime worker serves them before any Run
- * (`/_runtime/conversation-selections`, the input check and the connection check): the
+ * (`/_runtime/conversation-selections` and the input check): the
  * combinations the Runtime's entry declares (`declaration.ts`), with their ids, names,
  * selections, input contracts, connection
  * profiles, usage and result warnings, and whether each can start with the Runtime's credentials.
@@ -12,18 +12,15 @@
  *
  * Piece: host
  * Implements: D11
- * I/O: the connection setups' validation of a connection before any Run.
  */
 import {
-  missingCredentialsRefusal,
   type ConversationCatalog,
   type ConversationInputCheck,
   type ConversationSelection,
   conversationInputRefusals,
 } from "../../shared/contracts/conversationSelection.ts";
-import type { RuntimeConnectionExchange } from "../../shared/contracts/runtimeConnection.ts";
 import { checkCatalogInput } from "../catalog.ts";
-import type { Combination, HostedExecution, RuntimeDeclaration } from "./declaration.ts";
+import type { Combination, RuntimeDeclaration } from "./declaration.ts";
 
 /** The Runtime's credentials, by name; an unset one is absent. */
 export type HostCredentialValues = Readonly<Record<string, string>>;
@@ -59,27 +56,6 @@ function combinationOf(
       execution.selection.id === selection.execution.id &&
       selection.execution.version === version,
   );
-}
-
-/**
- * The credentials an execution lacks without settings, none on stand-ins: those of every part
- * none of whose providers has its credential in the set.
- */
-function unserved(
-  execution: HostedExecution,
-  credentials: HostCredentialValues,
-): readonly string[] {
-  if (execution.standIns) return [];
-
-  const unservedParts = execution.selection.parts.filter(
-    ({ providers }) => !providers.some(({ credential }) => holds(credential, credentials)),
-  );
-
-  return [
-    ...new Set(
-      unservedParts.flatMap(({ providers }) => providers.map(({ credential }) => credential)),
-    ),
-  ];
 }
 
 /** Every credential a declared execution's parts name: those the Runtime reads. */
@@ -173,31 +149,4 @@ export function checkSelectionInput(
   const lacking = execution.standIns ? [] : lacked(needed, credentials);
 
   return lacking.length > 0 ? `missing_credentials:${lacking.join(",")}` : null;
-}
-
-/**
- * Validates a connection before any Run selects a combination, with the setup of its profile.
- * The declared execution that accepts the profile must be able to start: one with a part no held
- * credential serves is refused with `missingCredentialsRefusal`, naming that part's credentials,
- * before the validation.
- */
-export async function validateSelectionConnection(
-  declaration: RuntimeDeclaration,
-  profile: string,
-  connection: RuntimeConnectionExchange,
-  credentials: HostCredentialValues,
-): Promise<Readonly<{ profile: string; fingerprint: string }>> {
-  const execution = declaration.executions.find(({ selection }) =>
-    selection.connections.some((setup) => setup.profile === profile),
-  );
-
-  const setup = execution?.selection.connections.find((candidate) => candidate.profile === profile);
-
-  if (execution === undefined || setup === undefined)
-    throw new Error("connection_profile_unavailable");
-  const lacking = unserved(execution, credentials);
-
-  if (lacking.length > 0) throw new Error(missingCredentialsRefusal(lacking));
-
-  return { profile, ...(await setup.validate(connection.input)) };
 }

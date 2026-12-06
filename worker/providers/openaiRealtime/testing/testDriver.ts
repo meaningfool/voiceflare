@@ -27,8 +27,6 @@ export type RealtimeDriverScript = Partial<
     connectSideband(
       input: RealtimeSidebandRequest & Readonly<{ signal: AbortSignal }>,
     ): Scripted<ProviderOutcome<ProviderWebSocket>>;
-    sendCommand: RealtimeProviderDriver["sendCommand"];
-    sendFinalizationOperation: RealtimeProviderDriver["sendFinalizationOperation"];
     hangUp(input: RealtimeHangupRequest): Scripted<ProviderOutcome<ProviderHangup>>;
   }>
 >;
@@ -61,9 +59,6 @@ export function realtimeTestDriver(script: RealtimeDriverScript = {}): RealtimeD
           connectSideband === undefined
             ? openAi.connectSideband
             : (input) => scriptedConnection(connectSideband, input),
-        sendCommand: script.sendCommand ?? openAi.sendCommand,
-        sendFinalizationOperation:
-          script.sendFinalizationOperation ?? openAi.sendFinalizationOperation,
         hangUp: hangUp === undefined ? openAi.hangUp : (input) => scripted(() => hangUp(input)),
       });
     }),

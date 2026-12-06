@@ -26,22 +26,11 @@ import {
   type ProviderRealtimeSession,
 } from "./preparedModelSession.ts";
 import {
-  buildCancelResponseCommand,
-  buildClearInputCommand,
-  buildClearOutputCommand,
-  buildDisableAutomaticTurnsCommand,
-  buildFinalInputCommitCommand,
-  sendProviderCommand,
-  type ProviderCommand,
-  type ProviderCommandSocket,
-} from "./providerCommands.ts";
-import {
   providerFailure,
   providerSuccess,
   type ProviderOutcome,
   type ProviderFailureOutcome,
 } from "../../runtime/providerOutcomes.ts";
-import type { RealtimeEndingCommand } from "./providerOperations.ts";
 
 export const OPENAI_BASE = "https://api.openai.com/v1";
 export const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
@@ -68,6 +57,10 @@ export class ProviderIdentityPersistenceError extends Data.TaggedError(
   readonly cause: unknown;
   readonly message: string;
 }> {}
+
+export type ProviderCommandSocket = Readonly<{
+  send(data: string): void;
+}>;
 
 export type ProviderSocketEvent = Readonly<{ data?: unknown; code?: number }>;
 
@@ -183,8 +176,8 @@ export type RealtimeHangupRequest = Readonly<{
 }>;
 
 /**
- * The Realtime kit's access to OpenAI: the call's creation, its side connection, commands on
- * that connection and the call's hang-up.
+ * The Realtime kit's access to OpenAI: the call's creation, its side connection, and the call's
+ * hang-up.
  * The operations that wait on the provider are Effects that run on their caller's runtime, the
  * Run's, and end when it interrupts them; their outcomes, failures included, are values.
  */
@@ -193,18 +186,6 @@ export type RealtimeProviderDriver = Readonly<{
   connectSideband(
     input: RealtimeSidebandRequest,
   ): Effect.Effect<ProviderOutcome<ProviderWebSocket>>;
-  sendCommand(
-    input: Readonly<{
-      socket: ProviderCommandSocket;
-      command: ProviderCommand;
-    }>,
-  ): ProviderOutcome<void>;
-  sendFinalizationOperation(
-    input: Readonly<{
-      socket: ProviderCommandSocket;
-      operation: RealtimeEndingCommand;
-    }>,
-  ): ProviderOutcome<void>;
   hangUp(input: RealtimeHangupRequest): Effect.Effect<ProviderOutcome<ProviderHangup>>;
 }>;
 
@@ -238,9 +219,6 @@ export function openAiRealtimeDriver(
       RealtimeDriver.of({
         createCall: (input) => createCall(client, input),
         connectSideband: (input) => connectSideband(transport, input),
-        sendCommand: ({ socket, command }) => sendProviderCommand(socket, command),
-        sendFinalizationOperation: ({ socket, operation }) =>
-          sendProviderCommand(socket, encodeFinalizationOperation(operation)),
         hangUp: (input) => hangUp(client, input),
       }),
     ),
@@ -691,21 +669,6 @@ function connectSideband(
           },
     );
   });
-}
-
-function encodeFinalizationOperation(operation: RealtimeEndingCommand): ProviderCommand {
-  switch (operation.kind) {
-    case "disable_automatic_turns":
-      return buildDisableAutomaticTurnsCommand(operation.commandId);
-    case "commit_input":
-      return buildFinalInputCommitCommand(operation.commandId);
-    case "clear_input":
-      return buildClearInputCommand(operation.commandId);
-    case "cancel_response":
-      return buildCancelResponseCommand(operation.commandId, operation.responseId);
-    case "clear_output":
-      return buildClearOutputCommand(operation.commandId);
-  }
 }
 
 export function getProviderCallId(sessionLocation: string | null): string | null {

@@ -159,17 +159,6 @@ export function buildRuntimeEventsUrl(
   return url.toString();
 }
 
-export function getProviderCallId(sessionLocation: string | null): string | null {
-  if (sessionLocation === null) {
-    return null;
-  }
-
-  const locationPath = sessionLocation.split("?")[0] ?? "";
-  const candidate = locationPath.split("/").filter(Boolean).at(-1) ?? "";
-
-  return /^rtc_[A-Za-z0-9_-]+$/.test(candidate) ? candidate : null;
-}
-
 export async function signalRealtimeCall({
   endpointBaseUrl,
   offerSdp,

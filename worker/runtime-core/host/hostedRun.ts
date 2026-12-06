@@ -1043,7 +1043,7 @@ function runOn<Raw, Command>(
     /**
      * Whether this Run was accepted, as an application's acceptance query asks. With
      * no Run here, the answer is final: the fence is stored at once, in the same synchronous step,
-     * so no later Start for this run id is accepted (`applicationStartup.ts`, `runtimeAcceptance.ts`).
+     * so no later Start for this run id is accepted (`applicationStartup.ts`).
      */
     const resolveAcceptance = (runId: string) =>
       Effect.gen(function* () {
