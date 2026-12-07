@@ -56,10 +56,17 @@ const selected =
   requested.length === 0 ? targets : targets.filter((target) => requested.includes(target.name));
 const results: string[] = [];
 let failed = false;
+let interrupted = false;
 
 for (const target of selected) {
   const { code, capped, elapsedMs } = await runStryker(target);
   const seconds = (elapsedMs / 1000).toFixed(1);
+
+  if (interrupted) {
+    failed = true;
+    results.push(`${target.name}: interrupted after ${seconds} s`);
+    break;
+  }
 
   if (capped) {
     failed = true;
@@ -79,7 +86,10 @@ for (const target of selected) {
 console.log(`\nScoped mutation testing\n${results.map((line) => `- ${line}`).join("\n")}`);
 process.exitCode = failed ? 1 : 0;
 
-/** Runs Stryker on one target, and kills it with its workers when it passes the cap. */
+/**
+ * Runs Stryker on one target, and kills it with its workers when it passes the cap, or on Ctrl-C,
+ * which then also stops the targets after it.
+ */
 function runStryker(target: Target): Promise<{ code: number; capped: boolean; elapsedMs: number }> {
   const startedAt = performance.now();
   const stryker = spawn(
@@ -98,16 +108,20 @@ function runStryker(target: Target): Promise<{ code: number; capped: boolean; el
   const killGroup = () => {
     if (stryker.pid !== undefined) process.kill(-stryker.pid, "SIGKILL");
   };
+  const interrupt = () => {
+    interrupted = true;
+    killGroup();
+  };
   const cap = setTimeout(() => {
     capped = true;
     killGroup();
   }, capMs);
-  process.once("SIGINT", killGroup);
+  process.once("SIGINT", interrupt);
 
   return new Promise((resolve) => {
     stryker.once("exit", (code) => {
       clearTimeout(cap);
-      process.removeListener("SIGINT", killGroup);
+      process.removeListener("SIGINT", interrupt);
       resolve({ code: code ?? 1, capped, elapsedMs: performance.now() - startedAt });
     });
   });
