@@ -1,59 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { createInterviewPromptProvenance } from "./interviewPrompt";
 import { createWorkerLabRunStore, readLabOutcome } from "./labRunStore";
+import { createFetchRecorder } from "../testing/fetchRecorder";
 import { sentRequest } from "../testing/sentRequest";
 
 describe("Lab run store", () => {
-  it("creates Lab Runs through the Lab Worker and keeps prompt provenance out of the returned run identity", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      Response.json(
-        {
-          runId: "run-1",
-          startedAt: 1_700_000_000_000,
-        },
-        {
-          status: 201,
-        },
-      ),
-    );
-
-    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
-
-    const promptProvenance = createInterviewPromptProvenance({
-      promptId: "sample-prompt",
-      content: "Sample prompt",
-    });
-
-    await expect(
-      store.createLabRun({
-        promptProvenance,
-      }),
-    ).resolves.toEqual({
-      runId: "run-1",
-      startedAt: 1_700_000_000_000,
-    });
-    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
-      url: "http://127.0.0.1:8795/_api/runs",
-      method: "POST",
-      contentType: "application/json",
-      body: { promptProvenance },
-    });
-  });
-
   it("records setup failure through its intent-shaped Worker route", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(() => {
-      return Promise.resolve(Response.json({ ok: true }));
-    });
-
-    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
+    const lab = createFetchRecorder(Response.json({ ok: true }));
+    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl: lab.fetchImpl });
 
     await store.recordSetupFailureEnd({
       runId: "run-1",
       endedAt: 1_700_000_030_000,
     });
 
-    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toEqual({
+    await expect(sentRequest(lab.calls[0])).resolves.toEqual({
       url: "http://127.0.0.1:8795/_api/runs/run-1/setup-failure",
       method: "PATCH",
       contentType: "application/json",
@@ -102,12 +63,8 @@ describe("Lab run store", () => {
       },
     };
 
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(list))
-      .mockResolvedValueOnce(Response.json(detail));
-
-    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
+    const lab = createFetchRecorder(Response.json(list), Response.json(detail));
+    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl: lab.fetchImpl });
 
     await expect(store.listLabRuns()).resolves.toEqual(list);
     // The Lab keeps each turn's words and the output tokens it shows.
@@ -121,41 +78,27 @@ describe("Lab run store", () => {
         ],
       },
     });
-    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toMatchObject({
+    await expect(sentRequest(lab.calls[0])).resolves.toMatchObject({
       url: "http://127.0.0.1:8795/_api/runs",
       method: "GET",
     });
-    await expect(sentRequest(fetchImpl.mock.calls[1])).resolves.toMatchObject({
+    await expect(sentRequest(lab.calls[1])).resolves.toMatchObject({
       url: "http://127.0.0.1:8795/_api/runs/run-1",
       method: "GET",
     });
   });
 
   it("returns null when the Worker reports a missing Lab Run", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(Response.json({ error: "lab_run_not_found" }, { status: 404 }));
+    const lab = createFetchRecorder(Response.json({ error: "lab_run_not_found" }, { status: 404 }));
 
-    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl });
+    const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl: lab.fetchImpl });
 
     await expect(store.getLabRun("missing")).resolves.toBeNull();
   });
 
   it("rejects malformed successful Lab Run responses with endpoint-owned errors", async () => {
-    const createStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(
-          Response.json({ runId: "run-1", startedAt: "unchecked" }, { status: 201 }),
-        ),
-    });
-
-    await expect(createStore.createLabRun()).rejects.toThrow(
-      "Interview Lab Worker returned an invalid response for POST /_api/runs.",
-    );
-
     const listStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+      fetchImpl: createFetchRecorder(
         Response.json([
           {
             runId: "run-1",
@@ -164,7 +107,7 @@ describe("Lab run store", () => {
             callerSelected: true,
           },
         ]),
-      ),
+      ).fetchImpl,
     });
 
     await expect(listStore.listLabRuns()).rejects.toThrow(
@@ -172,14 +115,14 @@ describe("Lab run store", () => {
     );
 
     const detailStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+      fetchImpl: createFetchRecorder(
         Response.json({
           runId: "run-1",
           startedAt: 1_700_000_000_000,
           transcriptTurnCount: 1,
           transcript: { turns: [{ role: "system", text: "Unchecked role" }] },
         }),
-      ),
+      ).fetchImpl,
     });
 
     await expect(detailStore.getLabRun("run-1")).rejects.toThrow(
@@ -203,14 +146,14 @@ describe("Lab run store", () => {
       { ...reply, role: "participant" },
     ]) {
       const malformedTurnStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+        fetchImpl: createFetchRecorder(
           Response.json({
             runId: "run-1",
             startedAt: 1_700_000_000_000,
             transcriptTurnCount: 1,
             transcript: { turns: [turn] },
           }),
-        ),
+        ).fetchImpl,
       });
 
       await expect(malformedTurnStore.getLabRun("run-1")).rejects.toThrow(
@@ -219,7 +162,7 @@ describe("Lab run store", () => {
     }
 
     const setupFailureStore = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: false })),
+      fetchImpl: createFetchRecorder(Response.json({ ok: false })).fetchImpl,
     });
 
     await expect(
@@ -234,12 +177,12 @@ describe("Lab run store", () => {
 
   it("normalizes malformed JSON from successful Lab Worker responses", async () => {
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", {
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+      fetchImpl: createFetchRecorder(
         new Response("not-json", {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
-      ),
+      ).fetchImpl,
     });
 
     await expect(store.listLabRuns()).rejects.toThrow(
@@ -264,33 +207,51 @@ describe("Lab canonical outcome reads", () => {
   };
 
   it("retains failed startup without inventing live evidence", async () => {
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(Response.json({ ...detail, terminalResult: failed }));
+    const lab = createFetchRecorder(Response.json({ ...detail, terminalResult: failed }));
 
     await expect(
       readLabOutcome({
         endpointBaseUrl: "https://lab.test",
         runId: "lab_retained",
         timeoutMs: 2000,
-        fetchImpl,
+        fetchImpl: lab.fetchImpl,
       }),
     ).resolves.toMatchObject({ terminalResult: failed });
-    await expect(sentRequest(fetchImpl.mock.calls[0])).resolves.toMatchObject({
+    await expect(sentRequest(lab.calls[0])).resolves.toMatchObject({
       url: "https://lab.test/_api/runs/lab_retained",
       method: "GET",
     });
   });
-  it("bounds a stalled result transport independently of participation", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(() => new Promise(() => {}));
-    await expect(
-      readLabOutcome({
-        endpointBaseUrl: "https://lab.test",
-        runId: "lab_retained",
-        timeoutMs: 10,
-        fetchImpl,
-      }),
-    ).rejects.toMatchObject({ name: "TimeoutError" });
+  it("interrupts a stalled result transport when the read's signal aborts", async () => {
+    let markSent = () => {};
+
+    const sent = new Promise<void>((resolve) => {
+      markSent = resolve;
+    });
+
+    const lab = createFetchRecorder(() => {
+      markSent();
+
+      // Lab never answers.
+      return new Promise<never>(() => {});
+    });
+
+    const controller = new AbortController();
+
+    const read = readLabOutcome({
+      endpointBaseUrl: "https://lab.test",
+      runId: "lab_retained",
+      timeoutMs: 60_000,
+      signal: controller.signal,
+      fetchImpl: lab.fetchImpl,
+    });
+
+    await sent;
+    controller.abort(new DOMException("The read was stopped.", "TimeoutError"));
+    await expect(read).rejects.toMatchObject({
+      name: "TimeoutError",
+      message: "The read was stopped.",
+    });
   });
   it("preserves actual live timing when startup failed in the browser", async () => {
     const terminalResult = {
@@ -305,9 +266,7 @@ describe("Lab canonical outcome reads", () => {
     };
 
     const store = createWorkerLabRunStore("https://lab.test", {
-      fetchImpl: vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(Response.json({ ...detail, terminalResult })),
+      fetchImpl: createFetchRecorder(Response.json({ ...detail, terminalResult })).fetchImpl,
     });
 
     await expect(store.getLabRun("lab_retained")).resolves.toMatchObject({ terminalResult });
@@ -319,9 +278,7 @@ describe("Lab canonical outcome reads", () => {
     { ...failed, liveAt: 120 },
   ])("rejects malformed or unrelated terminal evidence", async (terminalResult) => {
     const store = createWorkerLabRunStore("https://lab.test", {
-      fetchImpl: vi
-        .fn<typeof fetch>()
-        .mockResolvedValue(Response.json({ ...detail, terminalResult })),
+      fetchImpl: createFetchRecorder(Response.json({ ...detail, terminalResult })).fetchImpl,
     });
 
     await expect(store.getLabRun("lab_retained")).rejects.toThrow("invalid response");

@@ -23,9 +23,6 @@ const frozen: readonly Freeze[] = [
   { rule: "no-unused-vars", file: "worker/lab/labDeliveries.ts", hits: 1 },
   // Tests that replace what they depend on, through module mocks, `vi.fn` implementations,
   // stubbed globals or fake responses (@interfere/landmines).
-  { rule: "landmines/no-test-doubles", file: "src/apps/lab/InterviewLab.test.ts", hits: 24 },
-  { rule: "landmines/no-test-doubles", file: "src/apps/lab/data/labRunStore.test.ts", hits: 15 },
-  { rule: "landmines/no-test-doubles", file: "src/apps/lab/labPrompts.test.ts", hits: 5 },
   {
     rule: "landmines/no-test-doubles",
     file: "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts",
@@ -38,11 +35,6 @@ const frozen: readonly Freeze[] = [
   },
   { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
   // Negative assertions that pass on a missing value.
-  {
-    rule: "test-policy/no-weak-negative-assertion",
-    file: "src/apps/lab/InterviewLab.test.ts",
-    hits: 4,
-  },
   {
     rule: "test-policy/no-weak-negative-assertion",
     file: "stack/system.harness.test.ts",

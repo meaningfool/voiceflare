@@ -1,21 +1,13 @@
 import { Effect } from "effect";
-import type { InterviewPromptProvenance } from "./interviewPrompt";
 import { findInLab, requestLab, type LabFetch } from "./labApiClient";
 import type { TranscriptTurn } from "../../../shared/browser/transcript";
 import type { RuntimeTerminalResult } from "../../../browser/runtimeTerminalResult";
 import type {
-  CreatedLabRun as CreatedLabRunSchema,
   LabRunDetail as LabRunDetailSchema,
   LabRunEndOutcome as LabRunEndOutcomeSchema,
   LabRunEndReason as LabRunEndReasonSchema,
   LabRunListItem as LabRunListItemSchema,
 } from "../../../../worker/shared/contracts/labApi.ts";
-
-export type CreatedLabRun = typeof CreatedLabRunSchema.Type;
-
-export type CreateLabRunRequest = {
-  promptProvenance?: InterviewPromptProvenance;
-};
 
 export type LabRunEndOutcome = typeof LabRunEndOutcomeSchema.Type;
 
@@ -41,7 +33,6 @@ export type LabRunDetail = LabRunListItem & {
 };
 
 export type LabRunStore = {
-  createLabRun: (request?: CreateLabRunRequest) => Promise<CreatedLabRun>;
   recordSetupFailureEnd: (request: { runId: string; endedAt: number }) => Promise<void>;
   listLabRuns: () => Promise<LabRunListItem[]>;
   getLabRun: (runId: string) => Promise<LabRunDetail | null>;
@@ -58,15 +49,6 @@ export function createWorkerLabRunStore(
   options: WorkerLabRunStoreOptions = {},
 ): LabRunStore {
   return {
-    async createLabRun(request = {}) {
-      return await requestLab(
-        labWorkerUrl,
-        "POST /_api/runs",
-        (lab) => lab.storage.createRun({ payload: request }),
-        options,
-      );
-    },
-
     async recordSetupFailureEnd(request) {
       await requestLab(
         labWorkerUrl,

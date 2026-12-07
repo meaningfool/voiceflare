@@ -88,7 +88,6 @@
       "src/apps/lab/components/ui/select.tsx": ["SelectScrollDownButton", "SelectScrollUpButton"],
       "src/apps/lab/components/ui/tabs.tsx": ["tabsListVariants"],
       "src/apps/lab/data/labApiClient.ts": ["LabInvalidAnswer", "LabRefusal", "LabUnreachable"],
-      "src/apps/lab/InterviewLab.ts": ["getLiveStatusContent"],
       "src/browser/runtimeTerminalResult.ts": [
         "failedToStartResultSchema",
         "interruptedResultSchema",
@@ -217,12 +216,7 @@
       "src/apps/lab/conversationEditors.tsx": ["LabConversationConfig"],
       "src/apps/lab/data/conversationPresets.ts": ["LabInterviewInputFields"],
       "src/apps/lab/data/labApiClient.ts": ["RunStartReply", "RunStartReplyFailure"],
-      "src/apps/lab/data/labRunStore.ts": [
-        "CreatedLabRun",
-        "CreateLabRunRequest",
-        "LabRunEndOutcome",
-        "LabTranscriptTurn"
-      ],
+      "src/apps/lab/data/labRunStore.ts": ["LabRunEndOutcome", "LabTranscriptTurn"],
       "src/apps/lab/interviewClient.ts": [
         "LabInterviewDebugFact",
         "LabInterviewEndStatus",
@@ -370,7 +364,6 @@
       "scripts/dev/processes.ts": ["freePort"],
       "src/apps/lab/data/conversationPresets.ts": ["createProviderLedInput"],
       "src/apps/lab/data/interviewPrompt.ts": ["hashInterviewPromptContent"],
-      "src/apps/lab/InterviewLab.ts": ["toLabRuntimeStatus"],
       "src/apps/lab/realtimeClient/openAiLabRealtimeClient.ts": [
         "decodeLabConversationState",
         "decodeLabEndingEvent",
