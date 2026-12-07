@@ -33,6 +33,7 @@
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",
+    "tools/oxlint/test-policy/index.ts",
     "tooling/check-knip.ts",
     "tooling/check-typescript-foundation.ts",
     "tooling/typecheck-sentinel.ts",

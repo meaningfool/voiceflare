@@ -173,7 +173,31 @@
     "effecttsgo/unnecessary-typeof-type": "warn",
     "effecttsgo/unsafe-effect-type-assertion": "error",
     "effecttsgo/unstable-api-usage": "warn",
-    "effecttsgo/yield-in-call-argument": "off"
+    "effecttsgo/yield-in-call-argument": "off",
+    "landmines/no-test-doubles": "error",
+    "landmines/no-fixed-sleep": [
+      "error",
+      {
+        "allow": {
+          "worker/runtime-core/host/receivers.platform.test.ts": 1
+        }
+      }
+    ],
+    "landmines/no-conditional-expect": [
+      "error",
+      {
+        "allow": {
+          "src/apps/lab/InterviewLab.test.ts": 3,
+          "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts": 1,
+          "worker/labRealtime.test.ts": 1,
+          "worker/providers/openaiRealtime/sidebandAcquisition.test.ts": 5,
+          "worker/runtime-core/host/host.platform.test.ts": 1,
+          "worker/runtimeSelections.test.ts": 1
+        }
+      }
+    ],
+    "test-policy/no-inline-bundle-source": "error",
+    "test-policy/no-url-pathname-path": "error"
   },
   "overrides": [
     {
@@ -901,6 +925,355 @@
           }
         ]
       }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/expect-expect": "error",
+        "vitest/no-commented-out-tests": "error",
+        "vitest/no-conditional-tests": "error",
+        "vitest/no-disabled-tests": "error",
+        "vitest/no-focused-tests": "error",
+        "vitest/no-identical-title": "error",
+        "vitest/no-import-node-test": "error",
+        "vitest/require-awaited-expect-poll": "error",
+        "vitest/valid-describe-callback": "error",
+        "vitest/valid-expect": [
+          "error",
+          {
+            "maxArgs": 2
+          }
+        ],
+        "vitest/valid-expect-in-promise": "error",
+        "vitest/valid-title": "error",
+        "vitest/no-conditional-expect": "off",
+        "vitest/no-standalone-expect": "off",
+        "vitest/require-mock-type-parameters": "off",
+        "vitest/require-to-throw-message": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "vite.config.ts"],
+      "excludeFiles": ["**/*.platform.test.ts", "stack/*.harness.test.ts", "tests/**"],
+      "rules": {
+        "landmines/no-unsignaled-poll": [
+          "error",
+          {
+            "allow": {
+              "src/browser/conversationSession.test.ts": 1
+            }
+          }
+        ],
+        "landmines/no-flake-masking": [
+          "error",
+          {
+            "allow": {
+              "worker/runtime-core/run/histories.test.ts": 7
+            }
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/*.platform.test.ts",
+        "stack/*.harness.test.ts",
+        "stack/harness*.ts",
+        "stack/vitest.config.ts",
+        "tests/**",
+        "**/testing/**",
+        "**/*.testing.*",
+        "src/test/**"
+      ],
+      "rules": {
+        "test-policy/no-test-retries": "error"
+      }
+    },
+    {
+      "files": [
+        "**/*.spec.ts",
+        "**/*.pw.ts",
+        "**/testing/**",
+        "tests/**",
+        "**/*.test.*",
+        "**/*.testing.*",
+        "**/*.typecheck.ts",
+        "src/test/**",
+        "stack/harness*.ts"
+      ],
+      "rules": {
+        "test-policy/no-platform-binding-cast": "error",
+        "test-policy/no-weak-negative-assertion": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:assert",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "node:assert/strict",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "assert",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "assert/strict",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              }
+            ],
+            "patterns": [
+              {
+                "regex": "(?:^|/)(?:runtimeRoutes|localRuntime|labRuntimeBinding|runtimeWorkerBinding)(?:\\.ts)?$",
+                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that speak them are retired: reach Runtime through its typed RPC methods. Only the modules that imported them when this rule came keep them, frozen until their triage."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "worker/runtime-core/designs/designs.test.ts",
+        "worker/runtime-core/executions/realtime/driverMessages.test.ts",
+        "worker/runtime-core/executions/realtime/ending.test.ts",
+        "worker/runtime-core/executions/realtime/outcomes.test.ts",
+        "worker/runtime-core/executions/realtime/providerCut.test.ts",
+        "worker/runtime-core/executions/realtime/realtime.test.ts",
+        "worker/runtime-core/executions/realtime/usage.test.ts",
+        "worker/runtime-core/host/completeness.test.ts",
+        "worker/runtime-core/lifecycle/ending.test.ts",
+        "worker/runtime-core/lifecycle/lifecycle.test.ts",
+        "worker/runtime-core/lifecycle/precedence.test.ts",
+        "worker/runtime-core/record/record.test.ts",
+        "worker/runtime-core/record/usage.test.ts",
+        "worker/runtime-core/run/claims.testing.ts",
+        "worker/runtime-core/run/closing.test.ts",
+        "worker/runtime-core/run/faults.test.ts",
+        "worker/runtime-core/run/pass.test.ts",
+        "worker/runtime-core/run/realtimeScenarios.test.ts",
+        "worker/runtime-core/run/restart.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "(?:^|/)(?:runtimeRoutes|localRuntime|labRuntimeBinding|runtimeWorkerBinding)(?:\\.ts)?$",
+                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that speak them are retired: reach Runtime through its typed RPC methods. Only the modules that imported them when this rule came keep them, frozen until their triage."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "worker/lab/persistence/labStartup.test.ts",
+        "worker/lab/testing/labWorker.ts",
+        "worker/labRealtime.test.ts",
+        "worker/localStageSecrets.test.ts",
+        "worker/runtime/testing/labRuntimeBinding.ts",
+        "worker/runtime/testing/localRuntime.ts",
+        "worker/runtime/testing/localRuntimeEntrypoint.ts",
+        "worker/runtime/testing/runtimeWorkerBinding.ts",
+        "worker/runtimeSelections.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:assert",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "node:assert/strict",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "assert",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              },
+              {
+                "name": "assert/strict",
+                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/apps/lab/InterviewLab.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off",
+        "test-policy/no-weak-negative-assertion": "off"
+      }
+    },
+    {
+      "files": ["src/apps/lab/data/labRunStore.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["src/apps/lab/labPrompts.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts"],
+      "plugins": ["vitest"],
+      "rules": {
+        "landmines/no-test-doubles": "off",
+        "vitest/valid-expect": "off"
+      }
+    },
+    {
+      "files": ["src/apps/lab/realtimeClient/realtimeSignaling.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["src/browser/conversationSession.test.ts"],
+      "plugins": ["vitest"],
+      "rules": {
+        "landmines/no-test-doubles": "off",
+        "vitest/valid-expect": "off"
+      }
+    },
+    {
+      "files": ["stack/lab.ts"],
+      "rules": {
+        "test-policy/no-url-pathname-path": "off"
+      }
+    },
+    {
+      "files": ["stack/system.harness.test.ts"],
+      "rules": {
+        "test-policy/no-weak-negative-assertion": "off"
+      }
+    },
+    {
+      "files": ["stack/vitest.config.ts"],
+      "rules": {
+        "test-policy/no-url-pathname-path": "off"
+      }
+    },
+    {
+      "files": ["tests/voice/checks.test.ts"],
+      "rules": {
+        "test-policy/no-weak-negative-assertion": "off"
+      }
+    },
+    {
+      "files": ["tests/voice/lab.ts"],
+      "rules": {
+        "test-policy/no-url-pathname-path": "off"
+      }
+    },
+    {
+      "files": ["worker/lab/persistence/labD1.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["worker/lab/testing/labDatabase.ts"],
+      "rules": {
+        "test-policy/no-platform-binding-cast": "off"
+      }
+    },
+    {
+      "files": ["worker/labRealtime.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.platform.test.ts"],
+      "rules": {
+        "test-policy/no-inline-bundle-source": "off"
+      }
+    },
+    {
+      "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off",
+        "test-policy/no-weak-negative-assertion": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime-core/executions/realtime/ending.test.ts"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/expect-expect": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime-core/host/host.platform.test.ts"],
+      "rules": {
+        "test-policy/no-inline-bundle-source": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime-core/host/realtimeHost.test.ts"],
+      "rules": {
+        "test-policy/no-platform-binding-cast": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime-core/host/receivers.platform.test.ts"],
+      "rules": {
+        "test-policy/no-inline-bundle-source": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime-core/run/realtimeScenarios.test.ts"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/expect-expect": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime/applicationCallbacks.platform.test.ts"],
+      "rules": {
+        "test-policy/no-inline-bundle-source": "off"
+      }
+    },
+    {
+      "files": ["worker/runtime/runtimeHostDelivery.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["worker/runtimeSelections.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
+    },
+    {
+      "files": ["worker/runtimeTranscriptIdentity.test.ts"],
+      "plugins": ["vitest"],
+      "rules": {
+        "vitest/expect-expect": "off"
+      }
+    },
+    {
+      "files": ["worker/shared/secretsStore.test.ts"],
+      "rules": {
+        "landmines/no-test-doubles": "off"
+      }
     }
   ],
   "ignorePatterns": [
@@ -923,6 +1296,14 @@
     {
       "name": "runtime-core",
       "specifier": "./tools/oxlint/runtime-core/index.ts"
+    },
+    {
+      "name": "landmines",
+      "specifier": "@interfere/landmines"
+    },
+    {
+      "name": "test-policy",
+      "specifier": "./tools/oxlint/test-policy/index.ts"
     }
   ]
 }
