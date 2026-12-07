@@ -165,10 +165,9 @@ Code that broke a rule when the rule became an error is frozen, untouched, until
 ([#38](https://github.com/meaningfool/voiceflare/issues/38)), each file at its exact count, so
 that the debt can only shrink:
 
-- landmines' `no-fixed-sleep`, `no-conditional-expect` and `no-unsignaled-poll` take the count
-  in their `allow` setting, by file. The rule fails when the file breaks it more often than its
-  count, and also when it breaks it less often: then the count is lowered, and the entry removed
-  at 0;
+- landmines' `no-conditional-expect` and `no-unsignaled-poll` take the count in their `allow`
+  setting, by file. The rule fails when the file breaks it more often than its count, and also
+  when it breaks it less often: then the count is lowered, and the entry removed at 0;
 - every other rule is turned off, or for `no-unused-vars` relaxed, in an override that names the
   frozen file alone. `scripts/lint-freezes.test.ts` lists each frozen file with its count, and
   counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
