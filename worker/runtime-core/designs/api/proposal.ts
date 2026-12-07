@@ -31,7 +31,7 @@ export type MoveOf<Timer> =
   | Readonly<{ kind: "set_timer"; timer: DesignTimer<Timer>; afterMs: number }>
   | Readonly<{ kind: "clear_timer"; timerId: string }>;
 
-export type Request =
+type Request =
   | Readonly<{ kind: "close"; farewell: Farewell }>
   | Readonly<{ kind: "fail"; cause: string }>;
 

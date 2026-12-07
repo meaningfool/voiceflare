@@ -24,7 +24,7 @@ export type LabConversationFields = Readonly<{
 }>;
 
 /** What the selected Conversation's fields give the Lab client's config. */
-export type LabConversationConfig = Pick<
+type LabConversationConfig = Pick<
   LabInterviewConfig,
   "instructions" | "finishToolDescription" | "farewell" | "maximumClosingDurationMs"
 >;

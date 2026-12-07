@@ -80,7 +80,7 @@ import {
 } from "./services.ts";
 import { RunStore, type RunStoreService } from "./store.ts";
 
-export type RealtimeHostServices = Readonly<{
+type RealtimeHostServices = Readonly<{
   ctx: HostPlatform["Service"]["ctx"];
   store: RunStoreService;
   credentials: HostCredentials["Service"];
@@ -208,7 +208,7 @@ function closes(open: OpenMessage, event: ProviderEventFields): boolean {
   );
 }
 
-export function realtimeHost(
+function realtimeHost(
   services: RealtimeHostServices,
 ): ExecutionHosting<RealtimeRaw, RealtimeCommand> {
   const { ctx, store, credentials } = services;

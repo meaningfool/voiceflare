@@ -25,7 +25,7 @@ import type { RunStore } from "./store.ts";
  * One part of an execution, such as Realtime's model, with the providers it may run on and
  * the credential each needs: any one whose credential the Runtime holds can serve the part.
  */
-export type ExecutionPart = Readonly<{
+type ExecutionPart = Readonly<{
   part: string;
   providers: readonly Readonly<{ provider: string; credential: string }>[];
 }>;
@@ -50,12 +50,10 @@ export type ExecutionSelection = Readonly<{
 }>;
 
 /** The host's services an execution's part is made from. */
-export type HostServices = HostPlatform | RunStore | HostCredentials | RealtimeDriver | HostGate;
+type HostServices = HostPlatform | RunStore | HostCredentials | RealtimeDriver | HostGate;
 
 /** Makes a Run on an execution's part of the host, whatever its driver messages and commands. */
-export type RunOn = <Raw, Command>(
-  hosting: ExecutionHosting<Raw, Command>,
-) => Effect.Effect<HostedRun>;
+type RunOn = <Raw, Command>(hosting: ExecutionHosting<Raw, Command>) => Effect.Effect<HostedRun>;
 
 /** An execution as a Runtime's entry plugs it into the host. */
 export type HostedExecution = Readonly<{
@@ -76,11 +74,11 @@ export class HostExecutions extends Context.Service<
 >()("runtime-core/host/HostExecutions") {}
 
 /** The conversations, with their identities, names and input contracts, in catalog order. */
-export const conversations = [
+const conversations = [
   { id: "provider-led", name: "Provider-led", contract: "provider-led-input/v1" },
 ] as const;
 
-export type Conversation = (typeof conversations)[number];
+type Conversation = (typeof conversations)[number];
 
 export type ConversationId = Conversation["id"];
 

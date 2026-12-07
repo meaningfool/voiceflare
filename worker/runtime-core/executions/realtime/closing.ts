@@ -26,7 +26,7 @@ import type { Procedure, ProcedureStep } from "./state.ts";
 export const closingInstruction =
   "Speak only the following closing message, verbatim. Do not add, omit, or rephrase any words. Do not ask a question, request confirmation, or call a tool.";
 
-export const closingProcedureId = "closing";
+const closingProcedureId = "closing";
 
 /** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
 export const closingStep = "closing";

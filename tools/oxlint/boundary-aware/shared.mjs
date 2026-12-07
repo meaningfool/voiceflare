@@ -4,7 +4,7 @@ const functionNodeTypes = new Set([
   "FunctionExpression",
 ]);
 
-export function unwrapExpression(node) {
+function unwrapExpression(node) {
   let current = node ?? null;
   while (
     current !== null &&
@@ -21,7 +21,7 @@ export function unwrapExpression(node) {
   return current;
 }
 
-export function isFunctionNode(node) {
+function isFunctionNode(node) {
   return node !== null && functionNodeTypes.has(node.type);
 }
 
@@ -337,7 +337,7 @@ export function getEffectSchemaExport(node, scope) {
 }
 
 /** A module `const` followed to its value, through aliases; any other expression as it is. */
-export function resolveConstant(node, scope) {
+function resolveConstant(node, scope) {
   let current = unwrapExpression(node);
   const seen = new Set();
   while (

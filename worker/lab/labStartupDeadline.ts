@@ -34,10 +34,10 @@ import { requestLabRequiredStop } from "./labRuntimeClient.ts";
 import { nextLabStartupWake, processLabStartupWork, stopRetryLimitMs } from "./labStartupWork.ts";
 
 /** The callback at a Run's startup deadline. Its name and payload are persisted contracts. */
-export const startupDeadlineCallback = "labStartupDeadline";
+const startupDeadlineCallback = "labStartupDeadline";
 
 /** The callback of a wake and of each stop retry. Its name and payload are persisted contracts. */
-export const startupSettlementCallback = "labStartupSettlement";
+const startupSettlementCallback = "labStartupSettlement";
 
 /** Each callback's payload: the Run it settles. */
 const StartupJob = Schema.Struct({ runId: Schema.NonEmptyString });

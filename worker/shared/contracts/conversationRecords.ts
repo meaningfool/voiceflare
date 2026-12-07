@@ -25,7 +25,7 @@ export const conversationPositionSchema = Schema.Union([livePosition, closingPos
 export type ConversationPosition = typeof conversationPositionSchema.Type;
 
 /** Either end of a `conversation.transition`: a position, or the Run's ending, which ends it. */
-export const conversationTransitionEndSchema = Schema.Union([
+const conversationTransitionEndSchema = Schema.Union([
   livePosition,
   closingPosition,
   closedStruct({ phase: Schema.Literal("ending") }),
@@ -38,7 +38,7 @@ const transitionSchema = closedStruct({
   to: conversationTransitionEndSchema,
 });
 
-export const providerLedIdentity = Object.freeze({ id: "provider-led", version: 1 });
+const providerLedIdentity = Object.freeze({ id: "provider-led", version: 1 });
 
 const closingLimitationSchema = Schema.Literals([
   "agent_output_not_fully_delivered",

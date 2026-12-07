@@ -88,7 +88,7 @@ interface ProviderErrorSummary {
   event_id?: string;
 }
 
-export type ProviderEventError = Readonly<{
+type ProviderEventError = Readonly<{
   message: string;
   code?: string;
   reportAsDegradation: boolean;
@@ -221,7 +221,7 @@ function summarizeRealtimeEventWithoutSequence(event: ParsedProviderEvent): Prov
 }
 
 /** Decode function-call facts in original order; authoritative observations admit terminal forms. */
-export function getProviderToolInvocations(
+function getProviderToolInvocations(
   event: ParsedProviderEvent,
 ): readonly ConversationToolInvocation[] {
   const envelope = asRecord(event);

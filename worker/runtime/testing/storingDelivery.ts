@@ -20,7 +20,7 @@ const stored = <Status extends "stored" | "completed">(
 });
 
 /** What an application that stores every delivery answers it with. */
-export const storedAnswers = {
+const storedAnswers = {
   reportReadiness: ({ runId, liveAt }) => ({
     runId,
     disposition: "succeeded",

@@ -24,7 +24,7 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 // Lab's records: its prompt library and its Runs.
 
 /** A prompt in Lab's library. */
-export const LabPrompt = Schema.Struct({
+const LabPrompt = Schema.Struct({
   id: Schema.NonEmptyString,
   fileName: Schema.NonEmptyString,
   content: Schema.String,
@@ -60,7 +60,7 @@ export const LabRunListItem = Schema.Struct(labRunListItemFields);
  * step, ids and flags, and an interviewer turn's output tokens, null when unknown. Runs saved
  * before #1273 hold role and text only.
  */
-export const LabTranscriptTurn = Schema.Union([
+const LabTranscriptTurn = Schema.Union([
   Schema.Struct({
     role: Schema.Literal("participant"),
     text: Schema.String,
@@ -104,13 +104,13 @@ export const LabRunDetail = Schema.Struct({
 );
 
 /** Lab's acknowledgement of a change to a Run. */
-export const LabAcknowledgement = Schema.Struct({ ok: Schema.Literal(true) });
+const LabAcknowledgement = Schema.Struct({ ok: Schema.Literal(true) });
 
 // ---------------------------------------------------------------------------------------------
 // Lab's refusals.
 
 /** A refusal's body: its `error` code first, then what else the refusal names. */
-export const LabRefusalBody = Schema.StructWithRest(Schema.Struct({ error: Schema.String }), [
+const LabRefusalBody = Schema.StructWithRest(Schema.Struct({ error: Schema.String }), [
   Schema.Record(Schema.String, Schema.Json),
 ]);
 
@@ -151,7 +151,7 @@ const labRefusal = (status: number) =>
   );
 
 /** The statuses Lab's routes refuse a page's call with. */
-export const labRefusedStatuses = [400, 404, 409, 426, 500, 503];
+const labRefusedStatuses = [400, 404, 409, 426, 500, 503];
 
 /** Lab's refusals, one declaration for each status its routes refuse a page's call with. */
 const labRefusals = labRefusedStatuses.map(labRefusal);
@@ -175,7 +175,7 @@ const Identity = Schema.Trim.check(Schema.isNonEmpty());
  * A connection exchange, as Runtime's Start reads one: its ID, and the input the execution's
  * profile checks, if any.
  */
-export const LabConnectionExchange = Schema.Struct({
+const LabConnectionExchange = Schema.Struct({
   exchangeId: Identity,
   input: Schema.optionalKey(Schema.MutableJson),
 });
@@ -205,7 +205,7 @@ export const LabRunStart = Schema.Struct({
 });
 
 /** A Realtime Run's accepted connection: OpenAI's answer to the page's offer. */
-export const RealtimeConnectionReply = Schema.Struct({
+const RealtimeConnectionReply = Schema.Struct({
   runId: Schema.NonEmptyString,
   exchangeId: Schema.NonEmptyString,
   acceptance: Schema.Literal("accepted"),

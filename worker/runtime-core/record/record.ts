@@ -49,7 +49,7 @@ export type TranscriptEntry =
 /** What became of a tool call: heard by the Design, or recorded only, and why. */
 export type ToolCallDisposition = "to_design" | "not_offered" | "cut_output" | "not_live";
 
-export type ToolCallEntry = Readonly<{
+type ToolCallEntry = Readonly<{
   callId: string;
   name: string;
   outputId: string;
@@ -57,21 +57,21 @@ export type ToolCallEntry = Readonly<{
   disposition: ToolCallDisposition;
 }>;
 
-export type Diagnostic = Readonly<{ kind: "design_fault"; stage: string; message: string }>;
+type Diagnostic = Readonly<{ kind: "design_fault"; stage: string; message: string }>;
 
 /**
  * What the execution told of an interviewer output besides its text (#1273): OpenAI's reply id,
  * from its first words, where it has one, and its reply's output tokens, once the provider's
  * account of them came; null while unknown.
  */
-export type OutputReply = Readonly<{
+type OutputReply = Readonly<{
   outputId: string;
   replyId: string | null;
   outputTokens: number | null;
 }>;
 
 /** An output's reply usage, as the execution reports it (`OutputUsage` in its contract). */
-export type OutputUsage = Readonly<{ outputId: string; outputTokens: number | null }>;
+type OutputUsage = Readonly<{ outputId: string; outputTokens: number | null }>;
 
 /**
  * How settling the last answer came out, as the execution answered it: its outcome, how it
@@ -79,7 +79,7 @@ export type OutputUsage = Readonly<{ outputId: string; outputTokens: number | nu
  * settled it, or, when it did not come out, the one whose words it waited for. Null
  * while no answer was heard: none was needed, or none came before the result froze.
  */
-export type FinalInput = Readonly<{
+type FinalInput = Readonly<{
   outcome: "done" | "failed" | "uncertain";
   settlement: "settled" | "nothing_to_settle" | "ambiguous" | "transcription_failed" | null;
   timedOut: boolean;

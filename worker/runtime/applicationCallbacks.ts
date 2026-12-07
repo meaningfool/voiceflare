@@ -39,7 +39,7 @@ export class ApplicationUnanswered extends Data.TaggedError("ApplicationUnanswer
 type Delivered<Value> = Effect.Effect<Value, ApplicationRefused | ApplicationUnanswered>;
 
 /** A version 2 receipt, as an application writes it. */
-export type ApplicationReceipt = SnapshotReceipt | CompletionReceipt | LabReceipt;
+type ApplicationReceipt = SnapshotReceipt | CompletionReceipt | LabReceipt;
 
 /** One application's deliveries, as Runtime's Run controller calls them. */
 export type ApplicationCallbacks = Readonly<{

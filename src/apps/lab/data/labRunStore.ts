@@ -9,7 +9,7 @@ import type {
   LabRunListItem as LabRunListItemSchema,
 } from "../../../../worker/shared/contracts/labApi.ts";
 
-export type LabRunEndOutcome = typeof LabRunEndOutcomeSchema.Type;
+type LabRunEndOutcome = typeof LabRunEndOutcomeSchema.Type;
 
 export type LabRunEndReason = typeof LabRunEndReasonSchema.Type;
 
@@ -23,7 +23,7 @@ export type LabRunListItem = {
 };
 
 /** A saved turn as the Lab reads it: an interviewer turn may carry its output tokens. */
-export type LabTranscriptTurn = TranscriptTurn & { outputTokens?: number | null };
+type LabTranscriptTurn = TranscriptTurn & { outputTokens?: number | null };
 
 export type LabRunDetail = LabRunListItem & {
   transcript: { turns: LabTranscriptTurn[] };

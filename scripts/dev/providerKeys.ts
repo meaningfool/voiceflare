@@ -83,7 +83,7 @@ function keyLine(name: string, value: string): string {
 }
 
 /** Whether a typed key can be saved: printable characters without spaces, quotes or backslashes. */
-export function isKeyValue(value: string): boolean {
+function isKeyValue(value: string): boolean {
   return /^[\x21-\x7e]+$/u.test(value) && !/['"`\\]/u.test(value);
 }
 

@@ -4,7 +4,7 @@ import { conversationSelectionSchema } from "./conversationSelection.ts";
 import { runtimeDeliveryTargetSchema } from "./runtimeDelivery.ts";
 import { runtimeConnectionExchangeSchema } from "./runtimeConnection.ts";
 
-export const runtimeReasoningEffortValues = Object.freeze([
+const runtimeReasoningEffortValues = Object.freeze([
   "none",
   "minimal",
   "low",
@@ -17,10 +17,7 @@ export const runtimeReasoningEffortValues = Object.freeze([
  * Whether the participant may interrupt the interviewer during this Run. Every execution reads
  * it and honours it (the execution contract); a Start without it does not allow interruption.
  */
-export const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);
-
-/** What a Start that names no interruption gets. */
-export const defaultRuntimeInterruption = "not_allowed" satisfies RuntimeInterruption;
+const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);
 
 /**
  * The participant's language for the whole Run, which speech recognition uses. A Start without it
@@ -42,11 +39,11 @@ const strict = { onExcessProperty: "error" } as const;
 const agentInputTransportSchema = Schema.MutableJson;
 
 // Runtime retains opaque agent-owned input; only the selected Agent interprets it.
-export const interviewExecutionSchema = Schema.Struct({
+const interviewExecutionSchema = Schema.Struct({
   agentInput: agentInputTransportSchema,
 });
 
-export const runtimeDiagnosticsContextSchema = Schema.Struct({
+const runtimeDiagnosticsContextSchema = Schema.Struct({
   surface: Schema.optional(trimmedNonBlankStringSchema),
   environment: Schema.optional(trimmedNonBlankStringSchema),
   appResourceKind: Schema.optional(trimmedNonBlankStringSchema),
@@ -65,7 +62,7 @@ const languageSchema = Schema.Literals(runtimeLanguageValues);
  */
 const executionSettingsSchema = Schema.MutableJson;
 
-export const runtimeStartRequestSchema = Schema.Struct({
+const runtimeStartRequestSchema = Schema.Struct({
   runId: trimmedNonBlankStringSchema,
   selection: conversationSelectionSchema,
   profile: trimmedNonBlankStringSchema,
@@ -105,7 +102,7 @@ export type RuntimeStartParseResult =
       error: RuntimeStartError;
     }>;
 
-export type RuntimeStartError =
+type RuntimeStartError =
   | "invalid_runtime_start_request"
   | "missing_run_id"
   | "missing_execution"
@@ -125,7 +122,7 @@ export type RuntimeStartError =
  * The refusal of a Start's language: `unsupported_language:` and the language when the value is
  * shaped as a language tag, such as `unsupported_language:de`; `invalid_language` otherwise.
  */
-export type RuntimeLanguageRefusal = `unsupported_language:${string}` | "invalid_language";
+type RuntimeLanguageRefusal = `unsupported_language:${string}` | "invalid_language";
 
 /** A language tag's shape: BCP 47's letters, digits and hyphens, at most 35 characters. */
 const languageTagPattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
@@ -210,9 +207,6 @@ export const parseRuntimeStartRequest = (value: unknown): RuntimeStartParseResul
         ),
   };
 };
-
-export const isReasoningEffort: (value: unknown) => value is RuntimeReasoningEffort =
-  Schema.is(reasoningEffortSchema);
 
 type RuntimeStartSchemaIssue = Readonly<{
   path?: ReadonlyArray<PropertyKey | Readonly<{ key: PropertyKey }>> | undefined;

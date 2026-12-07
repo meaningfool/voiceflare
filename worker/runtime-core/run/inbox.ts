@@ -23,7 +23,7 @@ export type InboxItem<Raw> =
  * An event already translated, waiting for its own pass, with the raw message it came from; null
  * for one of the Performer's timers.
  */
-export type Waiting<Raw> = Readonly<{ event: DriverEvent; from: Raw | null }>;
+type Waiting<Raw> = Readonly<{ event: DriverEvent; from: Raw | null }>;
 
 export type Inbox<Raw> = Readonly<{
   /** Events already translated from a raw message, waiting for their own pass. */

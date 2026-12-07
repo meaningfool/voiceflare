@@ -44,7 +44,7 @@ const observability = {
  * The Secrets Store secret that holds OpenAI's key on `stage`, bound as `OPENAI_API_KEY`, when the
  * environment sets one (stack/secrets.ts).
  */
-export const openAiApiKey = (stage: string) =>
+const openAiApiKey = (stage: string) =>
   storeSecret({ id: "OpenAiApiKey", binding: "OPENAI_API_KEY", name: openAiApiKeyName(stage) });
 
 /** Runtime's props on the stage, from its entry module `main`. */

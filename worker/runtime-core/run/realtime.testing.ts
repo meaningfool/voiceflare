@@ -150,7 +150,7 @@ function clientLabel(event: ClientEvent): string {
 }
 
 /** One reply the model gave or was asked for: what it started from. */
-export type ReplyStart = Readonly<{
+type ReplyStart = Readonly<{
   instructions: string;
   tools: readonly string[];
   /** Earlier tool calls the provider still waited an answer for when this reply started. */

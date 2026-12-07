@@ -138,7 +138,7 @@ function canonicalUsage(usage: RuntimeUsageAggregate): RuntimeUsageAggregate {
  *   settlement names one; when the Lifecycle gave up on the settlement itself, lost with the
  *   session or at Ending's cutoff, when a commit still waits for its words.
  */
-export function incompleteReasons(
+function incompleteReasons(
   lifecycle: LifecycleState,
   record: RecordState,
 ): readonly TranscriptIncompleteReason[] {

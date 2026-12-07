@@ -42,8 +42,6 @@ import {
 } from "./routes/labStorage.ts";
 import type { LabEnvironmentCapabilities, LabFetchBinding } from "./types.ts";
 
-export { LabRoutes } from "./labRoutes.ts";
-
 const RuntimeLive = HttpApiBuilder.group(LabApi, "runtime", (handlers) =>
   Effect.gen(function* () {
     const { env } = yield* LabRoutes;

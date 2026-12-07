@@ -1,10 +1,6 @@
-export type ProviderFailureStage =
-  | "call_creation"
-  | "session_setup"
-  | "provider_command"
-  | "hangup";
+type ProviderFailureStage = "call_creation" | "session_setup" | "provider_command" | "hangup";
 
-export type ProviderFailureCode =
+type ProviderFailureCode =
   | "provider_call_request_failed"
   | "provider_call_response_read_failed"
   | `provider_call_http_${number}`

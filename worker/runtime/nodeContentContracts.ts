@@ -2,9 +2,9 @@
  * What a provider connection gives its model, as the host's executions prepare it: the
  * instructions, the tools, and a tool call as the provider reports it.
  */
-export type PreparedInstructions = Readonly<{ kind: "literal"; text: string }>;
+type PreparedInstructions = Readonly<{ kind: "literal"; text: string }>;
 
-export type PreparedTool = Readonly<{
+type PreparedTool = Readonly<{
   type: "function";
   name: string;
   description: string;

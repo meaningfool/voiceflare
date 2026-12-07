@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { serialized } from "../structs.ts";
 
 /**
  * The provider-led conversation's input format, `provider-led-input/v1`, as an application such as
@@ -14,7 +13,7 @@ const text = Schema.String.check(
 
 const duration = Schema.Int.check(Schema.isGreaterThan(0));
 
-export const providerLedInputContract = "provider-led-input/v1";
+const providerLedInputContract = "provider-led-input/v1";
 
 export const providerLedInputSchema = Schema.Struct({
   contract: Schema.Literal(providerLedInputContract),
@@ -31,8 +30,3 @@ export const providerLedInputSchema = Schema.Struct({
 });
 
 export type ProviderLedInput = typeof providerLedInputSchema.Type;
-
-/** The input read from its JSON copy, refusing a field the format does not name. */
-export const decodeProviderLedInput = Schema.decodeUnknownSync(serialized(providerLedInputSchema), {
-  onExcessProperty: "error",
-});

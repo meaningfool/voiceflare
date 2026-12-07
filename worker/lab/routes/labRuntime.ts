@@ -139,7 +139,7 @@ export const requireLabRun = (env: LabEnvironmentCapabilities, runId: string) =>
   });
 
 /** Runtime's binding, or Lab's refusal when Lab has none. */
-export const requireRuntime = (env: LabEnvironmentCapabilities) =>
+const requireRuntime = (env: LabEnvironmentCapabilities) =>
   env.RUNTIME_WORKER === undefined
     ? Effect.fail(runtimeWorkerUnavailable("missing_binding"))
     : Effect.succeed(env.RUNTIME_WORKER);

@@ -13,7 +13,7 @@ export { stageVariables } from "./stageVariables.ts";
  */
 export const runtimeSecretNames = ["OPENAI_API_KEY"] as const;
 
-export type RuntimeSecretName = (typeof runtimeSecretNames)[number];
+type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
 /** The asset directory Lab serves, and the script that builds it. */
 export const stackAssets = { directory: "dist/lab/client", build: "build" } as const;

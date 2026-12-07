@@ -249,7 +249,7 @@ function getRuntimeStatusClass(status: LabInterviewStatus): string {
   }
 }
 
-export type LabLiveStatusContent = {
+type LabLiveStatusContent = {
   label: string;
   detail: string;
 };

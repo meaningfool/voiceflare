@@ -9,5 +9,3 @@ export const realtimeResultWarnings = Object.freeze([
   "ambiguous_final_activity",
   "provider_observation_gap",
 ] as const);
-
-export type RealtimeResultWarning = (typeof realtimeResultWarnings)[number];

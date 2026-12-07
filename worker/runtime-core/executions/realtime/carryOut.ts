@@ -110,7 +110,7 @@ const toolAnswer = "{}";
  * the drain checkpoint, which releases the session with its final input still pending. It leaves
  * the last second of Ending's cutoff (D19) for the hang-up's answer.
  */
-export const lastAnswerWaitMs = 9_000;
+const lastAnswerWaitMs = 9_000;
 
 export function carryOut(state: RealtimeState, input: CarryOutInput): Work {
   const start: Work = {

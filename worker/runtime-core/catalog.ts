@@ -15,12 +15,12 @@ import { strictProblems } from "./designs/api/strict.ts";
 import type { Execution } from "./executions/contract/performer.ts";
 import { startRun, type Started } from "./run/start.ts";
 
-export type ExecutionName = "realtime";
+type ExecutionName = "realtime";
 
 /** A design's input as Start carries it: JSON, in the Start contract. */
 export type DesignInput = InterviewExecution["agentInput"];
 
-export type CatalogEntry = Readonly<{
+type CatalogEntry = Readonly<{
   contract: string;
   executions: readonly ExecutionName[];
   start<Raw, Command>(
@@ -41,7 +41,7 @@ function entry<State, Input, Timer>(
   };
 }
 
-export const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime"])];
+const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime"])];
 
 /** The designs by input contract, for the check that starts nothing. */
 const inputSchemas: ReadonlyMap<string, Schema.Decoder<unknown>> = new Map(

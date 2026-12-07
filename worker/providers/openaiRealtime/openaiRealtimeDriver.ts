@@ -32,8 +32,8 @@ import {
   type ProviderFailureOutcome,
 } from "../../runtime/providerOutcomes.ts";
 
-export const OPENAI_BASE = "https://api.openai.com/v1";
-export const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
+const OPENAI_BASE = "https://api.openai.com/v1";
+const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
 const SIDEBAND_MAX_ATTEMPTS = 38;
 const sidebandDeadlineFailure = { code: "sideband_connect_failed", retryable: false } as const;
 
@@ -51,14 +51,14 @@ class ProviderHeaderObservationDefect extends Data.TaggedError("ProviderHeaderOb
 }> {}
 
 /** Only rejected persistence at the identity facade is an expected handoff failure. */
-export class ProviderIdentityPersistenceError extends Data.TaggedError(
+class ProviderIdentityPersistenceError extends Data.TaggedError(
   "ProviderIdentityPersistenceError",
 )<{
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export type ProviderCommandSocket = Readonly<{
+type ProviderCommandSocket = Readonly<{
   send(data: string): void;
 }>;
 
@@ -88,7 +88,7 @@ export type ProviderCall = Readonly<{
   upstreamRequestId: string | null;
 }>;
 
-export type ProviderCallIdentity = Readonly<{
+type ProviderCallIdentity = Readonly<{
   status: number;
   responseContentType: string | null;
   sessionLocation: string | null;
@@ -671,7 +671,7 @@ function connectSideband(
   });
 }
 
-export function getProviderCallId(sessionLocation: string | null): string | null {
+function getProviderCallId(sessionLocation: string | null): string | null {
   if (sessionLocation === null) {
     return null;
   }

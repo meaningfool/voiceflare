@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect";
 
 /** The interruption the Run's Start set: `interruption` in the Runtime Start contract. */
-export type BrowserInterruption = "allowed" | "not_allowed";
+type BrowserInterruption = "allowed" | "not_allowed";
 
 /** A microphone track: the session switches it on and off, and stops it. */
 type MicrophoneTrack = {

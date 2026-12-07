@@ -20,7 +20,7 @@ export type LabFetch = typeof fetch;
 export type LabApiClient = HttpApiClient.ForApi<typeof LabApi>;
 
 /** Lab refused a call: its status, its body's error code and reason, its text and its headers. */
-export class LabRefusal extends Data.TaggedError("LabRefusal")<{
+class LabRefusal extends Data.TaggedError("LabRefusal")<{
   readonly status: number;
   readonly code: string | null;
   readonly reason: string | null;
@@ -29,12 +29,12 @@ export class LabRefusal extends Data.TaggedError("LabRefusal")<{
 }> {}
 
 /** Lab answered with a body its API does not declare for that answer; the page uses none of it. */
-export class LabInvalidAnswer extends Data.TaggedError("LabInvalidAnswer")<{
+class LabInvalidAnswer extends Data.TaggedError("LabInvalidAnswer")<{
   readonly cause: unknown;
 }> {}
 
 /** Lab could not be reached, or its answer could not be read. */
-export class LabUnreachable extends Data.TaggedError("LabUnreachable")<{
+class LabUnreachable extends Data.TaggedError("LabUnreachable")<{
   readonly cause: unknown;
 }> {}
 
@@ -237,10 +237,10 @@ const decodeRunStartAnswer = HttpApiClient.decodeResponse(LabApi, {
 });
 
 /** An accepted connection, as Lab's API declares a start's answer. */
-export type RunStartReply = Effect.Success<ReturnType<typeof decodeRunStartAnswer>>;
+type RunStartReply = Effect.Success<ReturnType<typeof decodeRunStartAnswer>>;
 
 /** Why a start's accepted answer cannot be used: its body could not be read, or is not the API's. */
-export type RunStartReplyFailure = "unreadable" | "invalid";
+type RunStartReplyFailure = "unreadable" | "invalid";
 
 /**
  * Lab's answer to a Run's start. Its headers name the Run Lab allocated, even when Lab refused the

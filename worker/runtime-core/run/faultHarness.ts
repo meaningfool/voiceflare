@@ -26,18 +26,18 @@ import type { MoveOf, ProposalOf, ProposalRules } from "../designs/api/proposal.
 import type { View } from "../executions/contract/view.ts";
 import type { LifecycleLimits } from "../lifecycle/lifecycle.ts";
 
-export type FaultStage = "start" | "on" | "view" | "declarations";
+type FaultStage = "start" | "on" | "view" | "declarations";
 
 export type DesignFault = Readonly<{ stage: FaultStage; message: string }>;
 
-export type Guarded<Value> =
+type Guarded<Value> =
   | Readonly<{ ok: true; value: Value }>
   | Readonly<{ ok: false; fault: DesignFault }>;
 
 /** A move as the host hands it on: any design's, its timer body opaque to run/. */
 export type HostMove = MoveOf<unknown>;
 
-export type DesignAnswer = Readonly<{ host: DesignHost; proposal: ProposalOf<HostMove> }>;
+type DesignAnswer = Readonly<{ host: DesignHost; proposal: ProposalOf<HostMove> }>;
 
 /** A Design and its private state, as one immutable value: hand it an event, get the next one. */
 export interface DesignHost {
@@ -47,14 +47,14 @@ export interface DesignHost {
   on(event: DesignEvent<unknown>): Guarded<DesignAnswer>;
 }
 
-export type HostedDesign = Readonly<{
+type HostedDesign = Readonly<{
   host: DesignHost;
   opening: readonly HostMove[];
   limits: LifecycleLimits;
 }>;
 
 /** A Design that faulted while it was created, with its limits when its declarations held. */
-export type HostingFault = Readonly<{ fault: DesignFault; limits: LifecycleLimits | null }>;
+type HostingFault = Readonly<{ fault: DesignFault; limits: LifecycleLimits | null }>;
 
 export type Hosting =
   | Readonly<{ ok: true; value: HostedDesign }>

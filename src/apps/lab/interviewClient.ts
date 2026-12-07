@@ -48,7 +48,7 @@ export type LabInterviewStartRequest<Config extends LabInterviewConfig = LabInte
   onStatus?: LabInterviewStatusListener;
 };
 
-export type LabInterviewTranscriptWarning = {
+type LabInterviewTranscriptWarning = {
   reviewStatus: TranscriptCompletionReviewStatus;
   summary: string;
 };
@@ -60,14 +60,14 @@ export type LabInterviewTranscriptEvidence = {
   warning?: LabInterviewTranscriptWarning;
 };
 
-export type LabInterviewEndStatus = "ended" | "endedWithWarning" | "cancelled";
+type LabInterviewEndStatus = "ended" | "endedWithWarning" | "cancelled";
 
-export type LabInterviewDebugFact = {
+type LabInterviewDebugFact = {
   label: string;
   value: string;
 };
 
-export type LabInterviewNotice = {
+type LabInterviewNotice = {
   severity: "warning";
   text: string;
 };
@@ -127,7 +127,7 @@ export type LabInterviewEndResult = {
   terminalResult?: import("../../browser/runtimeTerminalResult").RuntimeTerminalResult;
 };
 
-export type LabInterviewStatusListener = (status: LabInterviewStatus) => void;
+type LabInterviewStatusListener = (status: LabInterviewStatus) => void;
 
 export type LabInterviewSession = {
   handle: LabInterviewRunIdentity;

@@ -29,12 +29,7 @@ export type RuntimeTerminalOutcome = (typeof runtimeTerminalOutcomes)[number];
 
 export type RuntimeEndReason = (typeof runtimeEndReasons)[number];
 
-export {
-  resultWarningSchema,
-  runtimeWarnings,
-  type ResultWarning,
-  type RuntimeWarning,
-} from "./contracts/resultWarnings.ts";
+export { type ResultWarning, type RuntimeWarning } from "./contracts/resultWarnings.ts";
 
 export type RuntimeTranscriptUpdatedCallback = Readonly<{
   version: 2;
@@ -43,7 +38,7 @@ export type RuntimeTranscriptUpdatedCallback = Readonly<{
   snapshot: RuntimeTranscriptSnapshot;
 }>;
 
-export type SnapshotReceiptStatus = "stored" | "idempotent" | "stale" | "conflict" | "sealed";
+type SnapshotReceiptStatus = "stored" | "idempotent" | "stale" | "conflict" | "sealed";
 
 export type SnapshotReceipt = Readonly<{
   version: 2;
@@ -52,7 +47,7 @@ export type SnapshotReceipt = Readonly<{
   requestedMatches: boolean;
 }>;
 
-export type CompletionReceiptStatus =
+type CompletionReceiptStatus =
   | "completed"
   | "idempotent"
   | "snapshot_mismatch"
@@ -96,7 +91,7 @@ const nonNegativeSafeIntegerSchema = Schema.Int.check(Schema.isGreaterThanOrEqua
  * stored before it hold. A turn keeps every field of its role, or role and text alone; any other
  * field is dropped, as before, so the digest a receiver computes covers only these.
  */
-export const runtimeTranscriptTurnSchema = Schema.Union([
+const runtimeTranscriptTurnSchema = Schema.Union([
   Schema.Struct({
     role: Schema.Literal("participant"),
     text: Schema.String,
@@ -125,12 +120,6 @@ const validatedRuntimeTranscriptPayloadSchema = Schema.Struct({
   turns: Schema.Array(runtimeTranscriptTurnSchema),
 });
 
-const runtimeTranscriptSnapshotRefSchema = Schema.Struct({
-  revision: nonNegativeSafeIntegerSchema,
-  digest: runtimeTranscriptDigestSchema,
-  turnCount: nonNegativeSafeIntegerSchema,
-});
-
 const runtimeTranscriptSnapshotSchema = Schema.Struct({
   revision: nonNegativeSafeIntegerSchema,
   digest: runtimeTranscriptDigestSchema,
@@ -155,9 +144,6 @@ export const isRuntimeTerminalOutcome: (value: unknown) => value is RuntimeTermi
 export const isRuntimeEndReason: (value: unknown) => value is RuntimeEndReason =
   Schema.is(runtimeEndReasonSchema);
 
-export const isRuntimeTranscriptTurn: (value: unknown) => value is RuntimeTranscriptTurn =
-  Schema.is(runtimeTranscriptTurnSchema);
-
 const isTranscriptPayload = Schema.is(runtimeTranscriptPayloadSchema);
 const isValidatedTranscriptPayload = Schema.is(validatedRuntimeTranscriptPayloadSchema);
 
@@ -179,10 +165,6 @@ export function isRuntimeTranscriptPayload<Value>(
 ): value is Value & RuntimeTranscriptPayload {
   return requireTranscriptTurns ? isValidatedTranscriptPayload(value) : isTranscriptPayload(value);
 }
-
-export const isRuntimeTranscriptSnapshotRef: (
-  value: unknown,
-) => value is RuntimeTranscriptSnapshotRef = Schema.is(runtimeTranscriptSnapshotRefSchema);
 
 /** A transcript callback, read from JSON: fields the callback does not name are dropped. */
 export const decodeRuntimeTranscriptUpdatedCallback: (

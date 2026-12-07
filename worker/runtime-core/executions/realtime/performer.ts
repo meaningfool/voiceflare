@@ -43,7 +43,7 @@ export function realtimeExecution(
  * repeated speech start makes it ambiguous, and a side connection that closed unexpectedly or was
  * open when the Runtime restarted may have carried events the Run never received.
  */
-export const realtimeResultWarnings = [
+const realtimeResultWarnings = [
   "final_input_may_be_incomplete",
   "ambiguous_final_activity",
   "provider_observation_gap",

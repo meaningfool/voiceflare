@@ -38,7 +38,7 @@ import type { RecordInput } from "../record/record.ts";
  * fact settles, with its output tokens (#1273); version 9 renames an output's facts from
  * `interviewer_words` and `interviewer_text` to `agent_words` and `agent_text`.
  */
-export const storedVersion = 9;
+const storedVersion = 9;
 
 const EndReason = Schema.Literals(runtimeEndReasons);
 const Outcome = Schema.Literals(runtimeTerminalOutcomes);

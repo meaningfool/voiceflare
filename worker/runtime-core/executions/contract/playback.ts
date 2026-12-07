@@ -19,7 +19,7 @@
  * Implements: X3, X4
  */
 
-export const outputStages = ["requested", "started", "ended", "played", "cut"] as const;
+const outputStages = ["requested", "started", "ended", "played", "cut"] as const;
 
 export type OutputStage = (typeof outputStages)[number];
 

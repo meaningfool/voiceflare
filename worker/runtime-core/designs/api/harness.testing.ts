@@ -23,7 +23,7 @@ import {
 import { proposalProblems } from "./proposal.ts";
 import { decodeStrictly } from "./strict.ts";
 
-export type HarnessStep<Timer> = Readonly<{
+type HarnessStep<Timer> = Readonly<{
   proposal: Proposal<Timer>;
   view: View;
 }>;

@@ -54,7 +54,7 @@ function failureText(failure: ProviderOperationFailed["failure"]): string {
 }
 
 /** OpenAI's answer to the browser's offer, and how to reach the call it created. */
-export type CallReply = Readonly<{
+type CallReply = Readonly<{
   callId: string;
   answerSdp: string;
   sessionLocation: string | null;

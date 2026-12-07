@@ -22,7 +22,7 @@ import type { RuntimeTerminalResult } from "./runtimeTerminalResult.ts";
 export type RunAdmission = Readonly<{ runId: string; authorized: true }>;
 
 /** The snapshot Lab stored, as its version 2 receipt names it. */
-export type StoredSnapshot = Readonly<{ revision: number; digest: string; turnCount: number }>;
+type StoredSnapshot = Readonly<{ revision: number; digest: string; turnCount: number }>;
 
 /** Lab's version 2 receipt for a transcript or a terminal result. */
 export type LabReceipt = Readonly<{

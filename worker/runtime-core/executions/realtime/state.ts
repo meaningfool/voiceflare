@@ -50,7 +50,7 @@ export type ViewSnapshot = Readonly<{
   automatic: boolean;
 }>;
 
-export type AudioProgress = "none" | "playing" | "stopped" | "cleared";
+type AudioProgress = "none" | "playing" | "stopped" | "cleared";
 
 export type RealtimeOutput = Readonly<{
   outputId: string;
@@ -98,10 +98,10 @@ export type Intent =
   | Readonly<{ kind: "closing"; farewell: Farewell }>;
 
 /** A session update sent and not yet acknowledged, with the view it gives the provider. */
-export type PendingUpdate = Readonly<{ eventId: string; snapshot: ViewSnapshot | null }>;
+type PendingUpdate = Readonly<{ eventId: string; snapshot: ViewSnapshot | null }>;
 
 /** A committed input item: the step current then, and whether it was ignored (D9). */
-export type Commit = Readonly<{ itemId: string; step: string; ignored: boolean }>;
+type Commit = Readonly<{ itemId: string; step: string; ignored: boolean }>;
 
 /** An Ending operation sent and waiting for the provider's answer. */
 export type PendingOperation = Readonly<{

@@ -94,7 +94,7 @@ export type Act<Command> = Readonly<{
   deliver: DeliveredResult | null;
 }>;
 
-export type StageId = "S1" | "S2" | "S3" | "S4" | "S5";
+type StageId = "S1" | "S2" | "S3" | "S4" | "S5";
 
 export type PassReport = Readonly<{
   event: RouteKey | null;

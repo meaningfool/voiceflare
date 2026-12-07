@@ -257,7 +257,7 @@ export function interviewerQuiet(state: VoiceBrowserState, quietMs: number, now:
 }
 
 /** Whether the page's microphone is on: enabled and live. */
-export const microphoneOn = (state: VoiceBrowserState) =>
+const microphoneOn = (state: VoiceBrowserState) =>
   state.track !== null && state.track.enabled && state.track.readyState === "live";
 
 /** Waits until the interviewer has finished speaking and the microphone is on for an answer. */

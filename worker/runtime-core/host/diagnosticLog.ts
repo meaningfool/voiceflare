@@ -37,10 +37,10 @@ import { diagnosticPageRows, type DiagnosticRow } from "./diagnosticPage.ts";
 import { HostPlatform } from "./services.ts";
 
 /** The most rows one Run's log holds. */
-export const logCeiling = 10_000;
+const logCeiling = 10_000;
 
 /** How long a log is kept after the Run's result is final or its Start was refused. */
-export const retentionMs = 30 * 24 * 60 * 60 * 1_000;
+const retentionMs = 30 * 24 * 60 * 60 * 1_000;
 
 /** The longest a record waits in memory when no Run state write comes. */
 const waitMs = 2_000;
@@ -52,10 +52,10 @@ const expiryRetryMs = 60 * 60 * 1_000;
 const summaryKind: DiagnosticKind = "run.summary";
 
 /** One record as the log keeps it: a declared kind, and its payload's JSON. */
-export type LoggedRecord = Readonly<{ at: number; kind: DiagnosticKind; payload: string }>;
+type LoggedRecord = Readonly<{ at: number; kind: DiagnosticKind; payload: string }>;
 
 /** What the log did for the Run in this life of its object, for the Run's summary. */
-export type LogTally = Readonly<{
+type LogTally = Readonly<{
   /** Rows the log holds, from every life of the object. */
   rowsWritten: number;
   failedWrites: number;

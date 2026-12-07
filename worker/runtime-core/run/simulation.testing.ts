@@ -33,7 +33,7 @@ export type SimulatedOutput<Command> = Readonly<{ source: OutputSource }> &
     | Readonly<{ kind: "delivery"; result: DeliveredResult }>
   );
 
-export type OutputSource = RouteKey | "start" | null;
+type OutputSource = RouteKey | "start" | null;
 
 export type SimulatedPass<Command> = Readonly<{
   at: number;

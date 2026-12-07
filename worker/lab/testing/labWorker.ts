@@ -64,7 +64,7 @@ const deadlinesOf = (given: TestStartupDeadlines): LabStartupDeadlines =>
     : given;
 
 /** Lab's routes' environment, from a test's. */
-export const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilities => {
+const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilities => {
   const capabilities: Mutable<LabEnvironmentCapabilities> = {
     LAB_DB: env.LAB_DB === undefined ? undefined : labSqlOver(env.LAB_DB),
     RUNTIME_WORKER: env.RUNTIME_WORKER,

@@ -65,7 +65,7 @@ export type SessionUpdate = Readonly<{
 }>;
 
 /** A reply the Performer asks for, tagged with the procedure that asked (its metadata). */
-export type TrackedResponse = Readonly<{
+type TrackedResponse = Readonly<{
   type: "response.create";
   event_id: string;
   response: Readonly<{ metadata: Readonly<{ runtime_operation_id: string }> }>;

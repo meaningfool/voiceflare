@@ -119,7 +119,7 @@ type BrowserEventEnvelope = {
 };
 
 /** One browser event, in its envelope. */
-export type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
+type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
 
 /**
  * A browser event's data as the stream carries it: every string in it, however deep, has its

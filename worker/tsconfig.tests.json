@@ -16,7 +16,6 @@
     "lab.ts",
     "labWorker.ts",
     "lab/**/*.ts",
-    "migrations/**/*.ts",
     "labRealtime.test.ts",
     "runtimeSelections.test.ts",
     "runtime.ts",

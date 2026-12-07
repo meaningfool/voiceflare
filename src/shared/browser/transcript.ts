@@ -1,4 +1,4 @@
-export type TranscriptRole = "participant" | "conversationAgent";
+type TranscriptRole = "participant" | "conversationAgent";
 
 export type TranscriptTurn = {
   role: TranscriptRole;
@@ -7,22 +7,6 @@ export type TranscriptTurn = {
 
 export type Transcript = {
   turns: TranscriptTurn[];
-};
-
-export type RealtimeSessionSummary = {
-  model?: string;
-  voice?: string;
-  reasoningEffort?: string;
-  inputNoiseReduction?: {
-    type?: string;
-  };
-  turnDetection?: {
-    type?: string;
-    createResponse?: boolean;
-    interruptResponse?: boolean;
-    eagerness?: string;
-    threshold?: number;
-  };
 };
 
 export type TranscriptCompletionReviewStatus = "clean" | "warning";

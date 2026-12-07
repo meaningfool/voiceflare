@@ -50,7 +50,7 @@ const connectionOver = (d1: D1DatabaseCapability): SqlConnection.Connection => {
 };
 
 /** Effect SQL over a test database, as Lab's Worker reads its database. */
-export const testLabSql = (d1: D1DatabaseCapability) =>
+const testLabSql = (d1: D1DatabaseCapability) =>
   Layer.effect(
     SqlClient.SqlClient,
     SqlClient.make({

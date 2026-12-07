@@ -31,7 +31,7 @@ export function createTestLabD1Database(options: TestD1Options = {}): TestD1Data
 }
 
 /** The SQL of every migration in a folder, in the order D1 applies them. */
-export function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
+function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
   return readdirSync(directoryUrl)
     .filter((fileName) => fileName.endsWith(".sql"))
     .sort()
@@ -39,7 +39,7 @@ export function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
 }
 
 /** An in-memory database with these migrations applied, behind the D1 capability. */
-export function createTestD1Database(
+function createTestD1Database(
   migrationSqlStatements: readonly string[],
   { beforeRun }: TestD1Options = {},
 ): TestD1DatabaseHandle {

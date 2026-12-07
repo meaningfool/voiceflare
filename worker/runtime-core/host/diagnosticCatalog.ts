@@ -32,7 +32,7 @@ import type { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTest
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 
 /** One declared kind: its version, and what one record of it says. */
-export type DiagnosticDeclaration = Readonly<{ version: number; about: string }>;
+type DiagnosticDeclaration = Readonly<{ version: number; about: string }>;
 
 /** A kind at the catalog's first version. */
 function declared(about: string): DiagnosticDeclaration {
@@ -230,7 +230,7 @@ type DiagnosticSchemas = typeof hostDiagnostics &
   Omit<typeof realtimeDiagnostics, "gate.test_options">;
 
 /** Every kind a Run's diagnostic log holds. */
-export const diagnosticCatalog = {
+const diagnosticCatalog = {
   "run.started": declared(
     "The Run was created: what it runs, the settings its Start asked for, its time limits, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
   ),

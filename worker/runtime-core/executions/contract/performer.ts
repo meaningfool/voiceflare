@@ -28,7 +28,7 @@ import type { PerformerTimerValue } from "./timers.ts";
 import type { View } from "./view.ts";
 
 /** The Run's phase as Carry out reads it (S4): only live allows unrequested replies (X2). */
-export type ExecutionPhase = "starting" | "live" | "closing" | "ending" | "ended" | "delivered";
+type ExecutionPhase = "starting" | "live" | "closing" | "ending" | "ended" | "delivered";
 
 /** Translate's inputs: a raw driver message, or one of the Performer's timers fired (D26). */
 export type TranslateInput<Raw> =
