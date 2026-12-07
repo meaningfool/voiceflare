@@ -1,19 +1,5 @@
 import { act } from "react";
 import { afterEach, beforeEach } from "vitest";
-import { Predicate, Schema } from "effect";
-
-type VitestAsymmetricMatcher = Readonly<{
-  asymmetricMatch(value: unknown): boolean;
-}>;
-
-const vitestAsymmetricMatcherSchema = Schema.declare(
-  (value): value is VitestAsymmetricMatcher =>
-    Predicate.hasProperty(value, "asymmetricMatch") && Predicate.isFunction(value.asymmetricMatch),
-);
-
-export function readVitestAsymmetricMatcher<Value>(value: Value): VitestAsymmetricMatcher {
-  return Schema.decodeUnknownSync(vitestAsymmetricMatcherSchema)(value);
-}
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;

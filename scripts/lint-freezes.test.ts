@@ -21,19 +21,6 @@ type Freeze = Readonly<{ rule: string; file: string; hits: number }>;
  */
 const frozen: readonly Freeze[] = [
   { rule: "no-unused-vars", file: "worker/lab/labDeliveries.ts", hits: 1 },
-  // Tests that replace what they depend on, through module mocks, `vi.fn` implementations,
-  // stubbed globals or fake responses (@interfere/landmines).
-  {
-    rule: "landmines/no-test-doubles",
-    file: "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts",
-    hits: 33,
-  },
-  {
-    rule: "landmines/no-test-doubles",
-    file: "src/apps/lab/realtimeClient/realtimeSignaling.test.ts",
-    hits: 10,
-  },
-  { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
 ];
 
 /**
@@ -292,8 +279,8 @@ describe("the lint policy's per-file allowances", () => {
     return Schema.is(allowance)(options) ? Object.keys(options.allow) : [];
   });
 
+  // None is left since the last burned to 0 (#49, #51); a new one names a file that exists.
   it("name files that exist", () => {
-    expect(allowed.length).toBeGreaterThan(0);
     expect(allowed.filter((file) => isAbsolute(file) || !existsSync(join(root, file)))).toEqual([]);
   });
 });

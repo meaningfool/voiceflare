@@ -176,14 +176,7 @@
     "effecttsgo/yield-in-call-argument": "off",
     "landmines/no-test-doubles": "error",
     "landmines/no-fixed-sleep": "error",
-    "landmines/no-conditional-expect": [
-      "error",
-      {
-        "allow": {
-          "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts": 1
-        }
-      }
-    ],
+    "landmines/no-conditional-expect": "error",
     "test-policy/no-inline-bundle-source": "error",
     "test-policy/no-url-pathname-path": "error"
   },
@@ -945,14 +938,7 @@
       "files": ["**/*.test.ts", "**/*.test.tsx", "vite.config.ts"],
       "excludeFiles": ["**/*.platform.test.ts", "stack/*.harness.test.ts", "tests/**"],
       "rules": {
-        "landmines/no-unsignaled-poll": [
-          "error",
-          {
-            "allow": {
-              "src/browser/conversationSession.test.ts": 1
-            }
-          }
-        ],
+        "landmines/no-unsignaled-poll": "error",
         "landmines/no-flake-masking": "error"
       }
     },
@@ -1050,24 +1036,6 @@
             ]
           }
         ]
-      }
-    },
-    {
-      "files": ["src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["src/apps/lab/realtimeClient/realtimeSignaling.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["src/browser/conversationSession.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
       }
     }
   ],

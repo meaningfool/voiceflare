@@ -31,9 +31,9 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
 /**
  * Fixture modules for the lint policy's test rules (docs/operations/verification.md), linted with
  * the repository's `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none
- * passes them all. Some modules sit at the path of a frozen file, to show that a ratchet fails when
- * its file breaks the rule more often or less often than its count, and that a quarantine's freeze
- * lifts only its own ban.
+ * passes them all. Some modules sit at the path of a formerly frozen file, to show that a ratchet
+ * burned to 0 leaves its file no allowance, or of a frozen module, to show that a quarantine's
+ * freeze lifts only its own ban.
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
@@ -193,17 +193,6 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // A ratchet's count is exact: one more conditional assertion than its 5 fails, on each of them.
-    "worker/providers/openaiRealtime/sidebandAcquisition.test.ts",
-    [
-      ['import { expect, it } from "vitest";', []],
-      ...Array.from({ length: 6 }, (_, index): FixtureLine => [
-        `it("case ${index}", () => { expect(1).toBe(1); if (Math.random() > ${index}) expect(${index}).toBe(${index}); });`,
-        [conditional],
-      ]),
-    ],
-  ],
-  [
     // A ratchet burned to 0 has no allowance left: a raised timeout in its former file fails.
     "worker/runtime-core/run/histories.test.ts",
     [
@@ -212,11 +201,25 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // And one fewer than its count fails too, on the file, until the count is lowered.
+    // The same for a conditional assertion: the file that kept the most no longer keeps one.
+    "worker/providers/openaiRealtime/sidebandAcquisition.test.ts",
+    [
+      ['import { expect, it } from "vitest";', []],
+      [
+        'it("branches", () => { expect(1).toBe(1); if (Math.random() > 0) expect(0).toBe(0); });',
+        [conditional],
+      ],
+    ],
+  ],
+  [
+    // And for a poll: its last count burned, a poll on a spy in its former file fails.
     "src/browser/conversationSession.test.ts",
     [
-      ['import { expect, it } from "vitest";', [poll]],
-      ['it("reads", () => expect(1).toBe(1));', []],
+      ['import { expect, it, vi } from "vitest";', []],
+      [
+        'it("polls", async () => { const spy = vi.fn(); await vi.waitFor(() => expect(spy).toHaveBeenCalled()); });',
+        [poll],
+      ],
     ],
   ],
   [

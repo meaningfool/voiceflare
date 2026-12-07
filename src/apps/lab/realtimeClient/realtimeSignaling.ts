@@ -3,16 +3,21 @@ import {
   providerLedRealtimeSelection,
   type ConversationSelection,
 } from "../../../../worker/shared/contracts/conversationSelection.ts";
-import type { LabRunStop } from "../../../../worker/shared/contracts/labApi.ts";
+import type {
+  LabRunStop,
+  LabStartupDisposition,
+} from "../../../../worker/shared/contracts/labApi.ts";
 import type { LabInterviewInput } from "../data/conversationPresets";
 import type { InterviewPromptProvenance } from "../data/interviewPrompt";
 import {
   callLab,
   labApiUrls,
   labRunOf,
+  requestLab,
   runLab,
   startLabRun,
   type LabCallError,
+  type LabFetch,
 } from "../data/labApiClient";
 import type { LabRealtimeSettings } from "./labRealtimeSettings";
 import type {
@@ -35,14 +40,6 @@ export type RealtimeHangupResult = {
   status: number | null;
   debugText: string;
   code?: string | null;
-  completion?: {
-    endedAt?: number;
-    endReason?: string;
-    completionReviewStatus?: "clean" | "warning";
-    completionStatus?: string;
-    completionDebugText?: string;
-    transcriptTurnCount?: number;
-  } | null;
 };
 
 export type RuntimePresenceResult = {
@@ -50,31 +47,6 @@ export type RuntimePresenceResult = {
   status: number | null;
   code?: string | null;
 };
-
-/** An optional field Runtime's completion may carry; one that does not match is left out. */
-const lenient = <S extends Schema.Top>(schema: S) =>
-  Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
-
-/**
- * Runtime's completion in its answer to a Stop, which the page reads tolerantly: Runtime reports
- * it as it stands (worker/shared/contracts/runStop.ts), and the page keeps each field it can use.
- */
-const RuntimeCompletion = Schema.Struct({
-  endedAt: lenient(Schema.Finite),
-  endReason: lenient(Schema.String),
-  completionReviewStatus: lenient(Schema.Literals(["clean", "warning"])),
-  completionStatus: lenient(Schema.String),
-  completionDebugText: lenient(Schema.String),
-  transcriptTurnCount: lenient(Schema.Finite),
-  warnings: lenient(
-    Schema.Array(
-      Schema.NullOr(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedSome(null))),
-    ),
-  ),
-  transcriptSnapshot: lenient(Schema.Struct({ turnCount: lenient(Schema.Finite) })),
-});
-
-const decodeRuntimeCompletion = Schema.decodeUnknownOption(RuntimeCompletion);
 
 const LabRunIdentity = Schema.Struct({ runId: Schema.NonEmptyString, startedAt: Schema.Int });
 
@@ -282,12 +254,6 @@ type RequestRuntimeCloseOptions = {
   timeoutMs: number;
   endReason?: string | null;
   microphoneStoppedAt?: number | null;
-  finalTurnFlush?: {
-    status: "sidebandClosed" | "timedOut" | "sidebandUnavailable";
-    inputCommitSent?: boolean;
-    completionReviewStatus?: "clean" | "warning";
-    debugText?: string;
-  } | null;
   fetchImpl?: typeof fetch;
 };
 
@@ -299,7 +265,6 @@ export async function requestRuntimeClose({
   timeoutMs,
   endReason = null,
   microphoneStoppedAt = null,
-  finalTurnFlush = null,
   fetchImpl,
 }: RequestRuntimeCloseOptions): Promise<RealtimeHangupResult> {
   if (endpointBaseUrl.length === 0) {
@@ -318,8 +283,6 @@ export async function requestRuntimeClose({
 
   if (microphoneStoppedAt !== null) payload.microphoneStoppedAt = microphoneStoppedAt;
 
-  if (finalTurnFlush !== null) payload.finalTurnFlush = finalTurnFlush;
-
   const close = callLab(endpointBaseUrl, (lab) =>
     lab.runtime.stopRun({
       params: { runId },
@@ -327,11 +290,10 @@ export async function requestRuntimeClose({
       responseMode: "decoded-and-response",
     }),
   ).pipe(
-    Effect.map(([answer, response]): RealtimeHangupResult => ({
+    Effect.map(([, response]): RealtimeHangupResult => ({
       ok: true,
       status: response.status,
       debugText: `Requested controller close for ${runId}.`,
-      completion: answer.completion === undefined ? null : readRuntimeCompletion(answer.completion),
     })),
     Effect.timeoutOption(timeoutMs),
     Effect.map(
@@ -432,52 +394,19 @@ export async function sendRuntimePresence({
   return await runLab(presence, { fetchImpl });
 }
 
-/**
- * Runtime's completion as the page keeps it, from Runtime's answer to a Stop: each field the page
- * can use, a warning status when Runtime reported warnings, and none when it is not a completion.
- */
-export function readRuntimeCompletion(
-  value: unknown,
-): NonNullable<RealtimeHangupResult["completion"]> | null {
-  const completion = Option.getOrNull(decodeRuntimeCompletion(value));
-
-  if (completion === null) return null;
-
-  const warnings =
-    completion.warnings?.filter((warning): warning is string => warning !== null) ?? [];
-
-  const result: NonNullable<RealtimeHangupResult["completion"]> = {
-    completionReviewStatus:
-      completion.completionReviewStatus === "warning" || warnings.length > 0 ? "warning" : "clean",
-  };
-
-  if (completion.endedAt !== undefined) {
-    result.endedAt = completion.endedAt;
-  }
-
-  if (completion.endReason !== undefined) {
-    result.endReason = completion.endReason;
-  }
-
-  if (completion.completionStatus !== undefined) {
-    result.completionStatus = completion.completionStatus;
-  }
-
-  if (completion.completionDebugText !== undefined) {
-    result.completionDebugText = completion.completionDebugText;
-  }
-
-  if (completion.transcriptTurnCount !== undefined) {
-    result.transcriptTurnCount = completion.transcriptTurnCount;
-  } else if (completion.transcriptSnapshot?.turnCount !== undefined) {
-    result.transcriptTurnCount = completion.transcriptSnapshot.turnCount;
-  }
-
-  if (result.completionDebugText === undefined && warnings.length > 0) {
-    result.completionDebugText = `Runtime Controller completed with warning(s): ${warnings.join(", ")}.`;
-  }
-
-  return result;
+/** Reads Lab's verdict on a Run's start; one Lab's API does not declare is an error. */
+export function readLabStartup(options: {
+  endpointBaseUrl: string;
+  runId: string;
+  signal: AbortSignal;
+  fetchImpl?: LabFetch | undefined;
+}): Promise<typeof LabStartupDisposition.Type> {
+  return requestLab(
+    options.endpointBaseUrl,
+    "GET /_api/runtime/runs/:runId/startup",
+    (lab) => lab.runtime.startup({ params: { runId: options.runId } }),
+    { fetchImpl: options.fetchImpl, signal: options.signal },
+  );
 }
 
 function describeError(error: Error | string | undefined): string {

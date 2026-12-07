@@ -2,7 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readVitestAsymmetricMatcher, runInAct } from "@/test/domTestSetup";
+import { readVitestAsymmetricMatcher } from "@/test/asymmetricMatcher";
+import { runInAct } from "@/test/domTestSetup";
 
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
 import { addMissingKeys } from "./content/providerKeys";

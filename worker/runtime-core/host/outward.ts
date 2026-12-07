@@ -94,15 +94,13 @@ export function hasBegunEnding(lifecycle: LifecycleState): boolean {
 export type EndingPayload = Readonly<{
   endReason: RuntimeEndReason;
   source: string;
-  strategy: "graceful_agent_completion" | "hard_stop";
   finalizationCutoffAt: number;
   drainDeadline: number;
 }>;
 
 /**
- * The `runtime.ending` payload. A closing whose final output was heard ends as an agent's
- * graceful completion; every other end stops at once. Its source is the end cause's
- * (`sourceOf`); a Stop's is the source the request that asked for it named (`stopSource`).
+ * The `runtime.ending` payload. Its source is the end cause's (`sourceOf`); a Stop's is the source
+ * the request that asked for it named (`stopSource`).
  */
 export function endingPayload(
   lifecycle: LifecycleState,
@@ -114,7 +112,6 @@ export function endingPayload(
   return {
     endReason: lifecycle.end?.reason ?? "runtime_failed",
     source: sourceOf(lifecycle.end?.cause ?? "restart", stopSource),
-    strategy: lifecycle.finalOutput?.played === true ? "graceful_agent_completion" : "hard_stop",
     finalizationCutoffAt: cutoffAt,
     drainDeadline: Math.max(now, cutoffAt - 1_000),
   };
@@ -125,7 +122,6 @@ export function failedEndingPayload(now: number): EndingPayload {
   return {
     endReason: "runtime_failed",
     source: "runtime_restart",
-    strategy: "hard_stop",
     finalizationCutoffAt: now,
     drainDeadline: now,
   };
