@@ -6,7 +6,7 @@
   },
   "plugins": ["typescript", "react", "react-hooks", "import", "oxc", "effecttsgo"],
   "rules": {
-    "no-unused-vars": "warn",
+    "no-unused-vars": "error",
     "react-hooks/rules-of-hooks": "error",
     "react-hooks/exhaustive-deps": "warn",
     "typescript/ban-ts-comment": "error",
@@ -410,7 +410,11 @@
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -448,7 +452,11 @@
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -486,7 +494,11 @@
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -527,7 +539,11 @@
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -569,7 +585,11 @@
                 "message": "A design imports only designs/api/."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -630,7 +650,11 @@
                 "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -668,12 +692,24 @@
                   "!../../../providers/**",
                   "!../../../runtimeHostDelivery.ts",
                   "!../../../runtime/runtimeDelivery.ts",
-                  "!../../../runtime/applicationCallbacks.ts"
+                  "!../../../runtime/applicationCallbacks.ts",
+                  "../../../shared/**/*.test.*",
+                  "../../../shared/**/*.testing.*",
+                  "../../../shared/**/*.typecheck.ts",
+                  "../../../shared/**/testing/**",
+                  "../../../providers/**/*.test.*",
+                  "../../../providers/**/*.testing.*",
+                  "../../../providers/**/*.typecheck.ts",
+                  "../../../providers/**/testing/**"
                 ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -700,12 +736,24 @@
                   "!../../providers/**",
                   "!../../runtimeHostDelivery.ts",
                   "!../../runtime/runtimeDelivery.ts",
-                  "!../../runtime/applicationCallbacks.ts"
+                  "!../../runtime/applicationCallbacks.ts",
+                  "../../shared/**/*.test.*",
+                  "../../shared/**/*.testing.*",
+                  "../../shared/**/*.typecheck.ts",
+                  "../../shared/**/testing/**",
+                  "../../providers/**/*.test.*",
+                  "../../providers/**/*.testing.*",
+                  "../../providers/**/*.typecheck.ts",
+                  "../../providers/**/testing/**"
                 ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
               },
               {
-                "group": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
                 "message": "A module imports no test code."
               }
             ]
@@ -727,8 +775,24 @@
           {
             "patterns": [
               {
-                "group": ["**/runtime-core", "**/runtime-core/**", "!./runtime-core/host/**"],
-                "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/."
+                "group": [
+                  "**/runtime-core",
+                  "**/runtime-core/**",
+                  "!./runtime-core/host/**",
+                  "./runtime-core/host/**/*.test.*",
+                  "./runtime-core/host/**/*.testing.*",
+                  "./runtime-core/host/**/*.typecheck.ts",
+                  "./runtime-core/host/**/testing/**"
+                ],
+                "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/, never its test code."
+              },
+              {
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
+                "message": "A module imports no test code."
               }
             ]
           }
@@ -747,9 +811,11 @@
         "**/*.pw.ts",
         "**/testing/**",
         "tests/**",
-        "**/*.test.ts",
-        "**/*.testing.ts",
-        "**/*.typecheck.ts"
+        "**/*.test.*",
+        "**/*.testing.*",
+        "**/*.typecheck.ts",
+        "src/test/**",
+        "stack/harness*.ts"
       ],
       "rules": {
         "no-restricted-imports": [
@@ -759,6 +825,44 @@
               {
                 "group": ["**/runtime-core", "**/runtime-core/**"],
                 "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/."
+              },
+              {
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
+                "message": "A module imports no test code."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["worker/runtimeLocalConfiguration.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/runtime-core", "**/runtime-core/**"],
+                "message": "Nothing outside worker/runtime-core/ imports it, except tests and the Runtime worker's entries, which import only host/."
+              },
+              {
+                "group": [
+                  "**/*.test.*",
+                  "**/*.testing.*",
+                  "**/*.typecheck.ts",
+                  "**/testing/**",
+                  "!./providers/openaiRealtime/testing/standInDriver.ts"
+                ],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
+                "message": "A module imports no test code."
               }
             ]
           }
@@ -785,6 +889,17 @@
         "effecttsgo/process-env": "error",
         "effecttsgo/node-builtin-import": "error",
         "effecttsgo/extends-native-error": "error"
+      }
+    },
+    {
+      "files": ["worker/lab/labDeliveries.ts"],
+      "rules": {
+        "no-unused-vars": [
+          "error",
+          {
+            "argsIgnorePattern": "^_$"
+          }
+        ]
       }
     }
   ],

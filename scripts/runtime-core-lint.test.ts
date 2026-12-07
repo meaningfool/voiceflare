@@ -15,8 +15,9 @@ const checkedRules = new Set([imports, globals, state]);
 type FixtureLine = readonly [code: string, rules: readonly string[]];
 
 /**
- * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/` and its
- * import rules (docs/operations/verification.md), linted with the repository's `.oxlintrc.json`.
+ * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/`, its
+ * import rules and the ban on importing test code outside it (docs/operations/verification.md),
+ * linted with the repository's `.oxlintrc.json`.
  * Each line lists the checked rules it breaks; a line with none passes them all.
  *
  * The import rules are `no-restricted-imports` patterns, one override per piece. They fail open:
@@ -126,10 +127,14 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { carryOut } from "./carryOut.ts";', []],
       ['import { otherState } from "../other/state.ts";', [imports]],
       ['import { lab } from "../../../labWorker.ts";', [imports]],
+      // Nor their test code.
+      ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
+      ['import { testD1 } from "../../../shared/testing/d1.ts";', [imports]],
       // The fence leaves the drivers their clock and module state.
       ["export let sockets = 0;", []],
       ["export const later = () => setTimeout(() => undefined, 1);", []],
       ["export const startRealtime = [connect, decodeStart, carryOut, otherState, lab];", []],
+      ["export const tested = [held, testD1];", []],
     ],
   ],
   [
@@ -162,7 +167,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       // Outside, only the Runtime worker's entries import the folder, and only host/.
       ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', []],
       ['import { pass } from "./runtime-core/run/pass.ts";', [imports]],
-      ["export const entry = [hostLayer, pass];", []],
+      // Nor test code, the Realtime stand-in included.
+      ['import { fakeHost } from "./runtime-core/host/fakeHost.testing.ts";', [imports]],
+      ['import { standIn } from "./providers/openaiRealtime/testing/standInDriver.ts";', [imports]],
+      ["export const entry = [hostLayer, pass, fakeHost, standIn];", []],
     ],
   ],
   [
@@ -190,6 +198,76 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ["export const platformHost = pass;", []],
     ],
   ],
+  // No module outside test code imports test code: test and spec files, `*.testing.*` helpers,
+  // `testing/` folders and the test folders, such as src/test/.
+  [
+    "worker/runtime-core/host/clock.ts",
+    [
+      ['import { connect } from "../../providers/openaiRealtime/connection.ts";', []],
+      ['import { held } from "../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
+      ['import { probe } from "../../providers/openaiRealtime/connection.test.ts";', [imports]],
+      ['import { testD1 } from "../../shared/testing/d1.ts";', [imports]],
+      ["export const clock = [connect, held, probe, testD1];", []],
+    ],
+  ],
+  [
+    "worker/lab/labApi.ts",
+    [
+      ['import { labRuns } from "./labRuns.ts";', []],
+      ['import type { MakeOptions } from "@alchemy.run/test/Vitest";', []],
+      ['import { testLabSql } from "./testing/labDatabase.ts";', [imports]],
+      ['import { sample } from "../runtime/testing/providerLedSamples.ts";', [imports]],
+      ['import { stored } from "./labRuns.test.ts";', [imports]],
+      ['import { world } from "../runtime-core/run/histories.testing.ts";', [imports]],
+      ['import { contract } from "../typecheck-contracts/runtime.typecheck.ts";', [imports]],
+      ["export const labApi = [labRuns, testLabSql, sample, stored, world, contract];", []],
+      ["export type Options = MakeOptions;", []],
+    ],
+  ],
+  [
+    "src/apps/lab/InterviewLab.ts",
+    [
+      ['import { labApiClient } from "./data/labApiClient.ts";', []],
+      ['import { sentRequest } from "./testing/sentRequest.ts";', [imports]],
+      ['import { setup } from "../../test/domTestSetup.ts";', [imports]],
+      ['import { aliased } from "@/test/domTestSetup.ts";', [imports]],
+      ["export const lab = [labApiClient, sentRequest, setup, aliased];", []],
+    ],
+  ],
+  [
+    // The build-gated Realtime stand-in is the one exception, in the one module that selects it.
+    "worker/runtimeLocalConfiguration.ts",
+    [
+      ['import { standIn } from "./providers/openaiRealtime/testing/standInDriver.ts";', []],
+      ['import { held } from "./providers/openaiRealtime/testing/heldClock.ts";', [imports]],
+      ['import { test } from "./providers/openaiRealtime/testing/testDriver.ts";', [imports]],
+      ["export const local = [standIn, held, test];", []],
+    ],
+  ],
+  [
+    // Test code may import test code, and so may the stack harness's own modules.
+    "worker/lab/labApi.test.ts",
+    [
+      ['import { testLabSql } from "./testing/labDatabase.ts";', []],
+      ['import { world } from "../runtime-core/run/histories.testing.ts";', []],
+      ["export const used = [testLabSql, world];", []],
+    ],
+  ],
+  [
+    "src/apps/lab/LabSelectField.test.tsx",
+    [
+      ['import { sentRequest } from "./testing/sentRequest.ts";', []],
+      ['import { setup } from "../../test/domTestSetup.ts";', []],
+      ["export const used = [sentRequest, setup];", []],
+    ],
+  ],
+  [
+    "stack/harness.ts",
+    [
+      ['import { sample } from "../worker/runtime/testing/providerLedSamples.ts";', []],
+      ["export const used = sample;", []],
+    ],
+  ],
 ];
 
 let directory = "";
@@ -211,7 +289,7 @@ beforeAll(async () => {
         allowImportingTsExtensions: true,
         noEmit: true,
       },
-      include: ["worker/**/*.ts", "src/**/*.ts"],
+      include: ["worker/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "stack/**/*.ts"],
     }),
   );
 
@@ -226,7 +304,7 @@ beforeAll(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [effectTsgo, "oxlint", "--format=unix", "worker", "src"],
+      [effectTsgo, "oxlint", "--format=unix", "worker", "src", "stack"],
       {
         cwd: directory,
         stdio: ["ignore", "pipe", "pipe"],
