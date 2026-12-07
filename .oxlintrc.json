@@ -1069,12 +1069,6 @@
       "rules": {
         "landmines/no-test-doubles": "off"
       }
-    },
-    {
-      "files": ["stack/system.harness.test.ts"],
-      "rules": {
-        "test-policy/no-weak-negative-assertion": "off"
-      }
     }
   ],
   "ignorePatterns": [

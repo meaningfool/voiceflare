@@ -34,12 +34,6 @@ const frozen: readonly Freeze[] = [
     hits: 10,
   },
   { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
-  // Negative assertions that pass on a missing value.
-  {
-    rule: "test-policy/no-weak-negative-assertion",
-    file: "stack/system.harness.test.ts",
-    hits: 1,
-  },
 ];
 
 /**
