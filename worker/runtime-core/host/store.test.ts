@@ -26,7 +26,7 @@ describe("D30 · the Run's store", () => {
 
     sql.exec(
       "INSERT INTO interview_start (id, row) VALUES (1, ?)",
-      new TextEncoder().encode("{}").buffer,
+      new Uint8Array([123, 125]).buffer,
     );
 
     expect(store.load()).toMatchObject({
