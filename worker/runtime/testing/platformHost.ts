@@ -1,13 +1,15 @@
 /**
  * The host in a plain Durable Object class, for the test compositions that host it outside
- * the stack: a test subclass names the Layer it hosts (`hostLayer`, some Layers replaced). It opens
+ * the stack: a test subclass names the Layer it hosts (`hostLayer`, some Layers replaced), with
+ * the environment its composition binds, and the clock it opens the host on (`clock`), the
+ * platform's own unless a subclass gives a test's. It opens
  * the host as Runtime's Effect Durable Object does (`worker/runtimeHost.ts`): inside the
  * constructor's concurrency gate, before any call or alarm reaches it. It serves the Run
  * controller's typed RPC methods, each answered as Alchemy's Durable Object bridge answers it
  * (`overTheBridge`); `fetch`, the browser's media attachment alone; and the native alarm.
  */
 import { DurableObject } from "cloudflare:workers";
-import { Effect, type Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { openHost, type OpenHost } from "../../runtime-core/host/hostLayer.ts";
 import type { RunControllerMethods } from "../../runtime-core/host/operations.ts";
 import type { HostRun } from "../../runtime-core/host/hostRun.ts";
@@ -16,18 +18,27 @@ import { overTheBridge } from "./rpcBridge.ts";
 
 type Methods = RunControllerMethods;
 
-export abstract class InterviewHost extends DurableObject<HostEnvironment> {
+export abstract class InterviewHost<
+  Env extends HostEnvironment = HostEnvironment,
+> extends DurableObject<Env> {
   #host: OpenHost | undefined;
 
-  constructor(ctx: DurableObjectState, env: HostEnvironment) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
-      this.#host = await Effect.runPromise(openHost(this.layer(ctx, env)));
+      this.#host = await Effect.runPromise(
+        openHost(this.layer(ctx, env)).pipe(Effect.provide(this.clock(env))),
+      );
     });
   }
 
   /** The host's Layer, made with `hostLayer`. */
-  protected abstract layer(ctx: DurableObjectState, env: HostEnvironment): Layer.Layer<HostRun>;
+  protected abstract layer(ctx: DurableObjectState, env: Env): Layer.Layer<HostRun>;
+
+  /** The clock the host is opened on, which it keeps: Effect's own unless a subclass gives one. */
+  protected clock(_env: Env): Layer.Layer<never> {
+    return Layer.empty;
+  }
 
   #methods(): Methods {
     if (this.#host === undefined) throw new Error("The interview host is not open");

@@ -8,6 +8,7 @@ import {
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 
 let platform: Platform;
 let defaultTransportPlatform: Platform;
@@ -53,82 +54,10 @@ beforeAll(async () => {
   if (address === null || typeof address === "string") throw new Error("missing_probe_address");
   origin = `http://127.0.0.1:${address.port}`;
 
+  // OpenAI's driver through its service, probed as each test names.
   const bundle = await build({
     ...platformBuildOptions,
-    stdin: {
-      contents: `import { Effect } from "effect";
-        import { openAiDriverOver } from "./worker/providers/openaiRealtime/testing/testDriver.ts";
-        import { prepareRealtimeSettings } from "./worker/providers/openaiRealtime/preparedModelSession.ts";
-        import { preparedSession } from "./worker/providers/openaiRealtime/testing/preparedSession.ts";
-        // OpenAI's driver through its service, on the given transport (the platform's fetch without one).
-        const driverOn = (transport) => openAiDriverOver(transport);
-        const run = (operation) => Effect.runPromise(operation);
-        const session = preparedSession(
-          "probe",
-          { instructions: { kind: "literal", text: "probe" }, operationalInstructions: "", tools: [] },
-          prepareRealtimeSettings({ reasoningEffort: null }),
-        );
-        export default { async fetch(request, env, ctx) {
-          const params = new URL(request.url).searchParams;
-          if (params.has("upgrade")) {
-            let acquisitionSignal;
-            const result = await run(driverOn((url, init) => { acquisitionSignal = init.signal; return fetch(params.get("upgrade"), init); }).connectSideband({
-              apiKey: "probe", callId: "rtc_upgrade", emit: () => {}, retryDeadlineAt: Date.now() + 1000,
-            }));
-            if (!result.ok) return Response.json({ result });
-            const socket = result.value;
-            const reply = await new Promise((resolve) => {
-              const timer = setTimeout(() => resolve({ kind: "timeout" }), 1000);
-              const finish = (value) => { clearTimeout(timer); resolve(value); };
-              socket.addEventListener("message", (event) => finish({ kind: "message", data: event.data }));
-              socket.addEventListener("close", (event) => finish({ kind: "close", code: event.code }));
-              socket.addEventListener("error", () => finish({ kind: "error" }));
-              try { socket.send("post-acquisition-probe"); }
-              catch (error) { finish({ kind: "send_failed", message: error.message }); }
-            });
-            const readyState = socket.readyState;
-            socket.close(1000, "probe_completed");
-            return Response.json({ reply, readyState, acquisitionAborted: acquisitionSignal.aborted });
-          }
-          if (params.has("default")) {
-            try {
-              const operation = params.get("default");
-              const fetchImpl = params.get("transport") === "injected" ? fetch : undefined;
-              const identities = [];
-              const driver = driverOn(fetchImpl);
-              const result = await run(operation === "hangup"
-                ? driver.hangUp({ apiKey: "probe", callId: "rtc_default", timeoutMs: 1000 })
-                : operation === "sideband"
-                  ? driver.connectSideband({ apiKey: "probe", callId: "rtc_" + params.get("transport"), emit: () => {}, retryDeadlineAt: Date.now() + 1000 })
-                  : driver.createCall({
-                      apiKey: "probe", sdp: "offer", session,
-                      deadlineAt: Date.now() + 1000,
-                      onCallIdentified: (identity) => { identities.push(identity.sessionId); },
-                      retainCallIdentity: (task) => ctx.waitUntil(task),
-                    }));
-              return Response.json({ result, identities });
-            } catch (error) {
-              return Response.json({ errorName: error.name, errorMessage: error.message });
-            }
-          }
-          const target = params.get("target");
-          const budget = Number(params.get("budget"));
-          let dispatched = 0;
-          let signal;
-          const identities = [];
-          const transport = (url, init) => { dispatched++; signal = init.signal; return fetch(target, init); };
-          const result = await run(params.get("hangup") === "yes"
-            ? driverOn(transport).hangUp({ apiKey: "probe", callId: "rtc_native", timeoutMs: budget })
-            : driverOn(transport).createCall({
-                apiKey: "probe", sdp: "offer", session,
-                deadlineAt: Date.now() + budget,
-                onCallIdentified: (identity) => { identities.push(identity.sessionId); },
-                retainCallIdentity: (task) => ctx.waitUntil(task),
-              }));
-          return Response.json({ result, dispatched, identities, aborted: signal?.aborted ?? false });
-        }};`,
-      resolveDir: process.cwd(),
-    },
+    entryPoints: [fileURLToPath(new URL("./driverProbe.worker.testing.ts", import.meta.url).href)],
   });
 
   const probe = [
@@ -191,18 +120,12 @@ beforeAll(async () => {
   defaultTransportPlatform = await startPlatform({ workers: [nativeTransport] });
   injectedTransportPlatform = await startPlatform({ workers: [nativeTransport] });
 
+  // A provider's side connection, which answers a message sent after its acquisition.
   const sidebandBundle = await build({
     ...platformBuildOptions,
-    stdin: {
-      contents: `import { serveFakeRealtimeSideConnection } from "./worker/providers/openaiRealtime/testing/fakeSideConnection.ts";
-        export default { fetch() {
-          const { response, provider } = serveFakeRealtimeSideConnection();
-          provider.addEventListener("message", () => provider.send("sideband-after-acquisition"));
-          provider.addEventListener("close", () => provider.close());
-          return response;
-        }};`,
-      resolveDir: process.cwd(),
-    },
+    entryPoints: [
+      fileURLToPath(new URL("./sidebandProvider.worker.testing.ts", import.meta.url).href),
+    ],
   });
 
   sidebandProvider = await startPlatform({

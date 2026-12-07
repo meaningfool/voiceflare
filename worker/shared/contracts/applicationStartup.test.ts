@@ -3,11 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   decodeApplicationStartupDisposition,
   decodeRuntimeReadinessCallback,
-  decodeRuntimeRequiredStopAcknowledgement,
 } from "./applicationStartup.ts";
 
 describe("Application startup consumer contracts", () => {
-  it("decodes the finite readiness and stop protocol", () => {
+  it("decodes the finite readiness and startup protocol", () => {
     expect(decodeRuntimeReadinessCallback({ runId: "run_1", liveAt: 123 })).toEqual({
       runId: "run_1",
       liveAt: 123,
@@ -27,20 +26,6 @@ describe("Application startup consumer contracts", () => {
       reason: "deadline_expired",
       stopRequired: true,
     });
-    expect(
-      decodeRuntimeRequiredStopAcknowledgement({
-        runId: "run_1",
-        accepted: true,
-        acceptance: "accepted",
-      }),
-    ).toEqual({ runId: "run_1", accepted: true, acceptance: "accepted" });
-    expect(
-      decodeRuntimeRequiredStopAcknowledgement({
-        runId: "run_1",
-        accepted: true,
-        acceptance: "not_accepted",
-      }),
-    ).toEqual({ runId: "run_1", accepted: true, acceptance: "not_accepted" });
   });
 
   it.each([
@@ -80,51 +65,6 @@ describe("Application startup consumer contracts", () => {
     },
   ])("rejects invalid startup disposition %j", (value) => {
     expect(() => decodeApplicationStartupDisposition(value)).toThrow();
-  });
-
-  it("requires the stop acknowledgement's fields to be exact", () => {
-    expect(() =>
-      decodeRuntimeRequiredStopAcknowledgement({
-        runId: "run_1",
-        accepted: false,
-        acceptance: "accepted",
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeRuntimeRequiredStopAcknowledgement({
-        runId: "run_1",
-        accepted: true,
-        acceptance: "accepted",
-        extra: true,
-      }),
-    ).toThrow();
-  });
-
-  it.each([
-    {},
-    { runId: "run_1" },
-    { accepted: true, acceptance: "accepted" },
-    { runId: "run_1", accepted: true },
-    { runId: 42, accepted: true, acceptance: "accepted" },
-    { runId: "run_1", accepted: "true", acceptance: "accepted" },
-    { runId: "run_1", accepted: true, acceptance: "unknown" },
-    { runId: "run_1", accepted: true, acceptance: null },
-    Object.create({ runId: "run_1", accepted: true, acceptance: "accepted" }),
-  ])("rejects malformed required-stop acknowledgements %j", (value) => {
-    expect(() => decodeRuntimeRequiredStopAcknowledgement(value)).toThrow();
-  });
-
-  it("keeps inherited extras outside the owned stop acknowledgement", () => {
-    const acknowledgement = { runId: "run_1", accepted: true, acceptance: "not_accepted" };
-    Object.setPrototypeOf(acknowledgement, { extra: true });
-
-    const ownedAcknowledgement = decodeRuntimeRequiredStopAcknowledgement(acknowledgement);
-    expect(ownedAcknowledgement).toEqual({
-      runId: "run_1",
-      accepted: true,
-      acceptance: "not_accepted",
-    });
-    expect(ownedAcknowledgement).not.toHaveProperty("extra");
   });
 
   it("excludes inherited extras from owned decoded values", () => {

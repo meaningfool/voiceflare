@@ -141,18 +141,21 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     `vite.config.ts`. The platform, harness and browser tests wait on real processes, so they may
     poll and take longer.
   - its own rules (`tools/oxlint/test-policy/`): no code inlined in esbuild's `stdin.contents`,
-    which no checker reads, and no module-relative file URL's `pathname` used as a path (use
-    `fileURLToPath`), both everywhere; in test code, no hand-made object cast to a Durable
-    Object's state or a D1 binding (`as DurableObjectState`, `as D1Database` and the like), and
-    no negative assertion that a missing value also passes (`.not.toEqual([])`,
-    `.not.toHaveLength(0)`, `expect(run?.phase).not.toBe("live")`,
+    which no checker reads (a platform test bundles a typed Worker module of its own,
+    `*.worker.testing.ts`, which the checks read and Knip follows), and no module-relative file
+    URL's `pathname` used as a path (use `fileURLToPath`), both everywhere; in test code, no
+    hand-made object cast to a Durable Object's state or a D1 binding (`as DurableObjectState`,
+    `as D1Database` and the like), and no negative assertion that a missing value also passes
+    (`.not.toEqual([])`, `.not.toHaveLength(0)`, `expect(run?.phase).not.toBe("live")`,
     `expect(run?.phase !== "live")`); and no retried test in the test code and configurations
     that `no-flake-masking` does not cover, so that no test anywhere is retried;
   - a quarantine of two imports in test code (`no-restricted-imports`): `node:assert`, since
     tests assert with Vitest's `expect`, and Runtime's former HTTP routes
-    (`worker/runtime/testing/runtimeRoutes.ts`) with the test bindings that speak them
+    (`worker/runtime/testing/runtimeRoutes.ts`) with the test bindings that spoke them
     (`localRuntime.ts`, `labRuntimeBinding.ts` and `runtimeWorkerBinding.ts` in the same folder).
-    New tests reach Runtime through its typed RPC methods.
+    The routes and their bindings are retired and deleted
+    ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and their ban stays, with no
+    module frozen for it: tests reach Runtime through its typed RPC methods.
 
   `scripts/test-policy-lint.test.ts` lints fixture modules with the real policy to show what each
   of these rules reports, and that a ratchet fails both when its file breaks the rule more often
@@ -171,9 +174,9 @@ that the debt can only shrink:
   counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
   breaks the rule more or less often than its count, when a frozen file has no override of its
   own, and when the rule is set any other way than as an error outside the frozen files;
-- the import quarantine is lifted for the modules that already imported, in one override per ban,
-  and `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in
-  the same way.
+- the `node:assert` ban is lifted for the modules that already imported it, in one override, and
+  `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
+  same way. No override lifts the ban of Runtime's former routes.
 
 `scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 

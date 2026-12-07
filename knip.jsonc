@@ -13,13 +13,11 @@
     "src/main.ts!",
     "scripts/dev/dev.ts!",
     "scripts/dev/keys.ts!",
-    // Programs the checks and tests start by path: the stack's description and bundle, and the
-    // modules the platform tests bundle from their inline entry code.
+    // Programs the checks start by path: the stack's description and bundle. The platform tests
+    // name the typed Worker modules they bundle (`*.worker.testing.ts`) as module-relative URLs,
+    // which Knip follows.
     "stack/describe.ts",
     "stack/bundle.ts",
-    "worker/runtime/testing/localRuntimeEntrypoint.ts",
-    "worker/runtime/testing/platformHost.ts",
-    "worker/providers/openaiRealtime/testing/fakeSideConnection.ts",
     // Compile contracts, which `tsc -b` checks and nothing imports.
     "**/*.typecheck.ts",
     // The Lab smoke test and the live voice suite: their Playwright configurations throw unless

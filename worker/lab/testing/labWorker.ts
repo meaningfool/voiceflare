@@ -1,14 +1,12 @@
 // Lab's Worker in unit tests: its HTTP API (worker/lab/labApi.ts) over a test database, reaching
 // Runtime as Lab's Worker does over RPC, and its deliveries as Runtime reaches them over RPC
-// (worker/lab/labDeliveries.ts, worker/runtimeLabDelivery.ts). A test that fakes Runtime's routes
-// gives them as a `fetch`, and Lab's binding then runs Runtime's real methods for Lab over them,
-// answered as Alchemy's Worker bridge answers (worker/runtime/testing/labRuntimeBinding.ts).
+// (worker/lab/labDeliveries.ts, worker/runtimeLabDelivery.ts). A test gives Runtime's binding as
+// Lab holds it, such as a fake Runtime's (worker/runtime/testing/fakeRuntime.ts).
 import { Effect } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import type * as Schema from "effect/Schema";
 import { labStub } from "../../runtime/testing/applicationCallbacks.ts";
 import { deliveryAnswer, type DeliveryAnswer } from "../../runtime/testing/deliveryAnswer.ts";
-import { labRuntimeBinding } from "../../runtime/testing/labRuntimeBinding.ts";
 import { overTheBridge } from "../../runtime/testing/rpcBridge.ts";
 import type { LabMethods, LabRefused } from "../../shared/contracts/lab.ts";
 import type { LabRuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
@@ -33,7 +31,7 @@ type TestStartupDeadlines =
 /** Lab's environment as a test gives it. */
 export type TestLabEnvironment = Readonly<{
   LAB_DB?: D1DatabaseCapability;
-  RUNTIME_WORKER?: LabRuntimeBinding | LabFetchBinding;
+  RUNTIME_WORKER?: LabRuntimeBinding;
   LAB_STARTUP_DEADLINE?: TestStartupDeadlines;
   ASSETS?: LabFetchBinding;
   ALLOWED_ORIGIN?: string;
@@ -47,15 +45,11 @@ const deadlinesOf = (given: TestStartupDeadlines): LabStartupDeadlines =>
       }
     : given;
 
-/** Runtime's binding as Lab holds it, from a test's: its methods, or its routes as a `fetch`. */
-const runtimeOf = (given: LabRuntimeBinding | LabFetchBinding): LabRuntimeBinding =>
-  "startLabRun" in given ? given : labRuntimeBinding((request) => given.fetch(request));
-
 /** Lab's routes' environment, from a test's. */
 export const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilities => {
   const capabilities: Mutable<LabEnvironmentCapabilities> = {
     LAB_DB: env.LAB_DB === undefined ? undefined : labSqlOver(env.LAB_DB),
-    RUNTIME_WORKER: env.RUNTIME_WORKER === undefined ? undefined : runtimeOf(env.RUNTIME_WORKER),
+    RUNTIME_WORKER: env.RUNTIME_WORKER,
     LAB_STARTUP_DEADLINE:
       env.LAB_STARTUP_DEADLINE === undefined ? undefined : deadlinesOf(env.LAB_STARTUP_DEADLINE),
     ASSETS: env.ASSETS,
@@ -124,8 +118,7 @@ export const labCompletion = delivery("completeRun");
 /** One settlement of a Run's start by its startup deadline at `now`, with a test's environment. */
 export function settleLabStartup(env: TestLabEnvironment, runId: string, now: number) {
   if (env.LAB_DB === undefined) throw new Error("lab_test_database_missing");
-  const given = env.RUNTIME_WORKER;
-  const runtime = given === undefined ? undefined : runtimeOf(given);
+  const runtime = env.RUNTIME_WORKER;
 
   return runLab(
     env.LAB_DB,

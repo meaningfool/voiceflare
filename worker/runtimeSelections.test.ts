@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
-import { localRuntimeReads } from "./runtimeWorker.ts";
-import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";
+import { localRuntimeReads, runtimeOperations, type RuntimeOperations } from "./runtimeWorker.ts";
+import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
+import { answer, runtimeStub } from "./runtime/testing/runtimeStub.ts";
 import {
   conversationInputSamples,
   withoutFarewell,
@@ -11,25 +12,32 @@ import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { conversationModules } from "./shared/contracts/conversationRecords.ts";
-import {
-  conversationInputCheckPath,
-  decodeConversationCatalog,
-  providerLedRealtimeSelection,
-} from "./shared/contracts/conversationSelection.ts";
+import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
  * ids, whether each can start, and its check of a selection's input and settings, which
- * answers as Start decides.
+ * answers as Start decides. Each is Runtime's method, called over RPC as Lab's typed stub calls
+ * it.
  */
-
-const runtimeWorkerTestHarness = localRuntimeHarness(fullRuntime);
 
 afterEach(() => vi.unstubAllGlobals());
 
 /** Runtime's credentials in its environment, as the tests set them. */
 type RuntimeCredentials = Readonly<{ OPENAI_API_KEY?: string }>;
+
+/** Runtime's own operations with these credentials, as Lab's typed stub reaches them over RPC. */
+function runtimeWith(env: RuntimeCredentials) {
+  const operations = runtimeOperations(fullRuntime, Effect.succeed(env));
+
+  return runtimeStub<RuntimeOperations>({
+    listConversationSelections: () => overTheBridge(operations.listConversationSelections()),
+    checkConversationInput: (check: Parameters<RuntimeOperations["checkConversationInput"]>[0]) =>
+      overTheBridge(operations.checkConversationInput(check)),
+    checkHealth: () => overTheBridge(operations.checkHealth()),
+  });
+}
 
 // Runtime's credentials when it has every one a registered provider declares.
 const allCredentials = { OPENAI_API_KEY: "sk-test" };
@@ -66,15 +74,11 @@ async function discover(env: RuntimeCredentials = allCredentials) {
 
   vi.stubGlobal("fetch", native);
 
-  const response = await runtimeWorkerTestHarness.fetch(
-    new Request("https://runtime.test/_runtime/conversation-selections"),
-    env,
-  );
+  const catalog = await Effect.runPromise(runtimeWith(env).listConversationSelections());
 
-  expect(response.status).toBe(200);
   expect(native).not.toHaveBeenCalled();
 
-  return decodeConversationCatalog(await response.json());
+  return catalog;
 }
 
 /** What each execution's providers report: the combination's usage vocabulary. */
@@ -124,61 +128,6 @@ it("discovers the one provider-led combination on Realtime without native acquis
   });
 });
 
-it("refuses invalid current catalog values rather than accepting JSON-shaped evidence", async () => {
-  const catalog = await discover();
-  const entry = catalog.selections[0];
-  const [part] = entry?.availability.parts ?? [];
-  const [provider] = part?.providers ?? [];
-
-  if (entry === undefined || part === undefined || provider === undefined)
-    throw new Error("missing_selection");
-
-  /** The entry with its one part's providers replaced. */
-  const withProviders = (providers: readonly unknown[]) => ({
-    selections: [{ ...entry, availability: { parts: [{ ...part, providers }] } }],
-  });
-
-  for (const invalid of [
-    {},
-    { selections: 42 },
-    { selections: [{ ...entry, name: 42 }] },
-    {
-      selections: [
-        {
-          ...entry,
-          selection: { ...entry.selection, conversation: { id: entry.selection.conversation.id } },
-        },
-      ],
-    },
-    { selections: [{ ...entry, connectionProfiles: [42] }] },
-    { selections: [{ ...entry, availability: undefined }] },
-    { selections: [{ ...entry, availability: {} }] },
-    { selections: [{ ...entry, availability: { parts: 42 } }] },
-    { selections: [{ ...entry, availability: { ...entry.availability, extra: true } }] },
-    { selections: [{ ...entry, availability: { parts: [part, part] } }] },
-    { selections: [{ ...entry, availability: { parts: [{ ...part, part: "" }] } }] },
-    { selections: [{ ...entry, availability: { parts: [{ ...part, extra: true }] } }] },
-    withProviders([]),
-    withProviders([provider, provider]),
-    withProviders([{ ...provider, provider: "" }]),
-    withProviders([{ ...provider, credential: "openai_api_key" }]),
-    withProviders([{ ...provider, held: "yes" }]),
-    withProviders([{ provider: provider.provider, credential: provider.credential }]),
-    withProviders([{ ...provider, value: "sk-test" }]),
-    { selections: [{ ...entry, extra: true }] },
-    { selections: [{ ...entry, usage: undefined }] },
-    { selections: [{ ...entry, warnings: undefined }] },
-    { selections: [{ ...entry, warnings: ["Events may be missing"] }] },
-    { selections: [{ ...entry, warnings: [42] }] },
-    { selections: [{ ...entry, usage: [{ ...entry.usage[0], unit: "second" }] }] },
-    { selections: [{ ...entry, usage: [{ ...entry.usage[0], provider: " " }] }] },
-    { selections: [{ ...entry, usage: [{ ...entry.usage[0], model: "gpt-realtime" }] }] },
-    Object.create(catalog),
-    { selections: [Object.create(entry)] },
-  ])
-    expect(() => decodeConversationCatalog(invalid)).toThrow();
-});
-
 // Each listed combination starts as Runtime starts it: its selection resolves to a valid
 // definition with every state covered, each declared connection profile has a setup, its usage
 // declarations are complete, each one once, and are what Runtime publishes, and its input check
@@ -219,14 +168,9 @@ it("reports every combination on the Realtime stand-in as able to start without 
 });
 
 /** The Runtime worker's catalog entries, as it lists them. */
-const entries = decodeConversationCatalog(
-  await (
-    await runtimeWorkerTestHarness.fetch(
-      new Request("https://runtime.test/_runtime/conversation-selections"),
-      {},
-    )
-  ).json(),
-).selections;
+const { selections: entries } = await Effect.runPromise(
+  runtimeWith({}).listConversationSelections(),
+);
 
 it.each(entries)(
   "lists catalog entry $id with its interview's records, each warning and usage entry once",
@@ -259,20 +203,11 @@ async function checkInput(
 
   vi.stubGlobal("fetch", native);
 
-  const response = await runtimeWorkerTestHarness.fetch(
-    new Request(`https://runtime.test${conversationInputCheckPath}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-    env,
-  );
+  const answered = await answer(runtimeWith(env).checkConversationInput(body));
 
   expect(native).not.toHaveBeenCalled();
-  const text = await response.text();
-  const parsed: unknown = text === "" ? null : JSON.parse(text);
 
-  return { status: response.status, body: parsed };
+  return answered;
 }
 
 it.each(entries)(
@@ -283,19 +218,18 @@ it.each(entries)(
         selection,
         agentInput: conversationInputSamples[inputContract],
       }),
-    ).toEqual({ status: 204, body: null });
+    ).toEqual({ value: null });
 
     for (const [format, other] of Object.entries(conversationInputSamples))
       if (format !== inputContract)
         expect(await checkInput({ selection, agentInput: other })).toEqual({
-          status: 400,
-          body: { error: "invalid_conversation_input" },
+          refused: { status: 400, error: "invalid_conversation_input" },
         });
 
     // An excess property is refused.
     expect(
       await checkInput({ selection, agentInput: { ...withoutFarewell, extra: true } }),
-    ).toEqual({ status: 400, body: { error: "invalid_conversation_input" } });
+    ).toEqual({ refused: { status: 400, error: "invalid_conversation_input" } });
   },
 );
 
@@ -314,8 +248,8 @@ it.each(entries)(
   "checks the Start's execution settings for catalog entry $id as its execution does at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
-    const accepted = { status: 204, body: null };
-    const refused = { status: 400, body: { error: "invalid_execution_settings" } };
+    const accepted = { value: null };
+    const refused = { refused: { status: 400, error: "invalid_execution_settings" } };
     expect(
       await checkInput({ selection, agentInput, executionSettings: labRealtimeSettings }),
     ).toEqual(accepted);
@@ -326,8 +260,7 @@ it.each(entries)(
     ])
       expect(await checkInput({ selection, agentInput, executionSettings })).toEqual(refused);
     expect(await checkInput({ selection, agentInput }, {})).toEqual({
-      status: 400,
-      body: { error: "missing_credentials:OPENAI_API_KEY" },
+      refused: { status: 400, error: "missing_credentials:OPENAI_API_KEY" },
     });
   },
 );
@@ -336,7 +269,7 @@ it.each(entries)(
   "refuses catalog entry $id when Runtime lacks OpenAI's key, as at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
-    const refusal = { status: 400, body: { error: "missing_credentials:OPENAI_API_KEY" } };
+    const refusal = { refused: { status: 400, error: "missing_credentials:OPENAI_API_KEY" } };
     expect(
       await checkInput({ selection, agentInput }, { ...allCredentials, OPENAI_API_KEY: "" }),
     ).toEqual(refusal);
@@ -362,8 +295,7 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     },
   ])
     expect(await checkInput({ selection, agentInput })).toEqual({
-      status: 400,
-      body: { error: "conversation_selection_unavailable" },
+      refused: { status: 400, error: "conversation_selection_unavailable" },
     });
 
   for (const body of [
@@ -373,8 +305,7 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     { selection: providerLedRealtimeSelection, agentInput, extra: true },
   ])
     expect(await checkInput(body)).toEqual({
-      status: 400,
-      body: { error: "invalid_conversation_input_check" },
+      refused: { status: 400, error: "invalid_conversation_input_check" },
     });
 });
 

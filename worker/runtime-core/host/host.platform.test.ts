@@ -1,15 +1,17 @@
 /**
- * The host on workerd (Alchemy's local runtime), reached through Runtime's real methods over the
- * Run controller's typed RPC stub, which the test calls over Runtime's former routes
- * (`worker/runtime/testing/localRuntime.ts`), with the host bound as the Run's controller, and
- * OpenAI replaced by the Realtime test driver and its fake side connection. The test
- * process plays OpenAI's side of the side connection: it answers each command Carry out sends as
- * OpenAI does, and speaks the replies a scenario needs. Time is the test's: the Worker's clock
- * reads a value the test sets, and the test fires the alarm when it moves the clock past a
- * deadline. The application's receivers are a stand-in at the delivery transport: it records each
- * delivery and answers as the test sets, as a receiver that stores what it gets by default.
+ * The host on workerd (Alchemy's local runtime), reached through Runtime's real methods for Lab,
+ * which the test calls over RPC as Lab's typed stub calls them, through the composition's caller
+ * (./runtimeCaller.worker.testing.ts). Runtime's Worker (./host.worker.testing.ts) binds the host
+ * as the Run's controller, with OpenAI replaced by the Realtime test driver and its fake side
+ * connection. The test process plays OpenAI's side of the side connection: it answers each
+ * command Carry out sends as OpenAI does, and speaks the replies a scenario needs. Time is the
+ * test's: the host's clock reads a value the test sets, and the test fires the alarm when it moves
+ * the clock past a deadline. The application's receivers are a stand-in at the delivery
+ * transport: it records each delivery and answers as the test sets, as a receiver that stores what
+ * it gets by default.
  */
-import { Schema } from "effect";
+import { makeRpcStub } from "@alchemy.run/cloudflare/Bridge";
+import { Effect, Schema, Stream } from "effect";
 import {
   PlatformSocket,
   startPlatform,
@@ -22,6 +24,7 @@ import { isDeepStrictEqual } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
 import { diagnosticPageSchema, type DiagnosticRow } from "./diagnosticPage.ts";
@@ -30,6 +33,7 @@ import type {
   RuntimeLanguage,
 } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
+import { RuntimeRefused, type LabRuntimeMethods } from "../../shared/contracts/runtime.ts";
 import {
   completedResultSchema,
   runtimeUsageAggregateSchema,
@@ -45,9 +49,11 @@ import {
   sampleFarewell,
   sampleFarewellInput,
 } from "../../runtime/testing/providerLedSamples.ts";
+import { answer, type AsSent } from "../../runtime/testing/runtimeStub.ts";
 
 let platform: Platform;
-let script: string;
+/** The bundled Workers: the test's caller, and Runtime's. */
+let scripts: Readonly<{ caller: string; runtime: string }>;
 let persistence: string;
 
 /** The test's clock: far from the real one, so no alarm fires unless the test fires it. */
@@ -58,8 +64,14 @@ function createPlatform() {
     persist: persistence,
     workers: [
       {
+        name: "caller",
+        modules: [{ name: "caller.js", type: "ESModule", content: scripts.caller }],
+        compatibilityDate: "2026-06-05",
+        serviceBindings: { RUNTIME: "runtime" },
+      },
+      {
         name: "runtime",
-        modules: [{ name: "runtime.js", type: "ESModule", content: script }],
+        modules: [{ name: "runtime.js", type: "ESModule", content: scripts.runtime }],
         compatibilityDate: "2026-06-05",
         compatibilityFlags: ["nodejs_compat"],
         durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "TestHost" },
@@ -78,286 +90,22 @@ function createPlatform() {
   });
 }
 
+/** One Worker of the composition, bundled from its typed entry module. */
+async function bundle(entry: URL) {
+  const result = await build({ ...platformBuildOptions, entryPoints: [fileURLToPath(entry.href)] });
+
+  return result.outputFiles[0]?.text ?? "";
+}
+
 beforeAll(async () => {
   persistence = await mkdtemp(join(tmpdir(), "interview-host-"));
 
-  const bundle = await build({
-    ...platformBuildOptions,
-    stdin: {
-      contents: `
-        import { Context, Effect, Layer } from "effect";
-        import { InterviewHost } from "./worker/runtime/testing/platformHost.ts";
-        import { hostLayer } from "./worker/runtime-core/host/hostLayer.ts";
-        import { RunStore } from "./worker/runtime-core/host/store.ts";
-        import { RunDiagnosticLog } from "./worker/runtime-core/host/diagnosticLog.ts";
-        import { HostDelivery } from "./worker/runtime-core/host/services.ts";
-        import { gateLayer } from "./worker/runtime-core/host/gate.ts";
-        import { HostGate } from "./worker/runtime-core/host/services.ts";
-        import { declareRuntime } from "./worker/runtime-core/host/declaration.ts";
-        import { hostedRealtime } from "./worker/runtime-core/host/realtimeHost.ts";
-        import { localRuntime } from "./worker/runtime/testing/localRuntime.ts";
-        import { storedAnswer } from "./worker/runtime/testing/storingDelivery.ts";
-        import { ApplicationRefused, ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";
-        import { realtimeTestDriver } from "./worker/providers/openaiRealtime/testing/testDriver.ts";
-        import { createFakeRealtimeSideConnection } from "./worker/providers/openaiRealtime/testing/fakeSideConnection.ts";
-        import { providerFailure, providerSuccess } from "./worker/runtime/providerOutcomes.ts";
+  const [caller, runtime] = await Promise.all([
+    bundle(new URL("./runtimeCaller.worker.testing.ts", import.meta.url)),
+    bundle(new URL("./host.worker.testing.ts", import.meta.url)),
+  ]);
 
-        let clockAt = null;
-        const realNow = Date.now.bind(Date);
-        Date.now = () => clockAt ?? realNow();
-        // Provider-led on Realtime, which the host serves here.
-        const onRealtime = declareRuntime({ "provider-led": [hostedRealtime] });
-        const evidence = new Map();
-        const failNextWrite = new Set();
-        const receivers = new Map();
-        const of = (name) => {
-          if (!evidence.has(name)) evidence.set(name, { sides: [], reading: null, closes: [], openSide: null, calls: [], hangups: [], writes: [], readiness: [], deliveries: [], recorded: [] });
-          return evidence.get(name);
-        };
-
-        export class TestHost extends InterviewHost {
-          constructor(ctx, env) {
-            clockAt ??= env.TEST_CLOCK_START;
-            super(ctx, env);
-            this.probe = ctx;
-          }
-          layer(ctx, env) {
-            const name = ctx.id.name;
-            const runEvidence = of(name);
-            const driver = realtimeTestDriver({
-              createCall: async (input) => {
-                runEvidence.calls.push({ instructions: input.session.instructions, tools: input.session.tools.map((tool) => tool.name), turnDetection: input.session.inputAudio.turnDetection, transcription: input.session.inputAudio.transcription });
-                // A Run named for it has its call refused by OpenAI, which names no call.
-                if (name.includes("refused-call"))
-                  return providerFailure({ stage: "provider_call", code: "provider_call_failed", providerStatus: 500, requestId: "req_refused", retryable: false });
-                const callId = "rtc_" + name.replaceAll("-", "_");
-                await input.onCallIdentified?.({ status: 201, responseContentType: "application/sdp", sessionLocation: "https://provider.test/" + callId, sessionId: callId, upstreamRequestId: "req_call" });
-                return providerSuccess({ status: 201, answerSdp: "answer-sdp", responseContentType: "application/sdp", sessionLocation: "https://provider.test/" + callId, sessionId: callId, upstreamRequestId: "req_call" });
-              },
-              connectSideband: async () => {
-                // A Run named for it never connects: its execution is still connecting.
-                if (name.includes("connecting")) return new Promise(() => undefined);
-                // A Run named for it has its side connection refused, 4 ms after it was asked for.
-                if (name.includes("refused-side")) {
-                  clockAt += 4;
-                  return providerFailure({ stage: "sideband_connect", code: "sideband_connect_failed", providerStatus: 503, retryable: false });
-                }
-                // A Run named for it has its side connection open only when the test opens it.
-                if (name.includes("late-side")) await new Promise((resolve) => { runEvidence.openSide = resolve; });
-                const side = createFakeRealtimeSideConnection();
-                runEvidence.sides.push(side);
-                // A Run named for it has a command the side connection cannot carry: its opening's
-                // reply, or, once a reply was asked for, a session update.
-                const refuses = name.includes("unsendable-opening")
-                  ? (command) => command.type === "response.create"
-                  : name.includes("unsendable-update")
-                    ? (command, replied) => replied && command.type === "session.update"
-                    : () => false;
-                let replied = false;
-                const native = side.connection;
-                // Each OpenAI event the Runtime has taken in: its listener returned, and the pass
-                // the event leads to ran within it, since the Runtime reads the connection
-                // synchronously. The test waits on this count, not on a pause: a probe waiting on it
-                // is woken at each change, and when the connection closes.
-                const reading = { takenIn: 0, open: () => native.readyState === 1, waiting: new Set() };
-                const wake = () => { for (const each of reading.waiting) each(); };
-                runEvidence.reading = reading;
-                native.addEventListener("close", wake);
-                const counted = new Map();
-                return providerSuccess({
-                  get readyState() { return native.readyState; },
-                  accept: () => native.accept(),
-                  // Each close the Runtime asks for, with its reason.
-                  close: (code, reason) => {
-                    runEvidence.closes.push(reason);
-                    native.close(code, reason);
-                    wake();
-                  },
-                  addEventListener: (type, listener) => {
-                    if (type !== "message") return native.addEventListener(type, listener);
-                    const counting = (event) => {
-                      try { listener(event); } finally { reading.takenIn += 1; wake(); }
-                    };
-                    counted.set(listener, counting);
-                    native.addEventListener(type, counting);
-                  },
-                  removeEventListener: (type, listener) => native.removeEventListener(type, counted.get(listener) ?? listener),
-                  send(data) {
-                    const command = JSON.parse(data);
-                    if (refuses(command, replied)) throw new Error("the side connection cannot carry it");
-                    if (command.type === "response.create") replied = true;
-                    native.send(data);
-                  },
-                });
-              },
-              hangUp: async (input) => {
-                runEvidence.hangups.push(input.callId);
-                return providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
-              },
-            });
-            const store = Layer.effect(RunStore, Effect.map(RunStore.make, (real) => RunStore.of({
-              ...real,
-              writePass(write) {
-                if (failNextWrite.delete(name)) throw new Error("storage refused the write");
-                const bytes = real.writePass(write);
-                runEvidence.writes.push(bytes);
-                return bytes;
-              },
-            })));
-            const delivery = Layer.succeed(HostDelivery, {
-              // A Run named for it has its authorization fail as the delivery composition fails it:
-              // refused with a code the host's contract names, unanswered by the application, or
-              // answered with a receipt that breaks its contract.
-              authorize: () => Effect.suspend(() => {
-                if (name.includes("authorization-refused")) return Effect.fail(new Error("runtime_delivery_unauthorized"));
-                if (name.includes("authorization-unanswered"))
-                  return Effect.fail(new Error("runtime_delivery_unavailable", { cause: new Error('Worker "voiceflare-lab" not found. Make sure it is running locally.') }));
-                if (name.includes("authorization-broken")) return Effect.fail(new Error("the admission receipt names no runId"));
-                return Effect.void;
-              }),
-              deliver: (_target, callback, delivered) => Effect.suspend(() => {
-                if (callback === "reportReadiness") {
-                  runEvidence.readiness.push(delivered);
-                  return Effect.succeed(storedAnswer(callback, delivered));
-                }
-                runEvidence.deliveries.push({ callback, body: delivered, at: Date.now() });
-                // The receiver answers as the test set it; by default it stores what it gets.
-                switch (receivers.get(name) ?? "stores") {
-                  case "unreachable":
-                    return Effect.fail(new ApplicationUnanswered({ cause: new Error("receiver unreachable") }));
-                  case "unavailable":
-                    return Effect.fail(new ApplicationRefused({ status: 503 }));
-                  case "refuses":
-                    return Effect.fail(new ApplicationRefused({ status: 409, error: "conflict" }));
-                }
-                return Effect.succeed(storedAnswer(callback, delivered));
-              }),
-            });
-            // A Run named for it runs under the voice Gate's test options, as a local build selects them.
-            const gate = name.includes("gate") ? gateLayer({ noTools: true }) : HostGate.none;
-            // The log is the local Runtime's, with its reader; the test also keeps each record the
-            // Run recorded, as the log was given it.
-            const diagnosticLog = Layer.effectContext(Effect.gen(function* () {
-              const built = yield* Layer.build(RunDiagnosticLog.readable);
-              const real = Context.get(built, RunDiagnosticLog);
-              return Context.add(built, RunDiagnosticLog, RunDiagnosticLog.of({
-                ...real,
-                record(entry) {
-                  runEvidence.recorded.push(entry);
-                  real.record(entry);
-                },
-              }));
-            }));
-            // A Run named for it is hosted as production hosts it: with the host's own log, which
-            // has no reader.
-            if (name.includes("production-log"))
-              return hostLayer(ctx, env, onRealtime, { driver, store, delivery, gate });
-            return hostLayer(ctx, env, onRealtime, { driver, store, delivery, gate, diagnosticLog });
-          }
-          async fetch(request) {
-            const url = new URL(request.url);
-            const runEvidence = of(this.probe.id.name);
-            const side = runEvidence.sides.at(-1);
-            switch (url.pathname) {
-              case "/probe/provider":
-                return side === undefined ? new Response("not connected", { status: 409 }) : new Response(null, { status: 101, webSocket: side.provider });
-              case "/probe/open-side": {
-                // Opens the side connection a Run named for it is still waiting for.
-                const opening = runEvidence.openSide;
-                runEvidence.openSide = null;
-                opening?.();
-                return Response.json({ opened: opening !== null });
-              }
-              case "/probe/side": {
-                // What the Runtime took in from its latest side connection, whether it still reads
-                // it, and the commands it sent: settle's view, without the rest of the evidence.
-                // It answers once the Runtime has taken in the events the test sent, or stopped
-                // reading, or after a second, so that one request covers the events in flight.
-                const reading = runEvidence.reading;
-                const sent = Number(url.searchParams.get("sent") ?? "0");
-                const open = () => {
-                  try {
-                    return reading?.open() ?? false;
-                  } catch {
-                    // A connection of an object that left memory is read by no one.
-                    return false;
-                  }
-                };
-                if (reading !== null && reading.takenIn < sent && open())
-                  await new Promise((resolve) => {
-                    const finish = () => { reading.waiting.delete(check); clearTimeout(timer); resolve(); };
-                    const check = () => { if (reading.takenIn >= sent || !open()) finish(); };
-                    const timer = setTimeout(finish, 1_000);
-                    reading.waiting.add(check);
-                  });
-                return Response.json({ commands: runEvidence.sides.flatMap((s) => s.commands), takenIn: reading?.takenIn ?? 0, open: open() });
-              }
-              case "/probe/writes":
-                // The bytes of each write the store made for the Run, in order.
-                return Response.json(runEvidence.writes);
-              case "/probe/evidence":
-                return Response.json({ commands: runEvidence.sides.flatMap((s) => s.commands), sides: runEvidence.sides.length, closes: runEvidence.closes, sideAwaited: runEvidence.openSide !== null, calls: runEvidence.calls, hangups: runEvidence.hangups, writes: runEvidence.writes, readiness: runEvidence.readiness, deliveries: runEvidence.deliveries, recorded: runEvidence.recorded, alarmAt: await this.probe.storage.getAlarm() });
-              case "/probe/receiver":
-                receivers.set(this.probe.id.name, url.searchParams.get("answers"));
-                return Response.json({ ok: true });
-              case "/probe/clock":
-                clockAt = Number(url.searchParams.get("at"));
-                return Response.json({ ok: true });
-              case "/probe/alarm":
-                await this.alarm();
-                return Response.json({ ok: true });
-              case "/probe/fail-next-write":
-                failNextWrite.add(this.probe.id.name);
-                return Response.json({ ok: true });
-              case "/probe/row": {
-                const table = url.searchParams.get("table");
-                if (request.method === "POST") {
-                  this.probe.storage.sql.exec("UPDATE " + table + " SET row = ?", await request.text());
-                  return Response.json({ ok: true });
-                }
-                return Response.json(this.probe.storage.sql.exec("SELECT row FROM " + table).toArray());
-              }
-              case "/probe/log": {
-                // The diagnostic log, read as a person reads it through Cloudflare's query.
-                const present = this.probe.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'diagnostic_log'").toArray().length > 0;
-                return Response.json({ rows: present ? this.probe.storage.sql.exec("SELECT seq, at, kind, version, payload FROM diagnostic_log ORDER BY seq").toArray() : null });
-              }
-              case "/probe/evict":
-                // The object leaves memory, as the platform evicts it: the next request builds a
-                // fresh instance from storage. workerd stays up.
-                this.probe.abort("evicted");
-                return Response.json({ ok: true });
-              case "/probe/log-refuse":
-                // The storage refuses the log's writes while the trigger stands.
-                this.probe.storage.sql.exec(url.searchParams.get("on") === "1"
-                  ? "CREATE TRIGGER refuse_log BEFORE INSERT ON diagnostic_log BEGIN SELECT RAISE(ABORT, 'storage refused the row'); END"
-                  : "DROP TRIGGER IF EXISTS refuse_log");
-                return Response.json({ ok: true });
-              case "/probe/sever":
-                for (const each of runEvidence.sides) each.sever();
-                return Response.json({ ok: true });
-              case "/probe/side-error":
-                side?.raiseError();
-                return Response.json({ ok: side !== undefined });
-              default:
-                return super.fetch(request);
-            }
-          }
-        }
-
-        export default {
-          async fetch(request, env) {
-            const url = new URL(request.url);
-            if (url.pathname.startsWith("/probe/"))
-              return env.INTERVIEW_RUNTIME_CONTROLLER.getByName(url.searchParams.get("run")).fetch(request);
-            return localRuntime(onRealtime, env).fetch(request);
-          },
-        };`,
-      resolveDir: process.cwd(),
-    },
-  });
-
-  script = bundle.outputFiles[0]?.text ?? "";
+  scripts = { caller, runtime };
   // workerd starts here, within setup's time, not within the first test's.
   platform = await createPlatform();
 }, 60_000);
@@ -395,6 +143,8 @@ afterEach(async () => {
     const reader = await stream.catch(() => null);
     await reader?.cancel().catch(() => null);
   }
+
+  streamResponses.splice(0);
 });
 
 const providerLedSelection = {
@@ -411,13 +161,40 @@ const withoutFarewellInput = (durationMs = 300_000) =>
 const controller = (runId: string, operation = "") =>
   `https://runtime.test/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
 
-async function post<Body>(runId: string, operation: string, body: Body) {
-  return platform.dispatchFetch(controller(runId, operation), {
+/** The responses whose bodies are Runtime's event streams, held while their tests read them. */
+const streamResponses: Response[] = [];
+
+/**
+ * One call of Runtime's method `method` over RPC, through the composition's caller: what the
+ * method answered, as Alchemy's bridge sent it.
+ */
+async function rpc(method: string, args: readonly unknown[]): Promise<unknown> {
+  const response = await platform.dispatchFetch(`https://runtime.test/rpc/${method}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Runtime-Application": "lab" },
-    body: JSON.stringify(body),
+    body: JSON.stringify(args),
   });
+
+  if (!response.ok) throw new Error(`${method}: ${await response.text()}`);
+
+  if (response.headers.get("X-Runtime-Stream") === null) return response.json();
+  streamResponses.push(response);
+
+  return response.body;
 }
+
+/** Runtime's methods for Lab, through Alchemy's typed stub, as Lab calls them. */
+const runtime = makeRpcStub<AsSent<LabRuntimeMethods>>(
+  new Proxy(
+    {},
+    {
+      get:
+        (_target, method) =>
+        (...args: readonly unknown[]) =>
+          rpc(String(method), args),
+    },
+  ),
+  { errors: [RuntimeRefused] },
+);
 
 async function probe(runId: string, path: string, init?: RequestInit) {
   return platform.dispatchFetch(
@@ -588,23 +365,23 @@ class OpenAi {
    * the waiting events for `stallMs`.
    */
   async takenIn() {
-    let progress = { takenIn: -1, at: performance.now() };
-
-    for (;;) {
+    for (let seen = -1; ;) {
       const sent = this.#sent.length;
 
-      const side = sideSchema.pipe(read)(
-        await (await probe(this.#runId, `side?sent=${String(sent)}`)).json(),
-      );
+      // The probe answers once the Runtime took in more than the test saw, all it was sent, or
+      // stopped reading; a Runtime that does none of these for `stallMs` fails the wait.
+      const answered = await probe(this.#runId, `side?sent=${String(sent)}&seen=${String(seen)}`, {
+        signal: AbortSignal.timeout(stallMs),
+      }).catch(() => {
+        throw new Error(
+          `the Runtime took in ${String(seen)} of ${String(sent)} events, then none for ${String(stallMs)} ms`,
+        );
+      });
+
+      const side = sideSchema.pipe(read)(await answered.json());
 
       if (!side.open || side.takenIn >= sent) return side;
-
-      if (side.takenIn > progress.takenIn)
-        progress = { takenIn: side.takenIn, at: performance.now() };
-      else if (performance.now() - progress.at > stallMs)
-        throw new Error(
-          `the Runtime took in ${String(side.takenIn)} of ${String(sent)} events, then none for ${String(stallMs)} ms`,
-        );
+      seen = side.takenIn;
     }
   }
   #answer(command: (typeof commandSchema)["Type"]) {
@@ -763,17 +540,10 @@ function readEvents(text: string): readonly StreamEvent[] {
 
 /** The browser's event stream, read to its end: it closes once the Run has completed. */
 function openEvents(runId: string): Promise<string> {
-  const stream = platform
-    .dispatchFetch(`${controller(runId, "events")}?durationMs=60000`)
-    .then((response) => {
-      // Locked as it arrives, so the garbage collector cannot cancel it (see openStreams).
-      const reader: ReadableStreamDefaultReader<Uint8Array> | undefined =
-        response.body?.getReader();
-
-      if (reader === undefined) throw new Error("the event stream has no body");
-
-      return reader;
-    });
+  const stream = Effect.runPromise(runtime.openRunEvents(runId, { durationMs: "60000" })).then(
+    // Locked as it arrives, so the garbage collector cannot cancel it (see openStreams).
+    (events) => Stream.toReadableStream(events).getReader(),
+  );
 
   openStreams.push(stream);
 
@@ -802,20 +572,21 @@ async function goLive<Input>(
   language?: RuntimeLanguage,
   executionSettings?: RealtimeExecutionSettings,
 ) {
-  const started = await post(runId, "connection", {
-    ...startBody(runId, selection, agentInput),
-    diagnosticsContext,
-    language,
-    executionSettings,
-  });
+  const started = await answer(
+    runtime.startLabRun({
+      ...startBody(runId, selection, agentInput),
+      diagnosticsContext,
+      language,
+      executionSettings,
+    }),
+  );
 
-  expect(started.status).toBe(200);
-  // Read at once, as the event stream is: an unread body can be cancelled before a test reads it.
-  const accepted: unknown = await started.json();
+  expect(started).toMatchObject({ value: { acceptance: "accepted" } });
+  const accepted = started;
   const openai = await OpenAi.connect(runId);
   const events = openEvents(runId);
   await expect.poll(async () => (await state(runId)).phase).toBe("starting");
-  await post(runId, "media-ready", { runId });
+  await answer(runtime.reportMediaReady(runId));
   await expect.poll(async () => (await state(runId)).phase).toBe("live");
   await openai.settle();
 
@@ -881,25 +652,22 @@ describe("E0 · Realtime · the host on workerd", () => {
     );
 
     expect(accepted).toMatchObject({
-      runId,
-      exchangeId: `exchange-${runId}`,
-      acceptance: "accepted",
-      reply: { sdp: "answer-sdp" },
-      diagnostics: { sessionId: "rtc_host_e0" },
+      value: {
+        runId,
+        exchangeId: `exchange-${runId}`,
+        acceptance: "accepted",
+        reply: { sdp: "answer-sdp" },
+        diagnostics: { sessionId: "rtc_host_e0" },
+      },
     });
 
     // A Start repeated for the same exchange, as after a lost reply, gets the same answer and
     // its diagnostics, which the Lab page reads, and creates no second call.
-    const repeated = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const repeated = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: repeated.status, body: await repeated.json() }).toEqual({
-      status: 200,
-      body: accepted,
-    });
+    expect(repeated).toEqual(accepted);
     const { calls, commands, readiness } = await evidence(runId);
     // The call is created with the session the first view sets up, transcribing the
     // participant in English and ending turns with low eagerness, since the Start chooses
@@ -922,7 +690,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     expect(readiness).toEqual([{ runId, liveAt: now }]);
 
     openai.reply(openai.latest(), "<opening>");
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     expect((await evidence(runId)).hangups).toEqual(["rtc_host_e0"]);
     const stream = readEvents(await events);
@@ -965,16 +733,14 @@ describe("E0 · Realtime · the host on workerd", () => {
     const runId = "host-late-side";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
     await expect.poll(async () => (await evidence(runId)).sideAwaited).toBe(true);
     const events = openEvents(runId);
-    await post(runId, "media-ready", { runId });
+    await answer(runtime.reportMediaReady(runId));
     expect((await state(runId)).phase).toBe("starting");
 
     expect(await (await probe(runId, "open-side")).json()).toEqual({ opened: true });
@@ -985,7 +751,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     expect((await state(runId)).phase).toBe("live");
 
     openai.reply(openai.latest(), "<opening>");
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     expect(await state(runId)).toMatchObject({ completion: { endReason: "participant_stopped" } });
     expect(runtimeEvents(readEvents(await events)).map(({ name }) => name)).toEqual([
@@ -1001,10 +767,12 @@ describe("E0 · Realtime · the host on workerd", () => {
   it("E0 · Realtime · a side connection that opens after the Run completed is closed and carries nothing", async () => {
     const runId = "host-late-side-completed";
     await setClock(runId, now);
-    await post(runId, "connection", startBody(runId, providerLedSelection, withoutFarewellInput()));
+    await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+    );
     await expect.poll(async () => (await evidence(runId)).sideAwaited).toBe(true);
-    await post(runId, "media-ready", { runId });
-    await post(runId, "required-stop", { runId, reason: "application_startup_failed" });
+    await answer(runtime.reportMediaReady(runId));
+    await answer(runtime.stopFailedStart(runId));
     await expect
       .poll(async () => (await state(runId)).completion?.endReason)
       .toBe("runtime_failed");
@@ -1026,7 +794,7 @@ describe("E1 · Realtime · endings through the host", () => {
     openai.finish(reply, "<question asked>");
     openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
     await openai.settle();
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
 
     const records = await diagnostics(runId);
@@ -1160,7 +928,7 @@ describe("D11 · Realtime · the participant's language through the host", () =>
     expect((await evidence(runId)).calls.map(({ transcription }) => transcription)).toEqual([
       { model: "gpt-4o-mini-transcribe", language: "fr" },
     ]);
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
   });
 
@@ -1174,22 +942,33 @@ describe("D11 · Realtime · the participant's language through the host", () =>
     ] as const) {
       await setClock(runId, now);
 
-      const refused = await post(runId, "connection", {
-        ...startBody(runId, providerLedSelection, withoutFarewellInput()),
-        language,
-      });
+      const refused = await answer(
+        runtime.startLabRun({
+          ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+          language,
+        }),
+      );
 
-      answers.push({
-        status: refused.status,
-        error: Schema.Struct({ error: Schema.String }).pipe(read)(await refused.json()).error,
-        calls: (await evidence(runId)).calls,
-      });
+      answers.push({ answer: refused, calls: (await evidence(runId)).calls });
     }
 
     expect(answers).toEqual([
-      { status: 400, error: "unsupported_language:de", calls: [] },
-      { status: 400, error: "unsupported_language:fr-FR", calls: [] },
-      { status: 400, error: "invalid_language", calls: [] },
+      {
+        answer: {
+          refused: { status: 400, error: "unsupported_language:de", acceptance: "not_accepted" },
+        },
+        calls: [],
+      },
+      {
+        answer: {
+          refused: { status: 400, error: "unsupported_language:fr-FR", acceptance: "not_accepted" },
+        },
+        calls: [],
+      },
+      {
+        answer: { refused: { status: 400, error: "invalid_language", acceptance: "not_accepted" } },
+        calls: [],
+      },
     ]);
   });
 });
@@ -1220,7 +999,7 @@ describe("D11 · Realtime · the turn detection's eagerness through the host", (
       );
 
       turnDetections.push((await evidence(runId)).calls.map(({ turnDetection }) => turnDetection));
-      await post(runId, "complete", { runId, endReason: "participant_stopped" });
+      await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
       await settleEnding(runId, openai);
     }
 
@@ -1250,7 +1029,7 @@ describe("E1 · Realtime · the voice Gate's test options through the host", () 
           .createResponse,
       })),
     ).toEqual([{ tools: [], createResponse: true }]);
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
 
     expect(
@@ -1282,13 +1061,11 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-connecting";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
 
     await restartRuntime();
     await setClock(runId, now + 1_000);
@@ -1456,7 +1233,7 @@ describe("E6 · Realtime · restarts and storage", () => {
 
     await probe(runId, "fail-next-write");
     // Stop's pass would cancel the reply and settle the answer: its write fails first.
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
 
     expect(await state(runId)).toMatchObject({
       phase: "ended",
@@ -1546,15 +1323,14 @@ describe("D20 · Realtime · presence through the host", () => {
     expect(await graceUntil()).toBe(now + 15_000);
 
     await setClock(runId, now + 5_000);
-    const malformed = await post(runId, "presence", { runId, mediaPresent: "yes" });
-    expect({ status: malformed.status, body: await malformed.json() }).toEqual({
-      status: 400,
-      body: { error: "invalid_runtime_presence_request" },
+    const malformed = await answer(runtime.reportPresence(runId, "yes"));
+    expect(malformed).toEqual({
+      refused: { status: 400, error: "invalid_runtime_presence_request" },
     });
     expect(await graceUntil()).toBe(now - 5_000 + 15_000);
 
-    const renewed = await post(runId, "presence", { runId, mediaPresent: true });
-    expect(await renewed.json()).toMatchObject({ accepted: true });
+    const renewed = await answer(runtime.reportPresence(runId, true));
+    expect(renewed).toMatchObject({ value: { accepted: true } });
     expect(await graceUntil()).toBe(now + 15_000);
   });
 });
@@ -1565,13 +1341,12 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    const asAgent = await post(runId, "complete", { runId, endReason: "agent_requested_end" });
-    expect({ status: asAgent.status, body: await asAgent.json() }).toMatchObject({
-      status: 200,
-      body: { accepted: false, conflict: false, state: { phase: "live" } },
+    const asAgent = await answer(runtime.stopRun(runId, { endReason: "agent_requested_end" }));
+    expect(asAgent).toMatchObject({
+      value: { accepted: false, conflict: false, state: { phase: "live" } },
     });
-    const left = await post(runId, "complete", { runId, endReason: "participant_disconnected" });
-    expect(await left.json()).toMatchObject({ accepted: true });
+    const left = await answer(runtime.stopRun(runId, { endReason: "participant_disconnected" }));
+    expect(left).toMatchObject({ value: { accepted: true } });
     await settleEnding(runId, openai);
 
     expect(await state(runId)).toMatchObject({
@@ -1592,12 +1367,9 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    const stopped = await post(runId, "required-stop", {
-      runId,
-      reason: "application_startup_failed",
-    });
+    const stopped = await answer(runtime.stopFailedStart(runId));
 
-    expect(await stopped.json()).toEqual({ runId, accepted: true, acceptance: "accepted" });
+    expect(stopped).toEqual({ value: { runId, accepted: true, acceptance: "accepted" } });
     await settleEnding(runId, openai);
 
     expect(await state(runId)).toMatchObject({
@@ -1610,22 +1382,17 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     const runId = "host-fenced";
     await setClock(runId, now);
 
-    const stopped = await post(runId, "required-stop", {
-      runId,
-      reason: "application_startup_failed",
-    });
+    const stopped = await answer(runtime.stopFailedStart(runId));
 
-    expect(await stopped.json()).toEqual({ runId, accepted: true, acceptance: "not_accepted" });
+    expect(stopped).toEqual({ value: { runId, accepted: true, acceptance: "not_accepted" } });
 
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const refused = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 409,
-      body: {
+    expect(refused).toEqual({
+      refused: {
+        status: 409,
         runId,
         exchangeId: `exchange-${runId}`,
         acceptance: "not_accepted",
@@ -1633,8 +1400,8 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
       },
     });
     expect((await evidence(runId)).calls).toEqual([]);
-    const resolved = await post(runId, "resolve-application-acceptance", { runId });
-    expect(await resolved.json()).toEqual({ runId, acceptance: "not_accepted" });
+    const resolved = await probe(runId, "acceptance");
+    expect(await resolved.json()).toBe("not_accepted");
   });
 });
 
@@ -1674,11 +1441,16 @@ describe("E7 · Realtime · Start refusals through the host", () => {
 
     for (const { runId, body, error } of refusals) {
       await setClock(runId, now);
-      const refused = await post(runId, "connection", body(runId));
+      const refused = await answer(runtime.startLabRun(body(runId)));
 
-      expect({ status: refused.status, body: await refused.json() }).toEqual({
-        status: 409,
-        body: { runId, exchangeId: `exchange-${runId}`, acceptance: "not_accepted", error },
+      expect(refused).toEqual({
+        refused: {
+          status: 409,
+          runId,
+          exchangeId: `exchange-${runId}`,
+          acceptance: "not_accepted",
+          error,
+        },
       });
       expect((await evidence(runId)).calls).toEqual([]);
       expect((await platform.dispatchFetch(controller(runId))).status).toBe(404);
@@ -1689,15 +1461,14 @@ describe("E7 · Realtime · Start refusals through the host", () => {
     const runId = "host-input";
     await setClock(runId, now);
 
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" }),
+    const refused = await answer(
+      runtime.startLabRun(
+        startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" }),
+      ),
     );
 
-    expect({ status: refused.status, body: await refused.json() }).toMatchObject({
-      status: 400,
-      body: { acceptance: "not_accepted", error: "invalid_conversation_input" },
+    expect(refused).toMatchObject({
+      refused: { status: 400, acceptance: "not_accepted", error: "invalid_conversation_input" },
     });
   });
 });
@@ -1718,14 +1489,16 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     await setClock(runId, now);
     const context = labContext(runId);
 
-    const refused = await post(runId, "connection", {
-      ...startBody(runId, providerLedSelection, withoutFarewellInput()),
-      diagnosticsContext: context,
-    });
+    const refused = await answer(
+      runtime.startLabRun({
+        ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+        diagnosticsContext: context,
+      }),
+    );
 
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 503,
-      body: {
+    expect(refused).toEqual({
+      refused: {
+        status: 503,
         runId,
         exchangeId: `exchange-${runId}`,
         acceptance: "not_accepted",
@@ -1754,15 +1527,12 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     const runId = "host-authorization-broken";
     await setClock(runId, now);
 
-    const failed = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const failed = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: failed.status, body: await failed.json() }).toEqual({
-      status: 500,
-      body: { error: "runtime_controller_failed" },
+    expect(failed).toEqual({
+      refused: { status: 500, error: "runtime_controller_failed" },
     });
     expect((await evidence(runId)).calls).toEqual([]);
     expect(await startFailures(runId)).toEqual([
@@ -1785,15 +1555,13 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     const runId = "host-authorization-refused";
     await setClock(runId, now);
 
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const refused = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 403,
-      body: {
+    expect(refused).toEqual({
+      refused: {
+        status: 403,
         runId,
         exchangeId: `exchange-${runId}`,
         acceptance: "not_accepted",
@@ -1819,15 +1587,13 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     const runId = "host-refused-call-record";
     await setClock(runId, now);
 
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const refused = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 502,
-      body: {
+    expect(refused).toEqual({
+      refused: {
+        status: 502,
         runId,
         exchangeId: `exchange-${runId}`,
         acceptance: "accepted",
@@ -1904,7 +1670,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     openai.turn("item-2", "   ");
     await openai.settle();
     await setClock(runId, now + 1_000);
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
 
@@ -1987,7 +1753,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
     await probe(runId, "receiver?answers=unreachable");
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     const frozenAt = (await storedLifecycle(runId)).delivery?.frozenAt ?? 0;
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(frozenAt + 2_000);
@@ -2011,7 +1777,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
     await probe(runId, "receiver?answers=refuses");
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     await expect.poll(async () => (await storedLifecycle(runId)).delivery?.status).toBe("blocked");
 
@@ -2028,13 +1794,11 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     const runId = "host-delivery-failed-start";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
     const openai = await OpenAi.connect(runId);
     // Browser audio never comes: the starting deadline ends the Run before it is live.
     await advance(runId, 15_000);
@@ -2062,17 +1826,18 @@ describe("D12 · Realtime · Stop's answers and the ending's sources through the
   it("D12 · Realtime · /complete before the Run is live changes nothing, and the Run goes live once browser audio is ready", async () => {
     const runId = "host-stop-setup";
     await setClock(runId, now);
-    await post(runId, "connection", startBody(runId, providerLedSelection, withoutFarewellInput()));
+    await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+    );
     await OpenAi.connect(runId);
     await expect.poll(async () => (await state(runId)).phase).toBe("starting");
 
-    const stopped = await post(runId, "complete", { runId, endReason: "participant_stopped" });
-    expect({ status: stopped.status, body: await stopped.json() }).toMatchObject({
-      status: 200,
-      body: { accepted: false, ending: false, idempotent: false, conflict: false },
+    const stopped = await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    expect(stopped).toMatchObject({
+      value: { accepted: false, ending: false, idempotent: false, conflict: false },
     });
     expect((await state(runId)).phase).toBe("starting");
-    await post(runId, "media-ready", { runId });
+    await answer(runtime.reportMediaReady(runId));
     await expect.poll(async () => (await state(runId)).phase).toBe("live");
   });
 
@@ -2080,17 +1845,17 @@ describe("D12 · Realtime · Stop's answers and the ending's sources through the
     {
       name: "a /complete naming its source",
       end: (runId: string) =>
-        post(runId, "complete", {
-          runId,
-          endReason: "participant_stopped",
-          source: "browser_close",
-        }),
+        answer(
+          runtime.stopRun(runId, {
+            endReason: "participant_stopped",
+            source: "browser_close",
+          }),
+        ),
       source: "browser_close",
     },
     {
       name: "the application's required stop",
-      end: (runId: string) =>
-        post(runId, "required-stop", { runId, reason: "application_startup_failed" }),
+      end: (runId: string) => answer(runtime.stopFailedStart(runId)),
       source: "application_startup_failed",
     },
     {
@@ -2340,12 +2105,14 @@ describe("D12 · Realtime · the diagnostics context and failure records through
     const early = "host-provider-error-early";
     await setClock(early, now);
 
-    const started = await post(early, "connection", {
-      ...startBody(early, providerLedSelection, withoutFarewellInput()),
-      diagnosticsContext: { surface: "lab" },
-    });
+    const started = await answer(
+      runtime.startLabRun({
+        ...startBody(early, providerLedSelection, withoutFarewellInput()),
+        diagnosticsContext: { surface: "lab" },
+      }),
+    );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
     const openai = await OpenAi.connect(early);
     await expect
       .poll(async () => storedLifecycle(early))
@@ -2373,7 +2140,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
     await expect.poll(async () => degradationsOf(early)).toEqual(failures);
     expect((await state(early)).phase).toBe("starting");
 
-    await post(early, "media-ready", { runId: early });
+    await answer(runtime.reportMediaReady(early));
     await expect.poll(async () => (await state(early)).phase).toBe("live");
     await openai.settle();
     openai.send({ type: "error", error: { message: "After live.", code: "late_code" } });
@@ -2445,7 +2212,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
       surface: "lab",
     });
     plain.openai.speak(plain.openai.latest(), "<question being asked>");
-    await post(ending, "complete", { runId: ending, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(ending, { endReason: "participant_stopped" }));
     expect(await storedLifecycle(ending)).toMatchObject({ phase: "ending" });
     plain.openai.send({ type: "error", error: { message: "In ending.", code: "ending_code" } });
     await settleEnding(ending, plain.openai);
@@ -2563,7 +2330,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
       surface: "lab",
     });
     plain.openai.speak(plain.openai.latest(), "<question being asked>");
-    await post(ending, "complete", { runId: ending, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(ending, { endReason: "participant_stopped" }));
     expect(await storedLifecycle(ending)).toMatchObject({ phase: "ending" });
     await probe(ending, "side-error");
     await settleEnding(ending, plain.openai);
@@ -2737,11 +2504,12 @@ describe("D12 · Realtime · the diagnostics context and failure records through
     });
     await openai.settle();
     expect(await degradationsOf(runId)).toHaveLength(1);
-    await post(runId, "complete", {
-      runId,
-      endReason: "participant_stopped",
-      source: "browser sk-stop1",
-    });
+    await answer(
+      runtime.stopRun(runId, {
+        endReason: "participant_stopped",
+        source: "browser sk-stop1",
+      }),
+    );
     await settleEnding(runId, openai);
 
     const text = await events;
@@ -2821,15 +2589,17 @@ describe("D12 · Realtime · the diagnostics context and failure records through
     const opening = "host-unsendable-opening";
     await setClock(opening, now);
 
-    const started = await post(opening, "connection", {
-      ...startBody(opening, providerLedSelection, withoutFarewellInput()),
-      diagnosticsContext: { surface: "lab" },
-    });
+    const started = await answer(
+      runtime.startLabRun({
+        ...startBody(opening, providerLedSelection, withoutFarewellInput()),
+        diagnosticsContext: { surface: "lab" },
+      }),
+    );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
     const refused = await OpenAi.connect(opening);
     await expect.poll(async () => (await state(opening)).phase).toBe("starting");
-    await post(opening, "media-ready", { runId: opening });
+    await answer(runtime.reportMediaReady(opening));
     await settleEnding(opening, refused);
     expect(await state(opening)).toMatchObject({ completion: { endReason: "runtime_failed" } });
     expect(await degradationsOf(opening)).toEqual([
@@ -2876,17 +2646,15 @@ describe("D12 · Realtime · session.failed through the host", () => {
     const runId = "host-told-unsendable-opening";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(started.status).toBe(200);
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
     const openai = await OpenAi.connect(runId);
     const events = openEvents(runId);
     await expect.poll(async () => (await state(runId)).phase).toBe("starting");
-    await post(runId, "media-ready", { runId });
+    await answer(runtime.reportMediaReady(runId));
     await settleEnding(runId, openai);
 
     const stream = readEvents(await events);
@@ -2911,14 +2679,11 @@ describe("D12 · Realtime · session.failed through the host", () => {
     const runId = "host-refused-side";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(started.status).toBe(200);
-    await started.json();
+    expect(started).toMatchObject({ value: { acceptance: "accepted" } });
 
     const failures = readEvents(await openEvents(runId)).filter(
       ({ name }) => name === "session.failed",
@@ -2931,7 +2696,7 @@ describe("D12 · Realtime · session.failed through the host", () => {
       sessionId: "rtc_host_refused_side",
     };
 
-    const message = "sideband_connect:sideband_connect_failed status=503";
+    const message = "session_setup:sideband_connect_failed status=503";
     expect(failures.map(({ payload }) => payload)).toEqual([
       { ...told, elapsedMs: 4, message, eventCount: 0, eventTypeCounts: {} },
       { ...told, message },
@@ -2942,15 +2707,12 @@ describe("D12 · Realtime · session.failed through the host", () => {
     const runId = "host-refused-call";
     await setClock(runId, now);
 
-    const started = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const started = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect({ status: started.status, body: await started.json() }).toMatchObject({
-      status: 502,
-      body: { acceptance: "accepted", error: "provider_call_failed" },
+    expect(started).toMatchObject({
+      refused: { status: 502, acceptance: "accepted", error: "provider_call_failed" },
     });
 
     const failures = readEvents(await openEvents(runId)).filter(
@@ -2962,7 +2724,7 @@ describe("D12 · Realtime · session.failed through the host", () => {
         event: "session.failed",
         observedAt: new Date(now).toISOString(),
         runId,
-        message: "provider_call:provider_call_failed status=500 requestId=req_refused",
+        message: "call_creation:provider_call_http_500 status=500 requestId=req_refused",
       },
     ]);
   });
@@ -2979,10 +2741,8 @@ describe("D12 · Realtime · session.failed through the host", () => {
 
     const expired = "host-told-expired";
     await setClock(expired, now);
-    await post(
-      expired,
-      "connection",
-      startBody(expired, providerLedSelection, withoutFarewellInput()),
+    await answer(
+      runtime.startLabRun(startBody(expired, providerLedSelection, withoutFarewellInput())),
     );
     const unready = await OpenAi.connect(expired);
     const expiredEvents = openEvents(expired);
@@ -3067,7 +2827,7 @@ async function answeredAndStopped(runId: string, refuseAnswer = false) {
 
   if (refuseAnswer) await probe(runId, "log-refuse?on=0");
   await setClock(runId, now + 1_000);
-  await post(runId, "complete", { runId, endReason: "participant_stopped" });
+  await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
   await settleEnding(runId, openai);
   await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
 }
@@ -3153,13 +2913,11 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     await setClock(runId, now);
     const refusedAt = now;
 
-    const refused = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const refused = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(refused.status).toBe(403);
+    expect(refused).toMatchObject({ refused: { status: 403 } });
     await evict(runId);
     expect((await logRows(runId))?.map(({ kind }) => kind)).toEqual(["runtime.start_failed"]);
     expect((await evidence(runId)).alarmAt).toBe(refusedAt + 30 * day);
@@ -3174,13 +2932,11 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     // finds the log gone for good.
     await evict(runId);
 
-    const again = await post(
-      runId,
-      "connection",
-      startBody(runId, providerLedSelection, withoutFarewellInput()),
+    const again = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
-    expect(again.status).toBe(403);
+    expect(again).toMatchObject({ refused: { status: 403 } });
     expect(await logRows(runId)).toBeNull();
     expect((await evidence(runId)).alarmAt).toBeNull();
   });
@@ -3226,7 +2982,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     const filler = { type: "rate_limits.updated", rate_limits: [] };
     openai.send(...Array.from({ length: 2_100 }, () => filler));
     await openai.settle();
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
     await evict(runId);
@@ -3251,7 +3007,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     const production = "host-production-log";
     await setClock(production, now);
     const live = await goLive(production, providerLedSelection, withoutFarewellInput());
-    await post(production, "complete", { runId: production, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(production, { endReason: "participant_stopped" }));
     await settleEnding(production, live.openai);
     await expect.poll(async () => (await logRows(production))?.length ?? 0).toBeGreaterThan(0);
 
@@ -3275,7 +3031,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     for (let sent = 0; sent < 11_000; sent += 500)
       openai.send(...Array.from({ length: 500 }, () => filler));
     await openai.settle();
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
 
@@ -3393,7 +3149,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
       delta: "<lost>",
     });
     await openai.settle();
-    await post(runId, "complete", { runId, endReason: "participant_stopped" });
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
     await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
     const recorded = (await recordedRows(runId)).length;
