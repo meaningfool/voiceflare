@@ -140,14 +140,14 @@ const pageAsset = (assets: LabFetchBinding, request: Request): Effect.Effect<Res
  * Paths match as written, as the routes always matched them: a trailing slash or another letter
  * case is another path.
  */
-export const labRouterConfig = FindMyWay.strictConfig;
+const labRouterConfig = FindMyWay.strictConfig;
 
 /**
  * Lab's routes, with what each is given. The API's handlers read the environment when its layer
  * is built; the health and fallback routes are given it directly, since a route's handler reads
  * its services per request.
  */
-export const labRoutes = (env: LabEnvironmentCapabilities) =>
+const labRoutes = (env: LabEnvironmentCapabilities) =>
   Layer.mergeAll(
     LabApiLive,
     HttpRouter.add("GET", "/health", health(env)),

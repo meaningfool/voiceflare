@@ -15,9 +15,6 @@ export const runtimeSecretNames = ["OPENAI_API_KEY"] as const;
 
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
-/** The asset directory Lab serves, and the script that builds it. */
-export const stackAssets = { directory: "dist/lab/client", build: "build" } as const;
-
 export type LocalStageOptions = Readonly<{
   /**
    * Build Runtime with the Realtime stand-in at OpenAI's edge, which needs no key and calls no

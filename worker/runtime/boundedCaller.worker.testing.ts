@@ -8,7 +8,7 @@ import { deliverSnapshot } from "../runtime-core/host/delivery.ts";
 import { labCallbacks } from "../runtimeLabDelivery.ts";
 import { createRuntimeHostDelivery } from "../runtimeHostDelivery.ts";
 import type { LabMethods } from "../shared/contracts/lab.ts";
-import type { RpcBinding } from "../shared/contracts/runtime.ts";
+import type { RpcBinding } from "../shared/contracts/rpcBinding.ts";
 import type { RuntimeDeliveryTarget } from "../shared/contracts/runtimeDelivery.ts";
 import { createRuntimeTranscriptSnapshot } from "../shared/runtimeTranscriptSnapshot.ts";
 import { labStub } from "./testing/applicationCallbacks.ts";

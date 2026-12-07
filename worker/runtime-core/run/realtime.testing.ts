@@ -19,20 +19,26 @@ import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
 import { fakeDesign } from "../designs/api/fakeDesign.testing.ts";
 import * as recorded from "../executions/realtime/fakeDrivers.testing.ts";
-import type {
-  ClientEvent,
-  RealtimeCommand,
-  RealtimeRaw,
-  ResponseStatus,
-} from "../executions/realtime/messages.ts";
+import type { ResponseStatus } from "../executions/realtime/fakeDrivers.testing.ts";
+import type { ClientEvent, RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
-import { defaultRealtime, realtimeExecution } from "../executions/realtime/performer.ts";
-import { defaultRealtimeSettings } from "../executions/realtime/state.ts";
+import { realtimeExecution } from "../executions/realtime/performer.ts";
+import type { RealtimeSettings } from "../executions/realtime/state.ts";
 import { repeated } from "./claims.testing.ts";
 import { fakeInput } from "./scenario.testing.ts";
 import { simulate, type Simulation } from "./simulation.testing.ts";
 
 export { recorded };
+
+/**
+ * Realtime's settings when no setting chooses them, as the host prepares them
+ * (`prepareTurnDetection`): semantic VAD, with low eagerness in place of medium (#1231), and no
+ * interruption.
+ */
+export const defaultRealtimeSettings: RealtimeSettings = {
+  turnDetection: { type: "semantic_vad", eagerness: "low" },
+  interruption: "not_allowed",
+};
 
 export type RealtimeSimulation = Simulation<RealtimeRaw, RealtimeCommand>;
 
@@ -41,10 +47,7 @@ export function onRealtime<State, Input, Timer>(
   input: DesignInput,
   interruption: Interruption = "not_allowed",
 ): RealtimeSimulation {
-  const execution =
-    interruption === defaultRealtime.interruption
-      ? defaultRealtime
-      : realtimeExecution({ ...defaultRealtimeSettings, interruption });
+  const execution = realtimeExecution({ ...defaultRealtimeSettings, interruption });
 
   return simulate({ design, execution, input, now: 0 });
 }

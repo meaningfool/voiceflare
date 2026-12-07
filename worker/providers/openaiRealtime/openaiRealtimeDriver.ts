@@ -62,7 +62,7 @@ type ProviderCommandSocket = Readonly<{
   send(data: string): void;
 }>;
 
-export type ProviderSocketEvent = Readonly<{ data?: unknown; code?: number }>;
+type ProviderSocketEvent = Readonly<{ data?: unknown; code?: number }>;
 
 export type ProviderWebSocket = ProviderCommandSocket &
   Readonly<{
@@ -79,7 +79,7 @@ export type ProviderWebSocket = ProviderCommandSocket &
     close(code?: number, reason?: string): void;
   }>;
 
-export type ProviderCall = Readonly<{
+type ProviderCall = Readonly<{
   status: number;
   answerSdp: string;
   responseContentType: string | null;
@@ -96,7 +96,7 @@ type ProviderCallIdentity = Readonly<{
   upstreamRequestId: string | null;
 }>;
 
-export type ProviderHangup = Readonly<{
+type ProviderHangup = Readonly<{
   status: number;
   upstreamRequestId: string | null;
 }>;
@@ -140,7 +140,7 @@ type ProviderSidebandAttempt = {
  * so it is persisted even when the caller stops waiting at `deadlineAt`; `retainCallIdentity`
  * receives that continuation, for the platform to keep until it settles.
  */
-export type RealtimeCallRequest = Readonly<{
+type RealtimeCallRequest = Readonly<{
   apiKey: string;
   sdp: string;
   session: PreparedModelSession;
@@ -149,7 +149,7 @@ export type RealtimeCallRequest = Readonly<{
   retainCallIdentity?: (task: Promise<void>) => void;
 }>;
 
-export type ProviderSidebandAttemptObservation =
+type ProviderSidebandAttemptObservation =
   | Readonly<{ kind: "started"; deadlineFailure: ProviderFailureOutcome }>
   | Readonly<{ kind: "failed"; failure: ProviderFailureOutcome }>;
 
@@ -169,7 +169,7 @@ export type RealtimeSidebandRequest = Readonly<{
 }>;
 
 /** The hang-up of one exact call, bounded by `timeoutMs` (8 s without it). */
-export type RealtimeHangupRequest = Readonly<{
+type RealtimeHangupRequest = Readonly<{
   apiKey: string;
   callId: string;
   timeoutMs?: number;

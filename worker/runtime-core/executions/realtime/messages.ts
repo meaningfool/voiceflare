@@ -113,7 +113,7 @@ export type RealtimeCommand =
   | Readonly<{ driver: "call"; op: "hang_up"; callId: string | null }>
   | Readonly<{ driver: "side"; event: ClientEvent }>;
 
-export type ResponseStatus = "completed" | "cancelled" | "failed" | "incomplete";
+type ResponseStatus = "completed" | "cancelled" | "failed" | "incomplete";
 
 /** How a hang-up went, as the call driver reports it. */
 export type HangupStatus = "ok" | "failed" | "uncertain";

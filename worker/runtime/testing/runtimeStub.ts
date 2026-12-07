@@ -3,7 +3,8 @@
 // reviving Runtime's refusals, and each call's answer read as a value.
 import { makeRpcStub, type RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect } from "effect";
-import { RuntimeRefused, type RpcBinding, type RpcClient } from "../../shared/contracts/runtime.ts";
+import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
+import { RuntimeRefused, type RpcClient } from "../../shared/contracts/runtime.ts";
 
 /**
  * Methods as RPC carries them: each answer as the caller's typed stub reads it, and each argument

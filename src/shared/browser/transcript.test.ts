@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  formatDuration,
-  getInterviewTiming,
-  getOrderedTranscriptTurns,
-  type Transcript,
-} from "./transcript";
+import { getInterviewTiming, getOrderedTranscriptTurns, type Transcript } from "./transcript";
 
 describe("Transcript review helpers", () => {
   it("orders Transcript turns with the turn number and the caller's role labels", () => {
@@ -54,7 +49,13 @@ describe("Transcript review helpers", () => {
   });
 
   it("formats timing context for comparing ended Interviews", () => {
-    expect(formatDuration(1_700_000_000_000, 1_700_000_273_000)).toBe("4m 33s");
+    const timing = getInterviewTiming({
+      startedAt: 1_700_000_000_000,
+      endedAt: 1_700_000_273_000,
+    });
+
+    expect(timing.durationLabel).toBe("4m 33s");
+    expect(timing.statusLabel).toBe("Ended");
   });
 
   it("labels in-progress Transcripts without requiring an end timestamp", () => {

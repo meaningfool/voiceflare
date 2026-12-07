@@ -1,5 +1,10 @@
-import type { PreparedConversationNode } from "../../../runtime/nodeContentContracts.ts";
 import type { PreparedModelSession, RealtimeSessionSettings } from "../preparedModelSession.ts";
+
+/** What the model is given in a call session: its instructions, the operational ones, its tools. */
+export type PreparedConversationNode = Pick<
+  PreparedModelSession,
+  "instructions" | "operationalInstructions" | "tools"
+>;
 
 /**
  * A call session for a driver test: `content` under `settings`, as the Realtime execution

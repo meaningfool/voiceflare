@@ -10,7 +10,6 @@
 // `RpcCallError` (`RpcClient`). No deadline crosses a call: each caller bounds its wait itself.
 // Runtime's methods are `worker/runtimeLabMethods.ts`.
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
-import type { RpcErrorEnvelope } from "alchemy/Rpc";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -19,6 +18,7 @@ import type { RuntimeEndReason } from "../runtimeControllerCallback.ts";
 import type { ConversationCatalog, ConversationInputCheck } from "./conversationSelection.ts";
 import type { RunStopAnswer } from "./runStop.ts";
 import type { RuntimeConnectionExchange, RuntimeConnectionResult } from "./runtimeConnection.ts";
+import type { RpcBinding } from "./rpcBinding.ts";
 import type { RuntimeStartRequest } from "./runtimeStart.ts";
 
 /** Whether Runtime accepted a Run: `unresolved` while a Start's outcome is still unknown. */
@@ -121,19 +121,6 @@ export type RpcClient<Methods> = {
         Value extends ReadableStream<Uint8Array> ? Stream.Stream<Uint8Array, unknown> : Value,
         Failure | RpcCallError
       >
-    : never;
-};
-
-/**
- * Methods as a service binding carries them: each call answers a promise of what the callee's
- * bridge sent, its value or its typed failure's error envelope, which only the caller's RPC stub
- * decodes.
- */
-export type RpcBinding<Methods> = {
-  readonly [Name in keyof Methods]: Methods[Name] extends (
-    ...args: infer Args
-  ) => Effect.Effect<infer Value, unknown>
-    ? (...args: Args) => Promise<Value | RpcErrorEnvelope>
     : never;
 };
 

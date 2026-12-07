@@ -22,12 +22,8 @@ import type { Execution } from "../executions/contract/performer.ts";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { Act } from "../run/pass.ts";
-import type {
-  DiagnosticKind,
-  DiagnosticPayload,
-  SentCommand,
-  UnclosedFragments,
-} from "./diagnosticCatalog.ts";
+import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
+import type { SentCommand, UnclosedFragments } from "./hostDiagnostics.ts";
 import type { RequestFailure } from "./errors.ts";
 import type { LiveEventName } from "./outward.ts";
 import type { StoredCall, StoredStart } from "./storedState.ts";

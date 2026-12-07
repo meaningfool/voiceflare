@@ -20,7 +20,7 @@ export class LabStartupDeadlineUnavailable extends Data.TaggedError(
  * Each Lab Run's startup deadline, in its own object (worker/lab/labStartupDeadline.ts), called
  * from Lab's routes as Effects. A call fails when the object refuses it or cannot be reached.
  */
-export type LabStartupDeadlines = Readonly<{
+type LabStartupDeadlines = Readonly<{
   /** Arms the Run's deadline at its absolute expiry; another expiry for the same Run refuses. */
   arm(runId: string, expiresAt: number): Effect.Effect<void, LabStartupDeadlineUnavailable>;
   /** Settles the Run's start now, as far as it can. */

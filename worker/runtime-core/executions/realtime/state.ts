@@ -202,15 +202,6 @@ export type RealtimeState = Readonly<{
 /** The item a fresh Performer gives speech the handle says was buffered before the restart. */
 const restoredItem = "restored-input";
 
-/**
- * The turn detection when no setting chooses it (`prepareTurnDetection`): semantic VAD, with low
- * eagerness in place of medium (#1231).
- */
-export const defaultRealtimeSettings: RealtimeSettings = {
-  turnDetection: { type: "semantic_vad", eagerness: "low" },
-  interruption: "not_allowed",
-};
-
 export function initialState(settings: RealtimeSettings): RealtimeState {
   return {
     settings,

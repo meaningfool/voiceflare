@@ -22,7 +22,7 @@ import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRea
 import { createFakeRealtimeSideConnection } from "../../providers/openaiRealtime/testing/fakeSideConnection.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import type { LabMethods } from "../../shared/contracts/lab.ts";
-import type { RpcBinding } from "../../shared/contracts/runtime.ts";
+import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
 import { hostLayer } from "./hostLayer.ts";
 import type { HostEnvironment } from "./services.ts";
 

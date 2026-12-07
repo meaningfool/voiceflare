@@ -1,4 +1,5 @@
-import type { ProviderSocketEvent, ProviderWebSocket } from "../openaiRealtimeDriver.ts";
+import type { ProviderWebSocket } from "../openaiRealtimeDriver.ts";
+import type { ProviderSocketEvent } from "./testDriver.ts";
 
 /**
  * A fake of the OpenAI Realtime side connection (the call's WebSocket) on workerd's

@@ -21,9 +21,9 @@ import type { Procedure, ProcedureStep } from "./state.ts";
 
 /**
  * The instruction the closing reply is given before its sentence, a blank line between them,
- * approved by the user on 2026-11-05 (#1025); a test fails if it changes.
+ * approved by the user on 2026-11-05 (#1025); the Realtime execution's tests fail if it changes.
  */
-export const closingInstruction =
+const closingInstruction =
   "Speak only the following closing message, verbatim. Do not add, omit, or rephrase any words. Do not ask a question, request confirmation, or call a tool.";
 
 const closingProcedureId = "closing";

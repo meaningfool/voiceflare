@@ -16,9 +16,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
-import type { StoredRuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
-import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
-import { createTestLabD1Database } from "../../shared/testing/d1.ts";
+import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
+import { createTestLabD1Database, type D1DatabaseCapability } from "../../shared/testing/d1.ts";
 import { buildLabBundle, type LabBundle } from "../../shared/testing/labBundle.ts";
 import {
   PlatformSocket,
@@ -401,7 +400,7 @@ type Application = Readonly<{
   start(variant: Variant, attempt: string): Promise<string>;
   mediaReady(runId: string): string;
   stop(runId: string): Readonly<{ url: string; body: Readonly<{ endReason: string }> }>;
-  result(variant: Variant, runId: string): Promise<StoredRuntimeTerminalResult | null>;
+  result(variant: Variant, runId: string): Promise<RuntimeTerminalResult | null>;
   transcript(variant: Variant, runId: string): Promise<(typeof transcriptSchema)["Type"] | null>;
 }>;
 

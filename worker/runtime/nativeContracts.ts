@@ -7,7 +7,7 @@ import type { RuntimeLanguage, RuntimeReasoningEffort } from "../shared/contract
 type ReasoningEffort = RuntimeReasoningEffort;
 
 /** JSON as an execution's settings hold it. */
-export type ExecutionSettingsJson =
+type ExecutionSettingsJson =
   | string
   | number
   | boolean

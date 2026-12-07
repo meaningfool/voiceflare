@@ -17,7 +17,7 @@ import { RuntimeRefused, type LabRuntimeMethods } from "./shared/contracts/runti
  * implement and call (`worker/runtimeHost.ts`); this module names them alone, so the projects that
  * read the class do not compile the host.
  */
-export type RunControllerMethodName =
+type RunControllerMethodName =
   | "startRun"
   | "continueConnection"
   | "stopRun"

@@ -8,10 +8,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { localStageEnvironment, stackAssets } from "./environment.ts";
+import { localStageEnvironment } from "./environment.ts";
 import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 
 const checkout = fileURLToPath(new URL("..", import.meta.url));
+
+/** The asset directory Lab serves (stack/lab.ts), and the script that builds it. */
+const stackAssets = { directory: "dist/lab/client", build: "build" } as const;
 
 // `pnpm check` builds them first, with `pnpm build`.
 if (!existsSync(join(checkout, stackAssets.directory)))

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
 import { runLab } from "../testing/labDatabase.ts";
-import { createProviderLedInput } from "../../../src/apps/lab/data/conversationPresets.ts";
+import { providerLedInputBuilder } from "../../../src/apps/lab/data/conversationPresets.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "../../shared/testing/d1.ts";
 import { createLabRun, getLabRun, persistLabRunTranscriptSnapshot } from "./labD1.ts";
@@ -24,6 +24,22 @@ import {
   RuntimeRefused,
   type RequiredStopAcknowledgement,
 } from "../../shared/contracts/runtime.ts";
+
+/** The input the Lab page builds from its form (`providerLedInputBuilder`). */
+const labInput = (
+  instructions: string,
+  finishToolDescription?: string,
+  maxDurationMs = 300_000,
+  maximumClosingDurationMs?: number,
+  farewell?: string,
+) =>
+  providerLedInputBuilder.build({
+    instructions,
+    finishToolDescription,
+    maxDurationMs,
+    maximumClosingDurationMs,
+    farewell,
+  });
 
 let database: TestD1DatabaseHandle;
 
@@ -283,7 +299,7 @@ describe("Lab authoritative startup and canonical result receipts", () => {
           selection: providerLedRealtimeSelection,
           profile: "realtime-v1",
           connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-          agentInput: createProviderLedInput("Lab prompt"),
+          agentInput: labInput("Lab prompt"),
         }),
       }),
       env,

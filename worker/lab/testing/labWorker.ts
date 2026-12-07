@@ -3,26 +3,28 @@
 // (worker/lab/labDeliveries.ts, worker/runtimeLabDelivery.ts). A test gives Runtime's binding as
 // Lab holds it, such as a fake Runtime's (worker/runtime/testing/fakeRuntime.ts).
 import { Effect } from "effect";
-import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpEffect from "effect/http/HttpEffect";
 import type * as Schema from "effect/Schema";
 import { labStub } from "../../runtime/testing/applicationCallbacks.ts";
 import { deliveryAnswer, type DeliveryAnswer } from "../../runtime/testing/deliveryAnswer.ts";
 import { overTheBridge } from "../../runtime/testing/rpcBridge.ts";
 import type { LabMethods, LabRefused } from "../../shared/contracts/lab.ts";
 import type { LabRuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
-import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
+import type { D1DatabaseCapability } from "../../shared/testing/d1.ts";
 import type { StructuredLogSink } from "../../shared/structuredLog.ts";
-import { labRouterConfig, labRoutes } from "../labApi.ts";
+import { labHttp } from "../labApi.ts";
 import { labDeliveries } from "../labDeliveries.ts";
 import {
   LabStartupDeadlineUnavailable,
   type LabEnvironmentCapabilities,
   type LabFetchBinding,
-  type LabStartupDeadlines,
 } from "../types.ts";
 import { requestLabRequiredStop } from "../labRuntimeClient.ts";
 import { processLabStartupWork } from "../labStartupWork.ts";
 import { labSqlOver, runLab, sqlClientOver } from "./labDatabase.ts";
+
+/** Lab's Runs' startup deadlines, as Lab's routes call them. */
+type LabStartupDeadlines = NonNullable<LabEnvironmentCapabilities["LAB_STARTUP_DEADLINE"]>;
 
 /** A startup deadline as a test gives it: Lab's own, or one object per Run as Lab's earlier code. */
 type TestStartupDeadlines =
@@ -82,20 +84,19 @@ const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilities => 
 
 type Mutable<Value> = { -readonly [Field in keyof Value]: Value[Field] };
 
-/** Lab's HTTP API, answering one request with a test's environment. */
+/**
+ * Lab's HTTP handler, as its Worker serves it (`labHttp`), answering one request with a test's
+ * environment.
+ */
 export const labWorkerTestHarness = {
-  async fetch(request: Request, env: TestLabEnvironment): Promise<Response> {
-    const { handler, dispose } = HttpRouter.toWebHandler(labRoutes(labEnvironment(env)), {
-      routerConfig: labRouterConfig,
-      disableLogger: true,
-    });
-
-    try {
-      return await handler(request);
-    } finally {
-      await dispose();
-    }
-  },
+  fetch: (request: Request, env: TestLabEnvironment): Promise<Response> =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(labHttp(labEnvironment(env)), (handle) =>
+          Effect.promise(() => HttpEffect.toWebHandler(handle)(request)),
+        ),
+      ),
+    ),
 };
 
 /** Lab's methods as Runtime's typed stub reaches them, over a test database. */

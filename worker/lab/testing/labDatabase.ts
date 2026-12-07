@@ -6,7 +6,7 @@
 import { Effect, Layer, Stream } from "effect";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import { SqlClient, SqlError, Statement, type SqlConnection } from "effect/sql";
-import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
+import type { D1DatabaseCapability } from "../../shared/testing/d1.ts";
 
 /**
  * One connection over a test database: each statement prepared, bound and read with `all()`, and a

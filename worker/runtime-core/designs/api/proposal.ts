@@ -47,10 +47,6 @@ export function requestClose(farewell: Farewell): ProposalOf<never> {
   return { kind: "request", request: { kind: "close", farewell } };
 }
 
-export function requestFail(cause: string): ProposalOf<never> {
-  return { kind: "request", request: { kind: "fail", cause } };
-}
-
 /** What a design declared that the check of its proposals depends on: its timer type. */
 export type ProposalRules = Readonly<{ timers: Schema.Codec<unknown, unknown> }>;
 

@@ -36,17 +36,14 @@
 import { Arbitrary, Effect, Match, Schema } from "effect";
 import {
   isRuntimeEndReason,
-  isRuntimeTerminalOutcome,
+  runtimeTerminalOutcomes,
 } from "../../shared/runtimeControllerCallback.ts";
 import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
-import type {
-  RealtimeCommand,
-  RealtimeRaw,
-  ResponseStatus,
-} from "../executions/realtime/messages.ts";
+import type { ResponseStatus } from "../executions/realtime/fakeDrivers.testing.ts";
+import type { RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { TranscriptEntry } from "../record/record.ts";
@@ -1067,7 +1064,7 @@ export const invariants: readonly Invariant[] = [
         if (!isRuntimeEndReason(end.reason))
           return `${where}: ${String(end.reason)} is not one of the delivered end reasons`;
 
-        if (!isRuntimeTerminalOutcome(end.outcome))
+        if (!runtimeTerminalOutcomes.some((outcome) => outcome === end.outcome))
           return `${where}: ${String(end.outcome)} is not one of the delivered outcomes`;
         const first = before.lifecycle.end;
 

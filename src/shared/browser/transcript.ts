@@ -50,7 +50,7 @@ export function getOrderedTranscriptTurns(
   }));
 }
 
-export function formatDuration(startedAt: number, completedAt: number): string {
+function formatDuration(startedAt: number, completedAt: number): string {
   const durationMs = Math.max(0, completedAt - startedAt);
   const totalSeconds = Math.round(durationMs / 1000);
   const minutes = Math.floor(totalSeconds / 60);

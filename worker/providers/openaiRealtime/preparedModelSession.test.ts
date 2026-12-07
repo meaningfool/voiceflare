@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { PreparedConversationNode } from "../../runtime/nodeContentContracts.ts";
-import type { ExecutionSettingsJson as ConversationCallbackJson } from "../../runtime/nativeContracts.ts";
+import type { ExecutionSettingsPreparation } from "../../runtime/nativeContracts.ts";
 import type { RealtimeExecutionSettings } from "./settings.ts";
-import { preparedSession } from "./testing/preparedSession.ts";
+import { preparedSession, type PreparedConversationNode } from "./testing/preparedSession.ts";
 import {
   decodeRealtimeSessionSettings,
   prepareRealtimeSettings,
@@ -204,7 +203,7 @@ describe("PreparedModelSession", () => {
       truncation: "disabled",
     } as const;
 
-    const prepare = (requested: ConversationCallbackJson) => () =>
+    const prepare = (requested: ExecutionSettingsPreparation["requested"]) => () =>
       prepareRealtimeSettings({ reasoningEffort: null, requested });
 
     expect(prepare(settings)).not.toThrow();

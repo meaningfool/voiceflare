@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { hashInterviewPromptContent } from "./data/interviewPrompt";
 import { createLabPromptStore } from "./labPrompts";
 import { createFetchRecorder } from "./testing/fetchRecorder";
 import { sentRequest } from "./testing/sentRequest";
@@ -46,7 +45,11 @@ describe("Interview Lab prompts", () => {
       lab.fetchImpl,
     ).listLabPrompts();
     expect(prompts[0]?.content).toBe(content);
-    expect(prompts[0]?.provenance.contentHash).toBe(hashInterviewPromptContent(content));
+    // FNV-1a, 64-bit, of the content trimmed: "First line\n\nLast line".
+    expect(prompts[0]?.provenance).toEqual({
+      promptId: "saved",
+      contentHash: "fnv1a64:4ff476704a9c0cd5",
+    });
     await expect(sentRequest(lab.calls[0])).resolves.toEqual({
       url: "https://lab.example/_api/prompts",
       method: "GET",

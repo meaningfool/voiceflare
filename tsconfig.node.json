@@ -6,6 +6,7 @@
   },
   "include": [
     "worker/runtime-core/host/diagnosticPage.ts",
+    "worker/runtime-core/host/diagnosticPage.testing.ts",
     "worker/shared/contracts/conversationSelection.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/resultWarnings.ts",
@@ -30,6 +31,7 @@
     "stack/stages.ts",
     "stack/stageVariables.ts",
     "stack/description.ts",
+    "tests/freePort.ts",
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",

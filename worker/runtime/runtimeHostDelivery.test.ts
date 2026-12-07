@@ -4,9 +4,8 @@ import { TestClock } from "effect/testing";
 import { createRuntimeHostDelivery } from "../runtimeHostDelivery.ts";
 import {
   decodeRetainedDeliveryTarget,
-  decodeRuntimeDeliveryTarget,
+  type RuntimeDeliveryTarget,
 } from "../shared/contracts/runtimeDelivery.ts";
-import type { RuntimeDeliveryTarget } from "../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeTerminalResult } from "../shared/contracts/runtimeTerminalResult.ts";
 import {
   runtimeTranscriptUpdatedCallbackType,
@@ -209,22 +208,13 @@ describe("host-owned Runtime delivery targets", () => {
     }),
   );
 
-  it("rejects missing, mistyped, extra and inherited target properties at the real target decoder", () => {
-    const inherited = { context: target.context };
-    Object.setPrototypeOf(inherited, { integration: "test" });
-
-    for (const value of [
-      { context: {} },
-      { integration: 42, context: {} },
-      { integration: "test", context: {}, extra: true },
-      inherited,
-    ]) {
-      expect(() => decodeRuntimeDeliveryTarget(value)).toThrow();
-    }
-
-    expect(() =>
-      decodeRetainedDeliveryTarget('{"integration":"test","context":null,"extra":true}'),
-    ).toThrow();
+  it("rejects missing, mistyped and extra properties of a retained target", () => {
+    for (const json of [
+      '{"context":{}}',
+      '{"integration":42,"context":{}}',
+      '{"integration":"test","context":null,"extra":true}',
+    ])
+      expect(() => decodeRetainedDeliveryTarget(json)).toThrow();
   });
 
   it.effect("refuses a delivery for another Run without calling either application", () =>

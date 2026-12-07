@@ -30,7 +30,8 @@ export class ApplicationRefused extends Data.TaggedError("ApplicationRefused")<{
 
 /**
  * The application gave no answer: the call failed as the platform raised it, or the delivery had
- * nowhere to go. The cause is what Runtime's delivery classifies (`decodeTransportFailure`).
+ * nowhere to go. The cause is what Runtime's delivery classifies
+ * (`worker/runtime-core/host/delivery.ts`).
  */
 export class ApplicationUnanswered extends Data.TaggedError("ApplicationUnanswered")<{
   readonly cause: unknown;

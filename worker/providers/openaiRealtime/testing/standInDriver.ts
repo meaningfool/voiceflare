@@ -28,12 +28,8 @@
 import { Clock, Effect, Option, Schema } from "effect";
 import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
 import { applicationStartupBudgetMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
-import type {
-  ProviderSocketEvent,
-  ProviderWebSocket,
-  RealtimeDriverLayer,
-} from "../openaiRealtimeDriver.ts";
-import { realtimeTestDriver } from "./testDriver.ts";
+import type { ProviderWebSocket, RealtimeDriverLayer } from "../openaiRealtimeDriver.ts";
+import { realtimeTestDriver, type ProviderSocketEvent } from "./testDriver.ts";
 
 /** The stand-in's answer to the browser's offer: a session description with no media. */
 const standInAnswerSdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=realtime-stand-in\r\nt=0 0\r\n";

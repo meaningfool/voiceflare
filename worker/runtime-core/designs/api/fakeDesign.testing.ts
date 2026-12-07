@@ -10,16 +10,14 @@
 import {
   propose,
   requestClose,
-  requestFail,
   Schema,
   type Design,
   type DesignEvent,
-  type DesignStep,
   type Farewell,
   type Frozen,
-  type Move,
   type View,
 } from "./design.ts";
+import type { MoveOf } from "./proposal.ts";
 
 export type FakeInput = Readonly<{
   steps: readonly string[];
@@ -48,6 +46,9 @@ type FakeState = Readonly<{ step: number; turns: number; broken: boolean }>;
 export const FakeTimer = Schema.TaggedUnion({ Nudge: {} });
 
 type FakeTimer = typeof FakeTimer.Type;
+
+/** What the fake answers an event with: its next state and its proposal. */
+type FakeStep = ReturnType<Design<FakeState, FakeInput, FakeTimer>["on"]>;
 
 const fakeInputSchema = Schema.Struct({
   steps: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
@@ -94,7 +95,7 @@ function answer(
   event: DesignEvent<FakeTimer>,
   input: Frozen<FakeInput>,
   behavior: FakeBehavior,
-): DesignStep<FakeState, FakeTimer> {
+): FakeStep {
   switch (event.kind) {
     case "tool_call": {
       if (event.name !== "next_question") return { state, proposal: propose() };
@@ -114,7 +115,10 @@ function answer(
         case "close":
           return { state, proposal: requestClose(farewellOf(input)) };
         case "fail":
-          return { state, proposal: requestFail("fake_gave_up") };
+          return {
+            state,
+            proposal: { kind: "request", request: { kind: "fail", cause: "fake_gave_up" } },
+          };
         case "speak":
           return { state, proposal: propose({ kind: "speak" }) };
       }
@@ -122,7 +126,7 @@ function answer(
     // The switch above answers every behavior.
     case "participant_turn_ended": {
       const turns = state.turns + 1;
-      const moves: Move<FakeTimer>[] = [];
+      const moves: MoveOf<FakeTimer>[] = [];
 
       if (behavior.nudgeAfterMs !== null)
         moves.push({
@@ -144,7 +148,7 @@ function answer(
       };
     case "timer_fired":
       return FakeTimer.match(event.timer.body, {
-        Nudge: () => ({ state, proposal: propose<Move<FakeTimer>>({ kind: "speak" }) }),
+        Nudge: () => ({ state, proposal: propose<MoveOf<FakeTimer>>({ kind: "speak" }) }),
       });
     case "output_ended":
     case "output_started":
@@ -156,7 +160,7 @@ function misbehave(
   state: FakeState,
   kind: NonNullable<FakeBehavior["fault"]>["kind"],
   input: Frozen<FakeInput>,
-): DesignStep<FakeState, FakeTimer> {
+): FakeStep {
   switch (kind) {
     case "throw":
       throw new Error("fake design threw");

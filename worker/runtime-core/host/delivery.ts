@@ -63,8 +63,6 @@ const FailureFields = Schema.Struct({
   retryable: Schema.optional(Schema.Boolean),
 });
 
-const decodeFailureFields = Schema.decodeUnknownSync(FailureFields);
-
 const readFailureFields = Schema.decodeUnknownOption(FailureFields);
 
 /** What a failure's fields say: its message, and whether the receiver may be tried again. */
@@ -76,16 +74,6 @@ const fromFields = (failure: typeof FailureFields.Type): TransportFailure => ({
   // An overloaded receiver gets D27's retries; only an explicit `retryable: false` is final.
   permanent: failure.overloaded !== true && failure.retryable === false,
 });
-
-/**
- * A failure to reach the receiver, as the platform throws it: an `Error` whose own properties
- * may carry Cloudflare's `overloaded` and `retryable`. Anything else is a failure with nothing
- * more to say, which counts as temporary. A thrown value that is not an object,
- * or whose fields are not of these types, throws.
- */
-export function decodeTransportFailure(cause: unknown): TransportFailure {
-  return fromFields(decodeFailureFields(cause));
-}
 
 class CallbackTimedOut extends Data.TaggedError("CallbackTimedOut") {}
 
@@ -115,7 +103,7 @@ const decodeReceipt = Schema.decodeUnknownSync(
  * A receiver's acknowledgement: one of the
  * receipts above, or refused: an answer that holds neither throws.
  */
-export function decodeCallbackReceipt(answer: unknown) {
+function decodeCallbackReceipt(answer: unknown) {
   const receipt = decodeReceipt(answer);
 
   return "version" in receipt
@@ -239,7 +227,12 @@ function callback<Callback extends "recordTranscript" | "completeRun">(
   );
 }
 
-/** A failure to reach the receiver, temporary when it says nothing more. */
+/**
+ * A failure to reach the receiver, as the platform throws it: an `Error` whose own properties
+ * may carry Cloudflare's `overloaded` and `retryable`. Anything else, a thrown value that is not an
+ * object or whose fields are not of these types, is a failure with nothing more to say, which
+ * counts as temporary.
+ */
 function transportFailure(cause: unknown): TransportFailure {
   return Option.match(readFailureFields(cause), {
     onNone: () => ({ message: "callback_failed", permanent: false }),

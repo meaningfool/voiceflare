@@ -7,7 +7,8 @@ import type { ApplicationCallbacks } from "../applicationCallbacks.ts";
 import { labCallbacks } from "../../runtimeLabDelivery.ts";
 import type { ApplicationBindings } from "../../runtimeHostDelivery.ts";
 import { LabRefused, type LabMethods } from "../../shared/contracts/lab.ts";
-import type { RpcBinding, RpcClient } from "../../shared/contracts/runtime.ts";
+import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
+import type { RpcClient } from "../../shared/contracts/runtime.ts";
 
 /** Lab's typed RPC stub over a plain service binding, reviving its refusals. */
 export const labStub = (binding: RpcBinding<LabMethods>): RpcClient<LabMethods> =>

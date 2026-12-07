@@ -8,17 +8,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import type {
-  ProviderSocketEvent,
-  ProviderWebSocket,
-} from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
-import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
+import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+import {
+  realtimeTestDriver,
+  type ProviderSocketEvent,
+} from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
-import { hostedRealtime } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./realtimeHost.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery } from "./services.ts";
@@ -106,7 +106,7 @@ describe("R12 · Realtime's side connection, under the host's clock", () => {
         const layer = hostLayer(
           memoryHostState(),
           { OPENAI_API_KEY: "test-key" },
-          declareRuntime({ "provider-led": [hostedRealtime] }),
+          declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] }),
           { driver, delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
 

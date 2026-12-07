@@ -5,12 +5,14 @@ import { TestClock } from "effect/testing";
 import {
   openAiRealtimeDriver,
   RealtimeDriver,
-  type ProviderSidebandAttemptObservation,
-  type RealtimeCallRequest,
-  type RealtimeHangupRequest,
   type RealtimeProviderDriver,
   type RealtimeSidebandRequest,
 } from "./openaiRealtimeDriver.ts";
+import type {
+  ProviderSidebandAttemptObservation,
+  RealtimeCallRequest,
+  RealtimeHangupRequest,
+} from "./testing/testDriver.ts";
 import { heldClock } from "./testing/heldClock.ts";
 import { prepareRealtimeSettings, type ReasoningEffort } from "./preparedModelSession.ts";
 import { preparedSession as composeSession } from "./testing/preparedSession.ts";

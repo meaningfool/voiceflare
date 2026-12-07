@@ -29,7 +29,7 @@ export { Schema };
  */
 export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 
-export { propose, proposalProblems, requestClose, requestFail, type Farewell } from "./proposal.ts";
+export { propose, proposalProblems, requestClose, type Farewell } from "./proposal.ts";
 
 /** A tool the view offers the model: its name, and its description from the design's input. */
 type ToolOffer = Readonly<{ name: string; description: string }>;
@@ -41,9 +41,9 @@ export type View = Readonly<{
   tools: readonly ToolOffer[];
 }>;
 
-export type Move<Timer = never> = MoveOf<Timer>;
+type Move<Timer = never> = MoveOf<Timer>;
 
-export type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
+type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
 
 /** The events a Design may hear (R5); lifecycle events are not among them. */
 export type DesignEvent<Timer = never> =
@@ -109,7 +109,7 @@ type DesignStart<State, Timer> = Readonly<{
   opening: readonly Move<Timer>[];
 }>;
 
-export type DesignStep<State, Timer> = Readonly<{ state: State; proposal: Proposal<Timer> }>;
+type DesignStep<State, Timer> = Readonly<{ state: State; proposal: Proposal<Timer> }>;
 
 export interface Design<State, Input, Timer = never> {
   readonly name: string;

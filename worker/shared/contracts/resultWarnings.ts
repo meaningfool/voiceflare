@@ -5,7 +5,7 @@ import { Schema } from "effect";
  * execution. A warning that only one execution can produce is that execution's, declared next to
  * its code and shown in Runtime's catalog for each combination, as its usage is.
  */
-export const runtimeWarnings = Object.freeze([
+const runtimeWarnings = Object.freeze([
   "ambiguous_final_activity",
   "final_input_may_be_incomplete",
   "participant_transcription_failed",

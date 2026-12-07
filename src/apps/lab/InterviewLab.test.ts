@@ -19,7 +19,6 @@ import type {
 } from "./interviewClient";
 import type {
   LabRealtimeClient,
-  LabRealtimeClientConfig,
   LabRealtimeClientStartRequest,
 } from "./realtimeClient/labRealtimeClient";
 import { createWorkerLabRunStore, type LabRunDetail, type LabRunStore } from "./data/labRunStore";
@@ -1996,7 +1995,7 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
 }
 
 function createControllableLabRealtimeClient<
-  Config extends LabInterviewConfig = LabRealtimeClientConfig,
+  Config extends LabInterviewConfig = LabRealtimeClientStartRequest["runtimeConfig"],
 >() {
   let statusListener: LabInterviewStartRequest<Config>["onStatus"];
 

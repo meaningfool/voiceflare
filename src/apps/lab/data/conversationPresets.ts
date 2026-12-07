@@ -11,7 +11,7 @@ function complete(text: string | undefined): text is string {
  * description, the duration and the closing's cap, and the farewell when it is not blank. A blank
  * farewell means none: the closing then speaks nothing of its own.
  */
-export function createProviderLedInput(
+function createProviderLedInput(
   instructions: string | undefined,
   finishToolDescription: string | undefined = defaultFinishToolDescription,
   durationMs = 300_000,

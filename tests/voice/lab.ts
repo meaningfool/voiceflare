@@ -11,10 +11,8 @@ import type {
 } from "@meaningfool/browser-audio-testkit";
 import type { Page } from "@playwright/test";
 import { Schema } from "effect";
-import {
-  diagnosticPageSchema,
-  type DiagnosticRow,
-} from "../../worker/runtime-core/host/diagnosticPage.ts";
+import type { DiagnosticRow } from "../../worker/runtime-core/host/diagnosticPage.ts";
+import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticPage.testing.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";

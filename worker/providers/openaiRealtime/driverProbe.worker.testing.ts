@@ -10,7 +10,8 @@
 //   given.
 import { Effect } from "effect";
 import { prepareRealtimeSettings } from "./preparedModelSession.ts";
-import type { ProviderSocketEvent, RealtimeProviderDriver } from "./openaiRealtimeDriver.ts";
+import type { RealtimeProviderDriver } from "./openaiRealtimeDriver.ts";
+import type { ProviderSocketEvent } from "./testing/testDriver.ts";
 import { preparedSession } from "./testing/preparedSession.ts";
 import { openAiDriverOver } from "./testing/testDriver.ts";
 

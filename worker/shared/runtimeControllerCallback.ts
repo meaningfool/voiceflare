@@ -7,10 +7,8 @@ import type {
 } from "./runtimeTranscriptSnapshot.ts";
 
 export type {
-  RuntimeTranscript,
   RuntimeTranscriptSnapshot,
   RuntimeTranscriptSnapshotRef,
-  RuntimeTranscriptTurn,
 } from "./runtimeTranscriptSnapshot.ts";
 
 export const runtimeTranscriptUpdatedCallbackType = "runtimeTranscriptUpdated";
@@ -72,7 +70,6 @@ type TranscriptPayloadOptions = Readonly<{
   requireTranscriptTurns?: boolean;
 }>;
 
-const runtimeTerminalOutcomeSchema = Schema.Literals(runtimeTerminalOutcomes);
 const runtimeEndReasonSchema = Schema.Literals(runtimeEndReasons);
 
 const runtimeCallbackRunIdSchema = Schema.String.check(
@@ -137,9 +134,6 @@ const runtimeTranscriptUpdatedCallbackSchema = Schema.Struct({
   runId: runtimeCallbackRunIdSchema,
   snapshot: runtimeTranscriptSnapshotSchema,
 });
-
-export const isRuntimeTerminalOutcome: (value: unknown) => value is RuntimeTerminalOutcome =
-  Schema.is(runtimeTerminalOutcomeSchema);
 
 export const isRuntimeEndReason: (value: unknown) => value is RuntimeEndReason =
   Schema.is(runtimeEndReasonSchema);

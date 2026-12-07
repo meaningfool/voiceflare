@@ -136,7 +136,7 @@ export type RecordFact =
   | (Readonly<{ kind: "final_input" }> & FinalInput);
 
 /** An output cut in this pass, with the step it was created in and the text it submitted. */
-export type CutFact = Readonly<{ outputId: string; step: string; text: string }>;
+type CutFact = Readonly<{ outputId: string; step: string; text: string }>;
 
 export type RecordInput = Readonly<{
   fact: RecordFact | null;

@@ -96,7 +96,7 @@ export type Act<Command> = Readonly<{
 
 type StageId = "S1" | "S2" | "S3" | "S4" | "S5";
 
-export type PassReport = Readonly<{
+type PassReport = Readonly<{
   event: RouteKey | null;
   stages: readonly StageId[];
   fault: DesignFault | null;

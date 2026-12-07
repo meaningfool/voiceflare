@@ -2,12 +2,31 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { URL as NodeUrl } from "node:url";
 
-import type {
-  D1DatabaseCapability,
-  D1PreparedStatementCapability,
-  D1RowsResultCapability,
-  D1RunResultCapability,
-} from "../persistence/runDiagnosticsD1.ts";
+/**
+ * The D1 capabilities the test databases implement, which test support writes through. The
+ * Workers themselves read their databases through Effect SQL.
+ */
+type D1RunResultCapability = Readonly<{
+  success?: boolean;
+  meta?: Readonly<Record<string, unknown>>;
+}>;
+
+type D1RowsResultCapability = Readonly<{
+  results: readonly Readonly<Record<string, unknown>>[];
+  success?: boolean;
+  meta?: Readonly<Record<string, unknown>>;
+}>;
+
+export interface D1PreparedStatementCapability {
+  bind(...values: unknown[]): D1PreparedStatementCapability;
+  run(): Promise<D1RunResultCapability>;
+  all(): Promise<D1RowsResultCapability>;
+  first(): Promise<Readonly<Record<string, unknown>> | null>;
+}
+
+export interface D1DatabaseCapability {
+  prepare(query: string): D1PreparedStatementCapability;
+}
 
 type BeforeRun = (
   input: Readonly<{ params: readonly unknown[]; sql: string }>,

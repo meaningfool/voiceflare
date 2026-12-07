@@ -20,7 +20,7 @@ export function createInterviewPromptProvenance({
   };
 }
 
-export function hashInterviewPromptContent(content: string): string {
+function hashInterviewPromptContent(content: string): string {
   let hash = fnv1a64Offset;
 
   for (const byte of new TextEncoder().encode(content.trim())) {

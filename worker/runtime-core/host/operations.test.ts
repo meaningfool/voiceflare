@@ -21,7 +21,7 @@ import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost, type OpenHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import type { RunControllerMethods } from "./operations.ts";
-import { hostedRealtime } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./realtimeHost.ts";
 import { HostDelivery } from "./services.ts";
 
 const runId = "run-1";
@@ -86,7 +86,7 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery()) =>
       hostLayer(
         memoryHostState(),
         { OPENAI_API_KEY: "test-key" },
-        declareRuntime({ "provider-led": [hostedRealtime] }),
+        declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] }),
         {
           driver,
           delivery: Layer.succeed(HostDelivery, delivery),

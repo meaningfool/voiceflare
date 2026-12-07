@@ -40,7 +40,7 @@ export type ClockRequest =
   | Readonly<{ kind: "set"; timer: PerformerTimerValue; at: number }>
   | Readonly<{ kind: "clear"; timerId: string }>;
 
-export type Translation<Raw, Command> = Readonly<{
+type Translation<Raw, Command> = Readonly<{
   performer: Performer<Raw, Command>;
   /** One raw message may hold several events; the pass takes one per pass. */
   events: readonly DriverEvent[];
@@ -60,7 +60,7 @@ export type CarryOutInput = Readonly<{
 /** An output Carry out cut in this pass, with the text it had submitted, for the Record (X3). */
 export type CutOutput = Readonly<{ outputId: string; step: string; text: string }>;
 
-export type CarryOut<Raw, Command> = Readonly<{
+type CarryOut<Raw, Command> = Readonly<{
   performer: Performer<Raw, Command>;
   commands: readonly Command[];
   clock: readonly ClockRequest[];

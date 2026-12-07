@@ -2,12 +2,9 @@ import type { ConversationSelection } from "../contracts/conversationSelection.t
 import type { RuntimeConnectionExchange } from "../contracts/runtimeConnection.ts";
 import type { RuntimeDeliveryTarget } from "../contracts/runtimeDelivery.ts";
 import {
-  parseInterviewExecution,
   parseRuntimeStartRequest,
-  type ExecutionSettings,
   type InterviewExecution,
   type RuntimeDiagnosticsContext,
-  type RuntimeInterruption,
   type RuntimeLanguage,
   type RuntimeReasoningEffort,
   type RuntimeStartRequest,
@@ -30,21 +27,10 @@ export type ApplicationRuntimeStartInput = Readonly<{
 /** What Lab's Start names: an application's, with its execution settings, interruption and language. */
 export type LabRuntimeStartInput = ApplicationRuntimeStartInput &
   Readonly<{
-    executionSettings?: ExecutionSettings;
-    interruption?: RuntimeInterruption;
+    executionSettings?: RuntimeStartRequest["executionSettings"];
+    interruption?: RuntimeStartRequest["interruption"];
     language?: RuntimeLanguage;
   }>;
-
-/** The execution carrying `agentInput`, read as the Start's ingress reads it. */
-export function buildConfiguredInterviewExecution(
-  input: Readonly<{ agentInput: InterviewExecution["agentInput"] }>,
-): InterviewExecution {
-  const parsed = parseInterviewExecution({ agentInput: input.agentInput });
-
-  if (parsed === null) throw new Error("invalid_configured_interview");
-
-  return parsed;
-}
 
 /** An application's Start, as the Start's ingress accepts it; a refused one throws its error. */
 export function buildApplicationRuntimeStartRequest(
@@ -63,7 +49,7 @@ function buildRuntimeStartRequest(input: LabRuntimeStartInput): RuntimeStartRequ
   const candidate = Object.fromEntries(
     Object.entries({
       ...fields,
-      execution: buildConfiguredInterviewExecution({ agentInput }),
+      execution: { agentInput },
     }).filter(([, value]) => value !== undefined),
   );
   const parsed = parseRuntimeStartRequest(candidate);

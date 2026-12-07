@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   decodeRuntimeTranscriptUpdatedCallback,
   isRuntimeEndReason,
-  isRuntimeTerminalOutcome,
   isRuntimeTranscriptPayload,
+  runtimeTerminalOutcomes,
   runtimeTranscriptUpdatedCallbackType,
   type RuntimeTranscriptPayload,
-  type RuntimeTranscriptTurn,
 } from "./runtimeControllerCallback.ts";
+import type { RuntimeTranscriptTurn } from "./runtimeTranscriptSnapshot.ts";
 
 function checkStrictTranscriptNarrowing(value: RuntimeTranscriptPayload): void {
   if (isRuntimeTranscriptPayload(value, { requireTranscriptTurns: true })) {
@@ -20,8 +20,7 @@ void checkStrictTranscriptNarrowing;
 
 describe("Runtime Controller protocol contracts", () => {
   it("validates the shared terminal outcome and end-reason vocabulary", () => {
-    for (const outcome of ["ended", "failed"]) expect(isRuntimeTerminalOutcome(outcome)).toBe(true);
-    expect(isRuntimeTerminalOutcome("completed")).toBe(false);
+    expect(runtimeTerminalOutcomes).toEqual(["ended", "failed"]);
 
     for (const reason of [
       "participant_stopped",

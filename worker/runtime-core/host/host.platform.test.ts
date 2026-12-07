@@ -27,20 +27,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
-import { diagnosticPageSchema, type DiagnosticRow } from "./diagnosticPage.ts";
+import type { DiagnosticRow } from "./diagnosticPage.ts";
+import { diagnosticPageSchema } from "./diagnosticPage.testing.ts";
 import type {
   RuntimeDiagnosticsContext,
   RuntimeLanguage,
 } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 import { RuntimeRefused, type LabRuntimeMethods } from "../../shared/contracts/runtime.ts";
-import {
-  completedResultSchema,
-  runtimeUsageAggregateSchema,
-} from "../../shared/contracts/runtimeTerminalResult.ts";
+import { runtimeTerminalResultSchema } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
-import { hostDiagnostics } from "./diagnosticCatalog.ts";
-import { liveEventNames } from "./outward.ts";
+import { hostDiagnostics } from "./hostDiagnostics.ts";
+import type { LiveEventName } from "./outward.ts";
 import { providerLedDiagnostics } from "../../shared/contracts/conversationRecords.ts";
 import { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
 import type { RealtimeExecutionSettings } from "../../providers/openaiRealtime/settings.ts";
@@ -1642,14 +1640,29 @@ async function attemptsAfterFreeze(runId: string) {
 
 type Delivered = (typeof evidenceSchema)["Type"]["deliveries"][number];
 
+/** The live events the stream declares, which the compiler holds to Runtime's list. */
+const declaredLiveEvents = {
+  "session.provider_event": true,
+  "session.connected": true,
+  "session.control_sent": true,
+  "session.failed": true,
+  "session.closed": true,
+  "runtime.conversation_state": true,
+  "runtime.ending": true,
+  "runtime.controller_completed": true,
+} satisfies Record<LiveEventName, true>;
+
 /** A decode in the delivered format, which refuses a field it does not name. */
 const strictly = <S extends Schema.Decoder<unknown>>(schema: S) =>
   Schema.decodeUnknownSync(schema, { onExcessProperty: "error" });
 
-/** A delivered body without its usage, which is checked against its own format apart. */
+/**
+ * A delivered result without its usage. The whole result, its usage included, is checked against
+ * the result format first.
+ */
 function withoutUsage(body: Delivered["body"]) {
-  const { runtimeUsage, ...rest } = body;
-  expect(() => strictly(runtimeUsageAggregateSchema)(runtimeUsage)).not.toThrow();
+  expect(() => strictly(runtimeTerminalResultSchema)(body)).not.toThrow();
+  const { runtimeUsage: _usage, ...rest } = body;
 
   return rest;
 }
@@ -1729,7 +1742,9 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
         },
       },
     ]);
-    expect(() => strictly(completedResultSchema)(delivered[1]?.body)).not.toThrow();
+    expect(strictly(runtimeTerminalResultSchema)(delivered[1]?.body)).toMatchObject({
+      outcome: "completed",
+    });
     expect((await storedLifecycle(runId)).delivery).toMatchObject({
       status: "delivered",
       attempts: 1,
@@ -2003,7 +2018,7 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
 
     const stream = readEvents(await events);
     const names = stream.map(({ name }) => name);
-    const declared: readonly string[] = liveEventNames;
+    const declared: readonly string[] = Object.keys(declaredLiveEvents);
     expect(names.filter((name) => !declared.includes(name))).toEqual([]);
     expect(new Set(names)).toEqual(
       new Set([

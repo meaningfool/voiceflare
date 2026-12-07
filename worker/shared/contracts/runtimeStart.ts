@@ -82,10 +82,6 @@ export type InterviewExecution = typeof interviewExecutionSchema.Type;
 
 export type RuntimeReasoningEffort = typeof reasoningEffortSchema.Type;
 
-export type ExecutionSettings = typeof executionSettingsSchema.Type;
-
-export type RuntimeInterruption = typeof interruptionSchema.Type;
-
 export type RuntimeLanguage = typeof languageSchema.Type;
 
 export type RuntimeDiagnosticsContext = typeof runtimeDiagnosticsContextSchema.Type;
@@ -132,11 +128,6 @@ function languageRefusal<Value>(value: Value): RuntimeLanguageRefusal {
     ? `unsupported_language:${value}`
     : "invalid_language";
 }
-
-const decodeInterviewExecution = Schema.decodeUnknownOption(interviewExecutionSchema, strict);
-
-export const parseInterviewExecution = (value: unknown): InterviewExecution | null =>
-  Option.getOrNull(decodeInterviewExecution(value));
 
 /**
  * The Start's objects whose fields must be their own: an inherited field, named by the contract

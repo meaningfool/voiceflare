@@ -54,7 +54,7 @@ const runtimeUsageObservationsSchema = Schema.Array(runtimeUsageObservationSchem
   ),
 );
 
-export const runtimeUsageAggregateSchema = Schema.Struct({
+const runtimeUsageAggregateSchema = Schema.Struct({
   completeness: Schema.Literals(["complete", "incomplete"]),
   observations: runtimeUsageObservationsSchema,
 });
@@ -126,12 +126,6 @@ const currentLiveTerminalResultFields = {
   transcriptIncompleteReasons: Schema.Array(transcriptIncompleteReasonSchema),
 };
 
-const storedLiveTerminalResultFields = {
-  ...liveTerminalResultBaseFields,
-  // Compatibility is confined to application records written before the current callback contract.
-  transcriptIncompleteReasons: Schema.optional(Schema.Array(transcriptIncompleteReasonSchema)),
-};
-
 type LiveResultChecked = Readonly<{
   liveAt: number;
   endedAt: number;
@@ -180,13 +174,11 @@ const interruptedResultSchema = Schema.Struct({
   outcome: Schema.Literal("interrupted"),
 }).check(liveResultChecks);
 
-export const completedResultSchema = Schema.Struct({
+const completedResultSchema = Schema.Struct({
   ...currentLiveTerminalResultFields,
   outcome: Schema.Literal("completed"),
   reason: completedReason,
 }).check(liveResultChecks);
-
-export type CompletedResult = typeof completedResultSchema.Type;
 
 export const runtimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
@@ -203,18 +195,3 @@ const decodeRuntimeTerminalResult = Schema.decodeUnknownOption(
 
 export const parseRuntimeTerminalResult = (value: unknown): RuntimeTerminalResult | null =>
   Option.getOrNull(decodeRuntimeTerminalResult(value));
-
-const storedRuntimeTerminalResultSchema = Schema.Union([
-  failedToStartResultSchema,
-  Schema.Struct({
-    ...storedLiveTerminalResultFields,
-    outcome: Schema.Literal("interrupted"),
-  }).check(liveResultChecks),
-  Schema.Struct({
-    ...storedLiveTerminalResultFields,
-    outcome: Schema.Literal("completed"),
-    reason: completedReason,
-  }).check(liveResultChecks),
-]);
-
-export type StoredRuntimeTerminalResult = typeof storedRuntimeTerminalResultSchema.Type;

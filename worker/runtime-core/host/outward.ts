@@ -25,7 +25,7 @@ import type { DeliveredResult } from "../record/result.ts";
  * the Runtime's live state, ending and completion. Diagnostics never go on the stream; the Run's
  * log keeps them (`diagnosticLog.ts`).
  */
-export const liveEventNames = [
+const liveEventNames = [
   "session.provider_event",
   "session.connected",
   "session.control_sent",

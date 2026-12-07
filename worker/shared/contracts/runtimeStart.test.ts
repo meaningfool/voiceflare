@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import { parseRuntimeStartRequest } from "./runtimeStart";
 import {
-  buildConfiguredInterviewExecution,
   buildLabRuntimeStartRequest,
   buildApplicationRuntimeStartRequest,
   type LabRuntimeStartInput,
@@ -65,6 +64,28 @@ describe("Runtime start contract", () => {
     const { profile, ...inheritedProfile } = current;
     Object.setPrototypeOf(inheritedProfile, { profile });
     expect(parseRuntimeStartRequest(inheritedProfile)).toMatchObject({ ok: false });
+  });
+
+  it("carries a delivery target, and refuses one with a missing, mistyped, extra or inherited property", () => {
+    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const deliveryTarget = { integration: "test", context: { form: "f_1" } };
+    expect(parseRuntimeStartRequest({ ...request, deliveryTarget })).toEqual({
+      ok: true,
+      value: { ...request, deliveryTarget },
+    });
+
+    const inherited = { context: {} };
+    Object.setPrototypeOf(inherited, { integration: "test" });
+
+    for (const refused of [
+      { context: {} },
+      { integration: 42, context: {} },
+      { integration: "test", context: {}, extra: true },
+      inherited,
+    ])
+      expect(parseRuntimeStartRequest({ ...request, deliveryTarget: refused })).toMatchObject({
+        ok: false,
+      });
   });
 
   it("carries execution settings as opaque data that only the selected execution reads", () => {
@@ -287,7 +308,7 @@ describe("Runtime start contract", () => {
         runId: "run_1",
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-        execution: buildConfiguredInterviewExecution({ agentInput: applicationInput.agentInput }),
+        execution: { agentInput: applicationInput.agentInput },
         unexpected: true,
       }),
     ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
@@ -324,9 +345,7 @@ describe("Runtime start contract", () => {
   });
 
   it("maps schema failures to stable Runtime errors", () => {
-    const validExecution = buildConfiguredInterviewExecution({
-      agentInput: applicationInput.agentInput,
-    });
+    const validExecution = { agentInput: applicationInput.agentInput };
 
     expect(parseRuntimeStartRequest({ execution: validExecution })).toEqual({
       ok: false,

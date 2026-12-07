@@ -12,7 +12,7 @@ export const runtimeDeliveryTargetSchema = ownStruct({
 
 export type RuntimeDeliveryTarget = typeof runtimeDeliveryTargetSchema.Type;
 
-export const decodeRuntimeDeliveryTarget = Schema.decodeUnknownSync(runtimeDeliveryTargetSchema, {
+const decodeRuntimeDeliveryTarget = Schema.decodeUnknownSync(runtimeDeliveryTargetSchema, {
   onExcessProperty: "error",
 });
 
