@@ -180,7 +180,6 @@
       "error",
       {
         "allow": {
-          "src/apps/lab/InterviewLab.test.ts": 3,
           "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts": 1,
           "worker/labRealtime.test.ts": 1,
           "worker/providers/openaiRealtime/sidebandAcquisition.test.ts": 5,
@@ -1056,25 +1055,6 @@
             ]
           }
         ]
-      }
-    },
-    {
-      "files": ["src/apps/lab/InterviewLab.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off",
-        "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
-      "files": ["src/apps/lab/data/labRunStore.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["src/apps/lab/labPrompts.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
       }
     },
     {

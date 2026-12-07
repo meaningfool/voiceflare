@@ -25,8 +25,8 @@ import { createWorkerLabRunStore, type LabRunDetail, type LabRunStore } from "./
 import { RUNTIME_WORKER_UNAVAILABLE_MESSAGE } from "./realtimeClient/realtimeSignaling";
 import {
   type InterviewLabDependencies,
+  type InterviewLabHandle,
   mountInterviewLab,
-  toLabRuntimeStatus,
 } from "./InterviewLab";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
 import type {
@@ -78,148 +78,139 @@ const runSettingSelectNames = [
 
 function runSettingDisabledByName(root: HTMLElement): Readonly<Record<string, boolean>> {
   return Object.fromEntries(
-    runSettingSelectNames.map((name) => [
-      name,
-      requiredElement(root, `select[name="${name}"]`, HTMLSelectElement).disabled,
-    ]),
+    runSettingSelectNames.map((name) => [name, settingTrigger(root, name).disabled]),
   );
 }
 
-async function mountLab(dependencies: InterviewLabDependencies): Promise<void> {
-  await runInAct(() => mountInterviewLab({ labConversationStore, ...dependencies }));
+/** The Lab pages a test mounted, which `afterEach` closes. */
+const mountedLabs: InterviewLabHandle[] = [];
+
+async function mountLab(dependencies: InterviewLabDependencies): Promise<InterviewLabHandle> {
+  let lab: InterviewLabHandle | undefined;
+  await runInAct(() => {
+    lab = mountInterviewLab({ labConversationStore, ...dependencies });
+  });
+
+  if (lab === undefined) throw new Error("The Lab page did not mount.");
+  mountedLabs.push(lab);
+
+  return lab;
 }
+
+async function unmountLab(lab: InterviewLabHandle): Promise<void> {
+  await runInAct(() => lab.unmount());
+}
+
+/** A page root in the document, where Radix also renders an open setting's options. */
+function createPageRoot(): HTMLElement {
+  const root = document.createElement("div");
+  document.body.append(root);
+
+  return root;
+}
+
+afterEach(async () => {
+  for (const lab of mountedLabs.splice(0)) await unmountLab(lab);
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
 
 describe("Interview Lab status projection", () => {
   it("enables Save As for changed text and selects a newly saved prompt", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
-    const prompts = createLabPromptOptions();
-
-    const createLabPrompt = vi
-      .fn<LabPromptStore["createLabPrompt"]>()
-      .mockImplementation(async (name, content) => ({
-        id: "new",
-        fileName: name,
-        content,
-        provenance: createInterviewPromptProvenance({ promptId: "new", content }),
-      }));
-
-    const updateLabPrompt = vi
-      .fn<LabPromptStore["updateLabPrompt"]>()
-      .mockImplementation(async (id, content) => ({
-        id,
-        fileName: "Experiment",
-        content,
-        provenance: createInterviewPromptProvenance({ promptId: id, content }),
-      }));
+    const root = createPageRoot();
+    const prompts = createFakeLabPromptStore(createLabPromptOptions());
 
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: null,
-      labPromptStore: { listLabPrompts: async () => prompts, createLabPrompt, updateLabPrompt },
+      labPromptStore: prompts,
     });
     await flushPromises();
 
-    const saveAs = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Save As",
-    );
-
-    expect(saveAs?.disabled).toBe(true);
-    const editor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        editor,
-        "Changed text\n",
-      );
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(saveAs?.disabled).toBe(false);
-    await runInAct(() => saveAs?.click());
-
-    const newChoice = [
-      ...document.querySelectorAll<HTMLInputElement>('input[name="save-choice"]'),
-    ][1];
-
-    await runInAct(() => newChoice?.click());
-    const name = requiredElement(document.body, "#new-prompt-name", HTMLInputElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        name,
-        "Experiment",
-      );
-      name.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    const confirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Save",
-    );
-
-    await runInAct(() => confirm?.click());
-    await flushPromises();
-    expect(createLabPrompt).toHaveBeenCalledWith("Experiment", "Changed text\n");
-    expect(root.querySelector<HTMLSelectElement>(".live-prompt-selector select")?.value).toBe(
-      "new",
-    );
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    const saveAs = buttonNamed(root, "Save As");
+    expect(saveAs.disabled).toBe(true);
+    await typeInto(
+      requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement),
       "Changed text\n",
     );
-    const selectedEditor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        selectedEditor,
-        "Replacement\n",
-      );
-      selectedEditor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await runInAct(() => saveAs?.click());
-    const replaceChoice = document.querySelector<HTMLInputElement>('input[name="save-choice"]');
-    await runInAct(() => replaceChoice?.click());
+    expect(saveAs.disabled).toBe(false);
+    await runInAct(() => saveAs.click());
 
-    const replaceConfirm = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Save",
+    const [, newChoice] = document.querySelectorAll<HTMLInputElement>('input[name="save-choice"]');
+
+    if (newChoice === undefined) throw new Error("Missing the Save as new prompt choice");
+    await runInAct(() => newChoice.click());
+    await typeInto(
+      requiredElement(document.body, "#new-prompt-name", HTMLInputElement),
+      "Experiment",
+    );
+    await runInAct(() => buttonNamed(document.body, "Save").click());
+    await flushPromises();
+    expect(prompts.created).toEqual([{ name: "Experiment", content: "Changed text\n" }]);
+    expect(settingShown(root, "promptId")).toBe("Experiment");
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
+      "Changed text\n",
     );
 
-    await runInAct(() => replaceConfirm?.click());
+    await typeInto(
+      requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement),
+      "Replacement\n",
+    );
+    await runInAct(() => saveAs.click());
+    await runInAct(() =>
+      requiredElement(document.body, 'input[name="save-choice"]', HTMLInputElement).click(),
+    );
+    await runInAct(() => buttonNamed(document.body, "Save").click());
     await flushPromises();
-    expect(updateLabPrompt).toHaveBeenCalledWith("new", "Replacement\n");
-    expect(saveAs?.disabled).toBe(true);
-    root.remove();
+    expect(prompts.updated).toEqual([{ id: "saved-1", content: "Replacement\n" }]);
+    expect(settingShown(root, "promptId")).toBe("Experiment");
+    expect(saveAs.disabled).toBe(true);
   });
   it("loads saved prompts from the Lab store and exposes read failures", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
-    const listLabPrompts = vi
-      .fn<LabPromptStore["listLabPrompts"]>()
-      .mockResolvedValueOnce(createLabPromptOptions())
-      .mockRejectedValueOnce(new Error("database unavailable"));
-
-    await mountLab({
+    const lab = await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: null,
-      labPromptStore: { listLabPrompts, createLabPrompt: vi.fn(), updateLabPrompt: vi.fn() },
+      labPromptStore: createFakeLabPromptStore(createLabPromptOptions()),
     });
     await flushPromises();
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Sample prompt",
     );
+    await unmountLab(lab);
+
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: null,
-      labPromptStore: { listLabPrompts, createLabPrompt: vi.fn(), updateLabPrompt: vi.fn() },
+      labPromptStore: createFakeLabPromptStore(null),
     });
     await flushPromises();
-    expect(root.querySelector("#live-prompt-message")?.textContent).toContain(
+    expect(requiredElement(root, "#live-prompt-message", HTMLElement).textContent).toContain(
       "Could not load Lab prompts",
     );
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.disabled).toBe(true);
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).disabled).toBe(true);
   });
 
-  it("strips runtime debug facts before storing normal Lab status", () => {
-    expect(
-      toLabRuntimeStatus({
+  it("shows a failed Start without the Runtime's debug facts", async () => {
+    const root = createPageRoot();
+    const { runtime, emitStatus } = createDeferredLiveLabRealtimeClient();
+
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore(),
+      labRealtimeClient: runtime,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+    await runInAct(() =>
+      emitStatus({
         phase: "failed",
         label: "Provider Setup Failed",
         detail: "Sideband ledger failed before the Interview reached live.",
@@ -236,17 +227,18 @@ describe("Interview Lab status projection", () => {
           },
         ],
       }),
-    ).toEqual({
-      phase: "failed",
-      label: "Provider Setup Failed",
-      detail:
+    );
+
+    expect(requiredElement(root, '[role="status"]', HTMLElement).textContent).toBe(
+      "Could Not Start Interview" +
         "The Interview did not reach the expected state. Runtime diagnostics are available outside normal Lab review.",
-      failureKind: "setup",
-    });
+    );
+    expect(root.textContent).not.toContain("rtc_provider_call");
+    expect(root.textContent).not.toContain("Sideband ledger");
   });
 
   it("updates the displayed prompt when the selected prompt file changes before start", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
     await mountLab({
       appRoot: root,
@@ -254,35 +246,18 @@ describe("Interview Lab status projection", () => {
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptionsWithSecondFileFirst(),
     });
+    expect(settingShown(root, "promptId")).toBe("second-prompt.md");
 
-    await Promise.resolve();
-    await Promise.resolve();
+    await chooseSetting(root, "promptId", "short-form");
 
-    const promptSelect = root.querySelector<HTMLSelectElement>(".live-prompt-selector select");
-
-    if (promptSelect === null) {
-      throw new Error("Expected a prompt selector.");
-    }
-
-    await runInAct(() => {
-      promptSelect.value = "short-form";
-      promptSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await Promise.resolve();
-
-    const rerenderedPromptSelect = root.querySelector<HTMLSelectElement>(
-      ".live-prompt-selector select",
-    );
-
-    expect(rerenderedPromptSelect?.value).toBe("short-form");
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    expect(settingShown(root, "promptId")).toBe("short-form.md");
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Short-form prompt",
     );
   });
 
   it("restores saved text when the selected prompt is selected again", async () => {
-    const root = document.createElement("div");
-    document.body.append(root);
+    const root = createPageRoot();
 
     await mountLab({
       appRoot: root,
@@ -291,30 +266,20 @@ describe("Interview Lab status projection", () => {
       liveInterviewPrompts: createLabPromptOptions(),
     });
 
-    const editor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        editor,
-        "Unsaved change",
-      );
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    const trigger = requiredElement(
-      root,
-      ".live-prompt-selector [data-slot='select-trigger']",
-      HTMLElement,
+    await typeInto(
+      requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement),
+      "Unsaved change",
     );
 
     await runInAct(() => {
-      trigger.dispatchEvent(
+      settingTrigger(root, "promptId").dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     });
 
     const selectedItem = requiredElement(
       document.body,
-      "[data-slot='select-item'][data-state='checked']",
+      '[data-lab-setting-option="sample-prompt"][data-state="checked"]',
       HTMLElement,
     );
 
@@ -325,58 +290,41 @@ describe("Interview Lab status projection", () => {
     });
     await flushPromises();
 
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Sample prompt",
     );
-    await mountLab({
-      appRoot: document.createElement("div"),
-      labRunStore: createFakeLabRunStore(),
-      labRealtimeClient: null,
-      liveInterviewPrompts: createLabPromptOptions(),
-    });
-    root.remove();
   });
 
   it("refreshes Transcript review when the Transcripts tab is selected", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const interview = createReadableTranscriptInterview();
-
-    const listLabRuns = vi
-      .fn<LabRunStore["listLabRuns"]>()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([interview]);
-
-    const getLabRun = vi.fn<LabRunStore["getLabRun"]>().mockResolvedValue(interview);
+    const labRuns = createFakeLabRunStore();
 
     await mountLab({
       appRoot: root,
-      labRunStore: {
-        ...createFakeLabRunStore(),
-        listLabRuns,
-        getLabRun,
-      },
+      labRunStore: labRuns,
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptions(),
     });
+    await flushPromises();
+    // Lab stores a Run after the page first read the list.
+    labRuns.runs.push(interview);
 
-    await Promise.resolve();
-    await Promise.resolve();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
 
-    await runInAct(async () => {
-      root.querySelectorAll<HTMLButtonElement>(".tab")[1]?.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(listLabRuns).toHaveBeenCalledTimes(2);
+    expect(labRuns.listAnswers).toEqual([[], [interview]]);
     expect(root.textContent).toContain("Ended · Manual finish · 1 turns");
     expect(root.textContent).toContain("Ending reasonManual finish");
-    expect(root.textContent).toContain("It worked.");
-    expect(root.querySelector(".turn-list")?.textContent).not.toContain("Manual finish");
+    expect(requiredElement(root, ".turn-list", HTMLElement).textContent).toBe(
+      "PA1. ParticipantIt worked.",
+    );
   });
 
   it("shows each reply's output tokens beside its turn and summarizes them", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
     const interview: LabRunDetail = {
       ...createReadableTranscriptInterview(),
@@ -394,34 +342,34 @@ describe("Interview Lab status projection", () => {
 
     await mountLab({
       appRoot: root,
-      labRunStore: {
-        ...createFakeLabRunStore(),
-        listLabRuns: vi.fn().mockResolvedValue([interview]),
-        getLabRun: vi.fn().mockResolvedValue(interview),
-      },
+      labRunStore: createFakeLabRunStore({ runs: [interview] }),
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptions(),
     });
     await flushPromises();
-    await runInAct(() => root.querySelectorAll<HTMLButtonElement>(".tab")[1]?.click());
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
     await flushPromises();
 
-    const detail = root.querySelector<HTMLElement>(".transcript-detail");
-    expect(detail?.tabIndex).toBe(0);
-    expect(detail?.getAttribute("aria-labelledby")).toBe(detail?.querySelector("h3")?.id);
+    const detail = requiredElement(root, ".transcript-detail", HTMLElement);
+    expect(detail.tabIndex).toBe(0);
+    expect(detail.getAttribute("aria-labelledby")).toBe(
+      requiredElement(detail, "h3", HTMLHeadingElement).id,
+    );
     expect(
       [...root.querySelectorAll(".turn-list .turn")].map(
         (turn) => turn.querySelector(".turn-usage")?.textContent ?? null,
       ),
     ).toEqual(["95 / 100 output tokens (95%)", null, "80 / 100 output tokens (80%)", null]);
-    expect(root.querySelector(".output-usage-summary")?.textContent).toContain(
-      "95 / 100 output tokens (95%)",
-    );
-    expect(root.querySelector(".output-usage-summary")?.textContent).toContain("2 of 2 responses");
+
+    const summary = requiredElement(root, ".output-usage-summary", HTMLElement);
+    expect(summary.textContent).toContain("95 / 100 output tokens (95%)");
+    expect(summary.textContent).toContain("2 of 2 responses");
   });
 
   it("shows Transcript load errors without leaving the React tab blank", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
     await mountLab({
       appRoot: root,
@@ -429,76 +377,102 @@ describe("Interview Lab status projection", () => {
       labRealtimeClient: null,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-
-    await runInAct(async () => {
-      root.querySelectorAll<HTMLButtonElement>(".tab")[1]?.click();
-      await Promise.resolve();
-    });
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
 
     expect(root.textContent).toContain("Could not load Transcripts");
     expect(root.textContent).toContain("Set VITE_LAB_WORKER_URL before loading stored Interviews.");
     expect(root.textContent).toContain("No Lab Runs found");
   });
 
-  it.each([
-    { earlierResult: "success", settleEarlierFirst: false },
-    { earlierResult: "failure", settleEarlierFirst: false },
-    { earlierResult: "success", settleEarlierFirst: true },
-    { earlierResult: "failure", settleEarlierFirst: true },
-  ] as const)(
-    "keeps the latest Transcript selection when an earlier $earlierResult arrives (earlier first: $settleEarlierFirst)",
-    async ({ earlierResult, settleEarlierFirst }) => {
-      const root = document.createElement("div");
-      const reads = createDelayedTranscriptReads();
-      await mountLab({
-        appRoot: root,
-        labRunStore: reads.store,
-        labRealtimeClient: null,
-      });
-      await runInAct(() =>
-        requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+  /** The page with run A's and run B's reads pending, run B the later choice. */
+  async function chooseRunAThenRunB() {
+    const root = createPageRoot();
+    const reads = createDelayedTranscriptReads();
+    await mountLab({
+      appRoot: root,
+      labRunStore: reads.store,
+      labRealtimeClient: null,
+    });
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+    reads.delayDetails();
+
+    await runInAct(() => {
+      requiredElement(root, '[data-run-id="run-a"]', HTMLButtonElement).click();
+      requiredElement(root, '[data-run-id="run-b"]', HTMLButtonElement).click();
+    });
+
+    return { root, reads };
+  }
+
+  /** What the Transcripts tab shows: each run's selection, the Transcript, and any notice. */
+  function shownTranscripts(root: HTMLElement) {
+    const run = (runId: string) => {
+      const button = requiredElement(root, `[data-run-id="${runId}"]`, HTMLButtonElement);
+
+      return {
+        pressed: button.getAttribute("aria-pressed"),
+        current: button.getAttribute("aria-current"),
+      };
+    };
+
+    return {
+      runA: run("run-a"),
+      runB: run("run-b"),
+      transcript: root.querySelector(".turn-list")?.textContent ?? null,
+      opening: root.querySelector('article[aria-live="polite"]') !== null,
+      alert: root.querySelector('[role="alert"]') !== null,
+    };
+  }
+
+  /** Run B selected and shown, with no trace of run A's reply. */
+  const runBShown = {
+    runA: { pressed: "false", current: null },
+    runB: { pressed: "true", current: "true" },
+    transcript: "PA1. ParticipantTranscript from run B.",
+    opening: false,
+    alert: false,
+  };
+
+  it.each(["success", "failure"] as const)(
+    "keeps the latest Transcript selection when an earlier %s arrives first",
+    async (earlierResult) => {
+      const { root, reads } = await chooseRunAThenRunB();
+
+      await runInAct(() => reads.settleFirst(earlierResult));
+      // Run B's read is still pending.
+      expect(
+        requiredElement(root, '[data-run-id="run-b"]', HTMLButtonElement).getAttribute(
+          "aria-pressed",
+        ),
+      ).toBe("true");
+      expect(requiredElement(root, 'article[aria-live="polite"]', HTMLElement).textContent).toBe(
+        "Opening Transcript...",
       );
-      await flushPromises();
-      reads.delayDetails();
-
-      await runInAct(() => {
-        requiredElement(root, '[data-run-id="run-a"]', HTMLButtonElement).click();
-        requiredElement(root, '[data-run-id="run-b"]', HTMLButtonElement).click();
-      });
-
-      if (settleEarlierFirst) {
-        await runInAct(() => reads.settleFirst(earlierResult));
-        expect(
-          requiredElement(root, '[data-run-id="run-b"]', HTMLButtonElement).getAttribute(
-            "aria-pressed",
-          ),
-        ).toBe("true");
-        expect(root.querySelector('article[aria-live="polite"]')).not.toBeNull();
-        expect(root.querySelector('[role="alert"]')).toBeNull();
-      }
+      expect(root.querySelector('[role="alert"]')).toBeNull();
 
       await runInAct(() => reads.settleSecond());
+      expect(shownTranscripts(root)).toEqual(runBShown);
+    },
+  );
 
-      if (!settleEarlierFirst) {
-        await runInAct(() => reads.settleFirst(earlierResult));
-      }
+  it.each(["success", "failure"] as const)(
+    "keeps the latest Transcript selection when an earlier %s arrives last",
+    async (earlierResult) => {
+      const { root, reads } = await chooseRunAThenRunB();
 
-      const runA = requiredElement(root, '[data-run-id="run-a"]', HTMLButtonElement);
-      const runB = requiredElement(root, '[data-run-id="run-b"]', HTMLButtonElement);
-      expect(runA.getAttribute("aria-pressed")).toBe("false");
-      expect(runB.getAttribute("aria-pressed")).toBe("true");
-      expect(runB.getAttribute("aria-current")).toBe("true");
-      expect(root.querySelector("article")?.textContent).toContain("Transcript from run B.");
-      expect(root.querySelector("article")?.textContent).not.toContain("Transcript from run A.");
-      expect(root.querySelector('article[aria-live="polite"]')).toBeNull();
-      expect(root.querySelector('[role="alert"]')).toBeNull();
+      await runInAct(() => reads.settleSecond());
+      await runInAct(() => reads.settleFirst(earlierResult));
+      expect(shownTranscripts(root)).toEqual(runBShown);
     },
   );
 
   it("finishes a Transcript refresh after invalidating a pending detail read", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const reads = createDelayedTranscriptReads();
     await mountLab({
       appRoot: root,
@@ -524,24 +498,30 @@ describe("Interview Lab status projection", () => {
     expect(refresh.disabled).toBe(true);
     expect(root.querySelector("[data-run-id]")).toBeNull();
     await runInAct(() => reads.settleFirst("success"));
-    expect(root.querySelector("article")?.textContent).not.toContain("Transcript from run A.");
+    // The refresh dropped run A's pending read: its reply opens nothing.
+    expect(requiredElement(root, "article", HTMLElement).textContent).toContain(
+      "Select a Lab Run.",
+    );
     expect(refresh.disabled).toBe(true);
 
     await runInAct(() => reads.settleList());
     expect(root.querySelectorAll("[data-run-id]")).toHaveLength(2);
     expect(refresh.disabled).toBe(false);
     await runInAct(() => reads.settleFirst("success"));
-    expect(root.querySelector("article")?.textContent).toContain("Transcript from run A.");
+    expect(requiredElement(root, ".turn-list", HTMLElement).textContent).toBe(
+      "PA1. ParticipantTranscript from run A.",
+    );
     expect(root.querySelector('article[aria-live="polite"]')).toBeNull();
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
   it.each(["success", "failure"] as const)(
-    "ignores a pending Transcript %s from the previous Lab mount",
+    "ignores a pending Transcript %s from an unmounted Lab page",
     async (earlierResult) => {
-      const root = document.createElement("div");
+      const root = createPageRoot();
       const reads = createDelayedTranscriptReads();
-      await mountLab({
+
+      const first = await mountLab({
         appRoot: root,
         labRunStore: reads.store,
         labRealtimeClient: null,
@@ -554,12 +534,11 @@ describe("Interview Lab status projection", () => {
       await runInAct(() =>
         requiredElement(root, '[data-run-id="run-a"]', HTMLButtonElement).click(),
       );
+      await unmountLab(first);
 
       await mountLab({
         appRoot: root,
-        labRunStore: createWorkerLabRunStore("https://lab.example", {
-          fetchImpl: async () => Response.json([]),
-        }),
+        labRunStore: createFakeLabRunStore(),
         labRealtimeClient: null,
       });
       await runInAct(() =>
@@ -569,14 +548,16 @@ describe("Interview Lab status projection", () => {
       await runInAct(() => reads.settleFirst(earlierResult));
 
       expect(root.querySelector("[data-run-id]")).toBeNull();
-      expect(root.querySelector("article")?.textContent).not.toContain("Transcript from run A.");
+      expect(requiredElement(root, "article", HTMLElement).textContent).toContain(
+        "Select a Lab Run.",
+      );
       expect(root.querySelector('article[aria-live="polite"]')).toBeNull();
       expect(root.querySelector('[role="alert"]')).toBeNull();
     },
   );
 
   it("keeps Start disabled when the delivered selection catalog cannot be loaded", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime, startRequests } = createControllableLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -597,7 +578,7 @@ describe("Interview Lab status projection", () => {
   });
 
   it("snapshots the full edited finish description together with the selected instructions", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime, startRequests } = createControllableLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -606,14 +587,10 @@ describe("Interview Lab status projection", () => {
       liveInterviewPrompts: createLabPromptOptions(),
     });
     await flushPromises();
-    const editor = requiredElement(root, "#live-finish-description", HTMLTextAreaElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        editor,
-        "  Selected finish description.  ",
-      );
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await typeInto(
+      requiredElement(root, "#live-finish-description", HTMLTextAreaElement),
+      "  Selected finish description.  ",
+    );
     await runInAct(() =>
       requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
     );
@@ -632,71 +609,39 @@ describe("Interview Lab status projection", () => {
   });
 
   it("starts the Lab Interview with the selected Run settings", async () => {
-    const root = document.createElement("div");
-    const labRunStore = createFakeLabRunStore();
+    const root = createPageRoot();
     const { runtime, startRequests, emitStatus } = createControllableLabRealtimeClient();
 
     await mountLab({
       appRoot: root,
-      labRunStore,
+      labRunStore: createFakeLabRunStore(),
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
+    await flushPromises();
 
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const promptSelect = root.querySelector<HTMLSelectElement>(".live-prompt-selector select");
-    const maxDurationSelect = root.querySelector<HTMLSelectElement>("select[name='maxDurationMs']");
-
-    const reasoningEffortSelect = root.querySelector<HTMLSelectElement>(
-      "select[name='reasoningEffort']",
-    );
-
-    if (promptSelect === null || maxDurationSelect === null || reasoningEffortSelect === null) {
-      throw new Error("Expected Run settings controls.");
+    for (const [name, value] of [
+      ["promptId", "short-form"],
+      ["maxDurationMs", String(8 * 60 * 1000)],
+      ["reasoningEffort", "high"],
+      ["interruption", "allowed"],
+      ["language", "fr"],
+      ["realtimeModel", "gpt-realtime-2.1"],
+      ["voice", "cedar"],
+      ["inputNoiseReduction", "near_field"],
+      ["semanticVadEagerness", "high"],
+    ] as const) {
+      await chooseSetting(root, name, value);
     }
 
-    await runInAct(async () => {
-      promptSelect.value = "short-form";
-      promptSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      maxDurationSelect.value = String(8 * 60 * 1000);
-      maxDurationSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      reasoningEffortSelect.value = "high";
-      reasoningEffortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(settingShown(root, "maxDurationMs")).toBe("8 minutes");
+    expect(settingShown(root, "inputNoiseReduction")).toBe("Near field");
+    await typeInto(requiredElement(root, "input[name='speed']", HTMLInputElement), "1.25");
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
 
-      for (const [name, value] of [
-        ["interruption", "allowed"],
-        ["language", "fr"],
-        ["realtimeModel", "gpt-realtime-2.1"],
-        ["voice", "cedar"],
-        ["inputNoiseReduction", "near_field"],
-        ["semanticVadEagerness", "high"],
-      ] as const) {
-        const select = root.querySelector<HTMLSelectElement>(`select[name='${name}']`);
-
-        if (select === null) throw new Error(`Expected ${name} selector`);
-        select.value = value;
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-
-      const speed = root.querySelector<HTMLInputElement>("input[name='speed']");
-
-      if (speed === null) throw new Error("Expected speed input");
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        speed,
-        "1.25",
-      );
-      speed.dispatchEvent(new Event("input", { bubbles: true }));
-      root.querySelector<HTMLButtonElement>(".primary-button")?.click();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(labRunStore.createLabRun).not.toHaveBeenCalled();
     expect(startRequests[0]).toMatchObject({
       promptProvenance: {
         promptId: "short-form",
@@ -724,10 +669,7 @@ describe("Interview Lab status projection", () => {
       onRunAllocated: readVitestAsymmetricMatcher(expect.any(Function)),
       onStatus: readVitestAsymmetricMatcher(expect.any(Function)),
     });
-    await runInAct(async () => {
-      await Promise.resolve();
-    });
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Short-form prompt",
     );
     expect(runSettingDisabledByName(root)).toEqual({
@@ -743,27 +685,21 @@ describe("Interview Lab status projection", () => {
       outputCapMode: false,
       truncation: false,
     });
-    await runInAct(() => {
-      const model = root.querySelector<HTMLSelectElement>("select[name='realtimeModel']");
-
-      if (model === null) throw new Error("Expected model selector");
-      model.value = "gpt-realtime-2";
-      model.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await chooseSetting(root, "realtimeModel", "gpt-realtime-2");
     expect(startRequests[0]?.runtimeConfig.realtimeSettings?.model).toBe("gpt-realtime-2.1");
-    expect(root.querySelector<HTMLSelectElement>("select[name='realtimeModel']")?.value).toBe(
-      "gpt-realtime-2",
-    );
+    expect(settingShown(root, "realtimeModel")).toBe("gpt-realtime-2");
     await runInAct(() =>
       emitStatus({ phase: "ended", label: "Ended", detail: "Done.", endStatus: "ended" }),
     );
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
     await flushPromises();
     expect(startRequests[1]?.runtimeConfig.realtimeSettings?.model).toBe("gpt-realtime-2");
   });
 
   it("snapshots output controls at Start and applies live edits to the next run", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime, startRequests, emitStatus } = createControllableLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -773,42 +709,24 @@ describe("Interview Lab status projection", () => {
     });
     await flushPromises();
 
-    await runInAct(() => {
-      const input = requiredElement(root, "#output-token-cap", HTMLInputElement);
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        input,
-        "4097",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(root.querySelector<HTMLButtonElement>(".primary-button")?.disabled).toBe(true);
+    const start = () =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement);
 
-    await runInAct(() => {
-      const input = requiredElement(root, "#output-token-cap", HTMLInputElement);
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        input,
-        "1024",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      const truncation = requiredElement(root, "select[name='truncation']", HTMLSelectElement);
-      truncation.value = "disabled";
-      truncation.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await typeInto(requiredElement(root, "#output-token-cap", HTMLInputElement), "4097");
+    expect(start().disabled).toBe(true);
+
+    await typeInto(requiredElement(root, "#output-token-cap", HTMLInputElement), "1024");
+    await chooseSetting(root, "truncation", "disabled");
+    await runInAct(() => start().click());
     await flushPromises();
     expect(startRequests[0]?.runtimeConfig.realtimeSettings).toMatchObject({
       maxOutputTokens: 1024,
       truncation: "disabled",
     });
 
-    await runInAct(() => {
-      const mode = requiredElement(root, "select[name='outputCapMode']", HTMLSelectElement);
-      mode.value = "inf";
-      mode.dispatchEvent(new Event("change", { bubbles: true }));
-      const truncation = requiredElement(root, "select[name='truncation']", HTMLSelectElement);
-      truncation.value = "auto";
-      truncation.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await chooseSetting(root, "outputCapMode", "inf");
+    await chooseSetting(root, "truncation", "auto");
+    expect(settingShown(root, "outputCapMode")).toBe("Unlimited");
     expect(startRequests[0]?.runtimeConfig.realtimeSettings).toMatchObject({
       maxOutputTokens: 1024,
       truncation: "disabled",
@@ -816,7 +734,7 @@ describe("Interview Lab status projection", () => {
     await runInAct(() =>
       emitStatus({ phase: "ended", label: "Ended", detail: "Done.", endStatus: "ended" }),
     );
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() => start().click());
     await flushPromises();
     expect(startRequests[1]?.runtimeConfig.realtimeSettings).toMatchObject({
       maxOutputTokens: "inf",
@@ -825,110 +743,98 @@ describe("Interview Lab status projection", () => {
   });
 
   it("shows actionable recovery when the Runtime Worker service binding is unavailable", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: {
-        start: vi.fn((request: LabRealtimeClientStartRequest) => {
+        async start(request) {
           request.onRunAllocated?.({
             runId: "lab-interview",
             startedAt: 1_700_000_000_000,
           });
 
-          return Promise.reject(new Error(RUNTIME_WORKER_UNAVAILABLE_MESSAGE));
-        }),
+          throw new Error(RUNTIME_WORKER_UNAVAILABLE_MESSAGE);
+        },
       },
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
     await flushPromises();
 
     expect(root.textContent).toContain("Could Not Start Interview");
     expect(root.textContent).toContain(RUNTIME_WORKER_UNAVAILABLE_MESSAGE);
   });
 
-  it("does not create a Lab Run when setup fails before Worker allocation", async () => {
-    const root = document.createElement("div");
-    const labRunStore = createFakeLabRunStore();
+  it("records no setup failure when setup fails before Lab allocates the Run", async () => {
+    const root = createPageRoot();
+    const labRuns = createFakeLabRunStore();
 
     await mountLab({
       appRoot: root,
-      labRunStore,
+      labRunStore: labRuns,
       labRealtimeClient: {
-        start: vi.fn().mockRejectedValue(new Error("Microphone permission was denied.")),
+        async start() {
+          throw new Error("Microphone permission was denied.");
+        },
       },
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
     await flushPromises();
 
-    expect(labRunStore.createLabRun).not.toHaveBeenCalled();
-    expect(labRunStore.recordSetupFailureEnd).not.toHaveBeenCalled();
+    expect(labRuns.setupFailureEnds).toEqual([]);
     expect(root.textContent).toContain("Could Not Start Interview");
   });
 
   it("persists runtime failures with the runtime_failed ending reason", async () => {
-    const root = document.createElement("div");
-    const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_010_000);
-    const labRunStore = createFakeLabRunStore();
+    const root = createPageRoot();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_700_000_010_000);
+    const labRuns = createFakeLabRunStore();
 
-    try {
-      await mountLab({
-        appRoot: root,
-        labRunStore,
-        labRealtimeClient: {
-          start: vi.fn((request: LabRealtimeClientStartRequest) => {
-            request.onRunAllocated?.({
-              runId: "lab-interview",
-              startedAt: 1_700_000_000_000,
-            });
+    await mountLab({
+      appRoot: root,
+      labRunStore: labRuns,
+      labRealtimeClient: {
+        async start(request) {
+          request.onRunAllocated?.({
+            runId: "lab-interview",
+            startedAt: 1_700_000_000_000,
+          });
 
-            return Promise.reject(new Error("Runtime unavailable."));
-          }),
+          throw new Error("Runtime unavailable.");
         },
-        liveInterviewPrompts: createLabPromptOptions(),
-      });
+      },
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
 
-      await Promise.resolve();
-      await Promise.resolve();
-
-      await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-      await flushPromises();
-
-      expect(labRunStore.recordSetupFailureEnd).toHaveBeenCalledWith({
-        runId: "lab-interview",
-        endedAt: 1_700_000_010_000,
-      });
-    } finally {
-      now.mockRestore();
-    }
+    expect(labRuns.setupFailureEnds).toEqual([
+      { runId: "lab-interview", endedAt: 1_700_000_010_000 },
+    ]);
   });
 
   it("locks duration while the Lab Interview is starting", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
 
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
-      labRealtimeClient: createPendingStartLabRealtimeClient(),
+      labRealtimeClient: createPendingStartLabRealtimeClient().runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-    await Promise.resolve();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
 
     expect(runSettingDisabledByName(root)).toEqual({
       conversationSelection: true,
@@ -946,7 +852,7 @@ describe("Interview Lab status projection", () => {
   });
 
   it("makes duration editable again after the Interview ends", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime } = createControllableLabRealtimeClient();
 
     await mountLab({
@@ -955,43 +861,29 @@ describe("Interview Lab status projection", () => {
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-    await flushPromises();
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".secondary-button")?.click());
-    await flushPromises();
-
-    const promptSelect = root.querySelector<HTMLSelectElement>(".live-prompt-selector select");
-    const maxDurationSelect = root.querySelector<HTMLSelectElement>("select[name='maxDurationMs']");
-
-    const reasoningEffortSelect = root.querySelector<HTMLSelectElement>(
-      "select[name='reasoningEffort']",
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
     );
+    await flushPromises();
+    expect(settingTrigger(root, "maxDurationMs").disabled).toBe(true);
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
 
-    expect(promptSelect?.disabled).toBe(false);
-    expect(maxDurationSelect?.disabled).toBe(false);
-    expect(reasoningEffortSelect?.disabled).toBe(false);
+    expect(settingTrigger(root, "promptId").disabled).toBe(false);
+    expect(settingTrigger(root, "maxDurationMs").disabled).toBe(false);
+    expect(settingTrigger(root, "reasoningEffort").disabled).toBe(false);
 
-    if (promptSelect === null) {
-      throw new Error("Expected a prompt selector.");
-    }
+    await chooseSetting(root, "promptId", "short-form");
 
-    await runInAct(async () => {
-      promptSelect.value = "short-form";
-      promptSelect.dispatchEvent(new Event("change", { bubbles: true }));
-      await Promise.resolve();
-    });
-
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
+    expect(requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement).value).toBe(
       "Short-form prompt",
     );
   });
 
   it("locks session settings while active and unlocks them after automatic completion", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { emitStatus, runtime } = createControllableLabRealtimeClient();
 
     await mountLab({
@@ -1000,25 +892,24 @@ describe("Interview Lab status projection", () => {
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
     await flushPromises();
 
-    for (const phase of ["live", "ending"] as const) {
-      await runInAct(() => emitStatus({ phase, label: "", detail: "" }));
-      expect(root.querySelector<HTMLSelectElement>('select[name="maxDurationMs"]')?.disabled).toBe(
-        true,
-      );
-      expect(root.querySelector<HTMLSelectElement>('select[name="outputCapMode"]')?.disabled).toBe(
-        phase === "ending",
-      );
-      expect(root.querySelector<HTMLSelectElement>('select[name="truncation"]')?.disabled).toBe(
-        phase === "ending",
-      );
-    }
+    await runInAct(() => emitStatus({ phase: "live", label: "", detail: "" }));
+    expect({
+      maxDurationMs: settingTrigger(root, "maxDurationMs").disabled,
+      outputCapMode: settingTrigger(root, "outputCapMode").disabled,
+      truncation: settingTrigger(root, "truncation").disabled,
+    }).toEqual({ maxDurationMs: true, outputCapMode: false, truncation: false });
+
+    await runInAct(() => emitStatus({ phase: "ending", label: "", detail: "" }));
+    expect({
+      maxDurationMs: settingTrigger(root, "maxDurationMs").disabled,
+      outputCapMode: settingTrigger(root, "outputCapMode").disabled,
+      truncation: settingTrigger(root, "truncation").disabled,
+    }).toEqual({ maxDurationMs: true, outputCapMode: true, truncation: true });
 
     await runInAct(() => {
       emitStatus({
@@ -1029,7 +920,9 @@ describe("Interview Lab status projection", () => {
       });
     });
 
-    expect(root.querySelector<HTMLButtonElement>(".secondary-button")?.hidden).toBe(true);
+    expect(
+      requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).hidden,
+    ).toBe(true);
     expect(runSettingDisabledByName(root)).toEqual({
       conversationSelection: false,
       maxDurationMs: false,
@@ -1043,11 +936,13 @@ describe("Interview Lab status projection", () => {
       outputCapMode: false,
       truncation: false,
     });
-    expect(root.querySelector('[role="status"]')?.textContent).toContain("Thank you");
+    expect(requiredElement(root, '[role="status"]', HTMLElement).textContent).toContain(
+      "Thank you",
+    );
   });
 
   it("keeps the working prompt editable after Start and snapshots text for the next run", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime, startRequests, emitStatus } = createControllableLabRealtimeClient();
 
     await mountLab({
@@ -1056,57 +951,36 @@ describe("Interview Lab status projection", () => {
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-    const editor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        editor,
-        "Edited before Start\n",
-      );
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".live-prompt-reload")?.click());
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
-      "Sample prompt",
-    );
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        editor,
-        "Edited before Start\n",
-      );
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+
+    const editor = () => requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
+
+    const start = () =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement);
+
+    await typeInto(editor(), "Edited before Start\n");
+    await runInAct(() => requiredElement(root, ".live-prompt-reload", HTMLButtonElement).click());
+    expect(editor().value).toBe("Sample prompt");
+    await typeInto(editor(), "Edited before Start\n");
+    await runInAct(() => start().click());
     await flushPromises();
     expect(startRequests[0]?.runtimeConfig.instructions).toBe("Edited before Start\n");
 
     await runInAct(() =>
       emitStatus({ phase: "live", label: "Live", detail: "The Interview is live." }),
     );
-    const liveEditor = requiredElement(root, "#live-prompt-editor", HTMLTextAreaElement);
-    const promptSelect = requiredElement(root, ".live-prompt-selector select", HTMLSelectElement);
-    expect(liveEditor.disabled).toBe(false);
-    expect(promptSelect.disabled).toBe(false);
-    await runInAct(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        liveEditor,
-        "Changed while live",
-      );
-      liveEditor.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    expect(editor().disabled).toBe(false);
+    expect(settingTrigger(root, "promptId").disabled).toBe(false);
+    await typeInto(editor(), "Changed while live");
     expect(startRequests[0]?.runtimeConfig.instructions).toBe("Edited before Start\n");
     await runInAct(() =>
       emitStatus({ phase: "ended", label: "Ended", detail: "Done.", endStatus: "ended" }),
     );
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await runInAct(() => start().click());
     await flushPromises();
     expect(startRequests[1]?.runtimeConfig.instructions).toBe("Changed while live");
-    await runInAct(() => {
-      promptSelect.value = "sample-prompt";
-      promptSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(root.querySelector<HTMLTextAreaElement>("#live-prompt-editor")?.value).toBe(
-      "Sample prompt",
-    );
+    await chooseSetting(root, "promptId", "short-form");
+    await chooseSetting(root, "promptId", "sample-prompt");
+    expect(editor().value).toBe("Sample prompt");
   });
 });
 
@@ -1154,8 +1028,7 @@ describe("Interview Lab editors and execution panels", () => {
   const combinations = [providerLed];
 
   async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
-    const root = document.createElement("div");
-    document.body.append(root);
+    const root = createPageRoot();
     const realtime = createControllableLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -1166,51 +1039,21 @@ describe("Interview Lab editors and execution panels", () => {
     });
     await flushPromises();
 
-    const conversationSelect = () =>
-      requiredElement(root, 'select[name="conversationSelection"]', HTMLSelectElement);
-
     const startButton = () =>
       requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement);
-
-    const setting = (name: string) =>
-      requiredElement(root, `select[name="${name}"]`, HTMLSelectElement);
 
     return {
       root,
       realtime,
       startButton,
-      offered: () => [...conversationSelect().options].map((option) => option.value),
-      settingValues: (name: string) => [...setting(name).options].map((option) => option.value),
-      settingValue: (name: string) => setting(name).value,
-      async set(name: string, value: string) {
-        await runInAct(() => {
-          setting(name).value = value;
-          setting(name).dispatchEvent(new Event("change", { bubbles: true }));
-        });
-      },
+      /** The combinations the page offers, as its list shows them. */
+      offered: () => settingOptions(root, "conversationSelection"),
       settingNames: () =>
-        [...root.querySelectorAll<HTMLSelectElement>(".run-settings select")].map(
-          (select) => select.name,
+        [...root.querySelectorAll<HTMLElement>(".run-settings [data-lab-run-setting]")].map(
+          (trigger) => trigger.dataset["labRunSetting"],
         ),
-      async choose(id: string) {
-        await runInAct(() => {
-          conversationSelect().value = id;
-          conversationSelect().dispatchEvent(new Event("change", { bubbles: true }));
-        });
-      },
-      async fill(selector: string, value: string) {
-        const field = requiredElement(root, selector, HTMLElement);
-
-        const prototype =
-          field instanceof HTMLInputElement
-            ? HTMLInputElement.prototype
-            : HTMLTextAreaElement.prototype;
-
-        await runInAct(() => {
-          Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(field, value);
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        });
-      },
+      choose: (id: string) => chooseSetting(root, "conversationSelection", id),
+      fill: (selector: string, value: string) => typeInto(textField(root, selector), value),
       async start() {
         await runInAct(() => startButton().click());
         await flushPromises();
@@ -1225,7 +1068,10 @@ describe("Interview Lab editors and execution panels", () => {
       other,
     ]);
 
-    expect(page.offered()).toEqual(["provider-led-realtime", "other-realtime"]);
+    expect((await page.offered()).map(({ value }) => value)).toEqual([
+      "provider-led-realtime",
+      "other-realtime",
+    ]);
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
@@ -1253,33 +1099,30 @@ describe("Interview Lab editors and execution panels", () => {
       },
     ]);
 
-    const options = () => [
-      ...requiredElement(page.root, 'select[name="conversationSelection"]', HTMLSelectElement)
-        .options,
-    ];
-
-    expect(options().map((option) => [option.value, option.disabled])).toEqual([
-      ["provider-led-realtime", true],
-      ["other-realtime", false],
-      ["other-second", true],
-    ]);
     // Each disabled entry names the keys that would make it available, a part's alternatives
     // together: any one of them serves the part.
-    expect(options().map((option) => option.textContent)).toEqual([
-      "provider-led · realtime (missing OPENAI_API_KEY)",
-      "other · realtime",
-      "other · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
+    expect(await page.offered()).toEqual([
+      {
+        value: "provider-led-realtime",
+        label: "provider-led · realtime (missing OPENAI_API_KEY)",
+        disabled: true,
+      },
+      { value: "other-realtime", label: "other · realtime", disabled: false },
+      {
+        value: "other-second",
+        label: "other · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
+        disabled: true,
+      },
     ]);
 
     // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
-    const hint =
-      requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement).textContent ?? "";
-
-    expect(hint).toBe(
-      `Missing keys: OPENAI_API_KEY; OPENAI_API_KEY or SECOND_API_KEY. ${addMissingKeys}`,
-    );
+    expect(
+      requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement).textContent,
+    ).toBe(`Missing keys: OPENAI_API_KEY; OPENAI_API_KEY or SECOND_API_KEY. ${addMissingKeys}`);
     // The first entry it can start is selected, and choosing one it cannot start changes nothing.
+    expect(settingShown(page.root, "conversationSelection")).toBe("other · realtime");
     await page.choose("provider-led-realtime");
+    expect(settingShown(page.root, "conversationSelection")).toBe("other · realtime");
     await page.start();
     expect(page.realtime.startRequests.map(({ runtimeConfig }) => runtimeConfig.selection)).toEqual(
       [other.selection],
@@ -1428,8 +1271,30 @@ describe("Interview Lab editors and execution panels", () => {
 });
 
 describe("Interview Lab runtime behavior contract", () => {
+  /** Presses Start, as a participant does, and lets the Start reach the client. */
+  async function pressStart(root: HTMLElement): Promise<void> {
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+  }
+
+  /** Presses End Interview, as a participant does, and lets its reply settle. */
+  async function pressEnd(root: HTMLElement): Promise<void> {
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+  }
+
+  function runtimePhase(root: HTMLElement): string | null {
+    return requiredElement(root, '[data-testid="lab-interview"]', HTMLElement).getAttribute(
+      "data-runtime-phase",
+    );
+  }
+
   it("uses accepted state deadlines without resetting a shared timer or ending locally at zero", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { runtime, emitStatus } = createControllableLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -1437,63 +1302,53 @@ describe("Interview Lab runtime behavior contract", () => {
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
+    await pressStart(root);
     vi.useFakeTimers();
+    vi.setSystemTime(100_000);
 
-    try {
-      vi.setSystemTime(100_000);
+    const publish = async (step: string | null, deadlineAt: number | null) =>
+      runInAct(() =>
+        emitStatus({
+          phase: "live",
+          label: "Live",
+          detail: "",
+          conversation:
+            step === null
+              ? { phase: "closing", farewell: true, deadlineAt }
+              : { phase: "live", step, deadlineAt },
+        }),
+      );
 
-      const publish = async (step: string | null, deadlineAt: number | null) =>
-        runInAct(() =>
-          emitStatus({
-            phase: "live",
-            label: "Live",
-            detail: "",
-            conversation:
-              step === null
-                ? { phase: "closing", farewell: true, deadlineAt }
-                : { phase: "live", step, deadlineAt },
-          }),
-        );
+    const countdown = () =>
+      requiredElement(root, '[data-testid="interview-countdown"]', HTMLElement).textContent;
 
-      await publish("step-1", 160_000);
-      expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
-        "60 seconds remaining",
-      );
-      await runInAct(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      await publish("step-2", 160_000);
-      expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
-        "50 seconds remaining",
-      );
-      await publish("untimed", null);
-      expect(root.querySelector('[data-testid="interview-countdown"]')).toBeNull();
-      await publish(null, 155_000);
-      expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
-        "45 seconds remaining",
-      );
-      await runInAct(async () => {
-        await vi.advanceTimersByTimeAsync(45_000);
-      });
-      expect(root.querySelector('[data-testid="interview-countdown"]')?.textContent).toBe(
-        "0 seconds remaining",
-      );
-      const shown = root.querySelector('[data-testid="conversation-state"]');
-      expect({ text: shown?.textContent, farewell: shown?.getAttribute("data-farewell") }).toEqual({
-        text: "closing",
-        farewell: "true",
-      });
-      expect(
-        requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).disabled,
-      ).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
+    await publish("step-1", 160_000);
+    expect(countdown()).toBe("60 seconds remaining");
+    await runInAct(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await publish("step-2", 160_000);
+    expect(countdown()).toBe("50 seconds remaining");
+    await publish("untimed", null);
+    expect(root.querySelector('[data-testid="interview-countdown"]')).toBeNull();
+    await publish(null, 155_000);
+    expect(countdown()).toBe("45 seconds remaining");
+    await runInAct(async () => {
+      await vi.advanceTimersByTimeAsync(45_000);
+    });
+    expect(countdown()).toBe("0 seconds remaining");
+    const shown = requiredElement(root, '[data-testid="conversation-state"]', HTMLElement);
+    expect({ text: shown.textContent, farewell: shown.getAttribute("data-farewell") }).toEqual({
+      text: "closing",
+      farewell: "true",
+    });
+    expect(
+      requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("does not mark the Lab Interview live until the runtime reports live", async () => {
-    const root = document.createElement("div");
+    const root = createPageRoot();
     const { emitStatus, runtime } = createDeferredLiveLabRealtimeClient();
 
     await mountLab({
@@ -1502,15 +1357,13 @@ describe("Interview Lab runtime behavior contract", () => {
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
+    await pressStart(root);
 
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-    await flushPromises();
-
-    expect(root.querySelector(".live-status-label")?.textContent).toBe("Starting");
-    expect(root.querySelector<HTMLButtonElement>(".primary-button")?.disabled).toBe(true);
+    const statusLabel = () => requiredElement(root, ".live-status-label", HTMLElement).textContent;
+    expect(statusLabel()).toBe("Starting");
+    expect(
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).disabled,
+    ).toBe(true);
 
     await runInAct(() => {
       emitStatus({
@@ -1520,105 +1373,86 @@ describe("Interview Lab runtime behavior contract", () => {
       });
     });
 
-    expect(root.querySelector(".live-status-label")?.textContent).toBe("Live");
+    expect(statusLabel()).toBe("Live");
   });
 
   it("persists an asynchronous setup failure after explicit start as runtime failed", async () => {
-    const root = document.createElement("div");
-    const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_010_000);
-    const labRunStore = createFakeLabRunStore();
+    const root = createPageRoot();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_700_000_010_000);
+    const labRuns = createFakeLabRunStore();
     const { emitStatus, runtime } = createDeferredLiveLabRealtimeClient();
 
-    try {
-      await mountLab({
-        appRoot: root,
-        labRunStore,
-        labRealtimeClient: runtime,
-        liveInterviewPrompts: createLabPromptOptions(),
+    await mountLab({
+      appRoot: root,
+      labRunStore: labRuns,
+      labRealtimeClient: runtime,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await pressStart(root);
+
+    await runInAct(() => {
+      emitStatus({
+        phase: "failed",
+        label: "Could Not Start Interview",
+        detail: "The Interview did not reach a usable live state.",
+        failureKind: "setup",
+        errorText: "Provider/signaling failed: sideband could not attach.",
       });
+    });
+    await flushPromises();
 
-      await Promise.resolve();
-      await Promise.resolve();
-
-      await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-      await flushPromises();
-
-      await runInAct(() => {
-        emitStatus({
-          phase: "failed",
-          label: "Could Not Start Interview",
-          detail: "The Interview did not reach a usable live state.",
-          failureKind: "setup",
-          errorText: "Provider/signaling failed: sideband could not attach.",
-        });
-      });
-      await flushPromises();
-
-      expect(labRunStore.recordSetupFailureEnd).toHaveBeenCalledWith({
-        runId: "lab-interview",
-        endedAt: 1_700_000_010_000,
-      });
-      expect(root.textContent).toContain("Could Not Start Interview");
-    } finally {
-      now.mockRestore();
-    }
+    expect(labRuns.setupFailureEnds).toEqual([
+      { runId: "lab-interview", endedAt: 1_700_000_010_000 },
+    ]);
+    expect(root.textContent).toContain("Could Not Start Interview");
   });
 
   it.each(["runtime", "ending"] as const)(
     "does not use setup-failure persistence for a post-setup %s failure",
     async (failureKind) => {
-      const root = document.createElement("div");
-      const labRunStore = createFakeLabRunStore();
+      const root = createPageRoot();
+      const labRuns = createFakeLabRunStore();
       const { emitStatus, runtime } = createDeferredLiveLabRealtimeClient();
 
       await mountLab({
         appRoot: root,
-        labRunStore,
+        labRunStore: labRuns,
         labRealtimeClient: runtime,
         liveInterviewPrompts: createLabPromptOptions(),
       });
+      await pressStart(root);
 
-      await Promise.resolve();
-      await Promise.resolve();
-
-      await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-      await flushPromises();
-      await runInAct(() => {
-        emitStatus({
-          phase: "live",
-          label: "Live",
-          detail: "The Interview is live.",
-        });
-      });
-
-      if (failureKind === "ending") {
-        await runInAct(() => {
-          emitStatus({
-            phase: "ending",
-            label: "Ending Interview",
-            detail: "Lab is finalizing the Interview.",
-          });
-        });
-      }
-
-      await runInAct(() => {
-        emitStatus({
+      const phases: readonly LabInterviewStatus[] = [
+        { phase: "live", label: "Live", detail: "The Interview is live." },
+        ...(failureKind === "ending"
+          ? [
+              {
+                phase: "ending",
+                label: "Ending Interview",
+                detail: "Lab is finalizing the Interview.",
+              } as const,
+            ]
+          : []),
+        {
           phase: "failed",
           label: "Interview Failed",
           detail: "The Runtime failed after setup.",
           failureKind,
-        });
-      });
+        },
+      ];
+
+      for (const status of phases) await runInAct(() => emitStatus(status));
       await flushPromises();
 
-      expect(labRunStore.recordSetupFailureEnd).not.toHaveBeenCalled();
+      expect(runtimePhase(root)).toBe("failed");
+      expect(labRuns.setupFailureEnds).toEqual([]);
     },
   );
 
-  it("does not start participation after the view is replaced during cancellation", async () => {
-    const root = document.createElement("div");
+  it("does not start participation after the page is unmounted during cancellation", async () => {
+    const root = createPageRoot();
     const first = createDeferredLiveLabRealtimeClient();
-    const start = vi.fn(first.runtime.start.bind(first.runtime));
 
     const dependencies = {
       appRoot: root,
@@ -1626,44 +1460,39 @@ describe("Interview Lab runtime behavior contract", () => {
       liveInterviewPrompts: createLabPromptOptions(),
     };
 
-    await mountLab({ ...dependencies, labRealtimeClient: { start } });
+    const firstLab = await mountLab({ ...dependencies, labRealtimeClient: first.runtime });
     const replacement = createDeferredLiveLabRealtimeClient();
     await runInAct(() => {
-      root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click();
-      mountInterviewLab({ ...dependencies, labRealtimeClient: replacement.runtime });
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click();
+      firstLab.unmount();
     });
+    await mountLab({ ...dependencies, labRealtimeClient: replacement.runtime });
     await flushPromises();
-    expect(start).not.toHaveBeenCalled();
-    expect(
-      root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-runtime-phase"),
-    ).toBe("setup");
+    expect(first.startRequests).toEqual([]);
+    expect(runtimePhase(root)).toBe("setup");
   });
 
-  it("ignores an old setup failure after its storage reply arrives in a replacement view", async () => {
-    const root = document.createElement("div");
-    let release = () => {};
+  it("ignores an old setup failure after its storage reply arrives in a replacement page", async () => {
+    const root = createPageRoot();
+    const storageReply = createGate();
+    const labRuns = createFakeLabRunStore({ setupFailureReply: storageReply.promise });
 
-    const storageReply = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-
-    const recordSetupFailureEnd = vi.fn(async () => storageReply);
-    await mountLab({
+    const firstLab = await mountLab({
       appRoot: root,
-      labRunStore: { ...createFakeLabRunStore(), recordSetupFailureEnd },
+      labRunStore: labRuns,
       liveInterviewPrompts: createLabPromptOptions(),
       labRealtimeClient: {
         async start(request) {
           request.onRunAllocated?.({ runId: "lab-interview", startedAt: 1_700_000_000_000 });
+
           throw new Error("lost Start reply");
         },
       },
     });
-    await runInAct(() =>
-      root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click(),
-    );
-    await flushPromises();
-    expect(recordSetupFailureEnd).toHaveBeenCalledOnce();
+    await pressStart(root);
+    expect(labRuns.setupFailureEnds).toHaveLength(1);
+    await unmountLab(firstLab);
+
     const replacement = createDeferredLiveLabRealtimeClient();
     await mountLab({
       appRoot: root,
@@ -1671,44 +1500,30 @@ describe("Interview Lab runtime behavior contract", () => {
       liveInterviewPrompts: createLabPromptOptions(),
       labRealtimeClient: replacement.runtime,
     });
-    await runInAct(() =>
-      root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click(),
-    );
-    await flushPromises();
+    await pressStart(root);
     await runInAct(() =>
       replacement.emitStatus({ phase: "live", label: "Live", detail: "The Interview is live." }),
     );
-    await runInAct(release);
+    await runInAct(() => storageReply.open());
     await flushPromises();
-    expect(
-      root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-runtime-phase"),
-    ).toBe("live");
-    await runInAct(() =>
-      root.querySelector<HTMLButtonElement>('[data-testid="lab-finish-interview"]')?.click(),
-    );
-    await flushPromises();
-    expect(
-      root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-runtime-phase"),
-    ).toBe("ended");
+    expect(runtimePhase(root)).toBe("live");
+    await pressEnd(root);
+    expect(runtimePhase(root)).toBe("ended");
   });
 
   it.each(["resolved", "rejected"] as const)(
-    "ignores an old %s End reply after the Lab view is replaced",
+    "ignores an old %s End reply after the Lab page is unmounted",
     async (disposition) => {
-      const root = document.createElement("div");
+      const root = createPageRoot();
       const first = createDeferredLiveLabRealtimeClient();
-      let release = () => {};
-
-      const ending = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const ending = createGate();
 
       const delayedRuntime: LabRealtimeClient = {
         async start(request) {
           const session = await first.runtime.start(request);
           const complete = session.complete.bind(session);
           session.complete = async (reason) => {
-            await ending;
+            await ending.promise;
 
             if (disposition === "rejected") throw new Error("lost End reply");
 
@@ -1725,52 +1540,77 @@ describe("Interview Lab runtime behavior contract", () => {
         liveInterviewPrompts: createLabPromptOptions(),
       };
 
-      await mountLab({ ...dependencies, labRealtimeClient: delayedRuntime });
-      await runInAct(() =>
-        root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click(),
-      );
-      await flushPromises();
+      const firstLab = await mountLab({ ...dependencies, labRealtimeClient: delayedRuntime });
+      await pressStart(root);
       await runInAct(() =>
         first.emitStatus({ phase: "live", label: "Live", detail: "The Interview is live." }),
       );
       await runInAct(() =>
-        root.querySelector<HTMLButtonElement>('[data-testid="lab-finish-interview"]')?.click(),
+        requiredElement(root, '[data-testid="lab-finish-interview"]', HTMLButtonElement).click(),
       );
+      await unmountLab(firstLab);
 
       const replacement = createDeferredLiveLabRealtimeClient();
       await mountLab({ ...dependencies, labRealtimeClient: replacement.runtime });
-      await runInAct(() =>
-        root.querySelector<HTMLButtonElement>('[data-testid="lab-start-interview"]')?.click(),
-      );
-      await flushPromises();
+      await pressStart(root);
       await runInAct(() =>
         replacement.emitStatus({ phase: "live", label: "Live", detail: "The Interview is live." }),
       );
-      await runInAct(release);
+      await runInAct(() => ending.open());
       await flushPromises();
-      expect(
-        root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-runtime-phase"),
-      ).toBe("live");
-      await runInAct(() =>
-        root.querySelector<HTMLButtonElement>('[data-testid="lab-finish-interview"]')?.click(),
-      );
-      await flushPromises();
-      expect(
-        root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-runtime-phase"),
-      ).toBe("ended");
+      expect(runtimePhase(root)).toBe("live");
+      await pressEnd(root);
+      expect(runtimePhase(root)).toBe("ended");
     },
   );
 
+  it("cancels the live session and stops listening to it when the page is unmounted", async () => {
+    const root = createPageRoot();
+    const first = createDeferredLiveLabRealtimeClient();
+
+    const firstLab = await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore(),
+      labRealtimeClient: first.runtime,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await pressStart(root);
+    await runInAct(() =>
+      first.emitStatus({ phase: "live", label: "Live", detail: "The Interview is live." }),
+    );
+    await unmountLab(firstLab);
+
+    expect(first.cancelReasons).toEqual(["Lab view closed."]);
+    expect(root.childElementCount).toBe(0);
+    // A status the old session still reports reaches no page.
+    await runInAct(() =>
+      first.emitStatus({ phase: "ended", label: "Ended", detail: "Done.", endStatus: "ended" }),
+    );
+    expect(root.childElementCount).toBe(0);
+  });
+
+  it("aborts a pending Start when the page is unmounted", async () => {
+    const root = createPageRoot();
+    const pending = createPendingStartLabRealtimeClient();
+
+    const lab = await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore(),
+      labRealtimeClient: pending.runtime,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await pressStart(root);
+
+    const [start] = pending.startRequests;
+    expect(start?.signal?.aborted).toBe(false);
+    await unmountLab(lab);
+    expect(start?.signal?.aborted).toBe(true);
+  });
+
   it("opens Transcript review after manual stop completes with transcript evidence", async () => {
-    const root = document.createElement("div");
-    const interview = createReadableTranscriptInterview();
-
-    const listLabRuns = vi
-      .fn<LabRunStore["listLabRuns"]>()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([interview]);
-
-    const getLabRun = vi.fn<LabRunStore["getLabRun"]>().mockResolvedValue(interview);
+    const root = createPageRoot();
+    const interview = { ...createReadableTranscriptInterview(), runId: "lab-interview" };
+    const labRuns = createFakeLabRunStore();
 
     const { emitStatus, runtime } = createDeferredLiveLabRealtimeClient({
       completeTurnCount: 1,
@@ -1778,20 +1618,11 @@ describe("Interview Lab runtime behavior contract", () => {
 
     await mountLab({
       appRoot: root,
-      labRunStore: {
-        ...createFakeLabRunStore(),
-        listLabRuns,
-        getLabRun,
-      },
+      labRunStore: labRuns,
       labRealtimeClient: runtime,
       liveInterviewPrompts: createLabPromptOptions(),
     });
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".primary-button")?.click());
-    await flushPromises();
+    await pressStart(root);
     await runInAct(() => {
       emitStatus({
         phase: "live",
@@ -1799,24 +1630,24 @@ describe("Interview Lab runtime behavior contract", () => {
         detail: "The Interview is live.",
       });
     });
+    // Lab stores the Run's Transcript as the interview ends.
+    labRuns.runs.push(interview);
+    await pressEnd(root);
 
-    await runInAct(() => root.querySelector<HTMLButtonElement>(".secondary-button")?.click());
-    await flushPromises();
-
-    expect(root.querySelectorAll<HTMLButtonElement>(".tab")[1]?.getAttribute("aria-selected")).toBe(
-      "true",
-    );
+    expect(
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).getAttribute(
+        "aria-selected",
+      ),
+    ).toBe("true");
     expect(root.textContent).toContain("It worked.");
-    expect(listLabRuns).toHaveBeenCalledTimes(2);
+    expect(labRuns.listAnswers).toEqual([[], [interview]]);
     // Voice verification reads the saved Run after the view leaves Live Interview.
     expect(
-      root.querySelector('[data-testid="lab-interview"]')?.getAttribute("data-live-run-id"),
+      requiredElement(root, '[data-testid="lab-interview"]', HTMLElement).getAttribute(
+        "data-live-run-id",
+      ),
     ).toBe("lab-interview");
   });
-});
-
-afterEach(() => {
-  document.body.innerHTML = "";
 });
 
 function createLabPromptOptions(): LabPromptOption[] {
@@ -1956,22 +1787,178 @@ function createDelayedTranscriptReads() {
   };
 }
 
-function createFakeLabRunStore(): LabRunStore {
-  return {
-    createLabRun: vi.fn().mockResolvedValue({
-      runId: "lab-interview",
-      startedAt: 1_700_000_000_000,
-    }),
-    recordSetupFailureEnd: vi.fn().mockResolvedValue(undefined),
-    listLabRuns: vi.fn().mockResolvedValue([]),
-    getLabRun: vi.fn().mockResolvedValue(null),
-  };
+/**
+ * Lab's stored Runs, in memory: the store's port as the Lab Worker serves it. A test adds a Run
+ * to `runs` when Lab would have stored it, and reads what the page asked for.
+ */
+function createFakeLabRunStore(
+  options: Readonly<{
+    runs?: readonly LabRunDetail[];
+    /** Settles the store's reply to a setup failure; at once without it. */
+    setupFailureReply?: Promise<void>;
+  }> = {},
+) {
+  const runs = [...(options.runs ?? [])];
+  const listAnswers: (readonly LabRunDetail[])[] = [];
+  const setupFailureEnds: { runId: string; endedAt: number }[] = [];
+
+  const store = {
+    async recordSetupFailureEnd(request) {
+      setupFailureEnds.push(request);
+      await options.setupFailureReply;
+    },
+    async listLabRuns() {
+      const answer = [...runs];
+      listAnswers.push(answer);
+
+      return answer;
+    },
+    async getLabRun(runId) {
+      return runs.find((run) => run.runId === runId) ?? null;
+    },
+  } satisfies LabRunStore;
+
+  return { ...store, runs, listAnswers, setupFailureEnds };
 }
 
-function createPendingStartLabRealtimeClient(): LabRealtimeClient {
-  return {
-    start: vi.fn(() => new Promise<never>(() => {})),
+/**
+ * Lab's saved prompts, in memory: the store's port as the Lab Worker serves it, which keeps what
+ * the page saved. Without prompts, its list read fails.
+ */
+function createFakeLabPromptStore(prompts: readonly LabPromptOption[] | null) {
+  const saved = [...(prompts ?? [])];
+  const created: { name: string; content: string }[] = [];
+  const updated: { id: string; content: string }[] = [];
+
+  const store = {
+    async listLabPrompts() {
+      if (prompts === null) throw new Error("database unavailable");
+
+      return [...saved];
+    },
+    async createLabPrompt(name, content) {
+      created.push({ name, content });
+      const prompt = createLabPromptOption(`saved-${created.length}`, name, content);
+      saved.push(prompt);
+
+      return prompt;
+    },
+    async updateLabPrompt(id, content) {
+      updated.push({ id, content });
+      const index = saved.findIndex((prompt) => prompt.id === id);
+      const fileName = saved[index]?.fileName;
+
+      if (fileName === undefined) throw new Error("lab_prompt_not_found");
+      const prompt = createLabPromptOption(id, fileName, content);
+      saved[index] = prompt;
+
+      return prompt;
+    },
+  } satisfies LabPromptStore;
+
+  return { ...store, created, updated };
+}
+
+/** A promise a test settles when it chooses: `open` resolves it. */
+function createGate() {
+  let open = () => {};
+
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  return { promise, open: () => open() };
+}
+
+/** A Realtime client whose Start never settles, which keeps each Start it was given. */
+function createPendingStartLabRealtimeClient() {
+  const startRequests: LabRealtimeClientStartRequest[] = [];
+
+  const runtime: LabRealtimeClient = {
+    start(request) {
+      startRequests.push(request);
+
+      return new Promise<never>(() => {});
+    },
   };
+
+  return { runtime, startRequests };
+}
+
+/** A run setting's trigger, the control a participant clicks to open its options. */
+function settingTrigger(root: HTMLElement, name: string): HTMLButtonElement {
+  return requiredElement(root, `[data-lab-run-setting="${name}"]`, HTMLButtonElement);
+}
+
+/** What a run setting shows as chosen: its chosen option's label. */
+function settingShown(root: HTMLElement, name: string): string {
+  return settingTrigger(root, name).textContent;
+}
+
+/** Opens a run setting's options, as a click on its trigger does. */
+async function openSetting(root: HTMLElement, name: string): Promise<void> {
+  await runInAct(() => settingTrigger(root, name).click());
+}
+
+/** Chooses one of a run setting's options, as a participant clicks the setting, then the option. */
+async function chooseSetting(root: HTMLElement, name: string, value: string): Promise<void> {
+  await openSetting(root, name);
+  await runInAct(() =>
+    requiredElement(document.body, `[data-lab-setting-option="${value}"]`, HTMLElement).click(),
+  );
+}
+
+/** The options a run setting offers, read from its open list, which Escape then closes. */
+async function settingOptions(root: HTMLElement, name: string) {
+  await openSetting(root, name);
+
+  const options = [...document.querySelectorAll<HTMLElement>("[data-lab-setting-option]")].map(
+    (option) => ({
+      value: option.dataset["labSettingOption"],
+      label: option.textContent,
+      disabled: option.hasAttribute("data-disabled"),
+    }),
+  );
+
+  await runInAct(() => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(settingTrigger(root, name).getAttribute("aria-expanded")).toBe("false");
+
+  return options;
+}
+
+/** Types into a text field, as a participant does. */
+async function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype =
+    field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+
+  await runInAct(() => {
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+/** The text field `selector` names: an input or a text area. */
+function textField(root: ParentNode, selector: string): HTMLInputElement | HTMLTextAreaElement {
+  const field = root.querySelector(selector);
+
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field;
+
+  throw new Error(`Missing ${selector}`);
+}
+
+/** The button a participant reads as `name`. */
+function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
+  const button = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
+    (candidate) => candidate.textContent === name,
+  );
+
+  if (button === undefined) throw new Error(`Missing the ${name} button`);
+
+  return button;
 }
 
 function createControllableLabRealtimeClient<
@@ -2067,7 +2054,7 @@ function createControllableLabRealtimeClient<
   };
 
   return {
-    emitStatus(status: LabInterviewStatus) {
+    emitStatus: (status: LabInterviewStatus) => {
       currentStatus = status;
       statusListener?.(status);
     },
@@ -2085,8 +2072,12 @@ function createDeferredLiveLabRealtimeClient(options: { completeTurnCount?: numb
     detail: "Start a local Interview when you are ready.",
   };
 
+  const startRequests: LabRealtimeClientStartRequest[] = [];
+  const cancelReasons: string[] = [];
+
   const runtime: LabRealtimeClient = {
     async start(request) {
+      startRequests.push(request);
       statusListener = request.onStatus;
       request.onRunAllocated?.({
         runId: "lab-interview",
@@ -2131,6 +2122,7 @@ function createDeferredLiveLabRealtimeClient(options: { completeTurnCount?: numb
           };
         },
         async cancel(reason = "Cancelled by the test.") {
+          cancelReasons.push(reason);
           currentStatus = {
             phase: "ended",
             label: "Cancelled",
@@ -2164,16 +2156,18 @@ function createDeferredLiveLabRealtimeClient(options: { completeTurnCount?: numb
   };
 
   return {
-    emitStatus(status: LabInterviewStatus) {
+    emitStatus: (status: LabInterviewStatus) => {
       currentStatus = status;
       statusListener?.(status);
     },
+    startRequests,
+    cancelReasons,
     runtime,
   };
 }
 
 function requiredElement<T extends HTMLElement>(
-  root: HTMLElement,
+  root: ParentNode,
   selector: string,
   type: { new (): T },
 ): T {
