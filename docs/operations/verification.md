@@ -34,9 +34,9 @@ stops at the first failure:
 4. `pnpm knip:check` (`tooling/check-knip.ts`): [Knip](https://knip.dev), configured in
    `knip.jsonc`, looks for unused files, exports, types and dependencies twice: on the whole
    repository, and with `--production` on what ships alone (Runtime's and Lab's Workers, the Lab
-   page, the stack and `pnpm dev`). An export used only within its own module counts as unused.
-   Its findings must be exactly those frozen in `tooling/knip-baseline.json`, each by category,
-   Knip's issue type, file and symbol. The categories are `unused` (nothing uses it),
+   page, the stack, `pnpm dev` and `pnpm keys`). An export used only within its own module counts
+   as unused. Its findings must be exactly those frozen in `tooling/knip-baseline.json`, each by
+   category, Knip's issue type, file and symbol. The categories are `unused` (nothing uses it),
    `usedOnlyInOwnFile` (an export only its own module uses) and `usedOnlyByTests` (unused in what
    ships, used only by tests, their helpers or tooling). A new finding fails, and so does a frozen
    one that no longer holds, which then leaves the baseline. Nothing may hide a finding instead:
@@ -86,7 +86,7 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;
-- no module imports test code (test and spec files, `*.testing.*` helpers, `*.typecheck.ts`
+- no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
   build-gated Realtime stand-in, which `worker/runtimeLocalConfiguration.ts` alone imports.
