@@ -1,6 +1,18 @@
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
-import { falsify, invariants, pairings, type Invariant } from "./histories.testing.ts";
+import { expect } from "vitest";
+import {
+  falsify,
+  fedVariants,
+  historiesWithout,
+  invariants,
+  pairings,
+  uncovered,
+  type Invariant,
+} from "./histories.testing.ts";
+
+/** The fuzz runs: seeded, so a failure reproduces. */
+const runs = { runs: 100, seed: 1087 };
 
 /**
  * Checks the invariant over generated histories on every design and every execution it applies
@@ -18,14 +30,17 @@ function holds(ids: Invariant["ids"]) {
         invariant.executions === undefined || invariant.executions.includes(execution),
     );
 
-    const found = yield* Effect.forEach(checked, (pairing) =>
-      falsify(pairing, invariant, { runs: 100, seed: 1087 }),
-    );
+    const found = yield* Effect.forEach(checked, (pairing) => falsify(pairing, invariant, runs));
 
-    const failures = found.filter((failure) => failure !== null);
-
-    if (failures.length > 0) throw new Error(failures.join("\n\n"));
+    expect(found.filter((failure) => failure !== null)).toEqual([]);
   });
+}
+
+/** The variants of the raw messages the histories fed, over every pairing. */
+function fedOverPairings(generated?: Parameters<typeof fedVariants>[2]) {
+  return Effect.forEach(pairings, (pairing) => fedVariants(pairing, runs, generated)).pipe(
+    Effect.map((fed) => fed.flatMap((variants) => [...variants])),
+  );
 }
 
 it.effect(
@@ -68,4 +83,37 @@ it.effect(
   "D27 · over generated histories on every design and execution, the frozen result is delivered unchanged and settles as delivered, blocked or expired within 30 s",
   () => holds("D27"),
   15_000,
+);
+
+it.effect(
+  "Invariant 8 · D9 · Realtime · over generated histories on every design, with interruption allowed and not, no session lets OpenAI interrupt a reply; not allowed, speech over the interviewer while live is no turn: the Runtime cuts nothing for it, its commit is filed ignored, the Design never hears it and no reply to it is heard; allowed, it counts and cuts the reply playing",
+  () => holds("Invariant 8 · D9"),
+);
+
+it.effect(
+  "Invariant 8 · X3 · Realtime · over generated histories on every design, when OpenAI cuts the reply playing on its own while live or closing, as its WebRTC call does on hearing speech, the Record marks that reply cut with the text it had produced by then",
+  () => holds("Invariant 8 · X3"),
+);
+
+it.effect(
+  "D5 · D18 · over generated histories on every design and execution, a closing cuts no interviewer output, asks for no reply without a farewell and at most one with one, and ends within its declared cap, or at once when the Runtime runs again after being down past it",
+  () => holds("D5 · D18"),
+);
+
+it.effect(
+  "the histories feed every variant of every message type the Realtime drivers deliver at least once, over the seeded runs on every pairing",
+  () =>
+    Effect.gen(function* () {
+      expect(uncovered(yield* fedOverPairings())).toEqual({ missing: [], unexpected: [] });
+    }),
+);
+
+it.effect(
+  "histories without the action that feeds a message type leave that type unfed, which fails the coverage",
+  () =>
+    Effect.gen(function* () {
+      const fed = yield* fedOverPairings(historiesWithout("side_error"));
+
+      expect(uncovered(fed)).toEqual({ missing: ["side.error"], unexpected: [] });
+    }),
 );

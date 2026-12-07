@@ -313,10 +313,8 @@
         "HostingFault"
       ],
       "worker/runtime-core/run/histories.testing.ts": [
-        "Action",
         "Ending",
         "ExecutionName",
-        "History",
         "Moment",
         "PassRecord",
         "RestartRecord",

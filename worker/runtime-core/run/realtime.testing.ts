@@ -7,7 +7,10 @@
  * when that turn detection interrupts responses, cancels, clears, commits and hangs up. Once its
  * side connection is gone, as after a restart, the side driver answers every command it is
  * given as unavailable; the call is still hung up. Replies record the instructions and tools they started
- * from. Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
+ * from. A test can also have it do what OpenAI does on its own: add a reply's audio item to its
+ * response, end a reply without completing it, fail a transcription, and cut the reply playing
+ * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10).
+ * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -16,7 +19,12 @@ import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
 import { fakeDesign } from "../designs/api/fakeDesign.testing.ts";
 import * as recorded from "../executions/realtime/fakeDrivers.testing.ts";
-import type { ClientEvent, RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
+import type {
+  ClientEvent,
+  RealtimeCommand,
+  RealtimeRaw,
+  ResponseStatus,
+} from "../executions/realtime/messages.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
 import { defaultRealtime, realtimeExecution } from "../executions/realtime/performer.ts";
 import { defaultRealtimeSettings } from "../executions/realtime/state.ts";
@@ -157,7 +165,16 @@ type FakeReply = {
   words: string[];
   generating: boolean;
   audio: "none" | "playing" | "stopped" | "cleared";
+  /** The audio item OpenAI added to the reply's response, if it added one. */
+  item: string | null;
 };
+
+/**
+ * How OpenAI's WebRTC call reports cutting the reply playing when it hears speech: it clears the
+ * audio, naming the response, and truncates the reply's item; it clears the audio without naming
+ * the response; or it only truncates the item.
+ */
+export type ProviderCut = "cleared_and_truncated" | "cleared_unnamed" | "truncated";
 
 export interface OpenAiFake {
   /** Answers each command sent since the last answer, in order: one round. */
@@ -184,12 +201,25 @@ export interface OpenAiFake {
   endTurn(itemId: string, text: string | null): void;
   /** An item's transcript arrives. */
   transcribe(itemId: string, text: string): void;
+  /** An item's transcription fails. */
+  failTranscription(itemId: string): void;
   /** A whole turn. */
   turn(text: string): string;
   /** A reply's words stream and its audio starts. */
   speak(responseId: string, words: readonly string[]): void;
-  /** A reply's end, with its whole transcript. */
-  finish(responseId: string): void;
+  /**
+   * A reply's end, with its whole transcript; or, with another status than `completed`, OpenAI
+   * ending it on its own without completing it, with no transcript.
+   */
+  finish(responseId: string, status?: ResponseStatus): void;
+  /** OpenAI adds the reply's audio item to its response, once; returns the item's id. */
+  addItem(responseId: string): string;
+  /**
+   * OpenAI's WebRTC call hears speech and cuts the reply playing, when turn detection is on: it
+   * goes on being produced, unheard. Returns the reply cut, or null when none plays. When more
+   * than one plays, OpenAI names the one it cuts: the response, and the item if it added one.
+   */
+  cutOnSpeech(how: ProviderCut): string | null;
   /** A reply's audio played to its end. */
   play(responseId: string): void;
   /** A reply speaks, ends and plays. */
@@ -200,11 +230,15 @@ export interface OpenAiFake {
   replies(): readonly ReplyStart[];
   /** The replies created that are still to be heard. */
   inProgress(): readonly string[];
-  /** Every reply created, in order: whether OpenAI is still producing it, and its audio. */
+  /**
+   * Every reply created, in order: whether OpenAI is still producing it, its audio, and the text
+   * it has produced.
+   */
   states(): readonly Readonly<{
     responseId: string;
     generating: boolean;
     audio: FakeReply["audio"];
+    text: string;
   }>[];
   /** The id of the last reply created. */
   latest(): string;
@@ -253,6 +287,7 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
       words: [],
       generating: true,
       audio: "none",
+      item: null,
     });
     feed(sim, recorded.responseCreated(responseId, operationId));
   };
@@ -424,6 +459,9 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
     transcribe(itemId, text) {
       feed(sim, recorded.transcribed(itemId, text));
     },
+    failTranscription(itemId) {
+      feed(sim, recorded.transcriptionFailed(itemId));
+    },
     turn(text) {
       const itemId = fake.startSpeaking(text);
       fake.endTurn(itemId, text);
@@ -437,10 +475,48 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
       if (reply.audio === "none") reply.audio = "playing";
       feed(sim, recorded.speaking(responseId, words));
     },
-    finish(responseId) {
+    finish(responseId, status = "completed") {
       const reply = replyOf(responseId);
       reply.generating = false;
-      feed(sim, recorded.responseDone(responseId, reply.words.join("")));
+      feed(
+        sim,
+        recorded.responseDone(
+          responseId,
+          status === "completed" ? reply.words.join("") : null,
+          status,
+        ),
+      );
+    },
+    addItem(responseId) {
+      const reply = replyOf(responseId);
+
+      if (reply.item !== null) return reply.item;
+      reply.item = `item-${responseId}`;
+      feed(sim, recorded.outputItemAdded(responseId, reply.item));
+
+      return reply.item;
+    },
+    cutOnSpeech(how) {
+      const playing = replies.filter((reply) => reply.audio === "playing");
+      const [reply] = playing;
+
+      if (!turnsOn || reply === undefined) return null;
+      reply.audio = "cleared";
+      // An item OpenAI never added to the reply's response: OpenAI then means the one playing.
+      const item = reply.item ?? `item-${reply.responseId}`;
+      const alone = playing.length === 1;
+
+      if (how === "cleared_unnamed" && alone) feed(sim, recorded.cleared(null));
+      else if (how === "truncated" && (alone || reply.item !== null))
+        feed(sim, recorded.truncated(item, null));
+      else
+        feed(
+          sim,
+          recorded.cleared(reply.responseId),
+          alone || reply.item !== null ? recorded.truncated(item, 1_000) : [],
+        );
+
+      return reply.responseId;
     },
     play(responseId) {
       replyOf(responseId).audio = "stopped";
@@ -470,7 +546,12 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
         audio === "playing" || (audio === "none" && generating) ? [responseId] : [],
       ),
     states: () =>
-      replies.map(({ responseId, generating, audio }) => ({ responseId, generating, audio })),
+      replies.map(({ responseId, generating, audio, words }) => ({
+        responseId,
+        generating,
+        audio,
+        text: words.join(""),
+      })),
     latest() {
       const last = replies.at(-1);
 
