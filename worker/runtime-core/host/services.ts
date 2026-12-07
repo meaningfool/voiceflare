@@ -34,9 +34,30 @@ export type HostEnvironment = ApplicationBindings &
     VERSION_METADATA?: Readonly<{ id?: string }>;
   }>;
 
+/**
+ * What the host reads of its Durable Object's state, as workerd's `DurableObjectState` gives it:
+ * its SQLite storage, read and written synchronously with its rows as SQL values, its synchronous
+ * transactions and its one alarm; `waitUntil`; and `abort`, which resets the object.
+ */
+export type HostState = Readonly<{
+  storage: Readonly<{
+    sql: Readonly<{
+      exec(
+        query: string,
+        ...bindings: SqlStorageValue[]
+      ): Readonly<{ toArray(): Readonly<Record<string, SqlStorageValue>>[] }>;
+    }>;
+    transactionSync<Result>(body: () => Result): Result;
+    setAlarm(scheduledTime: number): Promise<void>;
+    deleteAlarm(): Promise<void>;
+  }>;
+  waitUntil(task: Promise<unknown>): void;
+  abort(reason?: string): void;
+}>;
+
 export class HostPlatform extends Context.Service<
   HostPlatform,
-  Readonly<{ ctx: DurableObjectState; env: HostEnvironment }>
+  Readonly<{ ctx: HostState; env: HostEnvironment }>
 >()("runtime-core/host/HostPlatform") {}
 
 /** The catalog the host starts a design from, found by the design's input contract (D11). */

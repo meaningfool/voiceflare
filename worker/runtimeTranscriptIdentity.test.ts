@@ -1,4 +1,5 @@
 import { runLab } from "./lab/testing/labDatabase.ts";
+import { Schema } from "effect";
 import type { Json } from "effect/Schema";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -19,6 +20,8 @@ import {
   type RuntimeTranscriptSnapshot,
 } from "./shared/runtimeTranscriptSnapshot.ts";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "./shared/testing/d1.ts";
+import { loose } from "./shared/testing/schemaReads.ts";
+import { heldClock } from "./providers/openaiRealtime/testing/heldClock.ts";
 
 const labDatabases: TestD1DatabaseHandle[] = [];
 
@@ -32,7 +35,7 @@ describe("Runtime Transcript identity persistence", () => {
   it("keeps Lab persistence isomorphic", async () => {
     const database = createTestLabD1Database();
     labDatabases.push(database);
-    const run = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
+    const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
     const empty = await snapshot(0, { turns: [] });
 
     await expect(
@@ -85,24 +88,66 @@ describe("Runtime Transcript callback routes", () => {
       turns: [{ role: "participant", text: "Too late." }],
     });
 
-    await expectReceipt(harness.transcript(firstWithProviderMetadata), "answered", "stored");
-    await expectReceipt(harness.transcript(first), "answered", "idempotent");
-    await expectReceipt(harness.transcript(conflictingFirst), 409, "conflict");
-    await expectReceipt(harness.transcript(empty), "answered", "stale");
-    await expectReceipt(harness.transcript(latest), "answered", "stored");
+    await expect(readReceipt(harness.transcript(firstWithProviderMetadata))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "stored",
+    });
+    await expect(readReceipt(harness.transcript(first))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "idempotent",
+    });
+    await expect(readReceipt(harness.transcript(conflictingFirst))).resolves.toEqual({
+      by: 409,
+      version: 2,
+      status: "conflict",
+    });
+    await expect(readReceipt(harness.transcript(empty))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "stale",
+    });
+    await expect(readReceipt(harness.transcript(latest))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "stored",
+    });
 
     const mismatchedCompletion = makeCompletion(harness.runId, first, 1_700_000_030_000);
-    await expectReceipt(harness.completion(mismatchedCompletion), 503, "snapshot_mismatch");
+    await expect(readReceipt(harness.completion(mismatchedCompletion))).resolves.toEqual({
+      by: 503,
+      version: 2,
+      status: "snapshot_mismatch",
+    });
     const completion = makeCompletion(harness.runId, latest, 1_700_000_030_000);
-    await expectReceipt(harness.completion(completion), "answered", "completed");
-    await expectReceipt(harness.transcript(latest), "answered", "idempotent");
-    await expectReceipt(harness.transcript(sealedConflict), 409, "sealed");
-    await expectReceipt(harness.completion(completion), "answered", "idempotent");
-    await expectReceipt(
-      harness.completion(makeCompletion(harness.runId, latest, 1_700_000_030_001)),
-      409,
-      "completion_conflict",
-    );
+    await expect(readReceipt(harness.completion(completion))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "completed",
+    });
+    await expect(readReceipt(harness.transcript(latest))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "idempotent",
+    });
+    await expect(readReceipt(harness.transcript(sealedConflict))).resolves.toEqual({
+      by: 409,
+      version: 2,
+      status: "sealed",
+    });
+    await expect(readReceipt(harness.completion(completion))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "idempotent",
+    });
+    await expect(
+      readReceipt(harness.completion(makeCompletion(harness.runId, latest, 1_700_000_030_001))),
+    ).resolves.toEqual({
+      by: 409,
+      version: 2,
+      status: "completion_conflict",
+    });
   });
 
   it("refuses a transcript callback in another version or without its snapshot, and a completion that is not a terminal result, storing nothing", async () => {
@@ -150,8 +195,16 @@ describe("Runtime Transcript callback routes", () => {
       transcriptTurnCount: 0,
     });
     expect((await harness.state())?.endedAt).toBeUndefined();
-    await expectReceipt(harness.transcript(empty), "answered", "idempotent");
-    await expectReceipt(harness.completion(completion), "answered", "completed");
+    await expect(readReceipt(harness.transcript(empty))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "idempotent",
+    });
+    await expect(readReceipt(harness.completion(completion))).resolves.toEqual({
+      by: "answered",
+      version: 2,
+      status: "completed",
+    });
   });
 
   it("rejects current Lab callbacks for pre-current rows with nullable snapshot identity", async () => {
@@ -163,12 +216,18 @@ describe("Runtime Transcript callback routes", () => {
 
     await harness.clearSnapshotIdentity();
 
-    await expectReceipt(harness.transcript(current), 409, "conflict");
-    await expectReceipt(
-      harness.completion(makeCompletion(harness.runId, current, 1_700_000_030_000)),
-      503,
-      "snapshot_mismatch",
-    );
+    await expect(readReceipt(harness.transcript(current))).resolves.toEqual({
+      by: 409,
+      version: 2,
+      status: "conflict",
+    });
+    await expect(
+      readReceipt(harness.completion(makeCompletion(harness.runId, current, 1_700_000_030_000))),
+    ).resolves.toEqual({
+      by: 503,
+      version: 2,
+      status: "snapshot_mismatch",
+    });
     await expect(harness.rawState()).resolves.toEqual({
       ended_at: null,
       terminal_result_json: null,
@@ -246,7 +305,7 @@ type CurrentTranscriptBodyWithoutVersion = Readonly<{
 async function createCallbackHarness(): Promise<CallbackHarness> {
   const database = createTestLabD1Database();
   labDatabases.push(database);
-  const run = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
+  const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
   return {
     runId: run.runId,
@@ -331,15 +390,24 @@ function unsupportedVersionBody(version: 1 | undefined, body: CurrentTranscriptB
   return { ...body, version };
 }
 
-/** A delivery's receipt: answered, or refused with the status `answer` names. */
-async function expectReceipt(
-  answerPromise: Promise<DeliveryAnswer>,
-  answer: "answered" | number,
-  expectedStatus: string,
-): Promise<void> {
-  const receipt = { version: 2, status: expectedStatus };
+/** A receipt's version and status, the rest of it kept as Lab stored it. */
+const decodeReceipt = Schema.decodeUnknownSync(
+  loose({ version: Schema.Number, status: Schema.String }),
+);
 
-  expect(await answerPromise).toMatchObject(
-    answer === "answered" ? { answered: receipt } : { refused: { status: answer, receipt } },
-  );
+/**
+ * A delivery's receipt as the tests compare it: how Lab answered (`answered`, or its refusal's
+ * status), and the receipt's version and status.
+ */
+async function readReceipt(answerPromise: Promise<DeliveryAnswer>) {
+  const answer = await answerPromise;
+
+  const [by, receipt] =
+    "answered" in answer
+      ? ["answered" as const, answer.answered]
+      : [answer.refused.status, answer.refused.receipt];
+
+  const { version, status } = decodeReceipt(receipt);
+
+  return { by, version, status };
 }

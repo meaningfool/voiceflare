@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
@@ -27,8 +27,8 @@ function openingSpoken(interruption: Interruption = "not_allowed") {
   goLive(sim);
   openai.settle();
   openai.speak(openai.latest(), ["<question 1, half>"]);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual([
     "start",
     "execution_connected",
     "browser_audio_ready",
@@ -44,8 +44,8 @@ function answered({ openai, claims }: ReturnType<typeof openingSpoken>): void {
   openai.reply(openai.latest(), ["<question 1>"]);
   openai.turn("<answer 1>");
   openai.settle();
-  claims.commands([]);
-  claims.writes(["usage_reported", "output_ended", ...turnWrites]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["usage_reported", "output_ended", ...turnWrites]);
 }
 
 /** Ending while the opening is spoken: it stops the opening, then settles input and hangs up. */
@@ -73,8 +73,8 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
   const ended = (["failed", "incomplete", "cancelled"] as const).map((status) => {
     const { sim, openai, claims } = openingSpoken();
     feed(sim, recorded.responseDone(openai.latest(), null, status));
-    claims.commands(endingCommands);
-    claims.writes(["usage_reported", "provider_failure"]);
+    expect(claims.commands()).toEqual(endingCommands);
+    expect(claims.writes()).toEqual(["usage_reported", "provider_failure"]);
 
     return ending(sim);
   });
@@ -103,11 +103,11 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
   const reply = cut.openai.latest();
   cut.openai.speak(reply, ["<reply so far>"]);
   cut.openai.startSpeaking();
-  cut.claims.commands([`cancel ${reply}`, `clear output clear.${reply}`]);
-  cut.claims.writes(["output_words_produced", "participant_started_speaking"]);
+  expect(cut.claims.commands()).toEqual([`cancel ${reply}`, `clear output clear.${reply}`]);
+  expect(cut.claims.writes()).toEqual(["output_words_produced", "participant_started_speaking"]);
   feed(cut.sim, recorded.responseDone(reply, null, "failed"));
-  cut.claims.commands([]);
-  cut.claims.writes(["usage_reported"]);
+  expect(cut.claims.commands()).toEqual([]);
+  expect(cut.claims.writes()).toEqual(["usage_reported"]);
 
   assert.deepEqual(ending(cut.sim), { phase: "live", reason: null, cause: null });
 });
@@ -119,16 +119,16 @@ test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure
   const moving = openai.latest();
   openai.call(moving, "next_question");
   openai.finish(moving);
-  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
-  claims.writes(["tool_call", "usage_reported", "output_ended"]);
+  expect(claims.commands()).toEqual(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
+  expect(claims.writes()).toEqual(["tool_call", "usage_reported", "output_ended"]);
   feed(sim, recorded.providerError("unrelated.1", "invalid_value"));
-  claims.commands([]);
-  claims.writes([]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual([]);
   assert.equal(ending(sim).phase, "live");
   feed(sim, recorded.providerError(lastSent(sim, "session.update"), "invalid_value"));
   // Nothing plays any more: Ending only settles input and hangs up.
-  claims.commands(releaseCommands);
-  claims.writes(["provider_failure"]);
+  expect(claims.commands()).toEqual(releaseCommands);
+  expect(claims.writes()).toEqual(["provider_failure"]);
 
   assert.deepEqual(ending(sim), {
     phase: "ending",
@@ -151,8 +151,8 @@ function warningsAfterStop(
 
   if (speaking) feed(sim, recorded.speechStarted("item-last"));
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(speaking ? endingCommands.slice(0, -1) : endingCommands);
-  claims.writes([...(speaking ? ["participant_started_speaking"] : []), "stop"]);
+  expect(claims.commands()).toEqual(speaking ? endingCommands.slice(0, -1) : endingCommands);
+  expect(claims.writes()).toEqual([...(speaking ? ["participant_started_speaking"] : []), "stop"]);
 
   const ids = {
     cancel: lastSent(sim, "response.cancel"),
@@ -161,12 +161,11 @@ function warningsAfterStop(
 
   feed(sim, answers(ids), recorded.cleared(null), recorded.inputCleared(), recorded.hungUp());
   assert.equal(sim.stored().lifecycle.phase, "ended");
-  claims.commands(speaking ? ["hang up call-1"] : []);
-  claims.writes(writes);
-  claims.deliveries(
-    ({ outcome, endReason }) => ({ outcome, endReason }),
-    [{ outcome: "ended", endReason: "participant_stopped" }],
-  );
+  expect(claims.commands()).toEqual(speaking ? ["hang up call-1"] : []);
+  expect(claims.writes()).toEqual(writes);
+  expect(claims.deliveries(({ outcome, endReason }) => ({ outcome, endReason }))).toEqual([
+    { outcome: "ended", endReason: "participant_stopped" },
+  ]);
 
   return sim.deliveries()[0]?.warnings ?? [];
 }
@@ -227,15 +226,28 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
   openai.call(openai.latest(), "next_question");
   openai.finish(openai.latest());
   openai.settle();
-  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
-  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
+  expect(claims.commands()).toEqual([
+    "answer call-1",
+    "update reply-2.1: <step 2>, automatic",
+    "respond reply-2.3",
+  ]);
+  expect(claims.writes()).toEqual([
+    "tool_call",
+    "usage_reported",
+    "output_ended",
+    "usage_reported",
+  ]);
   // The move's reply starts from the second, last step: a tool it does not offer is recorded
   // only; its next_question closes, letting the reply finish (D5).
   const second = openai.latest();
   openai.call(second, "finish");
   openai.call(second, "next_question");
-  claims.commands(["answer call-2", "answer call-3", "update closing.0: -, input closed"]);
-  claims.writes(repeated("tool_call", 2));
+  expect(claims.commands()).toEqual([
+    "answer call-2",
+    "answer call-3",
+    "update closing.0: -, input closed",
+  ]);
+  expect(claims.writes()).toEqual(repeated("tool_call", 2));
 
   assert.deepEqual(
     sim.stored().record.toolCalls.map(({ callId, name, step, disposition }) => ({

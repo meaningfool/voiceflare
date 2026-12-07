@@ -101,7 +101,15 @@ const schema = [
   "CREATE TABLE IF NOT EXISTS interview_fence (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
 ];
 
-type Row = Readonly<{ row: string }>;
+/**
+ * A stored row's text: each table keeps its rows as `row TEXT NOT NULL`, so a row that is not
+ * text was never written by the store.
+ */
+function storedText(table: string, row: SqlStorageValue | undefined): string {
+  if (typeof row !== "string") throw new Error(`${table} holds a row that is not text`);
+
+  return row;
+}
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- load() throws and catches it within its own synchronous reads; it never enters an Effect failure channel.
 class RowUndecodable extends Error {
@@ -123,11 +131,9 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
 
     const rows = (table: string): readonly string[] =>
       storage.sql
-        .exec<Row>(
-          `SELECT row FROM ${table} ORDER BY ${table === "interview_record" ? "seq" : "id"}`,
-        )
+        .exec(`SELECT row FROM ${table} ORDER BY ${table === "interview_record" ? "seq" : "id"}`)
         .toArray()
-        .map(({ row }) => row);
+        .map(({ row }) => storedText(table, row));
 
     const single = (table: string): string | null => rows(table)[0] ?? null;
     let tally: SaveTally = { saves: 0, bytes: 0, largest: 0 };

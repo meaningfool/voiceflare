@@ -1,9 +1,9 @@
 import { Effect } from "effect";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
 import { localRuntimeReads, runtimeOperations, type RuntimeOperations } from "./runtimeWorker.ts";
 import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
-import { answer, runtimeStub } from "./runtime/testing/runtimeStub.ts";
+import { answer, runtimeStub, type Answer } from "./runtime/testing/runtimeStub.ts";
 import {
   conversationInputSamples,
   withoutFarewell,
@@ -13,19 +13,31 @@ import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { conversationModules } from "./shared/contracts/conversationRecords.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
+import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
 import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
  * ids, whether each can start, and its check of a selection's input and settings, which
  * answers as Start decides. Each is Runtime's method, called over RPC as Lab's typed stub calls
- * it.
+ * it, and answered at once: Runtime reaches no provider and no other I/O for it.
  */
-
-afterEach(() => vi.unstubAllGlobals());
 
 /** Runtime's credentials in its environment, as the tests set them. */
 type RuntimeCredentials = Readonly<{ OPENAI_API_KEY?: string }>;
+
+/**
+ * One of Runtime's own operations, answered at once: `runSync` throws for an Effect that awaits
+ * anything, so an operation answered this way reached no provider and no other I/O.
+ */
+function atOnce<Value>(call: Effect.Effect<Value, RuntimeRefused>): Answer<Value> {
+  return Effect.runSync(
+    call.pipe(
+      Effect.map((value): Answer<Value> => ({ value })),
+      Effect.catch(({ status, error }) => Effect.succeed({ refused: { status, error } })),
+    ),
+  );
+}
 
 /** Runtime's own operations with these credentials, as Lab's typed stub reaches them over RPC. */
 function runtimeWith(env: RuntimeCredentials) {
@@ -67,16 +79,13 @@ function availabilityOf(parts: DeclaredParts, held: readonly string[]) {
 const everyKey = Object.keys(allCredentials);
 const realtimeAvailability = availabilityOf(realtimeParts, everyKey);
 
+/** Runtime's catalog over RPC, which Runtime answers at once, as its own operation lists it. */
 async function discover(env: RuntimeCredentials = allCredentials) {
-  const native = vi.fn(() => {
-    throw new Error("unexpected_native_acquisition");
-  });
-
-  vi.stubGlobal("fetch", native);
-
   const catalog = await Effect.runPromise(runtimeWith(env).listConversationSelections());
 
-  expect(native).not.toHaveBeenCalled();
+  expect({ value: catalog }).toEqual(
+    atOnce(runtimeOperations(fullRuntime, Effect.succeed(env)).listConversationSelections()),
+  );
 
   return catalog;
 }
@@ -197,18 +206,22 @@ async function checkInput(
   }>,
   env: RuntimeCredentials = allCredentials,
 ) {
-  const native = vi.fn(() => {
-    throw new Error("unexpected_native_acquisition");
-  });
-
-  vi.stubGlobal("fetch", native);
-
-  const answered = await answer(runtimeWith(env).checkConversationInput(body));
-
-  expect(native).not.toHaveBeenCalled();
-
-  return answered;
+  return answer(runtimeWith(env).checkConversationInput(body));
 }
+
+it("checks a selection's input at once, accepted or refused, with no I/O", () => {
+  const check = { selection: providerLedRealtimeSelection, agentInput: withoutFarewell };
+
+  expect([
+    atOnce(
+      runtimeOperations(fullRuntime, Effect.succeed(allCredentials)).checkConversationInput(check),
+    ),
+    atOnce(runtimeOperations(fullRuntime, Effect.succeed({})).checkConversationInput(check)),
+  ]).toEqual([
+    { value: null },
+    { refused: { status: 400, error: "missing_credentials:OPENAI_API_KEY" } },
+  ]);
+});
 
 it.each(entries)(
   "checks catalog entry $id's input as Runtime does at start",
@@ -220,11 +233,14 @@ it.each(entries)(
       }),
     ).toEqual({ value: null });
 
-    for (const [format, other] of Object.entries(conversationInputSamples))
-      if (format !== inputContract)
-        expect(await checkInput({ selection, agentInput: other })).toEqual({
-          refused: { status: 400, error: "invalid_conversation_input" },
-        });
+    const otherFormats = Object.entries(conversationInputSamples).filter(
+      ([format]) => format !== inputContract,
+    );
+
+    for (const [, other] of otherFormats)
+      expect(await checkInput({ selection, agentInput: other })).toEqual({
+        refused: { status: 400, error: "invalid_conversation_input" },
+      });
 
     // An excess property is refused.
     expect(
@@ -309,10 +325,7 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     });
 });
 
-it("returns 404 on unknown local Runtime routes without native I/O or reaching a Run controller", async () => {
-  const nativeFetch = vi.fn();
-  vi.stubGlobal("fetch", nativeFetch);
-
+it("returns 404 on unknown local Runtime routes at once, with no I/O and no Run controller reached", async () => {
   const localReads = localRuntimeReads(
     () => {
       throw new Error("no Run controller is reached");
@@ -320,11 +333,11 @@ it("returns 404 on unknown local Runtime routes without native I/O or reaching a
     () => Effect.die(new Error("no Run controller is reached")),
   );
 
-  const response = await Effect.runPromise(
+  // `runSync` throws for an Effect that awaits anything: the route answers with no I/O.
+  const response = Effect.runSync(
     localReads(new Request("https://runtime.test/_runtime/unknown-route")),
   );
 
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: "not_found" });
-  expect(nativeFetch).not.toHaveBeenCalled();
 });

@@ -72,6 +72,49 @@ function hangUp({
   return through(fetchImpl, (driver) => driver.hangUp(input));
 }
 
+/** One request the driver sent OpenAI's HTTP API. */
+type OpenAiRequest = Readonly<{ input: RequestInfo | URL; init: RequestInit | undefined }>;
+
+/**
+ * OpenAI's HTTP API at the driver's edge, as a test plays it: `answer` answers each request as
+ * OpenAI would, and each request is kept, in order (`requests`).
+ */
+function openAiEdge(
+  answer: (input: RequestInfo | URL, init?: RequestInit) => Response | Promise<Response>,
+) {
+  const requests: OpenAiRequest[] = [];
+
+  const fetchImpl: typeof fetch = async (input, init) => {
+    requests.push({ input, init });
+
+    return answer(input, init);
+  };
+
+  return { fetchImpl, requests };
+}
+
+/** An answer whose body arrives when `text` settles, as a slow network delivers it. */
+function bodyArriving(text: Promise<string>): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    async start(controller) {
+      controller.enqueue(new TextEncoder().encode(await text));
+      controller.close();
+    },
+  });
+}
+
+/** An answer whose body never arrives. */
+const bodyNeverArriving = () => new ReadableStream<Uint8Array>({ start: () => undefined });
+
+/** An answer whose body is lost on the way: reading it fails with `cause`. */
+function bodyLost(cause: Error): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.error(cause);
+    },
+  });
+}
+
 /** Starts `operation` in a fiber of its own, which the test joins or interrupts. */
 const begin = <A>(operation: Effect.Effect<A>) =>
   Effect.forkChild(operation, { startImmediately: true });
@@ -105,52 +148,50 @@ describe("OpenAI Realtime provider driver", () => {
         reasoningEffort: "medium",
       });
 
-      const fetchImpl: typeof fetch = vi.fn(
-        async (input: RequestInfo | URL, init?: RequestInit) => {
-          expect(
-            typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          ).toBe("https://api.openai.com/v1/realtime/calls");
-          const headers = new Headers(init?.headers);
-          expect(Object.fromEntries(headers.entries())).toEqual({
-            authorization: "Bearer sk-test-secret",
-            "openai-safety-identifier": "runtime-server-call",
-          });
-          const body: unknown = init?.body;
+      const { fetchImpl } = openAiEdge(async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        ).toBe("https://api.openai.com/v1/realtime/calls");
+        const headers = new Headers(init?.headers);
+        expect(Object.fromEntries(headers.entries())).toEqual({
+          authorization: "Bearer sk-test-secret",
+          "openai-safety-identifier": "runtime-server-call",
+        });
+        const body: unknown = init?.body;
 
-          if (!(body instanceof FormData)) {
-            throw new Error("Expected provider session FormData.");
-          }
+        if (!(body instanceof FormData)) {
+          throw new Error("Expected provider session FormData.");
+        }
 
-          const providerSessionJson = body.get("session");
+        const providerSessionJson = body.get("session");
 
-          if (typeof providerSessionJson !== "string") {
-            throw new Error("Expected a serialized provider session.");
-          }
+        if (typeof providerSessionJson !== "string") {
+          throw new Error("Expected a serialized provider session.");
+        }
 
-          const providerSession: unknown = JSON.parse(providerSessionJson);
+        const providerSession: unknown = JSON.parse(providerSessionJson);
 
-          if (!isRecord(providerSession)) {
-            throw new Error("Expected a provider session object.");
-          }
+        if (!isRecord(providerSession)) {
+          throw new Error("Expected a provider session object.");
+        }
 
-          expect(providerSession).toMatchObject({
-            model: "gpt-realtime-2.1",
-            reasoning: { effort: "medium" },
-            output_modalities: ["audio"],
-          });
-          expect(providerSession.instructions).toContain("Prepared instructions");
-          expect(providerSession).not.toHaveProperty("temperature");
+        expect(providerSession).toMatchObject({
+          model: "gpt-realtime-2.1",
+          reasoning: { effort: "medium" },
+          output_modalities: ["audio"],
+        });
+        expect(providerSession.instructions).toContain("Prepared instructions");
+        expect(providerSession).not.toHaveProperty("temperature");
 
-          return new Response("answer-sdp", {
-            status: 201,
-            headers: {
-              "Content-Type": "application/vnd.example.sdp",
-              Location: "https://api.openai.com/v1/realtime/calls/rtc_provider_call",
-              "x-request-id": "req_provider_call",
-            },
-          });
-        },
-      );
+        return new Response("answer-sdp", {
+          status: 201,
+          headers: {
+            "Content-Type": "application/vnd.example.sdp",
+            Location: "https://api.openai.com/v1/realtime/calls/rtc_provider_call",
+            "x-request-id": "req_provider_call",
+          },
+        });
+      });
 
       expect(
         yield* createCall({
@@ -177,7 +218,8 @@ describe("OpenAI Realtime provider driver", () => {
     Effect.gen(function* () {
       const answer = acceptanceDeferred<string>();
 
-      const response = new Response(null, {
+      // The answer's body arrives only once the test releases it.
+      const response = new Response(bodyArriving(answer.promise), {
         status: 201,
         headers: {
           "Content-Type": "application/sdp",
@@ -186,10 +228,6 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
 
-      // The driver reads the answer's body as bytes.
-      vi.spyOn(response, "arrayBuffer").mockImplementation(() =>
-        answer.promise.then((text) => new Response(text).arrayBuffer()),
-      );
       const onCallIdentified = vi.fn(async () => undefined);
 
       const result = yield* begin(
@@ -200,7 +238,7 @@ describe("OpenAI Realtime provider driver", () => {
             runId: "run_123",
             instructions: "Prepared instructions",
           }),
-          fetchImpl: vi.fn(async () => response),
+          fetchImpl: openAiEdge(async () => response).fetchImpl,
           onCallIdentified,
         }),
       );
@@ -227,7 +265,7 @@ describe("OpenAI Realtime provider driver", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(1_000);
 
-        const response = new Response(null, {
+        const response = new Response(bodyNeverArriving(), {
           status: 201,
           headers: {
             "Content-Type": "application/sdp",
@@ -235,9 +273,6 @@ describe("OpenAI Realtime provider driver", () => {
           },
         });
 
-        vi.spyOn(response, "arrayBuffer").mockImplementation(
-          () => new Promise<never>(() => undefined),
-        );
         let requestSignal: AbortSignal | null = null;
         const onCallIdentified = vi.fn(async () => undefined);
 
@@ -250,11 +285,11 @@ describe("OpenAI Realtime provider driver", () => {
               instructions: "Prepared instructions",
             }),
             deadlineAt: 1_500,
-            fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+            fetchImpl: openAiEdge(async (_input: RequestInfo | URL, init?: RequestInit) => {
               requestSignal = init?.signal ?? null;
 
               return response;
-            }),
+            }).fetchImpl,
             onCallIdentified,
           }),
         );
@@ -272,7 +307,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("retains the reported identity when reading the answer body fails", () =>
     Effect.gen(function* () {
-      const response = new Response(null, {
+      const response = new Response(bodyLost(new Error("response body lost")), {
         status: 201,
         headers: {
           Location: "https://api.openai.com/v1/realtime/calls/rtc_failed_answer",
@@ -280,7 +315,6 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
 
-      vi.spyOn(response, "arrayBuffer").mockRejectedValue(new Error("response body lost"));
       const onCallIdentified = vi.fn(async () => undefined);
 
       expect(
@@ -291,7 +325,7 @@ describe("OpenAI Realtime provider driver", () => {
             runId: "run_123",
             instructions: "Prepared instructions",
           }),
-          fetchImpl: vi.fn(async () => response),
+          fetchImpl: openAiEdge(async () => response).fetchImpl,
           onCallIdentified,
         }),
       ).toMatchObject({
@@ -309,7 +343,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("returns compact secret-safe typed outcomes for provider transport failures", () =>
     Effect.gen(function* () {
-      const fetchImpl: typeof fetch = vi.fn(async () => {
+      const { fetchImpl } = openAiEdge(async () => {
         throw new Error("Bearer sk-test-secret should not escape");
       });
 
@@ -353,13 +387,13 @@ describe("OpenAI Realtime provider driver", () => {
           runId: "run_123",
           instructions: distinctivePrompt,
         }),
-        fetchImpl: vi.fn(
+        fetchImpl: openAiEdge(
           async () =>
             new Response(`Provider rejected instructions: ${distinctivePrompt}`, {
               status: 503,
               headers: { "x-request-id": "req_call_failure" },
             }),
-        ),
+        ).fetchImpl,
       });
 
       expect(result).toEqual({
@@ -387,7 +421,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("normalizes sideband setup failures after bounded call-id retries", () =>
     Effect.gen(function* () {
-      const fetchImpl: typeof fetch = vi.fn(
+      const { fetchImpl, requests } = openAiEdge(
         async () =>
           new Response(JSON.stringify({ error: "call_id_not_found", secret: "ek_test_secret" }), {
             status: 404,
@@ -421,7 +455,7 @@ describe("OpenAI Realtime provider driver", () => {
           retryable: true,
         },
       });
-      expect(vi.mocked(fetchImpl).mock.calls).toHaveLength(38);
+      expect(requests).toHaveLength(38);
       expect(events.map(({ event }) => event)).toContain("sideband.connect_attempt_rejected");
       expect(JSON.stringify(events)).not.toContain("ek_test_secret");
 
@@ -453,16 +487,14 @@ describe("OpenAI Realtime provider driver", () => {
       const observed: ProviderSidebandAttemptObservation["kind"][] = [];
       let currentTime = 0;
 
-      const fetchImpl: typeof fetch = () => {
+      const { fetchImpl } = openAiEdge(() => {
         attempts.push(currentTime);
 
-        return Promise.resolve(
-          new Response(JSON.stringify({ error: "call_id_not_found" }), {
-            status: 404,
-            headers: { "x-request-id": "req_sideband" },
-          }),
-        );
-      };
+        return new Response(JSON.stringify({ error: "call_id_not_found" }), {
+          status: 404,
+          headers: { "x-request-id": "req_sideband" },
+        });
+      });
 
       const pending = yield* begin(
         connectSideband({
@@ -502,7 +534,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("attempts a non-retryable sideband refusal once", () =>
     Effect.gen(function* () {
       const observed: ProviderSidebandAttemptObservation["kind"][] = [];
-      const fetchImpl: typeof fetch = vi.fn(async () => new Response("no", { status: 401 }));
+      const { fetchImpl, requests } = openAiEdge(async () => new Response("no", { status: 401 }));
 
       const result = yield* connectSideband({
         callId: "rtc_provider_call",
@@ -513,7 +545,7 @@ describe("OpenAI Realtime provider driver", () => {
         fetchImpl,
       });
 
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(1);
       expect(observed).toEqual(["started", "failed"]);
       expect(result).toMatchObject({
         ok: false,
@@ -525,7 +557,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("starts no sideband attempt once the deadline has passed", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(10_000);
-      const fetchImpl: typeof fetch = vi.fn(async () => new Response("no", { status: 404 }));
+      const { fetchImpl, requests } = openAiEdge(async () => new Response("no", { status: 404 }));
 
       const result = yield* connectSideband({
         callId: "rtc_provider_call",
@@ -535,7 +567,7 @@ describe("OpenAI Realtime provider driver", () => {
         fetchImpl,
       });
 
-      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
       expect(result).toEqual({
         ok: false,
         failure: {
@@ -550,7 +582,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("honors a Runtime finalization deadline while retrying sideband setup", () =>
     Effect.gen(function* () {
-      const fetchImpl: typeof fetch = vi.fn(
+      const { fetchImpl, requests } = openAiEdge(
         async () =>
           new Response(JSON.stringify({ error: "call_id_not_found" }), {
             status: 404,
@@ -569,14 +601,14 @@ describe("OpenAI Realtime provider driver", () => {
 
       // Attempts at 0, 2 s and 4 s; the last pause is cut to the 1 s left before the deadline.
       yield* advance(4_999, 250);
-      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(requests).toHaveLength(3);
       expect(result.pollUnsafe()).toBeUndefined();
       yield* advance(1);
       expect(yield* Fiber.join(result)).toMatchObject({
         ok: false,
         failure: { code: "sideband_call_id_not_found" },
       });
-      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(requests).toHaveLength(3);
     }),
   );
 
@@ -585,7 +617,7 @@ describe("OpenAI Realtime provider driver", () => {
       yield* TestClock.setTime(1_000);
       let requestSignal: AbortSignal | null = null;
 
-      const fetchImpl: typeof fetch = vi.fn(
+      const { fetchImpl } = openAiEdge(
         (_input: RequestInfo | URL, init?: RequestInit) =>
           new Promise<Response>((_resolve, reject) => {
             requestSignal = init?.signal ?? null;
@@ -665,7 +697,9 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("cancels a pending retry without attempting the call again", () =>
     Effect.gen(function* () {
-      const fetchImpl = vi.fn(async () => new Response("call_id_not_found", { status: 404 }));
+      const { fetchImpl, requests } = openAiEdge(
+        async () => new Response("call_id_not_found", { status: 404 }),
+      );
 
       const operation = yield* begin(
         connectSideband({
@@ -676,10 +710,10 @@ describe("OpenAI Realtime provider driver", () => {
         }),
       );
 
-      yield* waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+      yield* waitFor(() => expect(requests).toHaveLength(1));
       yield* Fiber.interrupt(operation);
       expect(Exit.isSuccess(yield* Fiber.await(operation))).toBe(false);
-      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(1);
     }),
   );
 
@@ -698,7 +732,7 @@ describe("OpenAI Realtime provider driver", () => {
         };
 
         const reply = acceptanceDeferred<Response>();
-        const fetchImpl: typeof fetch = vi.fn(() => reply.promise);
+        const { fetchImpl, requests } = openAiEdge(() => reply.promise);
 
         const result = yield* begin(
           clock.provide(
@@ -713,7 +747,7 @@ describe("OpenAI Realtime provider driver", () => {
         );
 
         yield* settleNative;
-        expect(fetchImpl).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(1);
         // The upgrade arrives at the deadline, before the deadline's timer runs.
         clock.set(1_500);
         const response = new Response(null);
@@ -779,7 +813,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const response = new Response(null);
       Object.defineProperty(response, "webSocket", { value: socket });
-      const fetchImpl = vi.fn(async () => response);
+      const { fetchImpl, requests } = openAiEdge(async () => response);
 
       const exit = yield* Effect.exit(
         connectSideband({
@@ -796,7 +830,7 @@ describe("OpenAI Realtime provider driver", () => {
       expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toEqual(
         new Error("admission_diagnostic_failed"),
       );
-      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(1);
       expect(socket.close).toHaveBeenCalledWith(1000, "sideband_acquisition_failed");
     }),
   );
@@ -823,7 +857,7 @@ describe("OpenAI Realtime provider driver", () => {
         callId: "rtc_provider_call",
         apiKey: "sk-test-secret",
         emit: (event, data) => events.push({ event, data }),
-        fetchImpl: vi.fn(async () => response),
+        fetchImpl: openAiEdge(async () => response).fetchImpl,
       });
 
       expect(result).toEqual({ ok: true, value: socket });
@@ -857,7 +891,7 @@ describe("OpenAI Realtime provider driver", () => {
         const read = vi.spyOn(response, "arrayBuffer");
         const identify = vi.fn(async () => undefined);
         const retained: Promise<void>[] = [];
-        const fetchImpl: typeof fetch = vi.fn(() => headers.promise);
+        const { fetchImpl, requests } = openAiEdge(() => headers.promise);
 
         const result = yield* begin(
           createCall({
@@ -886,7 +920,7 @@ describe("OpenAI Realtime provider driver", () => {
           [expect.objectContaining({ sessionId: "rtc_late_headers" })],
         ]);
         expect(read).not.toHaveBeenCalled();
-        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(1);
       }),
   );
 
@@ -915,7 +949,7 @@ describe("OpenAI Realtime provider driver", () => {
             instructions: "Interview",
           }),
           deadlineAt: 1_010,
-          fetchImpl: vi.fn(async () => response),
+          fetchImpl: openAiEdge(async () => response).fetchImpl,
           onCallIdentified: identify,
           retainCallIdentity: (task) => retained.push(task),
         }),
@@ -937,7 +971,7 @@ describe("OpenAI Realtime provider driver", () => {
     "dispatches neither expired creates nor replacement mutations after uncertain hangup",
     () =>
       Effect.gen(function* () {
-        const fetchImpl: typeof fetch = vi.fn(async () => {
+        const { fetchImpl, requests } = openAiEdge(async () => {
           throw new TypeError("lost reply");
         });
 
@@ -954,12 +988,12 @@ describe("OpenAI Realtime provider driver", () => {
             fetchImpl,
           }),
         ).toMatchObject({ ok: false, failure: { code: "provider_call_request_failed" } });
-        expect(fetchImpl).toHaveBeenCalledTimes(0);
+        expect(requests).toHaveLength(0);
         expect(yield* hangUp({ apiKey: "test", callId: "rtc_once", fetchImpl })).toMatchObject({
           ok: false,
           failure: { code: "session_release_uncertain" },
         });
-        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(1);
       }),
   );
 
@@ -974,7 +1008,7 @@ describe("OpenAI Realtime provider driver", () => {
         yield* hangUp({
           apiKey: "test",
           callId: "rtc_headers",
-          fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          fetchImpl: openAiEdge(async (input: RequestInfo | URL, init?: RequestInit) => {
             received.push({
               url:
                 typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
@@ -983,7 +1017,7 @@ describe("OpenAI Realtime provider driver", () => {
             });
 
             return response;
-          }),
+          }).fetchImpl,
         }),
       ).toEqual({ ok: true, value: { status: 200, upstreamRequestId: null } });
       expect(received).toEqual([
@@ -1002,7 +1036,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("times a hang-up out at its 8 s default", () =>
     Effect.gen(function* () {
-      const fetchImpl: typeof fetch = vi.fn(
+      const { fetchImpl } = openAiEdge(
         (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
           new Promise<Response>((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
@@ -1040,7 +1074,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("bounds an uncancellable hangup wait and never redispatches after its late reply", () =>
     Effect.gen(function* () {
       const response = acceptanceDeferred<Response>();
-      const fetchImpl: typeof fetch = vi.fn(() => response.promise);
+      const { fetchImpl, requests } = openAiEdge(() => response.promise);
 
       const result = yield* begin(
         hangUp({
@@ -1058,7 +1092,7 @@ describe("OpenAI Realtime provider driver", () => {
       });
       response.resolve(new Response(null, { status: 200 }));
       yield* advance(1);
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(1);
     }),
   );
 
@@ -1066,7 +1100,7 @@ describe("OpenAI Realtime provider driver", () => {
     Effect.gen(function* () {
       const clock = heldClock(1_000);
       const headers = acceptanceDeferred<Response>();
-      const fetchImpl: typeof fetch = vi.fn(() => headers.promise);
+      const { fetchImpl, requests } = openAiEdge(() => headers.promise);
 
       const result = yield* begin(
         clock.provide(
@@ -1085,13 +1119,13 @@ describe("OpenAI Realtime provider driver", () => {
         ok: false,
         failure: { code: "session_release_timed_out", timeoutMs: 10 },
       });
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(1);
     }),
   );
 
   it.effect("normalizes hangup timeout outcomes", () =>
     Effect.gen(function* () {
-      const fetchImpl: typeof fetch = vi.fn(
+      const { fetchImpl } = openAiEdge(
         (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
           new Promise<Response>((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
@@ -1135,9 +1169,9 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
-        fetchImpl: vi.fn(async () => {
+        fetchImpl: openAiEdge(async () => {
           throw new TypeError("network connection reset");
-        }),
+        }).fetchImpl,
       });
 
       expect(result).toEqual({
@@ -1157,13 +1191,13 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
-        fetchImpl: vi.fn(
+        fetchImpl: openAiEdge(
           async () =>
             new Response("Bearer sk-test-secret provider unavailable", {
               status: 503,
               headers: { "x-request-id": "req_hangup_failure" },
             }),
-        ),
+        ).fetchImpl,
       });
 
       expect(result).toMatchObject({
@@ -1194,13 +1228,13 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
-        fetchImpl: vi.fn(
+        fetchImpl: openAiEdge(
           async () =>
             new Response("not found", {
               status: 404,
               headers: { "x-request-id": "req_hangup_not_found" },
             }),
-        ),
+        ).fetchImpl,
       });
 
       expect(result).toEqual({

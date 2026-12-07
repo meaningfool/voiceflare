@@ -36,10 +36,12 @@ stops at the first failure:
    `worker/lab/` and `worker/lab*.ts`, as the lint policy's override for their Effect rules names
    them) reads the time only from Effect's Clock and crosses between promises and Effect only at
    its listed edges (`effectEdges`). Runtime's entry files and the Lab Worker's code were outside
-   this check until [#34](https://github.com/meaningfool/voiceflare/issues/34). What it found then,
-   all in the Lab Worker's code (a clock read and 13 crossings), is frozen in `effectFreezes` until
-   its triage ([#38](https://github.com/meaningfool/voiceflare/issues/38)), each declaration at
-   its exact count of each kind: the check fails when a count grows or shrinks.
+   this check until [#34](https://github.com/meaningfool/voiceflare/issues/34). What it found then
+   in the Lab Worker's code (a clock read and 13 crossings) was resolved in
+   [#51](https://github.com/meaningfool/voiceflare/issues/51): the Lab Worker's code stays in
+   Effect, and its native promises (the page's assets binding, the media upgrade forwarded to
+   Runtime and the transcript digest) cross at listed edges. `effectFreezes` is empty; a new freeze
+   needs the maintainer's review, and one listed is held to its exact count of each kind.
 4. `pnpm knip:check` (`tooling/check-knip.ts`): [Knip](https://knip.dev), configured in
    `knip.jsonc`, looks for unused files, exports, types and dependencies twice: on the whole
    repository, and with `--production` on what ships alone (Runtime's and Lab's Workers, the Lab

@@ -8,7 +8,6 @@ import { decodeRuntimeReadinessCallback } from "../shared/contracts/applicationS
 import { LabRefused, type LabMethods, type LabReceipt } from "../shared/contracts/lab.ts";
 import { parseRuntimeTerminalResult } from "../shared/contracts/runtimeTerminalResult.ts";
 import { decodeRuntimeTranscriptUpdatedCallback } from "../shared/runtimeControllerCallback.ts";
-import { createRuntimeTranscriptSnapshot } from "../shared/runtimeTranscriptSnapshot.ts";
 import {
   getLabTranscriptSnapshotRow,
   labRunExists,
@@ -21,6 +20,7 @@ import {
   toLabStartupDisposition,
 } from "./persistence/labStartup.ts";
 import { persistLabTerminalResult } from "./persistence/labTerminalResults.ts";
+import { labTranscriptSnapshot } from "./persistence/labTranscriptDigest.ts";
 
 /** What Lab's deliveries run with: its database, and the wake of a Run's startup deadline. */
 export type LabDeliveryServices = Readonly<{
@@ -95,8 +95,9 @@ export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
           "invalid_runtime_transcript_callback",
         );
 
-        const expectedSnapshot = yield* Effect.promise(() =>
-          createRuntimeTranscriptSnapshot(callback.snapshot.revision, callback.snapshot.transcript),
+        const expectedSnapshot = yield* labTranscriptSnapshot(
+          callback.snapshot.revision,
+          callback.snapshot.transcript,
         );
 
         if (

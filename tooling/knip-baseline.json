@@ -119,7 +119,7 @@
       ],
       "worker/lab/labStartupDeadline.ts": ["startupDeadlineCallback", "startupSettlementCallback"],
       "worker/lab/labStartupWork.ts": ["stopRetryDelayMs"],
-      "worker/lab/routes/labRuntime.ts": ["requireRuntime", "wakeLabStartupDeadline"],
+      "worker/lab/routes/labRuntime.ts": ["requireRuntime"],
       "worker/lab/testing/labDatabase.ts": ["testLabSql"],
       "worker/lab/testing/labWorker.ts": ["labEnvironment"],
       "worker/providers/openaiRealtime/diagnostics.ts": ["observedSession"],

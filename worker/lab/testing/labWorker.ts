@@ -11,9 +11,15 @@ import { overTheBridge } from "../../runtime/testing/rpcBridge.ts";
 import type { LabMethods, LabRefused } from "../../shared/contracts/lab.ts";
 import type { LabRuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
 import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
+import type { StructuredLogSink } from "../../shared/structuredLog.ts";
 import { labRouterConfig, labRoutes } from "../labApi.ts";
 import { labDeliveries } from "../labDeliveries.ts";
-import type { LabEnvironmentCapabilities, LabFetchBinding, LabStartupDeadlines } from "../types.ts";
+import {
+  LabStartupDeadlineUnavailable,
+  type LabEnvironmentCapabilities,
+  type LabFetchBinding,
+  type LabStartupDeadlines,
+} from "../types.ts";
 import { requestLabRequiredStop } from "../labRuntimeClient.ts";
 import { processLabStartupWork } from "../labStartupWork.ts";
 import { labSqlOver, runLab, sqlClientOver } from "./labDatabase.ts";
@@ -35,13 +41,25 @@ export type TestLabEnvironment = Readonly<{
   LAB_STARTUP_DEADLINE?: TestStartupDeadlines;
   ASSETS?: LabFetchBinding;
   ALLOWED_ORIGIN?: string;
+  /** Where Lab's structured log lines go: the console's error stream unless a test gives one. */
+  log?: StructuredLogSink;
 }>;
+
+/** A call to a test's startup-deadline object, which fails as unavailable when the object rejects. */
+const objectCall = (call: () => Promise<void>) =>
+  Effect.tryPromise({
+    try: call,
+    catch: (rejected) =>
+      new LabStartupDeadlineUnavailable({
+        reason: rejected instanceof Error ? rejected.message : "startup_deadline_unavailable",
+      }),
+  });
 
 const deadlinesOf = (given: TestStartupDeadlines): LabStartupDeadlines =>
   "getByName" in given
     ? {
-        arm: (runId, expiresAt) => given.getByName(runId).arm(runId, expiresAt),
-        wake: (runId) => given.getByName(runId).wake(runId),
+        arm: (runId, expiresAt) => objectCall(() => given.getByName(runId).arm(runId, expiresAt)),
+        wake: (runId) => objectCall(() => given.getByName(runId).wake(runId)),
       }
     : given;
 
@@ -56,6 +74,8 @@ export const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilit
   };
 
   if (env.ALLOWED_ORIGIN !== undefined) capabilities.ALLOWED_ORIGIN = env.ALLOWED_ORIGIN;
+
+  if (env.log !== undefined) capabilities.log = env.log;
 
   return capabilities;
 };
@@ -85,7 +105,9 @@ function labOver(env: TestLabEnvironment): RpcClient<LabMethods> {
 
   return labMethodsOver(
     env.LAB_DB,
-    deadlines === undefined ? undefined : (runId) => deadlinesOf(deadlines).wake(runId),
+    deadlines === undefined
+      ? undefined
+      : (runId) => Effect.orDie(deadlinesOf(deadlines).wake(runId)),
   );
 }
 
@@ -134,11 +156,11 @@ export function settleLabStartup(env: TestLabEnvironment, runId: string, now: nu
  */
 function labMethodsOver(
   d1: D1DatabaseCapability,
-  wake: (runId: string) => Promise<void> = async () => undefined,
+  wake: (runId: string) => Effect.Effect<void> = () => Effect.void,
 ): RpcClient<LabMethods> {
   const methods = Effect.map(
     Effect.promise(() => sqlClientOver(d1)),
-    (sql) => labDeliveries({ sql, wake: (runId) => Effect.promise(() => wake(runId)) }),
+    (sql) => labDeliveries({ sql, wake }),
   );
 
   const call = <A>(method: (lab: LabMethods) => Effect.Effect<A, LabRefused>) =>

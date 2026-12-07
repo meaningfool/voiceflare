@@ -83,7 +83,7 @@ export function callLabRuntime<Value>(
   binding: LabRuntimeBinding,
   operation: (runtime: LabRuntimeRpc) => Effect.Effect<Value, RuntimeRefused | RpcCallError>,
   deadlineAt?: number,
-): Promise<LabRuntimeAnswer<Value>> {
+): Effect.Effect<LabRuntimeAnswer<Value>> {
   const runtime = makeRpcStub<LabRuntimeRpc>(binding, { errors: [RuntimeRefused] });
 
   const answer = Effect.suspend(() => operation(runtime)).pipe(
@@ -94,18 +94,16 @@ export function callLabRuntime<Value>(
     }),
   );
 
-  return Effect.runPromise(
-    deadlineAt === undefined
-      ? answer
-      : answer.pipe(
-          untilDeadline(deadlineAt, () =>
-            Effect.succeed<LabRuntimeAnswer<never>>({
-              kind: "unanswered",
-              reason: "service_binding_fetch_failed",
-            }),
-          ),
+  return deadlineAt === undefined
+    ? answer
+    : answer.pipe(
+        untilDeadline(deadlineAt, () =>
+          Effect.succeed<LabRuntimeAnswer<never>>({
+            kind: "unanswered",
+            reason: "service_binding_fetch_failed",
+          }),
         ),
-  );
+      );
 }
 
 /** How long the startup deadline waits for one required stop's acknowledgement. */
@@ -122,8 +120,10 @@ export const requestLabRequiredStop = (
   Effect.gen(function* () {
     const deadlineAt = (yield* Clock.currentTimeMillis) + requiredStopAnswerLimitMs;
 
-    const answer = yield* Effect.promise(() =>
-      callLabRuntime(runtime, (methods) => methods.stopFailedStart(runId), deadlineAt),
+    const answer = yield* callLabRuntime(
+      runtime,
+      (methods) => methods.stopFailedStart(runId),
+      deadlineAt,
     );
 
     // An acknowledgement that arrives as the deadline passes is not counted.
