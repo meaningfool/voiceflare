@@ -94,10 +94,65 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
   imports pass and which fail;
 
-- `no-unused-vars` as an error. Code that broke it when it became one is frozen, until its
-  triage, in an override of its own file. `scripts/lint-freezes.test.ts` lists each frozen file
-  and fails when the file breaks the rule more often, or no longer breaks it, so that its override
-  is removed.
+- `no-unused-vars` as an error;
+- the test rules. Test code is the same as above: test and spec files, `*.testing.*` helpers,
+  `testing/` folders, the test folders and the stack harness's own modules.
+  - oxlint's Vitest plugin, on test files (`*.test.ts`, `*.test.tsx`): no focused or skipped
+    test, no test whose body shows no assertion (`expect` or `assert`), no async assertion left
+    unawaited, no commented-out or conditionally declared test, no repeated title, valid titles
+    and `describe` callbacks, `expect.poll` awaited, and no `node:test`. Four of its default rules
+    are off. Two are about conditional assertions and assertions outside a test: the plugin does
+    not see a test written as an Effect, such as `@effect/vitest`'s `it.effect` or the stack's
+    `test(…, Effect.gen(…))`, as a test, so it misreads both, and landmines'
+    `no-conditional-expect` checks conditional assertions instead. The other two,
+    `require-mock-type-parameters` and `require-to-throw-message`, are about style rather than
+    false confidence.
+  - [landmines](https://github.com/interfere-inc/landmines) (`@interfere/landmines`):
+    `no-test-doubles` (module mocks, `vi.fn` implementations, stubbed globals, patched prototypes,
+    fake responses) and `no-fixed-sleep` (a fixed real-time wait in a test or a hook, and
+    Playwright's timed waits) everywhere, and `no-conditional-expect` (an assertion behind a
+    branch, a fake's included) in every test. Unit tests, which are the test files other than
+    the platform tests (`*.platform.test.ts`), the stack's harness tests and `tests/`, also get
+    `no-unsignaled-poll` (polling a spy or a request recorder, or looping to a clock deadline) and
+    `no-flake-masking` (retries and raised timeouts), and so does their configuration,
+    `vite.config.ts`. The platform, harness and browser tests wait on real processes, so they may
+    poll and take longer.
+  - its own rules (`tools/oxlint/test-policy/`): no code inlined in esbuild's `stdin.contents`,
+    which no checker reads, and no module-relative file URL's `pathname` used as a path (use
+    `fileURLToPath`), both everywhere; in test code, no hand-made object cast to a Durable
+    Object's state or a D1 binding (`as DurableObjectState`, `as D1Database` and the like), and
+    no negative assertion that a missing value also passes (`.not.toEqual([])`,
+    `.not.toHaveLength(0)`, `expect(run?.phase).not.toBe("live")`,
+    `expect(run?.phase !== "live")`); and no retried test in the test code and configurations
+    that `no-flake-masking` does not cover, so that no test anywhere is retried;
+  - a quarantine of two imports in test code (`no-restricted-imports`): `node:assert`, since
+    tests assert with Vitest's `expect`, and Runtime's former HTTP routes
+    (`worker/runtime/testing/runtimeRoutes.ts`) with the test bindings that speak them
+    (`localRuntime.ts`, `labRuntimeBinding.ts` and `runtimeWorkerBinding.ts` in the same folder).
+    New tests reach Runtime through its typed RPC methods.
+
+  `scripts/test-policy-lint.test.ts` lints fixture modules with the real policy to show what each
+  of these rules reports, and that a ratchet fails both when its file breaks the rule more often
+  and when it breaks it less often.
+
+Code that broke a rule when the rule became an error is frozen, untouched, until its triage
+([#38](https://github.com/meaningfool/voiceflare/issues/38)), each file at its exact count, so
+that the debt can only shrink:
+
+- landmines' `no-fixed-sleep`, `no-conditional-expect`, `no-unsignaled-poll` and
+  `no-flake-masking` take the count in their `allow` setting, by file. The rule fails when the
+  file breaks it more often than its count, and also when it breaks it less often: then the count
+  is lowered, and the entry removed at 0;
+- every other rule is turned off, or for `no-unused-vars` relaxed, in an override that names the
+  frozen file alone. `scripts/lint-freezes.test.ts` lists each frozen file with its count, and
+  counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
+  breaks the rule more or less often than its count, when a frozen file has no override of its
+  own, and when the rule is set any other way than as an error outside the frozen files;
+- the import quarantine is lifted for the modules that already imported, in one override per ban,
+  and `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in
+  the same way.
+
+`scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 
 `pnpm install` sets up a git pre-commit hook (husky and lint-staged) that formats and lints the
 staged files. Do not bypass it.
