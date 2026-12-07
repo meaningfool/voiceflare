@@ -15,7 +15,9 @@ get around. The smells:
   (`test-policy/no-platform-binding-cast`);
 - fixed sleeps and polling (`landmines/no-fixed-sleep`, `landmines/no-unsignaled-poll`), and
   retries or raised timeouts (`landmines/no-flake-masking`, `test-policy/no-test-retries`);
-- state shared between tests: module-level singletons, globals overwritten and not restored;
+- state shared between tests: module-level singletons, globals overwritten and not restored.
+  `pnpm check` runs the unit and platform suites in a random order, which brings such a test
+  down;
 - exports that only tests use, or that nothing uses (`pnpm knip:check`);
 - hidden UI mirrors: markup that exists only so that a test can read or drive it. Tests drive the
   controls a participant uses, as the Playwright tests do, never a copy of them;
@@ -72,6 +74,11 @@ Each ratchet fails when its file breaks the rule more often, and also when it br
   [Checkpoint #1](https://github.com/meaningfool/voiceflare/issues/38): production seams first,
   then the tests, until each ratchet reaches 0.
 
+Since [#53](https://github.com/meaningfool/voiceflare/issues/53) every ratchet is at 0 but one:
+the Knip baseline and `effectFreezes` are empty, landmines' `allow` names no file, and no override
+freezes a file. The one left is the `node:assert` quarantine's 18 test modules in
+`worker/runtime-core/`, which Checkpoint #1 deferred.
+
 ## The property-based oracle
 
 `worker/runtime-core/run/histories.test.ts` checks the runtime invariants over histories that
@@ -94,8 +101,9 @@ Each ratchet fails when its file breaks the rule more often, and also when it br
 
 1. **Deterministic and keyless: `pnpm check`.** Format, lint (with the test rules above), types,
    Knip, the Effect checks, the unit, platform and stack tests, and the property-based oracle. It
-   needs no key and no network beyond installing, gives the same answer on every run, and runs on
-   every pull request. A rule that cannot be deterministic does not belong here.
+   needs no key and no network beyond installing, gives the same answer on every run, whatever
+   order its shuffled suites take, and runs on every pull request. A rule that cannot be
+   deterministic does not belong here.
 2. **Semantic linting, outside `pnpm check`.** Judgments a syntax rule cannot make, such as a test
    that mirrors its implementation or restates a constant. None is adopted yet:
    [#36](https://github.com/meaningfool/voiceflare/issues/36) benchmarks one, and Checkpoint #1

@@ -13,7 +13,6 @@ import {
   labRunExists,
   persistLabRunTranscriptSnapshot,
 } from "./persistence/labD1.ts";
-import type { LabDatabaseUnavailable } from "./persistence/labDatabase.ts";
 import {
   decideLabStartup,
   resolveOverdueLabStartup,
@@ -33,7 +32,7 @@ const refused = (status: number, error: string) => Effect.fail(new LabRefused({ 
 const notHeld = () => refused(404, "lab_run_not_found");
 
 /** A database Lab cannot reach refuses the delivery for now; Runtime retries it. */
-const databaseUnavailable = (_: LabDatabaseUnavailable) => refused(503, "lab_database_unavailable");
+const databaseUnavailable = () => refused(503, "lab_database_unavailable");
 
 /**
  * A delivery decoded with its callback's contract where it is stored, or the refusal of one that

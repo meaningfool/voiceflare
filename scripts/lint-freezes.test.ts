@@ -19,9 +19,7 @@ type Freeze = Readonly<{ rule: string; file: string; hits: number }>;
  * more often fails, and so does one that breaks it less often: lower its count, or remove its
  * override and its entry here at 0.
  */
-const frozen: readonly Freeze[] = [
-  { rule: "no-unused-vars", file: "worker/lab/labDeliveries.ts", hits: 1 },
-];
+const frozen: readonly Freeze[] = [];
 
 /**
  * The quarantined imports of test code: `node:assert` (`paths`), and Runtime's former routes with

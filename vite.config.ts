@@ -36,6 +36,9 @@ export default defineConfig(() => {
       // Each test starts with the original of every spied method and every stubbed global.
       restoreMocks: true,
       unstubGlobals: true,
+      // Files, and the tests within each, run in a random order, so that a test depending on
+      // another's state fails; `--sequence.seed=<n>` repeats the order a run printed.
+      sequence: { shuffle: true },
       // DOM tests, which ask for happy-dom, run with the DOM setup; every other test runs in Node
       // without it.
       projects: [
