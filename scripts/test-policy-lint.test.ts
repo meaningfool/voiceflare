@@ -213,10 +213,21 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   ],
   [
     // And one fewer than its count fails too, on the file, until the count is lowered.
+    "worker/runtimeSelections.test.ts",
+    [
+      ['import { expect, it } from "vitest";', [conditional]],
+      ['it("reads", () => expect(1).toBe(1));', []],
+    ],
+  ],
+  [
+    // The same for a poll: its last count burned, a poll on a spy in its former file fails.
     "src/browser/conversationSession.test.ts",
     [
-      ['import { expect, it } from "vitest";', [poll]],
-      ['it("reads", () => expect(1).toBe(1));', []],
+      ['import { expect, it, vi } from "vitest";', []],
+      [
+        'it("polls", async () => { const spy = vi.fn(); await vi.waitFor(() => expect(spy).toHaveBeenCalled()); });',
+        [poll],
+      ],
     ],
   ],
   [

@@ -401,8 +401,6 @@ export const stopLabRun = (
     if (isFiniteTimestamp(body.microphoneStoppedAt))
       stop.microphoneStoppedAt = body.microphoneStoppedAt;
 
-    if (isRecord(body.finalTurnFlush)) stop.finalTurnFlush = body.finalTurnFlush;
-
     return yield* relayRuntimeAnswer(
       env,
       yield* askRuntime(runtime, (methods) => methods.stopRun(runId, stop)),

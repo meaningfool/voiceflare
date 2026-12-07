@@ -631,7 +631,6 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
         {
           name,
           endReason: payload.endReason,
-          strategy: payload.strategy,
           source: payload.source,
         },
       ];
@@ -710,7 +709,6 @@ describe("E0 · Realtime · the host on workerd", () => {
       {
         name: "runtime.ending",
         endReason: "participant_stopped",
-        strategy: "hard_stop",
         source: "browser_request",
       },
       { name: "session.closed" },
@@ -1357,7 +1355,6 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     ).toEqual({
       name: "runtime.ending",
       endReason: "participant_disconnected",
-      strategy: "hard_stop",
       source: "browser_request",
     });
   });

@@ -1,12 +1,13 @@
 import { Option, Schema } from "effect";
 import {
   BrowserConversationSession,
-  type BrowserEndingStrategy,
+  type BrowserMediaPorts,
 } from "../../../browser/conversationSession";
 import { readLabOutcome, type LabRunDetail, type LabRunEndReason } from "../data/labRunStore";
 import {
   buildRuntimeEventsUrl,
   deriveLabAttemptRunId,
+  readLabStartup,
   RealtimeCallError,
   requestRuntimeClose,
   sendRuntimePresence,
@@ -29,35 +30,14 @@ import {
   type LabInterviewInputBuilder,
 } from "../data/conversationPresets";
 import { providerLedRealtimeSelection } from "../../../../worker/shared/contracts/conversationSelection.ts";
-import type { LabStartupDisposition } from "../../../../worker/shared/contracts/labApi.ts";
-import { requestLab, type LabFetch } from "../data/labApiClient";
 
 /** How long a polled terminal result waits for the Run's queued events to reach the page. */
 const runtimeEventDrainBoundMs = 2_000;
 
-/** Lab's verdict on a Run's start: whether it was decided, and how. */
-export type LabStartupVerdict = typeof LabStartupDisposition.Type;
-
-type ReadLabStartup = (options: {
-  endpointBaseUrl: string;
-  runId: string;
-  signal: AbortSignal;
-}) => Promise<LabStartupVerdict>;
-
-/** Reads Lab's verdict on a Run's start; one Lab's API does not declare is an error. */
-export function readLabStartup(
-  options: Parameters<ReadLabStartup>[0] & { fetchImpl?: LabFetch | undefined },
-): Promise<LabStartupVerdict> {
-  return requestLab(
-    options.endpointBaseUrl,
-    "GET /_api/runtime/runs/:runId/startup",
-    (lab) => lab.runtime.startup({ params: { runId: options.runId } }),
-    { fetchImpl: options.fetchImpl, signal: options.signal },
-  );
-}
-
 export type OpenAiLabRealtimeClientOptions = {
   labWorkerUrl: string;
+  /** The microphone and WebRTC each call uses: the page's own when none is given. */
+  devices?: BrowserMediaPorts;
   sidebandEventsFactory?: (url: string) => {
     addEventListener: (type: string, listener: EventListener) => void;
     close: () => void;
@@ -66,7 +46,7 @@ export type OpenAiLabRealtimeClientOptions = {
   requestRuntimeClose?: typeof requestRuntimeClose;
   sendRuntimePresence?: typeof sendRuntimePresence;
   sendRuntimeMediaReady?: typeof sendRuntimeMediaReady;
-  readLabStartup?: ReadLabStartup;
+  readLabStartup?: typeof readLabStartup;
   readLabOutcome?: typeof readLabOutcome;
   now?: () => number;
 };
@@ -116,11 +96,11 @@ class LabParticipation implements LabInterviewSession {
   private runtimeEventsCompleted = false;
   private acceptedConversation: LabConversationState | undefined;
   private result: LabInterviewEndResult | null = null;
-  private pendingTerminal: LabRunDetail | null = null;
   private outcomePromise: Promise<LabInterviewEndResult> | null = null;
   private resolveOutcome: ((result: LabInterviewEndResult) => void) | null = null;
   private rejectOutcome: ((error: Error) => void) | null = null;
-  private ending: BrowserEndingStrategy | null = null;
+  /** Whether participation is ending: Runtime announced its Ending, or the participant stopped. */
+  private ending = false;
   private microphoneStoppedAt: number | null = null;
   private closingCaptureStopped = false;
   private requestedEndReason: LabRunEndReason | null = null;
@@ -150,6 +130,7 @@ class LabParticipation implements LabInterviewSession {
       (request.runtimeConfig.maximumClosingDurationMs ?? 45_000);
     this.media = new BrowserConversationSession({
       interruption: request.runtimeConfig.interruption,
+      devices: options.devices,
       onReady: () => {
         this.notify({
           phase: "live",
@@ -157,12 +138,9 @@ class LabParticipation implements LabInterviewSession {
           detail: "The live Interview runtime is connected.",
         });
       },
-      onPlaybackSettled: () => this.media.dispose(),
       onDisposed: () => {
         this.microphoneStoppedAt ??= this.now();
         this.stopParticipation();
-
-        if (this.pendingTerminal !== null) this.finish(this.pendingTerminal);
       },
     });
     request.signal?.addEventListener(
@@ -180,7 +158,7 @@ class LabParticipation implements LabInterviewSession {
 
     if (!this.media.disposed)
       this.startupBound = setTimeout(() => {
-        if (this.media.liveReady || this.ending !== null) return;
+        if (this.media.liveReady || this.ending) return;
         this.media.dispose();
 
         if (this.recoveryRunId !== null) {
@@ -455,7 +433,6 @@ class LabParticipation implements LabInterviewSession {
     this.recovery.abort();
 
     if (this.recoveryTimer !== null) clearTimeout(this.recoveryTimer);
-    this.pendingTerminal = null;
 
     // Polling can learn the result while the stream still queues this Run's earlier events, such
     // as the farewell's playback stop. Media stops now; the stream stays open until it delivers the
@@ -551,7 +528,7 @@ class LabParticipation implements LabInterviewSession {
       this.media.observeOpenAiEvent(readPlaybackEvent(event));
     });
     source.addEventListener("runtime.conversation_state", (event) => {
-      if (this.media.disposed || this.ending !== null || !(event instanceof MessageEvent)) return;
+      if (this.media.disposed || this.ending || !(event instanceof MessageEvent)) return;
 
       try {
         if (typeof event.data !== "string") return;
@@ -575,11 +552,8 @@ class LabParticipation implements LabInterviewSession {
 
     for (const type of ["runtime.ending", "runtime.controller_close_requested"])
       source.addEventListener(type, (event) => {
-        if (this.media.disposed || this.result !== null) return;
-        const ending = readEndingEvent(event);
-
-        if (ending === null) return;
-        this.beginEnding(ending.strategy ?? "hard_stop");
+        if (this.media.disposed || this.result !== null || !isEndingEvent(event)) return;
+        this.beginEnding();
       });
     this.sendPresence();
     this.presenceTimer = setInterval(() => this.sendPresence(), 5_000);
@@ -602,12 +576,12 @@ class LabParticipation implements LabInterviewSession {
 
     if (this.presenceTimer !== null) clearInterval(this.presenceTimer);
   }
-  private beginEnding(strategy: BrowserEndingStrategy): void {
-    if (this.ending === "hard_stop") return;
+  private beginEnding(): void {
+    if (this.ending) return;
     this.microphoneStoppedAt ??= this.now();
-    this.ending = "hard_stop";
+    this.ending = true;
     const live = this.media.liveReady;
-    this.media.beginEnding(strategy);
+    this.media.beginEnding();
     this.notify({
       phase: "ending",
       label: "Thank you",
@@ -619,8 +593,6 @@ class LabParticipation implements LabInterviewSession {
     // Ending before Live has no input to settle and stops startup at once.
     if (live) this.stopParticipation();
     else this.media.dispose();
-
-    if (this.pendingTerminal !== null) this.finish(this.pendingTerminal);
   }
   private async requestEnd(endReason: LabRunEndReason): Promise<void> {
     // A Run this page has seen end needs no Stop, as when the page leaves it for the next Run.
@@ -644,11 +616,8 @@ class LabParticipation implements LabInterviewSession {
   async complete(endReason: LabRunEndReason): Promise<LabInterviewEndResult> {
     if (this.result !== null) return this.result;
 
-    const override =
-      endReason === "participant_stopped" && this.ending === "graceful_agent_completion";
-
-    if (this.ending === null || override) {
-      this.beginEnding("hard_stop");
+    if (!this.ending) {
+      this.beginEnding();
       void this.requestEnd(endReason).catch(() => undefined);
     }
 
@@ -668,7 +637,7 @@ class LabParticipation implements LabInterviewSession {
   }
 }
 
-/** Runtime's announcement that a Run is ending: why, and how its closing plays. */
+/** Runtime's announcement that a Run is ending, and why. */
 const EndingEvent = Schema.Struct({
   endReason: Schema.Literals([
     "participant_stopped",
@@ -677,11 +646,16 @@ const EndingEvent = Schema.Struct({
     "participant_disconnected",
     "runtime_failed",
   ]),
-  strategy: Schema.optionalKey(Schema.Literals(["hard_stop", "graceful_agent_completion"])),
 });
 
-/** Decodes the text of a `runtime.ending` event. */
-export const decodeLabEndingEvent = Schema.decodeUnknownSync(Schema.fromJsonString(EndingEvent));
+const decodeEndingEvent = Schema.decodeUnknownOption(Schema.fromJsonString(EndingEvent));
+
+/** Whether a `runtime.ending` event announces an Ending Lab knows: one it does not is ignored. */
+function isEndingEvent(event: Event): boolean {
+  if (!(event instanceof MessageEvent) || typeof event.data !== "string") return false;
+
+  return Option.isSome(decodeEndingEvent(event.data));
+}
 
 /**
  * An OpenAI Realtime event Lab's sideband forwards. OpenAI adds event fields independently; Lab
@@ -691,34 +665,11 @@ const OpenAiEvent = Schema.Struct({ type: Schema.String });
 
 const decodeOpenAiEvent = Schema.decodeUnknownOption(Schema.fromJsonString(OpenAiEvent));
 
-export type LabPlaybackEvent =
-  | Readonly<{ ok: true; value: string }>
-  | Readonly<{ ok: false; error: Readonly<{ code: "unrecognized_playback_event" }> }>;
-
-/** Decodes the text of a `session.provider_event` event. */
-export function decodeLabPlaybackEvent(value: unknown): LabPlaybackEvent {
-  return Option.match(decodeOpenAiEvent(value), {
-    onNone: () => ({ ok: false, error: { code: "unrecognized_playback_event" } }),
-    onSome: (event) => ({ ok: true, value: event.type }),
-  });
-}
-
+/** The native event name a `session.provider_event` event carries; none when it is unreadable. */
 function readPlaybackEvent(event: Event): string | null {
   if (!(event instanceof MessageEvent) || typeof event.data !== "string") return null;
 
-  const result = decodeLabPlaybackEvent(event.data);
-
-  return result.ok ? result.value : null;
-}
-
-function readEndingEvent(event: Event): ReturnType<typeof decodeLabEndingEvent> | null {
-  if (!(event instanceof MessageEvent) || typeof event.data !== "string") return null;
-
-  try {
-    return decodeLabEndingEvent(event.data);
-  } catch {
-    return null;
-  }
+  return Option.getOrNull(Option.map(decodeOpenAiEvent(event.data), ({ type }) => type));
 }
 
 const DeadlineAt = Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)));
@@ -738,5 +689,5 @@ const ConversationState = Schema.Union([
 ]);
 
 /** Decodes the text of a `runtime.conversation_state` event. */
-export const decodeLabConversationState: (value: unknown) => LabConversationState =
+const decodeLabConversationState: (value: unknown) => LabConversationState =
   Schema.decodeUnknownSync(Schema.fromJsonString(ConversationState));

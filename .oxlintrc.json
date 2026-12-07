@@ -180,7 +180,6 @@
       "error",
       {
         "allow": {
-          "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts": 1,
           "worker/labRealtime.test.ts": 1,
           "worker/providers/openaiRealtime/sidebandAcquisition.test.ts": 5,
           "worker/runtime-core/host/host.platform.test.ts": 1,
@@ -949,14 +948,7 @@
       "files": ["**/*.test.ts", "**/*.test.tsx", "vite.config.ts"],
       "excludeFiles": ["**/*.platform.test.ts", "stack/*.harness.test.ts", "tests/**"],
       "rules": {
-        "landmines/no-unsignaled-poll": [
-          "error",
-          {
-            "allow": {
-              "src/browser/conversationSession.test.ts": 1
-            }
-          }
-        ],
+        "landmines/no-unsignaled-poll": "error",
         "landmines/no-flake-masking": "error"
       }
     },
@@ -1055,24 +1047,6 @@
             ]
           }
         ]
-      }
-    },
-    {
-      "files": ["src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["src/apps/lab/realtimeClient/realtimeSignaling.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["src/browser/conversationSession.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
       }
     },
     {

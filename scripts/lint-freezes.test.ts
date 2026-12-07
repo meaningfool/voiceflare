@@ -23,17 +23,6 @@ const frozen: readonly Freeze[] = [
   { rule: "no-unused-vars", file: "worker/lab/labDeliveries.ts", hits: 1 },
   // Tests that replace what they depend on, through module mocks, `vi.fn` implementations,
   // stubbed globals or fake responses (@interfere/landmines).
-  {
-    rule: "landmines/no-test-doubles",
-    file: "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts",
-    hits: 33,
-  },
-  {
-    rule: "landmines/no-test-doubles",
-    file: "src/apps/lab/realtimeClient/realtimeSignaling.test.ts",
-    hits: 10,
-  },
-  { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
   { rule: "landmines/no-test-doubles", file: "worker/lab/persistence/labD1.test.ts", hits: 1 },
   { rule: "landmines/no-test-doubles", file: "worker/labRealtime.test.ts", hits: 1 },
   {
