@@ -21,7 +21,8 @@ stops at the first failure:
    assignments, suppressions), and Runtime and Lab on the same compatibility settings, which their
    shared `worker/generated/runtime.d.ts` needs. It also checks the configuration's paths:
    - every path a TypeScript project (`tsconfig*.json`) names without a wildcard, and every file
-     the checks list (`expectErrorContractPaths` and the Effect check's `effectEdges`), exists;
+     the checks list (`expectErrorContractPaths` and the Effect check's `effectEdges` and
+     `effectFreezes`), exists;
    - the projects of what ships, `tsconfig.browser.json`, `worker/tsconfig.runtime.json` and
      `worker/tsconfig.lab.json`, resolve no test code, neither as a file they include nor as one
      those files import. Test code is test and spec files, `*.testing.*` helpers, `testing/`
@@ -29,8 +30,15 @@ stops at the first failure:
      exception: it holds the build-gated Realtime stand-in (described under `pnpm test:stack`
      below) and the test driver it builds on.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
-   `@effect/tsgo` ships and says why each one it turns off is off; Runtime code reads the time only
-   from Effect's Clock and crosses between promises and Effect only at its listed edges.
+   `@effect/tsgo` ships and says why each one it turns off is off; Runtime and Lab Worker code
+   (`worker/runtime-core/`, `worker/runtime/`, `worker/runtime*.ts`, `worker/providers/`,
+   `worker/lab/` and `worker/lab*.ts`, as the lint policy's override for their Effect rules names
+   them) reads the time only from Effect's Clock and crosses between promises and Effect only at
+   its listed edges (`effectEdges`). Runtime's entry files and the Lab Worker's code were outside
+   this check until [#34](https://github.com/meaningfool/voiceflare/issues/34). What it found then,
+   all in the Lab Worker's code (a clock read and 13 crossings), is frozen in `effectFreezes` until
+   its triage ([#38](https://github.com/meaningfool/voiceflare/issues/38)), each declaration at
+   its exact count of each kind: the check fails when a count grows or shrinks.
 4. `pnpm knip:check` (`tooling/check-knip.ts`): [Knip](https://knip.dev), configured in
    `knip.jsonc`, looks for unused files, exports, types and dependencies twice: on the whole
    repository, and with `--production` on what ships alone (Runtime's and Lab's Workers, the Lab
@@ -49,7 +57,18 @@ stops at the first failure:
 6. `pnpm typecheck`: `tsc -b`.
 7. `pnpm build`: the Lab page.
 8. `pnpm test:run`: the unit and platform suites (Vitest), including the live voice suite's
-   keyless self-tests of its judgments and report.
+   keyless self-tests of its judgments and report. They run as two Vitest projects
+   (`vite.config.ts`): `dom`, the tests whose first line asks for happy-dom
+   (`// @vitest-environment happy-dom`), with the DOM setup `src/test/domTestSetup.ts`, and
+   `node`, every other test, in Node and without it. Each test starts with the original of every
+   method spied on with `vi.spyOn` and of every global stubbed with `vi.stubGlobal`
+   (`restoreMocks`, `unstubGlobals`); neither undoes a global replaced in another way, such as
+   with `Object.defineProperty`.
+
+   `pnpm test:shuffle` runs the same suites in a random order, the files and the tests within
+   them (`--sequence.shuffle`; add `--sequence.seed=<n>` to repeat an order). It shows tests that
+   depend on one another's state. `pnpm check` does not run it yet.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
@@ -72,8 +91,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   message or a stored row, becomes a typed value once, through an Effect Schema decode;
 - a fence around the runtime core in `worker/runtime-core/`: outside `host/` and the execution
   drivers (`executions/<execution>/driver*.ts`), a module reads no clock, timer, random source or
-  I/O global and keeps no module-level `let` or `var` (`tools/oxlint/runtime-core/`). This
-  enforces invariant 2 of the [runtime invariants](../invariants.md);
+  I/O global, runs, forks or sleeps no Effect and turns no promise into one (`Effect.run*`,
+  `Effect.fork*`, `Effect.sleep`, `Effect.promise`, `Effect.tryPromise`), and keeps no
+  module-level `let` or `var` (`tools/oxlint/runtime-core/`). This enforces invariant 2 of the
+  [runtime invariants](../invariants.md);
 - the core's import rules, one `no-restricted-imports` override per folder:
   - a design imports only `designs/api/`, and only `catalog.ts` imports individual designs;
   - `lifecycle/` and `record/` import nothing from `executions/` or `designs/`;
@@ -92,7 +113,7 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   build-gated Realtime stand-in, which `worker/runtimeLocalConfiguration.ts` alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
-  imports pass and which fail;
+  imports pass and which fail, and what the fence refuses in the core and allows outside it;
 
 - `no-unused-vars` as an error;
 - the test rules. Test code is the same as above: test and spec files, `*.testing.*` helpers,
@@ -166,8 +187,10 @@ provider key, and checks that:
 - the Lab page boots and reads Runtime's catalog through the Lab;
 - the catalog lists only the one combination, Provider-led · Realtime, disabled as
   `(missing OPENAI_API_KEY)`;
-- the page shows the provider-led setup form, its farewell optional and blank;
-- the page blocks Start.
+- the page shows the provider-led setup form, its instructions editable and filled from the Lab's
+  prompt library, its farewell optional and blank;
+- the page blocks Start;
+- the page throws no uncaught exception and logs no console error.
 
 It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
 voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
