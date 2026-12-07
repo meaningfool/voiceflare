@@ -9,10 +9,49 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 const imports = "eslint(no-restricted-imports)";
 const globals = "eslint(no-restricted-globals)";
+const properties = "eslint(no-restricted-properties)";
 const state = "runtime-core(no-module-mutable-state)";
-const checkedRules = new Set([imports, globals, state]);
+const checkedRules = new Set([imports, globals, properties, state]);
 
 type FixtureLine = readonly [code: string, rules: readonly string[]];
+
+/**
+ * The properties the fence refuses in the core: its random source, and each way Effect would run,
+ * fork, wait or take a promise there.
+ */
+const fencedProperties = [
+  "Math.random",
+  ...[
+    "runCallback",
+    "runCallbackWith",
+    "runFork",
+    "runForkWith",
+    "runPromise",
+    "runPromiseExit",
+    "runPromiseExitWith",
+    "runPromiseWith",
+    "runSync",
+    "runSyncExit",
+    "runSyncExitWith",
+    "runSyncWith",
+    "forkChild",
+    "forkDetach",
+    "forkIn",
+    "forkScoped",
+    "sleep",
+    "promise",
+    "tryPromise",
+  ].map((property) => `Effect.${property}`),
+] as const;
+
+/** One line per fenced property, each read into an export of its own. */
+const fencedPropertyLines = (rules: readonly string[]): readonly FixtureLine[] => [
+  ['import { Effect } from "effect";', []],
+  ...fencedProperties.map((property, index): FixtureLine => [
+    `export const read${String(index)} = ${property};`,
+    rules,
+  ]),
+];
 
 /**
  * Fixture modules for the lint policy's fence around the core under `worker/runtime-core/`, its
@@ -161,6 +200,13 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ["export let calls = [store, fakeClock];", []],
     ],
   ],
+  // The core has no random source and runs no Effect, wait or promise: each fenced property fails
+  // there, and passes in host/, the execution drivers, the core's tests and outside the core.
+  ["worker/runtime-core/lifecycle/effects.ts", fencedPropertyLines([properties])],
+  ["worker/runtime-core/host/effects.ts", fencedPropertyLines([])],
+  ["worker/runtime-core/executions/realtime/driverEffects.ts", fencedPropertyLines([])],
+  ["worker/runtime-core/run/effects.test.ts", fencedPropertyLines([])],
+  ["worker/lab/labEffects.ts", fencedPropertyLines([])],
   [
     "worker/runtime.local.ts",
     [
