@@ -2,13 +2,12 @@
  * Realtime's side connection under the host's own clock: the platform calls the connection's
  * listeners outside any Effect, and what they record must still be stamped by the clock the host
  * runs with, here a `TestClock` far from the platform's. The host runs in Node over an in-memory
- * SQLite storage; OpenAI's call and side connection are stand-ins, and so is the application's
+ * SQLite storage (`memoryState.testing.ts`); OpenAI's call and side connection are stand-ins, and so is the application's
  * delivery.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
 import type {
   ProviderSocketEvent,
   ProviderWebSocket,
@@ -21,6 +20,7 @@ import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { hostedRealtime } from "./realtimeHost.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery } from "./services.ts";
 import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
 
@@ -28,59 +28,6 @@ import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
 const startedAt = Date.UTC(2040, 0, 1);
 
 const runId = "run-side-clock";
-
-/** A value of Node's SQLite as workerd's SQL storage gives it; the host stores no blob here. */
-function sqlValue(value: SQLOutputValue): SqlStorageValue {
-  if (value instanceof Uint8Array) throw new Error("The host stores no blob");
-
-  return typeof value === "bigint" ? Number(value) : value;
-}
-
-/** A Durable Object's state in memory: its SQLite storage, synchronous as workerd's is, and alarm. */
-function durableObjectState(): DurableObjectState {
-  const database = new DatabaseSync(":memory:");
-  let alarm: number | null = null;
-
-  const storage = {
-    sql: {
-      exec: (query: string, ...bindings: SQLInputValue[]) => {
-        const rows = database
-          .prepare(query)
-          .all(...bindings)
-          .map((row) =>
-            Object.fromEntries(Object.entries(row).map(([key, value]) => [key, sqlValue(value)])),
-          );
-
-        return { toArray: () => rows };
-      },
-    },
-    transactionSync<Result>(body: () => Result): Result {
-      database.exec("BEGIN");
-
-      try {
-        const result = body();
-        database.exec("COMMIT");
-
-        return result;
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    getAlarm: async () => alarm,
-    setAlarm: async (at: number) => {
-      alarm = at;
-    },
-    deleteAlarm: async () => {
-      alarm = null;
-    },
-  };
-
-  // A partial state in place of workerd's: the host reads only its SQL storage, transactions,
-  // alarm and waitUntil (worker/runtime-core/host/*.ts), each given here.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: every member the host reads is given above.
-  return { storage, waitUntil: (_task: Promise<unknown>): void => undefined } as DurableObjectState;
-}
 
 /**
  * OpenAI's side connection, opened only when the test releases it. `listening` settles once
@@ -157,7 +104,7 @@ describe("R12 · Realtime's side connection, under the host's clock", () => {
         const delivery = Layer.succeed(HostDelivery, storingDelivery());
 
         const layer = hostLayer(
-          durableObjectState(),
+          memoryHostState(),
           { OPENAI_API_KEY: "test-key" },
           declareRuntime({ "provider-led": [hostedRealtime] }),
           { driver, delivery, diagnosticLog: RunDiagnosticLog.readable },

@@ -59,17 +59,22 @@ describe("provider event ingress", () => {
       expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"callId"');
     });
 
-    it("excludes arbitrary raw keys and inherited required identities from the owned output", () => {
+    it("excludes arbitrary raw keys, and an identity under a `__proto__` key, from the owned output", () => {
       const event = {
         type: "response.function_call_arguments.done",
         name: "finish",
         call_id: "call",
         response_id: "response",
-        unrelated: "secret",
-        __proto__: { item_id: "inherited" },
       };
 
-      const normalized = normalizeProviderRealtimeEvent(JSON.stringify(event));
+      // The wire carries text, never a prototype: a `__proto__` key in it is a key like any
+      // other, and the identity it holds is not the event's own.
+      const wire = JSON.stringify({ ...event, unrelated: "secret" }).replace(
+        /\}$/u,
+        ',"__proto__":{"item_id":"inherited"}}',
+      );
+
+      const normalized = normalizeProviderRealtimeEvent(wire);
       expect(normalized.toolInvocations).toEqual([
         {
           type: "response.function_call_arguments.done",
@@ -79,12 +84,12 @@ describe("provider event ingress", () => {
         },
       ]);
       expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"unrelated"');
-      expect(JSON.stringify(normalized.runtimeEventPayload)).not.toContain('"itemId"');
-      expect(normalizeProviderRealtimeEvent(event)).toMatchObject({
-        type: "binary_message",
-        toolInvocations: [],
-        error: null,
-      });
+      expect(normalized.runtimeEventPayload).toHaveProperty("itemId", undefined);
+      // The event's own identity is kept.
+      expect(
+        normalizeProviderRealtimeEvent(JSON.stringify({ ...event, item_id: "own" }))
+          .runtimeEventPayload,
+      ).toHaveProperty("itemId", "own");
     });
   });
 

@@ -50,6 +50,10 @@ yourself.
   Runtime's former HTTP routes and their bindings were the last ones: they are deleted
   ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and importing them stays banned.
 - Assert with Vitest's `expect`. `node:assert` is quarantined.
+- Helpers return values; tests call `expect(...)` on them directly. Never hide assertions inside
+  custom `expect*` wrappers, and never add `assertFunctionNames` exceptions to
+  `vitest/expect-expect`. The runtime core's output claims (`claims.testing.ts`) return what they
+  claim for that reason, and fail a test only for what it left unclaimed.
 
 ## Ratchets only shrink
 

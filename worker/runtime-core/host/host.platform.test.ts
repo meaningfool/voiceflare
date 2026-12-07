@@ -3260,9 +3260,13 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
       eventId === null ? [] : [{ seq, eventId }],
     );
 
-    for (const { seq, eventId } of named)
-      if (!fragments.some((fragment) => fragment.eventId === eventId))
-        expect(seqOf.get(eventId) ?? Infinity).toBeLessThan(seq);
+    const recordedAfterItsPass = named.filter(
+      ({ seq, eventId }) =>
+        !fragments.some((fragment) => fragment.eventId === eventId) &&
+        !((seqOf.get(eventId) ?? Infinity) < seq),
+    );
+
+    expect(recordedAfterItsPass).toEqual([]);
     const handled = new Set(named.map(({ eventId }) => eventId));
     expect(handled.has(firstWords)).toBe(true);
     expect([secondWords, thirdWords].filter((eventId) => handled.has(eventId))).toEqual([]);

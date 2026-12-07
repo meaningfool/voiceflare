@@ -176,17 +176,7 @@
     "effecttsgo/yield-in-call-argument": "off",
     "landmines/no-test-doubles": "error",
     "landmines/no-fixed-sleep": "error",
-    "landmines/no-conditional-expect": [
-      "error",
-      {
-        "allow": {
-          "worker/labRealtime.test.ts": 1,
-          "worker/providers/openaiRealtime/sidebandAcquisition.test.ts": 5,
-          "worker/runtime-core/host/host.platform.test.ts": 1,
-          "worker/runtimeSelections.test.ts": 1
-        }
-      }
-    ],
+    "landmines/no-conditional-expect": "error",
     "test-policy/no-inline-bundle-source": "error",
     "test-policy/no-url-pathname-path": "error"
   },
@@ -1028,7 +1018,6 @@
         "worker/runtime-core/lifecycle/precedence.test.ts",
         "worker/runtime-core/record/record.test.ts",
         "worker/runtime-core/record/usage.test.ts",
-        "worker/runtime-core/run/claims.testing.ts",
         "worker/runtime-core/run/closing.test.ts",
         "worker/runtime-core/run/faults.test.ts",
         "worker/runtime-core/run/pass.test.ts",
@@ -1053,75 +1042,6 @@
       "files": ["stack/system.harness.test.ts"],
       "rules": {
         "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
-      "files": ["worker/lab/persistence/labD1.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["worker/lab/testing/labDatabase.ts"],
-      "rules": {
-        "test-policy/no-platform-binding-cast": "off"
-      }
-    },
-    {
-      "files": ["worker/labRealtime.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime-core/executions/realtime/ending.test.ts"],
-      "plugins": ["vitest"],
-      "rules": {
-        "vitest/expect-expect": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime-core/host/realtimeHost.test.ts"],
-      "rules": {
-        "test-policy/no-platform-binding-cast": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime-core/run/realtimeScenarios.test.ts"],
-      "plugins": ["vitest"],
-      "rules": {
-        "vitest/expect-expect": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime/runtimeHostDelivery.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["worker/runtimeSelections.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
-      }
-    },
-    {
-      "files": ["worker/runtimeTranscriptIdentity.test.ts"],
-      "plugins": ["vitest"],
-      "rules": {
-        "vitest/expect-expect": "off"
-      }
-    },
-    {
-      "files": ["worker/shared/secretsStore.test.ts"],
-      "rules": {
-        "landmines/no-test-doubles": "off"
       }
     }
   ],

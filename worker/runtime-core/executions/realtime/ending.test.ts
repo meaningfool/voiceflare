@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
@@ -45,10 +45,9 @@ function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake): void {
  * What creating the Run and `firstAnswer` send out: the call and the opening asked for, and
  * nothing for the reply OpenAI starts at the answer's end; their writes.
  */
-function claimFirstAnswer(claims: Claims): void {
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([...openingWrites, ...turnWrites]);
-}
+const firstAnswerCommands = ["call create", "respond reply-1.3"];
+
+const firstAnswerWrites = [...openingWrites, ...turnWrites];
 
 /**
  * Ending's commands once the participant answered: OpenAI's reply to the answer is cancelled
@@ -95,12 +94,13 @@ test("R12 · Realtime · the stored handle keeps the call, whether speech is buf
   const committed = storedHandle(sim);
   openai.transcribe(itemId, "<answer 1>");
   const transcribed = storedHandle(sim);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   feed(sim, recorded.sideLost());
   const lost = storedHandle(sim);
-  claims.commands(afterAnswerCommands);
+  expect(claims.commands()).toEqual(afterAnswerCommands);
   // The loss first reports that the usage still unreported is unknown.
-  claims.writes(["usage_reported", "connection_lost"]);
+  expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
 
   const open = { callId: "call-1", inputBuffered: false, awaitedCommit: null };
   assert.deepEqual(
@@ -123,10 +123,13 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
-    claimFirstAnswer(claims);
+    expect(claims.commands()).toEqual(firstAnswerCommands);
+    expect(claims.writes()).toEqual(firstAnswerWrites);
 
     if (participant === "speaking") openai.startSpeaking("<half an answer>");
-    claims.writes(participant === "speaking" ? ["participant_started_speaking"] : []);
+    expect(claims.writes()).toEqual(
+      participant === "speaking" ? ["participant_started_speaking"] : [],
+    );
     openai.loseSide();
     sim.restart();
     openai.settle();
@@ -134,9 +137,9 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
     // up, once the last answer settled when speech was buffered; the release reports, as it
     // starts, the events the side connection may have missed. A restart while live leaves the
     // final input unsettled whether or not speech was buffered (#1148).
-    claims.commands(releaseCommands);
-    claims.writes(["restart", ...repeated("ending_operation_outcome", 3)]);
-    claims.deliveries(endOf, [{ outcome: "failed", endReason: "runtime_failed" }]);
+    expect(claims.commands()).toEqual(releaseCommands);
+    expect(claims.writes()).toEqual(["restart", ...repeated("ending_operation_outcome", 3)]);
+    expect(claims.deliveries(endOf)).toEqual([{ outcome: "failed", endReason: "runtime_failed" }]);
 
     return { delivered: delivered(sim), finalInput: sim.stored().record.finalInput };
   });
@@ -173,8 +176,8 @@ test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback st
   goLive(sim);
   openai.settle();
   openai.speak(openai.latest(), ["<question 1, half>"]);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual([
     "start",
     "execution_connected",
     "browser_audio_ready",
@@ -182,21 +185,25 @@ test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback st
     "output_words_produced",
   ]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(["cancel resp-1", "clear output ending:stop_output#1", ...releaseCommands]);
-  claims.writes(["stop"]);
+  expect(claims.commands()).toEqual([
+    "cancel resp-1",
+    "clear output ending:stop_output#1",
+    ...releaseCommands,
+  ]);
+  expect(claims.writes()).toEqual(["stop"]);
   openai.loseSide();
   sim.restart();
-  claims.commands([
+  expect(claims.commands()).toEqual([
     "update ending:settle_last_answer#2.turns: -, input closed",
     "commit ending:settle_last_answer#2",
     "clear input ending:discard_later_input#2",
     "hang up call-1",
   ]);
-  claims.writes(["restart"]);
+  expect(claims.writes()).toEqual(["restart"]);
   openai.settle();
 
-  claims.writes(repeated("ending_operation_outcome", 3));
-  claims.deliveries(summary, [
+  expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 3));
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: ["provider_observation_gap"] },
   ]);
 });
@@ -206,19 +213,20 @@ test("D22 · Realtime · speech that starts after Ending's settlement closed inp
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(afterAnswerCommands);
-  claims.writes(["stop"]);
+  expect(claims.commands()).toEqual(afterAnswerCommands);
+  expect(claims.writes()).toEqual(["stop"]);
   // OpenAI has the settlement's commands but has not answered them: input is closed.
   feed(sim, recorded.speechStarted("item-late"));
-  claims.commands([]);
-  claims.writes(["participant_started_speaking"]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["participant_started_speaking"]);
   openai.settle();
 
   // The cancelled reply's end reports its usage.
-  claims.writes(["usage_reported", ...repeated("ending_operation_outcome", 4)]);
-  claims.deliveries(summary, [
+  expect(claims.writes()).toEqual(["usage_reported", ...repeated("ending_operation_outcome", 4)]);
+  expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "ended",
       endReason: "participant_stopped",
@@ -233,7 +241,8 @@ test("D22 · Realtime · a speech start that arrives again under an event id the
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
-    claimFirstAnswer(claims);
+    expect(claims.commands()).toEqual(firstAnswerCommands);
+    expect(claims.writes()).toEqual(firstAnswerWrites);
     const late = recorded.speechStarted("item-late", "evt-late");
 
     if (firstHeard === "before") feed(sim, late);
@@ -241,20 +250,29 @@ test("D22 · Realtime · a speech start that arrives again under an event id the
     // Speech heard before Stop leaves input buffered: the hang-up waits until the commit that
     // settles it is answered.
     const hangUpWaits = firstHeard === "before";
-    claims.commands(hangUpWaits ? afterAnswerCommands.slice(0, -1) : afterAnswerCommands);
-    claims.writes([...(hangUpWaits ? ["participant_started_speaking"] : []), "stop"]);
+    expect(claims.commands()).toEqual(
+      hangUpWaits ? afterAnswerCommands.slice(0, -1) : afterAnswerCommands,
+    );
+    expect(claims.writes()).toEqual([
+      ...(hangUpWaits ? ["participant_started_speaking"] : []),
+      "stop",
+    ]);
 
     // OpenAI has the settlement's commands but has not answered them: input is closed.
     if (firstHeard === "after") feed(sim, late);
     feed(sim, late);
     // Each start heard once input closed is filed with its warning.
-    claims.commands([]);
-    claims.writes(repeated("participant_started_speaking", firstHeard === "after" ? 2 : 1));
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(
+      repeated("participant_started_speaking", firstHeard === "after" ? 2 : 1),
+    );
     openai.settle();
     // The cancelled reply's end reports its usage.
-    claims.commands(hangUpWaits ? ["hang up call-1"] : []);
-    claims.writes(["usage_reported", ...repeated("ending_operation_outcome", 4)]);
-    claims.deliveries(endOf, [{ outcome: "ended", endReason: "participant_stopped" }]);
+    expect(claims.commands()).toEqual(hangUpWaits ? ["hang up call-1"] : []);
+    expect(claims.writes()).toEqual(["usage_reported", ...repeated("ending_operation_outcome", 4)]);
+    expect(claims.deliveries(endOf)).toEqual([
+      { outcome: "ended", endReason: "participant_stopped" },
+    ]);
 
     return delivered(sim).map(({ warnings }) => warnings);
   });
@@ -273,20 +291,23 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
     const claims = claim(sim, label);
     const openai = fakeOpenAi(sim);
     firstAnswer(sim, openai);
-    claimFirstAnswer(claims);
+    expect(claims.commands()).toEqual(firstAnswerCommands);
+    expect(claims.writes()).toEqual(firstAnswerWrites);
     sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-    claims.commands(afterAnswerCommands);
-    claims.writes(["stop"]);
+    expect(claims.commands()).toEqual(afterAnswerCommands);
+    expect(claims.writes()).toEqual(["stop"]);
     // The side connection ends before OpenAI answered any of Ending's operations. The hang-up
     // was already asked for, so its close is expected.
     feed(sim, recorded.sideLost());
-    claims.commands([]);
-    claims.writes(repeated("ending_operation_outcome", 3));
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 3));
     assert.equal(sim.stored().lifecycle.phase, "ending");
     feed(sim, recorded.hungUp(hangup));
-    claims.commands([]);
-    claims.writes(["ending_operation_outcome"]);
-    claims.deliveries(endOf, [{ outcome: "ended", endReason: "participant_stopped" }]);
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(["ending_operation_outcome"]);
+    expect(claims.deliveries(endOf)).toEqual([
+      { outcome: "ended", endReason: "participant_stopped" },
+    ]);
 
     return { delivered: delivered(sim), finalInput: sim.stored().record.finalInput };
   });
@@ -321,19 +342,20 @@ test("D22 · Realtime · a side connection that closes before Ending, when nothi
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   openai.loseSide();
   feed(sim, recorded.sideLost());
-  claims.commands(afterAnswerCommands);
-  claims.writes(["usage_reported", "connection_lost"]);
+  expect(claims.commands()).toEqual(afterAnswerCommands);
+  expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
   assert.equal(sim.stored().lifecycle.end?.reason, "runtime_failed");
   openai.settle();
 
-  claims.commands([]);
-  claims.writes(repeated("ending_operation_outcome", 4));
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 4));
   // No session carried the settlement of the last answer: the final input may be incomplete, as
   // the drain gives it up, after the release reported the gap (`host/completeness.test.ts`).
-  claims.deliveries(summary, [
+  expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "failed",
       endReason: "runtime_failed",
@@ -347,25 +369,35 @@ test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   openai.call(openai.latest(), "next_question");
   openai.finish(openai.latest());
   openai.settle();
-  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
-  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
+  expect(claims.commands()).toEqual([
+    "answer call-1",
+    "update reply-2.1: <step 2>, automatic",
+    "respond reply-2.3",
+  ]);
+  expect(claims.writes()).toEqual([
+    "tool_call",
+    "usage_reported",
+    "output_ended",
+    "usage_reported",
+  ]);
   openai.reply(openai.latest(), ["<question 2>"]);
-  claims.commands([]);
-  claims.writes(["output_words_produced", "usage_reported", "output_ended"]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["output_words_produced", "usage_reported", "output_ended"]);
   sim.advance(sim.run().stored.lifecycle.limits.timeLimitMs);
-  claims.commands(["update closing.0: -, input closed"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["update closing.0: -, input closed"]);
+  expect(claims.writes()).toEqual([
     ...repeated("browser_presence_report", 11),
     "timer_fired:lifecycle:TimeLimit",
     "browser_presence_report",
   ]);
   openai.settle();
-  claims.commands([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
-  claims.writes(["usage_reported"]);
+  expect(claims.commands()).toEqual([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
+  expect(claims.writes()).toEqual(["usage_reported"]);
 
   const interrupts = sim.commands().flatMap((command) => {
     if (command.driver === "call")
@@ -384,22 +416,23 @@ test("S5 · Realtime · the Record keeps the final-input evidence: how settling 
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   openai.startSpeaking("<last words>");
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
   // The hang-up waits until the words the commit settles are transcribed.
-  claims.commands([
+  expect(claims.commands()).toEqual([
     "cancel resp-2",
     "update ending:settle_last_answer#1.turns: -, input closed",
     "commit ending:settle_last_answer#1",
     "clear input ending:discard_later_input#1",
   ]);
-  claims.writes(["participant_started_speaking", "stop"]);
+  expect(claims.writes()).toEqual(["participant_started_speaking", "stop"]);
   openai.settle();
   // The cancel settles; the commit reports the last words' usage and turn, their transcript
   // their usage and text; then the rest of Ending settles.
-  claims.commands(["hang up call-1"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["hang up call-1"]);
+  expect(claims.writes()).toEqual([
     "usage_reported",
     "ending_operation_outcome",
     "usage_reported",
@@ -408,7 +441,7 @@ test("S5 · Realtime · the Record keeps the final-input evidence: how settling 
     "participant_text_final",
     ...repeated("ending_operation_outcome", 3),
   ]);
-  claims.deliveries(summary, [
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 
@@ -476,25 +509,28 @@ function intoEnding(cause: EndCause): IntoEnding {
   const itemId = openai.startSpeaking("<last answer>");
   openai.endTurn(itemId, null);
   openai.settle();
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(untranscribedWrites);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual(untranscribedWrites);
   const reply = openai.latest();
+  const closing = cause === "the closing's end";
 
-  if (cause === "the closing's end") {
+  // The closing's end comes once the reply finishing the Run played; no other cause waits for it.
+  if (closing) {
     openai.speak(reply, ["<last words>"]);
     openai.call(reply, "finish");
     openai.settle();
     openai.finish(reply);
     openai.play(reply);
-    claims.commands(["answer call-1", "update closing.0: -, input closed"]);
-    claims.writes([
-      "output_words_produced",
-      "tool_call",
-      "usage_reported",
-      "output_ended",
-      "output_played",
-    ]);
   }
+
+  expect(claims.commands()).toEqual(
+    closing ? ["answer call-1", "update closing.0: -, input closed"] : [],
+  );
+  expect(claims.writes()).toEqual(
+    closing
+      ? ["output_words_produced", "tool_call", "usage_reported", "output_ended", "output_played"]
+      : [],
+  );
 
   const before = sim.commands().length;
 
@@ -516,12 +552,12 @@ function intoEnding(cause: EndCause): IntoEnding {
   assert.equal(sim.stored().lifecycle.phase, "ending");
   // Settling the last answer commits nothing: the answer committed awaits its transcript (D19).
   // The reply OpenAI started is cancelled, unless it already played.
-  claims.commands([
+  expect(claims.commands()).toEqual([
     ...(cause === "the closing's end" ? [] : ["cancel resp-2"]),
     "update ending:settle_last_answer#1.turns: -, input closed",
     "clear input ending:discard_later_input#1",
   ]);
-  claims.writes(endingStartWrites[cause]);
+  expect(claims.writes()).toEqual(endingStartWrites[cause]);
 
   return { sim, openai, claims, itemId, before };
 }
@@ -557,17 +593,17 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
     openai.settle();
     // OpenAI answered every command Ending sent; only the answer's transcript is owed.
     const whileOwed = { phase: sim.stored().lifecycle.phase, sent: commitsAndHangUps(sim, before) };
-    claims.commands([]);
-    claims.writes(firstAnswersWrites(cause));
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(firstAnswersWrites(cause));
     openai.transcribe(itemId, "<last answer>");
     openai.settle();
-    claims.commands(["hang up call-1"]);
-    claims.writes([
+    expect(claims.commands()).toEqual(["hang up call-1"]);
+    expect(claims.writes()).toEqual([
       "usage_reported",
       "participant_text_final",
       ...repeated("ending_operation_outcome", 2),
     ]);
-    claims.deliveries(endOf, [endedBy[cause]]);
+    expect(claims.deliveries(endOf)).toEqual([endedBy[cause]]);
 
     return {
       whileOwed,
@@ -604,18 +640,18 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
     openai.settle();
     sim.advance(endingStartedAt + drainCheckpointPeriodMs - 1 - sim.now());
     const justBefore = commitsAndHangUps(sim, before);
-    claims.commands([]);
-    claims.writes(firstAnswersWrites(cause));
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(firstAnswersWrites(cause));
     sim.advance(1);
     const atCheckpoint = commitsAndHangUps(sim, before);
     // Settling the last answer gives up at the checkpoint; the hang-up goes out.
-    claims.commands(["hang up call-1"]);
-    claims.writes(["ending_operation_outcome"]);
+    expect(claims.commands()).toEqual(["hang up call-1"]);
+    expect(claims.writes()).toEqual(["ending_operation_outcome"]);
     // OpenAI answers the hang-up: the session is closed.
     openai.settle();
-    claims.commands([]);
-    claims.writes(["ending_operation_outcome"]);
-    claims.deliveries(endOf, [endedBy[cause]]);
+    expect(claims.commands()).toEqual([]);
+    expect(claims.writes()).toEqual(["ending_operation_outcome"]);
+    expect(claims.deliveries(endOf)).toEqual([endedBy[cause]]);
 
     return {
       justBefore,
@@ -656,8 +692,8 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   openai.reply(openai.latest(), ["<question 1>"]);
   const itemId = openai.startSpeaking("<last answer>");
   openai.endTurn(itemId, null);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(untranscribedWrites);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual(untranscribedWrites);
   const kept = storedHandle(sim);
   openai.loseSide();
   sim.restart();
@@ -674,13 +710,17 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   // hang-up's answer reports the session closed with the answer still awaited; the answer's loss
   // with it follows, and with it the final input that may be incomplete, in the order they arose
   // (D22).
-  claims.commands([
+  expect(claims.commands()).toEqual([
     "update ending:settle_last_answer#1.turns: -, input closed",
     "clear input ending:discard_later_input#1",
     "hang up call-1",
   ]);
-  claims.writes(["restart", ...repeated("ending_operation_outcome", 2), "connection_lost"]);
-  claims.deliveries(summary, [
+  expect(claims.writes()).toEqual([
+    "restart",
+    ...repeated("ending_operation_outcome", 2),
+    "connection_lost",
+  ]);
+  expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "failed",
       endReason: "runtime_failed",
@@ -698,11 +738,12 @@ test("D22 · Realtime · the side connection's possible gap is reported as the r
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
   // The side connection closes when nothing asked for it: the Run fails and Ending starts.
   feed(sim, recorded.sideLost());
-  claims.commands(afterAnswerCommands);
-  claims.writes(["usage_reported", "connection_lost"]);
+  expect(claims.commands()).toEqual(afterAnswerCommands);
+  expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
   // OpenAI can no longer be reached; the hang-up never answers.
   feed(
     sim,
@@ -711,13 +752,13 @@ test("D22 · Realtime · the side connection's possible gap is reported as the r
     recorded.sideUnavailable("ending:settle_last_answer#1"),
     recorded.sideUnavailable("ending:discard_later_input#1"),
   );
-  claims.commands([]);
-  claims.writes(repeated("ending_operation_outcome", 3));
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 3));
   sim.advance((timerAt(sim.stored().lifecycle, "EndingCutoff") ?? sim.now()) - sim.now());
 
-  claims.commands([]);
-  claims.writes(["timer_fired:lifecycle:EndingCutoff"]);
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["timer_fired:lifecycle:EndingCutoff"]);
+  expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "failed",
       endReason: "runtime_failed",

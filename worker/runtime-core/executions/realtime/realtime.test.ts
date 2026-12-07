@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { noTimers, propose, Schema, type Design } from "../../designs/api/design.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { withFarewell } from "../../designs/api/inputSamples.testing.ts";
-import { claim, repeated, summary, type Claims } from "../../run/claims.testing.ts";
+import { claim, repeated, summary } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
   feed,
@@ -67,11 +67,11 @@ function openingPlayed(sim: RealtimeSimulation, openai: OpenAiFake): void {
   openai.reply(openai.latest(), ["<question>"]);
 }
 
-/** What creating the Run and `openingPlayed` send out: the call, the opening, their writes. */
-function claimOpening(claims: Claims): void {
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(openingWrites);
-}
+/**
+ * What creating the Run and `openingPlayed` send out: the call and the opening; their writes are
+ * `openingWrites`.
+ */
+const openingCommands = ["call create", "respond reply-1.3"];
 
 /** The time limit at 60 s: the browser's presence reports every 5 s, the limit, one more report. */
 const toTheTimeLimit = [
@@ -92,12 +92,13 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
-  claimOpening(claims);
+  expect(claims.commands()).toEqual(openingCommands);
+  expect(claims.writes()).toEqual(openingWrites);
   const before = sim.passes().length;
   const item = openai.startSpeaking();
   openai.endTurn(item, null);
-  claims.commands([]);
-  claims.writes([
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual([
     "participant_started_speaking",
     "usage_reported",
     "participant_turn_ended",
@@ -108,11 +109,20 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
   openai.call(reply, "next_question");
   openai.finish(reply);
   openai.settle();
-  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
-  claims.writes(["tool_call", "usage_reported", "output_ended", "usage_reported"]);
+  expect(claims.commands()).toEqual([
+    "answer call-1",
+    "update reply-2.1: <step 2>, automatic",
+    "respond reply-2.3",
+  ]);
+  expect(claims.writes()).toEqual([
+    "tool_call",
+    "usage_reported",
+    "output_ended",
+    "usage_reported",
+  ]);
   openai.transcribe(item, "<answer 1>");
-  claims.commands([]);
-  claims.writes(["usage_reported", "participant_text_final"]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["usage_reported", "participant_text_final"]);
 
   assert.deepEqual(
     eventsSince(sim, before).filter((event) => event?.startsWith("participant") === true),
@@ -155,11 +165,11 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   goLive(sim);
   openai.settle();
   // The design has no opening.
-  claims.commands(["call create"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready"]);
+  expect(claims.commands()).toEqual(["call create"]);
+  expect(claims.writes()).toEqual(["start", "execution_connected", "browser_audio_ready"]);
   openai.turn("<answer 1>");
-  claims.commands(["update view.1: <step 2>, automatic"]);
-  claims.writes(turnWrites);
+  expect(claims.commands()).toEqual(["update view.1: <step 2>, automatic"]);
+  expect(claims.writes()).toEqual(turnWrites);
   assert.deepEqual(
     sim.run().memory.performer?.playback.outputs.map(({ outputId, step }) => ({ outputId, step })),
     [{ outputId: "resp-1", step: "step-1" }],
@@ -167,8 +177,13 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   openai.settle();
   openai.reply("resp-1", ["<reply 1>"]);
   openai.turn("<answer 2>");
-  claims.commands(["update view.2: <step 3>, automatic"]);
-  claims.writes(["output_words_produced", "usage_reported", "output_ended", ...turnWrites]);
+  expect(claims.commands()).toEqual(["update view.2: <step 3>, automatic"]);
+  expect(claims.writes()).toEqual([
+    "output_words_produced",
+    "usage_reported",
+    "output_ended",
+    ...turnWrites,
+  ]);
   assert.deepEqual(
     openai.replies().map(({ instructions }) => instructions),
     ["<step 1>", "<step 2>"],
@@ -180,59 +195,74 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   goLive(speaking);
   provider.settle();
   provider.turn("<answer>");
-  speakingClaims.commands(["call create"]);
-  speakingClaims.writes(["start", "execution_connected", "browser_audio_ready", ...turnWrites]);
+  expect(speakingClaims.commands()).toEqual(["call create"]);
+  expect(speakingClaims.writes()).toEqual([
+    "start",
+    "execution_connected",
+    "browser_audio_ready",
+    ...turnWrites,
+  ]);
   provider.settle();
-  speakingClaims.commands([]);
-  speakingClaims.writes([]);
+  expect(speakingClaims.commands()).toEqual([]);
+  expect(speakingClaims.writes()).toEqual([]);
   provider.reply("resp-1", ["<automatic reply>"]);
-  speakingClaims.commands(["respond reply-1.3"]);
-  speakingClaims.writes(["output_words_produced", "usage_reported", "output_ended"]);
+  expect(speakingClaims.commands()).toEqual(["respond reply-1.3"]);
+  expect(speakingClaims.writes()).toEqual([
+    "output_words_produced",
+    "usage_reported",
+    "output_ended",
+  ]);
 });
 
 test("X2 · Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, during a procedure, once the closing began", () => {
   const starting = withFarewellRun();
   const startingClaims = claim(starting, label);
   feed(starting, recorded.connected("call-1"), recorded.responseCreated("resp-early", null));
-  startingClaims.commands(["call create", "cancel resp-early", "clear output clear.resp-early"]);
+  expect(startingClaims.commands()).toEqual([
+    "call create",
+    "cancel resp-early",
+    "clear output clear.resp-early",
+  ]);
   // Its creation still reports usage (D29).
-  startingClaims.writes(["start", "execution_connected", "usage_reported"]);
+  expect(startingClaims.writes()).toEqual(["start", "execution_connected", "usage_reported"]);
 
   // The move's reply waits for the reply that called the tool to play out.
   const moving = stepped();
   const movingClaims = claim(moving, label);
   const openai = fakeOpenAi(moving);
   openingPlayed(moving, openai);
-  claimOpening(movingClaims);
+  expect(movingClaims.commands()).toEqual(openingCommands);
+  expect(movingClaims.writes()).toEqual(openingWrites);
   openai.turn("<answer>");
   const reply = openai.latest();
   openai.speak(reply, ["<reply>"]);
   openai.call(reply, "next_question");
-  movingClaims.commands(["answer call-1"]);
-  movingClaims.writes([...turnWrites, "output_words_produced", "tool_call"]);
+  expect(movingClaims.commands()).toEqual(["answer call-1"]);
+  expect(movingClaims.writes()).toEqual([...turnWrites, "output_words_produced", "tool_call"]);
   feed(moving, recorded.responseCreated("resp-race", null));
   // The reply playing is not cleared with it.
-  movingClaims.commands(["cancel resp-race"]);
-  movingClaims.writes(["usage_reported"]);
+  expect(movingClaims.commands()).toEqual(["cancel resp-race"]);
+  expect(movingClaims.writes()).toEqual(["usage_reported"]);
 
   // The finish hand-off: a reply OpenAI starts once the closing began never plays.
   const closing = stepped();
   const closingClaims = claim(closing, label);
   const provider = fakeOpenAi(closing);
   openingPlayed(closing, provider);
-  claimOpening(closingClaims);
+  expect(closingClaims.commands()).toEqual(openingCommands);
+  expect(closingClaims.writes()).toEqual(openingWrites);
   provider.turn("<answer>");
   const last = provider.latest();
   provider.call(last, "next_question");
   provider.finish(last);
   provider.settle();
   provider.reply(provider.latest(), ["<last question>"]);
-  closingClaims.commands([
+  expect(closingClaims.commands()).toEqual([
     "answer call-1",
     "update reply-2.1: <step 2>, automatic",
     "respond reply-2.3",
   ]);
-  closingClaims.writes([
+  expect(closingClaims.writes()).toEqual([
     ...turnWrites,
     "tool_call",
     "usage_reported",
@@ -248,17 +278,23 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
   const final = provider.latest();
   provider.call(final, "next_question");
   feed(closing, recorded.responseCreated("resp-handoff", null));
-  closingClaims.commands([
+  expect(closingClaims.commands()).toEqual([
     "answer call-2",
     "update closing.0: -, input closed",
     "cancel resp-handoff",
     "clear output clear.resp-handoff",
   ]);
-  closingClaims.writes([...turnWrites, "tool_call", "usage_reported"]);
+  expect(closingClaims.writes()).toEqual([...turnWrites, "tool_call", "usage_reported"]);
   provider.finish(final);
   provider.settle();
-  closingClaims.commands([`respond closing.5: ${closingInstruction}\n\n<farewell>`]);
-  closingClaims.writes(["usage_reported", "output_ended", ...repeated("usage_reported", 2)]);
+  expect(closingClaims.commands()).toEqual([
+    `respond closing.5: ${closingInstruction}\n\n<farewell>`,
+  ]);
+  expect(closingClaims.writes()).toEqual([
+    "usage_reported",
+    "output_ended",
+    ...repeated("usage_reported", 2),
+  ]);
 
   // None of them reached the Design or the Record.
   assert.equal(
@@ -421,17 +457,20 @@ test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the inter
   const closingClaims = claim(closing, label);
   const closingOpenAi = fakeOpenAi(closing);
   openingPlayed(closing, closingOpenAi);
-  claimOpening(closingClaims);
+  expect(closingClaims.commands()).toEqual(openingCommands);
+  expect(closingClaims.writes()).toEqual(openingWrites);
   closing.advance(60_000 - closing.now());
-  closingClaims.commands(["update closing.0: -, input closed"]);
-  closingClaims.writes(toTheTimeLimit);
+  expect(closingClaims.commands()).toEqual(["update closing.0: -, input closed"]);
+  expect(closingClaims.writes()).toEqual(toTheTimeLimit);
   closingOpenAi.settle();
-  closingClaims.commands([`respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`]);
-  closingClaims.writes(["usage_reported"]);
+  expect(closingClaims.commands()).toEqual([
+    `respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`,
+  ]);
+  expect(closingClaims.writes()).toEqual(["usage_reported"]);
   closingOpenAi.speak(closingOpenAi.latest(), ["Thank you."]);
   closingOpenAi.startSpeaking();
-  closingClaims.commands([]);
-  closingClaims.writes(["output_words_produced"]);
+  expect(closingClaims.commands()).toEqual([]);
+  expect(closingClaims.writes()).toEqual(["output_words_produced"]);
   assert.equal(
     closing.stored().record.transcript.some((item) => "cut" in item && item.cut),
     false,
@@ -444,10 +483,11 @@ test("X4 · Realtime · every call is answered at once with its fixed output; on
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
-  claimOpening(claims);
+  expect(claims.commands()).toEqual(openingCommands);
+  expect(claims.writes()).toEqual(openingWrites);
   openai.turn("<answer>");
-  claims.commands([]);
-  claims.writes(turnWrites);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(turnWrites);
   const reply = openai.latest();
   const before = sim.commands().length;
   openai.speak(reply, ["<reply>"]);
@@ -455,13 +495,13 @@ test("X4 · Realtime · every call is answered at once with its fixed output; on
   const over = openai.startSpeaking("<words over the reply>");
   // The reply was cut; a call it still reports is recorded only, and answered.
   openai.call(reply, "next_question");
-  claims.commands([
+  expect(claims.commands()).toEqual([
     "answer call-1",
     `cancel ${reply}`,
     `clear output clear.${reply}`,
     "answer call-2",
   ]);
-  claims.writes([
+  expect(claims.writes()).toEqual([
     "output_words_produced",
     "tool_call",
     "participant_started_speaking",
@@ -470,8 +510,8 @@ test("X4 · Realtime · every call is answered at once with its fixed output; on
   // The words over the reply are a turn; OpenAI's reply to it calls the tool, as offered.
   openai.endTurn(over, "<words over the reply>");
   openai.call(openai.latest(), "next_question");
-  claims.commands(["answer call-3"]);
-  claims.writes([...turnWrites.slice(1), "tool_call"]);
+  expect(claims.commands()).toEqual(["answer call-3"]);
+  expect(claims.writes()).toEqual([...turnWrites.slice(1), "tool_call"]);
 
   assert.deepEqual(
     sim
@@ -539,8 +579,8 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
   openai.settle();
   const reply = openai.latest();
   openai.speak(reply, ["<question>"]);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual([
     "start",
     "execution_connected",
     "browser_audio_ready",
@@ -550,13 +590,13 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
   // The view moves to step 2, which offers finish instead of next_question; with no
   // procedure running, it reaches the session at once, for the next reply.
   sim.advance(moveOnAfterMs);
-  claims.commands(["update view.1: <step 2>, automatic"]);
-  claims.writes([]);
+  expect(claims.commands()).toEqual(["update view.1: <step 2>, automatic"]);
+  expect(claims.writes()).toEqual([]);
   openai.settle();
   openai.call(reply, "next_question");
   openai.call(reply, "finish");
-  claims.commands(["answer call-1", "answer call-2"]);
-  claims.writes(repeated("tool_call", 2));
+  expect(claims.commands()).toEqual(["answer call-1", "answer call-2"]);
+  expect(claims.writes()).toEqual(repeated("tool_call", 2));
 
   assert.deepEqual(
     sim.stored().record.toolCalls.map(({ name, disposition }) => ({ name, disposition })),
@@ -587,13 +627,18 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
   const ended = stages();
   openai.play(openai.latest());
   const played = stages();
-  claimOpening(claims);
+  expect(claims.commands()).toEqual(openingCommands);
+  expect(claims.writes()).toEqual(openingWrites);
   openai.turn("<answer>");
   openai.speak(openai.latest(), ["<reply>"]);
   openai.startSpeaking();
   const cut = stages();
-  claims.commands(["cancel resp-2", "clear output clear.resp-2"]);
-  claims.writes([...turnWrites, "output_words_produced", "participant_started_speaking"]);
+  expect(claims.commands()).toEqual(["cancel resp-2", "clear output clear.resp-2"]);
+  expect(claims.writes()).toEqual([
+    ...turnWrites,
+    "output_words_produced",
+    "participant_started_speaking",
+  ]);
 
   assert.deepEqual(
     { requested, started, ended, played, cut },
@@ -615,21 +660,22 @@ test("X6 · R7 · Realtime · the closing removes the tools and closes input, co
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
-  claimOpening(claims);
+  expect(claims.commands()).toEqual(openingCommands);
+  expect(claims.writes()).toEqual(openingWrites);
   openai.startSpeaking("<last words>");
-  claims.commands([]);
-  claims.writes(["participant_started_speaking"]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["participant_started_speaking"]);
   const before = sim.commands().length;
   sim.advance(60_000 - sim.now());
   openai.settle();
-  claims.commands([
+  expect(claims.commands()).toEqual([
     "update closing.0: -, input closed",
     "commit closing.2",
     `respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`,
   ]);
   // The commit reports the last words' usage, then their turn; their transcript, then the
   // farewell's creation, report theirs.
-  claims.writes([
+  expect(claims.writes()).toEqual([
     ...toTheTimeLimit,
     "usage_reported",
     "participant_turn_ended",
@@ -686,22 +732,23 @@ test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an u
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
-  claimOpening(claims);
+  expect(claims.commands()).toEqual(openingCommands);
+  expect(claims.writes()).toEqual(openingWrites);
   openai.turn("<answer>");
   const reply = openai.latest();
   openai.call(reply, "next_question");
   openai.finish(reply);
-  claims.commands(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
-  claims.writes([...turnWrites, "tool_call", "usage_reported", "output_ended"]);
+  expect(claims.commands()).toEqual(["answer call-1", "update reply-2.1: <step 2>, automatic"]);
+  expect(claims.writes()).toEqual([...turnWrites, "tool_call", "usage_reported", "output_ended"]);
   const movedAt = sim.now();
   sim.advance(4_999);
-  claims.commands([]);
-  claims.writes([]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual([]);
   assert.equal(sim.stored().lifecycle.phase, "live");
   sim.advance(1);
   // Nothing plays: Ending settles input and hangs up.
-  claims.commands(releaseCommands);
-  claims.writes(["provider_failure"]);
+  expect(claims.commands()).toEqual(releaseCommands);
+  expect(claims.writes()).toEqual(["provider_failure"]);
 
   assert.equal(
     sim.passes().find((pass) => pass.report.event === "provider_failure")?.at,
@@ -722,8 +769,8 @@ test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending inp
   goLive(sim);
   openai.settle();
   openai.speak(openai.latest(), ["<words>"]);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual([
     "start",
     "execution_connected",
     "browser_audio_ready",
@@ -731,18 +778,22 @@ test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending inp
     "output_words_produced",
   ]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(["cancel resp-1", "clear output ending:stop_output#1", ...releaseCommands]);
-  claims.writes(["stop"]);
+  expect(claims.commands()).toEqual([
+    "cancel resp-1",
+    "clear output ending:stop_output#1",
+    ...releaseCommands,
+  ]);
+  expect(claims.writes()).toEqual(["stop"]);
   // A reply OpenAI still starts in Ending is cancelled: nothing new starts.
   feed(sim, recorded.responseCreated("resp-late", null));
-  claims.commands(["cancel resp-late", "clear output clear.resp-late"]);
-  claims.writes(["usage_reported"]);
+  expect(claims.commands()).toEqual(["cancel resp-late", "clear output clear.resp-late"]);
+  expect(claims.writes()).toEqual(["usage_reported"]);
   openai.settle();
 
   assert.equal(sim.stored().lifecycle.phase, "ended");
-  claims.commands([]);
-  claims.writes(["usage_reported", ...repeated("ending_operation_outcome", 5)]);
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(["usage_reported", ...repeated("ending_operation_outcome", 5)]);
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 

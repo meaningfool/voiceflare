@@ -1,8 +1,15 @@
+/**
+ * Realtime scenarios end to end through the simulated host, judged by what leaves the Run: the
+ * commands OpenAI's call receives and the results the application is delivered, each claimed in
+ * full (`claims.testing.ts`), with the Run's phase and its transcript. How the passes record
+ * their work in storage is the pass tests' and the execution tests' concern, not these
+ * scenarios'.
+ */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { withFarewell } from "../designs/api/inputSamples.testing.ts";
-import { claim, repeated, summary, type Claims } from "./claims.testing.ts";
+import { claim, summary } from "./claims.testing.ts";
 import {
   fakeOpenAi,
   feed,
@@ -10,15 +17,16 @@ import {
   label,
   onRealtime,
   onSteps,
-  openingWrites,
   recorded,
   releaseCommands,
-  turnWrites,
   type OpenAiFake,
   type RealtimeSimulation,
 } from "./realtime.testing.ts";
 
 const stepped = () => onSteps();
+
+/** What leaves a scenario's Run: the commands sent and the results delivered. */
+const observable = ["command", "delivery"] as const;
 
 /** The Run goes live; the opening is asked for, spoken and played; the participant answers. */
 function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake, answer = "<answer 1>"): void {
@@ -32,16 +40,13 @@ function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake, answer = "<ans
 /**
  * What creating the Run and `firstAnswer` send out on a design whose session replies on its own:
  * the call and the opening asked for, and nothing for the reply OpenAI starts at the answer's
- * end; their writes.
+ * end.
  */
-function claimFirstAnswer(claims: Claims): void {
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([...openingWrites, ...turnWrites]);
-}
+const firstAnswerCommands = ["call create", "respond reply-1.3"];
 
 test("E0 · Realtime · the first view sets up the call; the opening is asked for once browser audio is ready and the call connected", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   assert.deepEqual(sim.commands(), [
     {
       driver: "call",
@@ -65,38 +70,32 @@ test("E0 · Realtime · the first view sets up the call; the opening is asked fo
       },
     },
   ]);
-  claims.commands(["call create"]);
-  claims.writes(["start"]);
+  expect(claims.commands()).toEqual(["call create"]);
   sim.raw({ type: "call.connected", callId: "call-1" });
-  claims.commands([]);
-  claims.writes(["execution_connected"]);
+  expect(claims.commands()).toEqual([]);
   sim.send({ source: "browser", kind: "browser_audio_ready" });
 
-  claims.commands(["respond reply-1.3"]);
-  claims.writes(["browser_audio_ready"]);
+  expect(claims.commands()).toEqual(["respond reply-1.3"]);
   assert.equal(sim.stored().lifecycle.phase, "live");
 });
 
 test("E1 · Realtime · next_question with speech beside it: the speech plays out, nothing cut, then the move's reply asks for the next step from its view", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
   const reply = openai.latest();
   openai.speak(reply, ["<speech beside the move>"]);
   openai.call(reply, "next_question");
-  claims.commands(["answer call-1"]);
-  claims.writes(["output_words_produced", "tool_call"]);
+  expect(claims.commands()).toEqual(["answer call-1"]);
   openai.finish(reply);
   // The move's reply waits for the speech beside it to play to its end.
-  claims.commands([]);
-  claims.writes(["usage_reported", "output_ended"]);
+  expect(claims.commands()).toEqual([]);
   openai.play(reply);
   openai.settle();
 
-  claims.commands(["update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
-  claims.writes(["usage_reported"]);
+  expect(claims.commands()).toEqual(["update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
   assert.deepEqual(openai.replies().at(-1), {
     instructions: "<step 2>",
     tools: ["next_question"],
@@ -117,30 +116,25 @@ test("E1 · Realtime · next_question with speech beside it: the speech plays ou
   );
 });
 
-test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once with participant_stopped; the Design is not called", () => {
+test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once with participant_stopped; only Ending's commands go out, none of the Design's", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
   goLive(sim);
   openai.settle();
   openai.speak(openai.latest(), ["<question 1, half>"]);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes([
-    "start",
-    "execution_connected",
-    "browser_audio_ready",
-    "usage_reported",
-    "output_words_produced",
-  ]);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
 
-  assert.deepEqual(sim.passes().at(-1)?.report.stages, ["S3", "S4", "S5"]);
-  claims.commands(["cancel resp-1", "clear output ending:stop_output#1", ...releaseCommands]);
-  claims.writes(["stop"]);
+  // Ending stops the question and hangs up; no next step is asked for.
+  expect(claims.commands()).toEqual([
+    "cancel resp-1",
+    "clear output ending:stop_output#1",
+    ...releaseCommands,
+  ]);
   openai.settle();
-  claims.commands([]);
-  claims.writes(["usage_reported", ...repeated("ending_operation_outcome", 5)]);
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
   assert.deepEqual(sim.deliveries()[0]?.transcript, [
@@ -156,14 +150,12 @@ test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once wi
 
 test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for: the reply is cancelled when it is created, which settles Ending's cancel", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
   goLive(sim);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready"]);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(releaseCommands);
-  claims.writes(["stop"]);
+  expect(claims.commands()).toEqual(releaseCommands);
   assert.deepEqual(
     sim.stored().lifecycle.attempts.map(({ operation, outputId }) => ({ operation, outputId })),
     [
@@ -175,29 +167,21 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for: th
   );
   openai.settle();
 
-  claims.commands(["cancel resp-1", "clear output clear.resp-1"]);
+  expect(claims.commands()).toEqual(["cancel resp-1", "clear output clear.resp-1"]);
   // The reply's creation reports its usage; Ending's other operations settle before its cancel.
-  claims.writes([
-    "usage_reported",
-    ...repeated("ending_operation_outcome", 3),
-    "usage_reported",
-    "ending_operation_outcome",
-  ]);
   assert.equal(sim.stored().lifecycle.phase, "ended");
-  claims.deliveries(summary, [
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 });
 
 test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, and the call ends before it does: the call's end settles Ending's cancel, with no timeout warning", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   goLive(sim);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready"]);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  claims.commands(releaseCommands);
-  claims.writes(["stop"]);
+  expect(claims.commands()).toEqual(releaseCommands);
   // OpenAI answers each of Ending's operations and never creates the reply.
   feed(
     sim,
@@ -217,41 +201,37 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, an
       { operation: "release_session", status: "done" },
     ],
   );
-  claims.commands([]);
-  claims.writes(repeated("ending_operation_outcome", 4));
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 });
 
 test("E6 · Realtime · a restart while live ends the Run; a fresh Performer carries out Ending through the stored handle", () => {
   const sim = onRealtime(providerLedDesign, withFarewell);
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
   const reply = openai.latest();
   openai.speak(reply, ["<reply, half>"]);
   // The restarted Runtime does not open the side connection again.
   openai.loseSide();
   sim.restart();
-  claims.commands(releaseCommands);
-  claims.writes(["output_words_produced", "restart"]);
+  expect(claims.commands()).toEqual(releaseCommands);
   // What the lost session still sends means nothing to the fresh Performer: it sends nothing;
   // only the usage the reply's end reports is filed.
   openai.finish(reply);
   openai.play(reply);
-  claims.commands([]);
-  claims.writes(["usage_reported"]);
+  expect(claims.commands()).toEqual([]);
   openai.settle();
 
   // Settling the last answer and discarding later input reached no side connection: uncertain,
   // with nothing left to settle. The call is hung up; the side connection was open when the
   // Runtime restarted, so the events it carried meanwhile may be missing, and the restart while
   // live left the final input unsettled.
-  claims.commands([]);
-  claims.writes(repeated("ending_operation_outcome", 3));
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "failed",
       endReason: "runtime_failed",
@@ -262,29 +242,23 @@ test("E6 · Realtime · a restart while live ends the Run; a fresh Performer car
 
 test("D20 · Realtime · a browser that stops reporting its presence ends the live Run with participant_disconnected fifteen seconds after its last report", () => {
   const sim = stepped();
-  const claims = claim(sim, label);
+  const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
   firstAnswer(sim, openai);
-  claimFirstAnswer(claims);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
   sim.advance(10_000 - sim.now());
-  claims.writes(repeated("browser_presence_report", 2));
   sim.presence(null);
   // The last report came at 10 s.
   sim.advance(14_999);
-  claims.commands([]);
-  claims.writes([]);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([]);
   assert.equal(sim.stored().lifecycle.phase, "live");
   sim.advance(1);
   openai.settle();
 
   // The reply OpenAI started at the answer's end is still being produced: Ending cancels it.
-  claims.commands(["cancel resp-2", ...releaseCommands]);
-  claims.writes([
-    "timer_fired:lifecycle:PresenceGrace",
-    "usage_reported",
-    ...repeated("ending_operation_outcome", 4),
-  ]);
-  claims.deliveries(summary, [
+  expect(claims.commands()).toEqual(["cancel resp-2", ...releaseCommands]);
+  expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_disconnected", warnings: [] },
   ]);
 });

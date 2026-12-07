@@ -1,108 +1,221 @@
+/**
+ * The host's operations decode their requests where they act on them, and refuse what does not
+ * decode before it reaches the Run. Each test opens a real host in Node over an in-memory storage
+ * (`memoryState.testing.ts`) and starts a Run on it, with OpenAI's call a stand-in at its edge
+ * (`testDriver.ts`) and an application that stores every delivery; what the Run did is read from
+ * its answers, its state and its diagnostic log.
+ */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
-import type * as Schema from "effect/Schema";
+import { Effect, Layer, Schema } from "effect";
+import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
+import { providerSuccess } from "../../runtime/providerOutcomes.ts";
+import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
+import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
+import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
+import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { RuntimeRefused } from "../../shared/contracts/runtime.ts";
-import type { HostRunService } from "./hostRun.ts";
-import { attachment, hostOperations } from "./operations.ts";
+import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import { loose, read } from "../../shared/testing/schemaReads.ts";
+import { declareRuntime } from "./declaration.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { hostLayer, openHost, type OpenHost } from "./hostLayer.ts";
+import { memoryHostState } from "./memoryState.testing.ts";
+import type { RunControllerMethods } from "./operations.ts";
+import { hostedRealtime } from "./realtimeHost.ts";
+import { HostDelivery } from "./services.ts";
 
-const unused = () => Effect.die(new Error("not reached by these calls"));
+const runId = "run-1";
 
-/** A Run that records each operation the host asks of it and answers as a live Run would. */
-function standInRun(asked: unknown[]): HostRunService {
-  return {
-    restore: Effect.void,
-    start: unused,
-    exchange: unused,
-    stop: (runId, endReason, source) =>
-      Effect.sync(() => {
-        asked.push(["stop", runId, endReason, source]);
+const startBody: RuntimeStartRequest = {
+  runId,
+  profile: "realtime-v1",
+  selection: {
+    conversation: { id: "provider-led", version: 1 },
+    execution: { id: "realtime", version: 1 },
+  },
+  connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
+  // Instructions no model receives: OpenAI's call is a stand-in.
+  execution: { agentInput: createProviderLedInput("<interview instructions>", "<finish>") },
+  startupExpiresAt: Date.now() + 30_000,
+  deliveryTarget: { integration: "lab", context: { runId } },
+};
 
-        return { accepted: true, ending: true, idempotent: false, conflict: false, state: null };
-      }),
-    presence: (runId, mediaPresent) =>
-      Effect.sync(() => {
-        asked.push(["presence", runId, mediaPresent]);
+/**
+ * OpenAI's side connection, which opens at once and takes in what Runtime sends. `listening`
+ * settles once Runtime has attached its listeners, the error listener last.
+ */
+function sideConnection() {
+  let listened = () => {};
+  const listening = new Promise<void>((resolve) => (listened = resolve));
 
-        return { accepted: true, state: null };
-      }),
-    mediaReady: (runId) => Effect.sync(() => void asked.push(["mediaReady", runId])),
-    attach: (runId) =>
-      Effect.sync(() => {
-        asked.push(["attach", runId]);
-
-        return new Response(null, { status: 204 });
-      }),
-    requiredStop: unused,
-    acceptance: unused,
-    wake: Effect.void,
-    state: unused,
-    events: unused,
-    connectionFailed: () => Effect.void,
+  const socket: ProviderWebSocket = {
+    readyState: 1,
+    accept: () => undefined,
+    close: () => undefined,
+    send: () => undefined,
+    addEventListener: (type) => {
+      if (type === "error") listened();
+    },
   };
+
+  return { connect: async () => providerSuccess(socket), listening };
 }
 
-/** One operation of the host over a stand-in Run: its answer or refusal, and what the Run was asked. */
-function operate<Value>(
-  call: (operations: ReturnType<typeof hostOperations>) => Effect.Effect<Value, RuntimeRefused>,
-) {
-  const asked: unknown[] = [];
-  const operations = hostOperations(standInRun(asked), Option.none());
+/**
+ * A host with its Run started: OpenAI accepts the call and its side connection opens. The
+ * application stores every delivery unless a test gives another.
+ */
+const startedHost = (delivery: RuntimeDelivery = storingDelivery()) =>
+  Effect.gen(function* () {
+    const side = sideConnection();
 
-  return call(operations).pipe(
+    const driver = realtimeTestDriver({
+      createCall: async () =>
+        providerSuccess({
+          status: 201,
+          answerSdp: "answer-sdp",
+          responseContentType: "application/sdp",
+          sessionLocation: "https://provider.test/rtc_operations",
+          sessionId: "rtc_operations",
+          upstreamRequestId: "req_call",
+        }),
+      connectSideband: side.connect,
+    });
+
+    const host = yield* openHost(
+      hostLayer(
+        memoryHostState(),
+        { OPENAI_API_KEY: "test-key" },
+        declareRuntime({ "provider-led": [hostedRealtime] }),
+        {
+          driver,
+          delivery: Layer.succeed(HostDelivery, delivery),
+          diagnosticLog: RunDiagnosticLog.readable,
+        },
+      ),
+    );
+
+    const started = yield* Effect.result(host.methods.startRun(startBody));
+
+    return { host, started, listening: Effect.promise(() => side.listening) };
+  });
+
+/** A host with its Run live: started, its side connection open and the browser's audio ready. */
+const liveHost = Effect.gen(function* () {
+  const { host, listening } = yield* startedHost();
+  yield* listening;
+  yield* host.methods.reportMediaReady(runId);
+
+  return host;
+});
+
+/** An operation's answer, or the fields of its refusal. */
+const outcomeOf = <Value>(operation: Effect.Effect<Value, RuntimeRefused>) =>
+  operation.pipe(
     Effect.map((answered) => ({ answered })),
     Effect.catch((refused) => Effect.succeed({ refused: { ...refused } })),
-    Effect.map((outcome) => ({ ...outcome, asked })),
   );
-}
 
-type Operations = ReturnType<typeof hostOperations>;
+/** A refusal's fields, as `outcomeOf` reads them. */
+const refusal = (status: number, error: string) => ({
+  refused: { ...new RuntimeRefused({ status, error }) },
+});
 
 /**
  * The operations a test sends a value their types refuse to, as a caller across RPC could: the
  * host decodes each where it acts on it. Its methods take the operations' own as they are.
  */
 type AsSent = {
-  stopRun(runId: string, stop: unknown): ReturnType<Operations["stopRun"]>;
-  reportPresence(runId: string, mediaPresent: unknown): ReturnType<Operations["reportPresence"]>;
+  stopRun(runId: string, stop: unknown): ReturnType<RunControllerMethods["stopRun"]>;
+  reportPresence(
+    runId: string,
+    mediaPresent: unknown,
+  ): ReturnType<RunControllerMethods["reportPresence"]>;
 };
 
 const asSent = (operations: AsSent) => operations;
 
-describe("D12 · the host's operations decode their requests", () => {
-  it.effect("D12 · a media report reaches the Run and is answered ok", () =>
-    Effect.gen(function* () {
-      expect(yield* operate((host) => host.reportMediaReady("run-1"))).toEqual({
-        answered: { ok: true },
-        asked: [["mediaReady", "run-1"]],
-      });
-    }),
-  );
+/** The live event that tells the page the Run's Ending started, as its event stream sends it. */
+const endingEvent = /event: runtime\.ending\ndata: ([^\n]*)\n/u;
 
+const Ending = loose({ endReason: Schema.String, source: Schema.String });
+
+/**
+ * The end reason and source the Run's Ending names, from the Run's live events, which its event
+ * stream replays from the start; null when the stream ends without one.
+ */
+const ending = (host: OpenHost) =>
+  Effect.gen(function* () {
+    const reader = (yield* host.methods.openRunEvents(runId, { durationMs: "60000" })).getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    let done = false;
+
+    while (!done && !endingEvent.test(text)) {
+      const chunk = yield* Effect.promise(() => reader.read());
+      done = chunk.done;
+      text += decoder.decode(chunk.value, { stream: !done });
+    }
+
+    yield* Effect.promise(() => reader.cancel());
+    const data = endingEvent.exec(text)?.[1];
+
+    if (data === undefined) return null;
+    const { endReason, source } = Ending.pipe(read)(JSON.parse(data));
+
+    return { endReason, source };
+  });
+
+/** The Run's phase, from its state. */
+const phaseOf = (host: OpenHost) =>
+  Effect.map(host.methods.readState(runId), (state) => state?.phase ?? null);
+
+describe("D12 · the host's operations decode their requests", () => {
   it.effect(
-    "D12 · a Stop names one of the end reasons, and its source only when it is nonempty text",
+    "D12 · a media report reaches the started Run, which goes live, and is answered ok",
     () =>
       Effect.gen(function* () {
-        const stop = (fields: Schema.Json) =>
-          operate((host) => asSent(host).stopRun("run-1", fields));
+        const { host, listening } = yield* startedHost();
+        yield* listening;
 
-        expect(
-          (yield* stop({ endReason: "participant_stopped", source: "lab_page" })).asked,
-        ).toEqual([["stop", "run-1", "participant_stopped", "lab_page"]]);
+        expect(yield* phaseOf(host)).toBe("starting");
+        expect(yield* outcomeOf(host.methods.reportMediaReady(runId))).toEqual({
+          answered: { ok: true },
+        });
+        expect(yield* phaseOf(host)).toBe("live");
+      }),
+  );
 
-        expect((yield* stop({ endReason: "timebox_reached" })).asked).toEqual([
-          ["stop", "run-1", "timebox_reached", null],
-        ]);
+  it.effect.each([
+    { stop: { endReason: "participant_stopped", source: "lab_page" }, source: "lab_page" },
+    { stop: { endReason: "timebox_reached" }, source: "browser_request" },
+    { stop: { endReason: "timebox_reached", source: "" }, source: "browser_request" },
+    { stop: { endReason: "timebox_reached", source: 7 }, source: "browser_request" },
+    { stop: { endReason: "timebox_reached", source: null }, source: "browser_request" },
+    { stop: { endReason: "timebox_reached", source: { kind: "lab" } }, source: "browser_request" },
+  ])(
+    "D12 · a Stop names one of the end reasons, and its source only when it is nonempty text: %j",
+    ({ stop, source }) =>
+      Effect.gen(function* () {
+        const host = yield* liveHost;
 
-        for (const source of ["", 7, null, { kind: "lab" }])
-          expect((yield* stop({ endReason: "timebox_reached", source })).asked).toEqual([
-            ["stop", "run-1", "timebox_reached", null],
-          ]);
+        expect(yield* outcomeOf(asSent(host.methods).stopRun(runId, stop))).toMatchObject({
+          answered: { accepted: true },
+        });
+        expect(yield* ending(host)).toEqual({ endReason: stop.endReason, source });
+      }),
+  );
 
-        for (const fields of [{}, { endReason: "participant_left" }, { endReason: 3 }])
-          expect(yield* stop(fields)).toEqual({
-            refused: { ...new RuntimeRefused({ status: 400, error: "invalid_end_reason" }) },
-            asked: [],
-          });
+  it.effect.each([{}, { endReason: "participant_left" }, { endReason: 3 }])(
+    "D12 · a Stop without one of the end reasons is refused before it reaches the Run: %j",
+    (stop) =>
+      Effect.gen(function* () {
+        const host = yield* liveHost;
+
+        expect(yield* outcomeOf(asSent(host.methods).stopRun(runId, stop))).toEqual(
+          refusal(400, "invalid_end_reason"),
+        );
+        expect(yield* phaseOf(host)).toBe("live");
       }),
   );
 
@@ -110,19 +223,22 @@ describe("D12 · the host's operations decode their requests", () => {
     "D20 · a presence report says whether the browser's media is present, as a boolean",
     () =>
       Effect.gen(function* () {
-        expect(yield* operate((host) => host.reportPresence("run-1", false))).toMatchObject({
-          asked: [["presence", "run-1", false]],
+        const host = yield* liveHost;
+
+        expect(yield* outcomeOf(host.methods.reportPresence(runId, false))).toMatchObject({
+          answered: { accepted: true },
         });
 
+        const refused = [];
+
         for (const mediaPresent of [undefined, "true", 1])
-          expect(
-            yield* operate((host) => asSent(host).reportPresence("run-1", mediaPresent)),
-          ).toEqual({
-            refused: {
-              ...new RuntimeRefused({ status: 400, error: "invalid_runtime_presence_request" }),
-            },
-            asked: [],
-          });
+          refused.push(yield* outcomeOf(asSent(host.methods).reportPresence(runId, mediaPresent)));
+
+        expect(refused).toEqual([
+          refusal(400, "invalid_runtime_presence_request"),
+          refusal(400, "invalid_runtime_presence_request"),
+          refusal(400, "invalid_runtime_presence_request"),
+        ]);
       }),
   );
 
@@ -130,9 +246,15 @@ describe("D12 · the host's operations decode their requests", () => {
     "D12 · an operation its Run failed with a defect is refused as runtime_controller_failed",
     () =>
       Effect.gen(function* () {
-        expect(yield* operate((host) => host.resolveStartAcceptance("run-1"))).toEqual({
-          refused: { ...new RuntimeRefused({ status: 500, error: "runtime_controller_failed" }) },
-          asked: [],
+        // The application's admission fails with a defect: the Start the Run takes in dies.
+        const { started } = yield* startedHost({
+          ...storingDelivery(),
+          authorize: () => Effect.die(new Error("the application broke its contract")),
+        });
+
+        expect(started).toMatchObject({
+          _tag: "Failure",
+          failure: { status: 500, error: "runtime_controller_failed" },
         });
       }),
   );
@@ -141,24 +263,34 @@ describe("D12 · the host's operations decode their requests", () => {
     "D12 · the media attachment is served for the Run its path names, without surrounding space, and nothing else",
     () =>
       Effect.gen(function* () {
-        const asked: unknown[] = [];
+        const { host } = yield* startedHost();
 
+        /** The host's answer to `path`: its status and JSON body. */
         const attach = (path: string, method = "GET") =>
-          attachment(standInRun(asked), new Request(`https://host.test${path}`, { method }));
+          Effect.flatMap(
+            host.attach(new Request(`https://host.test${path}`, { method })),
+            (response) =>
+              Effect.promise(async () => [response.status, await response.json()] as const),
+          );
 
-        /** A response's status and its JSON body. */
-        const answered = (response: Response) =>
-          Effect.promise(async () => [response.status, await response.json()]);
+        // The Run answers a request for its own attachment, here one that is no WebSocket
+        // upgrade, and refuses one for another Run.
+        const own = [409, { error: "browser_attachment_unavailable" }];
 
-        expect((yield* attach("/_runtime/controllers/%20run-1%20/attachment")).status).toBe(204);
-        expect(asked).toEqual([["attach", "run-1"]]);
-
-        const blank = yield* attach("/_runtime/controllers/%20/attachment");
-        const elsewhere = yield* attach("/_runtime/controllers/run-1/complete", "POST");
-
-        expect(yield* answered(blank)).toEqual([400, { error: "missing_run_id" }]);
-        expect(yield* answered(elsewhere)).toEqual([404, { error: "not_found" }]);
-        expect(asked).toHaveLength(1);
+        expect(yield* attach("/_runtime/controllers/run-1/attachment")).toEqual(own);
+        expect(yield* attach("/_runtime/controllers/%20run-1%20/attachment")).toEqual(own);
+        expect(yield* attach("/_runtime/controllers/other/attachment")).toEqual([
+          409,
+          { error: "runtime_controller_run_mismatch" },
+        ]);
+        expect(yield* attach("/_runtime/controllers/%20/attachment")).toEqual([
+          400,
+          { error: "missing_run_id" },
+        ]);
+        expect(yield* attach("/_runtime/controllers/run-1/complete", "POST")).toEqual([
+          404,
+          { error: "not_found" },
+        ]);
       }),
   );
 });

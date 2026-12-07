@@ -1,5 +1,6 @@
 // Lab's Runs (#1328): each Run Lab allocated, its saved Start, its transcript snapshot and what its
 // page reads of it.
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,10 +20,10 @@ import {
 } from "../../shared/runtimeControllerCallback.ts";
 import {
   canonicalizeRuntimeTranscript,
-  computeRuntimeTranscriptDigest,
   matchesTranscriptSnapshotIdentity,
 } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { getLabTerminalResult } from "./labTerminalResults.ts";
+import { labTranscriptDigest } from "./labTranscriptDigest.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { runtimeLanguageValues } from "../../shared/contracts/runtimeStart.ts";
 import {
@@ -62,7 +63,11 @@ export type LabRun = LabRunSummary &
 type CreateLabRunOptions = Readonly<{
   startAttempt?: Readonly<{ attemptId: string; requestJson: string }>;
   promptProvenance?: PromptProvenance;
-  now?: () => number;
+  /**
+   * Mints the identifier of a Run its Start's attempt does not name: the platform's
+   * `crypto.randomUUID` unless a caller gives another.
+   */
+  mintRunId?: () => string;
 }>;
 
 type LabTranscriptSnapshotRow = Readonly<{
@@ -128,10 +133,13 @@ const decodeStoredTranscript = Schema.decodeUnknownOption(StoredTranscript);
 
 const StartAttemptRow = Schema.Struct({ started_at: Count, start_request_json: Schema.String });
 
-/** Allocates a Run, or finds the one its Start's attempt allocated before. */
+/**
+ * Allocates a Run, started at the Clock's time, or finds the one its Start's attempt allocated
+ * before.
+ */
 export const createLabRun = ({
   promptProvenance,
-  now = Date.now,
+  mintRunId = () => crypto.randomUUID(),
   startAttempt,
 }: CreateLabRunOptions = {}): Effect.Effect<
   Readonly<{ runId: string; startedAt: number }>,
@@ -139,12 +147,9 @@ export const createLabRun = ({
   SqlClient.SqlClient
 > =>
   Effect.gen(function* () {
-    const runId = `lab_${startAttempt?.attemptId ?? crypto.randomUUID()}`;
-    const startedAt = now();
-
-    const emptyTranscriptDigest = yield* Effect.promise(() =>
-      computeRuntimeTranscriptDigest({ turns: [] }),
-    );
+    const runId = `lab_${startAttempt?.attemptId ?? mintRunId()}`;
+    const startedAt = yield* Clock.currentTimeMillis;
+    const emptyTranscriptDigest = yield* labTranscriptDigest({ turns: [] });
 
     yield* write(
       `INSERT INTO lab_runs (
@@ -203,10 +208,7 @@ export const persistLabRunTranscriptSnapshot = ({
     if (snapshot.turnCount !== snapshot.transcript.turns.length)
       return yield* Effect.die(new Error("invalid_runtime_transcript_turn_count"));
 
-    if (
-      (yield* Effect.promise(() => computeRuntimeTranscriptDigest(snapshot.transcript))) !==
-      snapshot.digest
-    )
+    if ((yield* labTranscriptDigest(snapshot.transcript)) !== snapshot.digest)
       return yield* Effect.die(new Error("invalid_runtime_transcript_digest"));
     const canonicalTranscriptJson = canonicalizeRuntimeTranscript(snapshot.transcript);
 
