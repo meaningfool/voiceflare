@@ -94,8 +94,9 @@ suite runs.
 - [Runtime invariants](docs/invariants.md): the nine rules every Run keeps.
 - [Plans](docs/plans/): the active [provider-led core plan](docs/plans/m1-m2-provider-led-core.md)
   (M1 and M2) and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
-- [Operations](docs/operations/): [local development](docs/operations/local-dev.md) and
-  [verification](docs/operations/verification.md).
+- [Operations](docs/operations/): [local development](docs/operations/local-dev.md),
+  [verification](docs/operations/verification.md) and the
+  [testing policy](docs/operations/testing-policy.md).
 - [Research](docs/research/README.md): dated, read-only notes carried over from EventPulse.
 - [AGENTS.md](AGENTS.md): instructions for coding agents working in this repository.
 

@@ -29,6 +29,9 @@ The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every
 
 - The [runtime invariants](docs/invariants.md) are non-negotiable. A change that would break one
   needs the maintainer's decision first.
+- When a test rule, a ratchet or the property-based oracle fires, follow the
+  [testing policy](docs/operations/testing-policy.md): diagnose the production code's design first,
+  and never silence the finding or raise a ratchet.
 - This repository is public. Never commit secrets, `.dev.vars`, `.env` files, local state
   (`.alchemy/`, `dist/`, `test-results/`) or personal agent config (`.agents/`, `.claude/`,
   `.codex/`, `*.local.md`); Checks fails when git tracks personal agent config. Personal
