@@ -4,12 +4,23 @@
 // reads none of them, and has no file to resolve a path against, so each path here is resolved
 // only where its module is a file.
 import * as Alchemy from "alchemy";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { fileURLToPath } from "node:url";
 import { Runtime } from "../worker/runtimeController.ts";
 import { labDevPort } from "./devPorts.ts";
 import { inPlan } from "./inPlan.ts";
 import { physicalName } from "./stages.ts";
+
+/**
+ * What the stack gives Lab on a local stage (alchemy.run.ts): its build constants, which only a
+ * harness stage defines (worker/shared/contracts/runtimeLifecyclePolicy.ts).
+ */
+export class LabStageBindings extends Context.Service<
+  LabStageBindings,
+  Readonly<{ defines: Readonly<Record<string, string>> }>
+>()("voiceflare/stack/LabStageBindings") {}
 
 /** Today's flags, on the new module registry (#1341). */
 const compatibility = { date: "2026-06-05", flags: ["nodejs_compat", "new_module_registry"] };
@@ -32,6 +43,7 @@ const checkoutPath = (path: string): string | undefined =>
 export const labProps = (main: string) =>
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
+    const given = yield* Effect.serviceOption(LabStageBindings);
 
     return {
       name: physicalName(stage, "lab"),
@@ -40,6 +52,14 @@ export const labProps = (main: string) =>
       compatibility,
       observability,
       ...(yield* labDevPort),
+      // A harness stage's startup budget is a build constant, which `pnpm dev` does not define.
+      build: {
+        input: {
+          transform: {
+            define: Option.match(given, { onNone: () => ({}), onSome: ({ defines }) => defines }),
+          },
+        },
+      },
       // Lab calls Runtime's RPC methods for Lab and forwards a Run's media upgrade over this
       // binding; Runtime binds Lab back (worker/runtimeHost.ts).
       env: { RUNTIME_WORKER: Runtime },

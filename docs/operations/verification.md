@@ -78,16 +78,24 @@ stops at the first failure:
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
    Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
    recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
-   and a restart's recovery as `runtime_failed`, delivered to Lab.
+   and a restart's recovery as `runtime_failed`, delivered to Lab. They read a Run's state
+   strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
+   reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
    connection that acknowledges what Runtime sends, and answers the hang-up. For the offer the
-   startup deadline's test sends, it opens that side connection 7.5 s before Runtime would stop
-   waiting for it, so Lab's deadline passes well before Runtime's own. Everything above it,
-   from the engine to Lab, runs as in a real Run. Only the harness selects it, through the build
-   constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`, the Lab smoke test
-   and the live voice suite never do.
+   startup deadline's test sends, it opens that side connection a quarter of the startup budget
+   before Runtime would stop waiting for it, so Lab's deadline passes well before Runtime's own.
+   Everything above it, from the engine to Lab, runs as in a real Run. Only the harness selects
+   it, through the build constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`,
+   the Lab smoke test and the live voice suite never do.
+
+   The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
+   (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
+   startup deadline's test waits seconds for Lab's deadline: the real Durable Object alarm still
+   fires and still sends the real required stop to Runtime. No other caller defines it, so
+   `pnpm dev`, the Lab smoke test and the live voice suite keep the full 30 s.
 
 Besides the TypeScript and Effect rules, the lint policy holds:
 
@@ -176,7 +184,9 @@ that the debt can only shrink:
   frozen file alone. `scripts/lint-freezes.test.ts` lists each frozen file with its count, and
   counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
   breaks the rule more or less often than its count, when a frozen file has no override of its
-  own, and when the rule is set any other way than as an error outside the frozen files;
+  own, and when the rule is set any other way than as an error outside the frozen files. Only
+  `no-unused-vars` keeps a frozen file: the last of `no-weak-negative-assertion` burned to 0 in
+  [#52](https://github.com/meaningfool/voiceflare/issues/52);
 - the `node:assert` ban is lifted for the modules that already imported it, in one override, and
   `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
   same way. No override lifts the ban of Runtime's former routes.

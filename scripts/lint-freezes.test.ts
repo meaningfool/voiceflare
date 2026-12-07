@@ -21,12 +21,6 @@ type Freeze = Readonly<{ rule: string; file: string; hits: number }>;
  */
 const frozen: readonly Freeze[] = [
   { rule: "no-unused-vars", file: "worker/lab/labDeliveries.ts", hits: 1 },
-  // Negative assertions that pass on a missing value.
-  {
-    rule: "test-policy/no-weak-negative-assertion",
-    file: "stack/system.harness.test.ts",
-    hits: 1,
-  },
 ];
 
 /**

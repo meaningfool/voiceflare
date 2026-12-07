@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { readdirSync, readFileSync } from "node:fs";
 import { expect } from "vitest";
 import Stack from "../alchemy.run.ts";
+import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 import {
   decodeUrls,
   goLive,
@@ -155,14 +156,15 @@ test(
     const { started, runId } = yield* startLabRun(lab, { sdp: sdpOfferLateSideConnection });
 
     expect(started.status).toBe(200);
-    expect((yield* runState(runtime, runId))?.phase).not.toBe("live");
+    expect((yield* runState(runtime, runId))?.phase).toBe("starting");
 
-    // The deadline is a callback at the Start's expiry, 30 s after Lab allocated the Run: it
-    // fails the start and sends the required stop, which ends the Run in Runtime.
+    // The deadline is a callback at the Start's expiry, the harness stage's startup budget after
+    // Lab allocated the Run: it fails the start and sends the required stop, which ends the Run in
+    // Runtime.
     const ended = yield* until(
       runState(runtime, runId),
       (state) => state?.completion !== undefined,
-      "60 seconds",
+      harnessStartupBudgetMs + 10_000,
     );
 
     const startup = yield* request(`${lab}/_api/runtime/runs/${runId}/startup`);
@@ -175,5 +177,5 @@ test(
     expect(ended?.completion?.endReason).toBe("runtime_failed");
     expect(yield* startEndedBy(runtime, runId)).toBe("stop");
   }),
-  90_000,
+  30_000,
 );

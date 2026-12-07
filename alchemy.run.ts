@@ -11,7 +11,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
-import { runtimeDefines, runtimeSecretNames, stageVariables } from "./stack/environment.ts";
+import {
+  runtimeDefines,
+  runtimeSecretNames,
+  stageVariables,
+  startupBudgetDefines,
+} from "./stack/environment.ts";
+import { LabStageBindings } from "./stack/lab.ts";
 import { RuntimeStageBindings } from "./stack/runtime.ts";
 import { physicalName, stackName } from "./stack/stages.ts";
 import LabLive from "./worker/lab.ts";
@@ -23,11 +29,17 @@ export { physicalName };
 
 const flag = (name: string) => Config.Boolean(name).pipe(Config.withDefault(false));
 
+/** A harness stage's startup budget, which no other stage's caller sets (stack/environment.ts). */
+const startupBudgetMs = Config.option(Config.Int(stageVariables.startupBudgetMs)).pipe(
+  Config.map(Option.getOrUndefined),
+);
+
 /** Runtime's build constants, from the variables the stage's caller sets (stack/environment.ts). */
 const localDefines = Effect.gen(function* () {
   return runtimeDefines({
     realtimeStandIn: yield* flag(stageVariables.realtimeStandIn),
     gate: { noTools: yield* flag(stageVariables.gateNoTools) },
+    startupBudgetMs: yield* startupBudgetMs,
   });
 });
 
@@ -74,8 +86,17 @@ export default Alchemy.Stack(
       ),
     );
 
+    // Lab, an Effect Worker hosting the startup deadlines, built with the stage's startup budget.
+    const lab = LabLive.pipe(
+      Layer.provide(
+        Layer.succeed(LabStageBindings, {
+          defines: startupBudgetDefines({ startupBudgetMs: yield* startupBudgetMs }),
+        }),
+      ),
+    );
+
     return yield* Effect.gen(function* () {
       return { runtime: (yield* Runtime).url, lab: (yield* Lab).url };
-    }).pipe(Effect.provide([runtime, LabLive]));
+    }).pipe(Effect.provide([runtime, lab]));
   }),
 );

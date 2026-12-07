@@ -2,12 +2,14 @@
 // process's environment, and the harness's sidecar inherits it: no Cloudflare credential and no
 // provider key reaches either, so nothing can reach Cloudflare or a paid provider. Telemetry is
 // off, the registry of local Workers is this checkout's own, and Runtime builds with the Realtime
-// stand-in at OpenAI's edge, which needs no key. No other caller selects it: `pnpm dev`, the Lab
-// smoke test and the live voice suite run Runtime on OpenAI's Realtime API.
+// stand-in at OpenAI's edge, which needs no key, and Lab and Runtime with a startup budget of
+// seconds rather than 30 s. No other caller selects either: `pnpm dev`, the Lab smoke test and the
+// live voice suite run Runtime on OpenAI's Realtime API, with the full budget.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { localStageEnvironment, stackAssets } from "./environment.ts";
+import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 
 const checkout = fileURLToPath(new URL("..", import.meta.url));
 
@@ -15,7 +17,10 @@ const checkout = fileURLToPath(new URL("..", import.meta.url));
 if (!existsSync(join(checkout, stackAssets.directory)))
   throw new Error(`Lab serves its built page: run pnpm ${stackAssets.build} first.`);
 
-const environment = localStageEnvironment(process.env, checkout, { realtimeStandIn: true });
+const environment = localStageEnvironment(process.env, checkout, {
+  realtimeStandIn: true,
+  startupBudgetMs: harnessStartupBudgetMs,
+});
 
 for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
 
