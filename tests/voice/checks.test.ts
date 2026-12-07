@@ -296,6 +296,16 @@ describe("a Stop mid-speech", () => {
       "microphone off -100 ms after the click on End (which took 80 ms), 3.0 s into the answer",
     ],
     [
+      // Audio before the click is no audio after Stop, whenever the microphone went off.
+      "the microphone went off well before the click, while the interviewer spoke",
+      kept,
+      {
+        cutoff: { atUnixMs: 9_000, seconds: 3 },
+        playback: { connected: false, lastAudioAt: 9_500 },
+      },
+      "microphone off -1000 ms after the click on End (which took 80 ms), 3.0 s into the answer",
+    ],
+    [
       "Stop never cut the microphone",
       "Alpha bravo charlie delta. Echo foxtrot golf hotel.",
       { cutoff: { atUnixMs: null, seconds: null } },

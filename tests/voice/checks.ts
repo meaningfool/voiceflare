@@ -314,8 +314,11 @@ export function judgeStop(
         };
 
   // Stop silences playback in the same moment it cuts the microphone (invariant 8): the last
-  // audio comes no later than the click's return, nor 250 ms after the microphone went off.
-  const silentBy = Math.min(click.doneAt, (cutoff.atUnixMs ?? click.doneAt) + 250);
+  // audio comes no later than the click's return, nor 250 ms after the click cut the microphone.
+  const stoppedAt =
+    cutoff.atUnixMs !== null && cutoff.atUnixMs >= click.startedAt ? cutoff.atUnixMs : click.doneAt;
+
+  const silentBy = Math.min(click.doneAt, stoppedAt + 250);
 
   const playbackCheck: Check =
     playback.lastAudioAt === null
