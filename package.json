@@ -47,6 +47,7 @@
     "@effect/sql-d1": "4.1.6",
     "@effect/tsgo": "0.67.4",
     "@effect/vitest": "4.1.6",
+    "@interfere/landmines": "0.4.0",
     "@meaningfool/browser-audio-testkit": "https://github.com/meaningfool/browser-audio-testkit/releases/download/v0.2.1/meaningfool-browser-audio-testkit-0.2.1.tgz",
     "@oxlint/plugins": "1.91.0",
     "@playwright/test": "1.63.0",
