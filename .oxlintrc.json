@@ -1148,27 +1148,9 @@
       }
     },
     {
-      "files": ["stack/lab.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
-      }
-    },
-    {
       "files": ["stack/system.harness.test.ts"],
       "rules": {
         "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
-      "files": ["stack/vitest.config.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
-      }
-    },
-    {
-      "files": ["tests/voice/lab.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
       }
     },
     {

@@ -5,6 +5,7 @@
 // only where its module is a file.
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import { fileURLToPath } from "node:url";
 import { Runtime } from "../worker/runtimeController.ts";
 import { labDevPort } from "./devPorts.ts";
 import { inPlan } from "./inPlan.ts";
@@ -25,7 +26,7 @@ const observability = {
  * A path of the checkout, in the plan; none in a started Worker, which reads no path of its props.
  */
 const checkoutPath = (path: string): string | undefined =>
-  inPlan ? decodeURIComponent(new URL(`../${path}`, import.meta.url).pathname) : undefined;
+  inPlan ? fileURLToPath(new URL(`../${path}`, import.meta.url).href) : undefined;
 
 /** Lab's props on the stage, from its entry module `main`. */
 export const labProps = (main: string) =>
