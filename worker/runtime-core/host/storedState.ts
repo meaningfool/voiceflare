@@ -293,10 +293,10 @@ export type StoredFence = typeof Fence.Type;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** The Lifecycle codec decodes exactly the core's Lifecycle state. */
-export const lifecycleCodecIsTheCore = true satisfies Same<typeof Lifecycle.Type, LifecycleState>;
+void (true satisfies Same<typeof Lifecycle.Type, LifecycleState>);
 
 /** The Record change codec decodes exactly what a pass files in the Record. */
-export const recordCodecIsTheCore = true satisfies Same<typeof RecordChange.Type, RecordInput>;
+void (true satisfies Same<typeof RecordChange.Type, RecordInput>);
 
 const strict = { onExcessProperty: "error" } as const;
 

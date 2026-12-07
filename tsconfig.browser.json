@@ -23,6 +23,8 @@
   "exclude": [
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
+    "src/**/testing/**",
+    "src/test/**",
     // Lab Worker code: worker/tsconfig.lab.json types its Markdown imports.
     "src/apps/lab/content/promptLibrary.ts"
   ]

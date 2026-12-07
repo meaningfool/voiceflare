@@ -29,8 +29,6 @@
     "runtimeController.ts",
     "runtimeWorker.ts",
     "runtimeLocalConfiguration.ts",
-    "runtimeLocalInterviewScript.ts",
-    "runtimeLocalInterviewScript.test.ts",
     "runtimeTranscriptIdentity.test.ts",
     "localStageSecrets.test.ts",
     "runtimeHostDelivery.ts",

@@ -67,8 +67,9 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 
 ## Checks
 
-- `pnpm check` runs every keyless check: the format, lint, structure and type checks, the Lab
-  build, the unit tests and the stack tests. It needs no provider key and no Cloudflare account.
+- `pnpm check` runs every keyless check: the format, lint, structure, dead-code and type checks,
+  the Lab build, the unit tests and the stack tests. It needs no provider key and no Cloudflare
+  account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key and checks that it lists the
   combinations as missing their key.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime. It is paid.

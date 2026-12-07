@@ -64,7 +64,4 @@ export const lifecycleTimerTags = [
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Compile-time proof that the list above names exactly the union's types. */
-export const lifecycleTimerTagsAreComplete = true satisfies Same<
-  LifecycleTimerTag,
-  (typeof lifecycleTimerTags)[number]
->;
+void (true satisfies Same<LifecycleTimerTag, (typeof lifecycleTimerTags)[number]>);

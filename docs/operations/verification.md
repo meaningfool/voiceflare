@@ -19,17 +19,38 @@ stops at the first failure:
 2. `pnpm architecture:check` (`tooling/check-typescript-foundation.ts`): no hand-written
    JavaScript, no type-checker evasion (explicit `any`, non-null and double assertions, definite
    assignments, suppressions), and Runtime and Lab on the same compatibility settings, which their
-   shared `worker/generated/runtime.d.ts` needs.
+   shared `worker/generated/runtime.d.ts` needs. It also checks the configuration's paths:
+   - every path a TypeScript project (`tsconfig*.json`) names without a wildcard, and every file
+     the checks list (`expectErrorContractPaths` and the Effect check's `effectEdges`), exists;
+   - the projects of what ships, `tsconfig.browser.json`, `worker/tsconfig.runtime.json` and
+     `worker/tsconfig.lab.json`, resolve no test code, neither as a file they include nor as one
+     those files import. Test code is test and spec files, `*.testing.*` helpers, `testing/`
+     folders and the test folders, such as `src/test/` and `tests/`. Runtime's project is the one
+     exception: it holds the build-gated Realtime stand-in (described under `pnpm test:stack`
+     below) and the test driver it builds on.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
    `@effect/tsgo` ships and says why each one it turns off is off; Runtime code reads the time only
    from Effect's Clock and crosses between promises and Effect only at its listed edges.
-4. `pnpm worker:types:check`: `worker/generated/runtime.d.ts` is up to date
+4. `pnpm knip:check` (`tooling/check-knip.ts`): [Knip](https://knip.dev), configured in
+   `knip.jsonc`, looks for unused files, exports, types and dependencies twice: on the whole
+   repository, and with `--production` on what ships alone (Runtime's and Lab's Workers, the Lab
+   page, the stack, `pnpm dev` and `pnpm keys`). An export used only within its own module counts
+   as unused. Its findings must be exactly those frozen in `tooling/knip-baseline.json`, each by
+   category, Knip's issue type, file and symbol. The categories are `unused` (nothing uses it),
+   `usedOnlyInOwnFile` (an export only its own module uses) and `usedOnlyByTests` (unused in what
+   ships, used only by tests, their helpers or tooling). A new finding fails, and so does a frozen
+   one that no longer holds, which then leaves the baseline. Nothing may hide a finding instead:
+   `knip.jsonc` sets only the entries, the project files, the plugins and the dependencies that
+   only a tool runs, and no source carries a JSDoc tag Knip skips exports for (`@public`, `@beta`,
+   `@alias`, `@internal`). `node tooling/check-knip.ts --print` prints the current findings in the
+   baseline's form.
+5. `pnpm worker:types:check`: `worker/generated/runtime.d.ts` is up to date
    ([how to regenerate it](../../worker/generated/README.md)).
-5. `pnpm typecheck`: `tsc -b`.
-6. `pnpm build`: the Lab page.
-7. `pnpm test:run`: the unit and platform suites (Vitest), including the live voice suite's
+6. `pnpm typecheck`: `tsc -b`.
+7. `pnpm build`: the Lab page.
+8. `pnpm test:run`: the unit and platform suites (Vitest), including the live voice suite's
    keyless self-tests of its judgments and report.
-8. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
+9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
    Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
@@ -64,10 +85,19 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     also import the provider connections and Runtime's delivery code;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
-    the entry files import only its `host/`.
+    the entry files import only its `host/`;
+- no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
+  contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
+  itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
+  build-gated Realtime stand-in, which `worker/runtimeLocalConfiguration.ts` alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
-  imports pass and which fail.
+  imports pass and which fail;
+
+- `no-unused-vars` as an error. Code that broke it when it became one is frozen, until its
+  triage, in an override of its own file. `scripts/lint-freezes.test.ts` lists each frozen file
+  and fails when the file breaks the rule more often, or no longer breaks it, so that its override
+  is removed.
 
 `pnpm install` sets up a git pre-commit hook (husky and lint-staged) that formats and lints the
 staged files. Do not bypass it.

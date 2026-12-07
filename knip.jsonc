@@ -1,0 +1,54 @@
+// Knip's view of the repository, for `pnpm knip:check` (tooling/check-knip.ts), which runs it on
+// the whole repository and, with `--production`, on what ships alone (the entries and project
+// files marked `!`). Its findings are frozen in tooling/knip-baseline.json; nothing here hides one.
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  "entry": [
+    // What ships: the stack, Runtime's and Lab's Worker entries (stack/runtime.ts, stack/lab.ts),
+    // the Lab page (index.html) and `pnpm dev` and `pnpm keys`. Knip finds the last two through
+    // package.json's scripts too, but only outside `--production`.
+    "alchemy.run.ts!",
+    "worker/runtime.ts!",
+    "worker/lab.ts!",
+    "src/main.ts!",
+    "scripts/dev/dev.ts!",
+    "scripts/dev/keys.ts!",
+    // Programs the checks and tests start by path: the stack's description and bundle, and the
+    // modules the platform tests bundle from their inline entry code.
+    "stack/describe.ts",
+    "stack/bundle.ts",
+    "worker/runtime/testing/localRuntimeEntrypoint.ts",
+    "worker/runtime/testing/platformHost.ts",
+    "worker/providers/openaiRealtime/testing/fakeSideConnection.ts",
+    // Compile contracts, which `tsc -b` checks and nothing imports.
+    "**/*.typecheck.ts",
+    // The Lab smoke test and the live voice suite: their Playwright configurations throw unless
+    // their runners start them, so Knip reads them as plain entries.
+    "tests/*/playwright.config.ts",
+    "tests/*/*.pw.ts",
+    "tests/voice/reporter.ts",
+  ],
+  "project": [
+    "**/*.{ts,tsx,mjs,css}!",
+    "!tooling/type-policy-fixtures/**",
+    // Not shipped: tests, their helpers and folders, compile contracts, the checks and their
+    // tooling, the stack's harness, description and bundle, and the test configuration.
+    "!**/*.test.*!",
+    "!**/*.testing.*!",
+    "!**/*.typecheck.ts!",
+    "!**/testing/**!",
+    "!src/test/**!",
+    "!tests/**!",
+    "!tooling/**!",
+    "!tools/**!",
+    "!scripts/*.ts!",
+    "!stack/{harness,harness.setup,vitest.config,textModules,textModules.register,describe,bundle,description,plan}.ts!",
+    "!worker/runtime/cloudflareWorkersTestShim.ts!",
+    "!vite.config.ts!",
+  ],
+  "playwright": false,
+  "vitest": { "config": ["vite.config.ts", "stack/vitest.config.ts"] },
+  // Run by other tools, not imported: oxlint and its type-aware backend through `effect-tsgo
+  // oxlint`, and wrangler by its path (scripts/worker-runtime-types.ts).
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "wrangler"],
+}
