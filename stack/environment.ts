@@ -27,6 +27,13 @@ export type LocalStageOptions = Readonly<{
   realtimeStandIn: boolean;
   /** The voice Gate's test options (#1059), which only a test's Runtime has. */
   gate?: GateTestOptions;
+  /**
+   * A startup budget shorter than the full 30 s, for Lab and Runtime alike
+   * (worker/shared/contracts/runtimeLifecyclePolicy.ts). Only the stack's harness tests set it
+   * (stack/harness.setup.ts), so that a Run that never goes live reaches its startup deadline in
+   * seconds.
+   */
+  startupBudgetMs?: number;
   /** The port Lab must listen on, when its origin is fixed before starting. */
   labPort?: number;
   /** The provider keys the stage binds; the harness and the smoke test bind none. */
@@ -39,13 +46,21 @@ export interface LocalStageEnvironment {
 }
 
 /**
- * Runtime's build constants on a local stage (worker/runtimeLocalConfiguration.ts), each as the
- * JavaScript expression the bundler substitutes.
+ * The startup budget's build constant on a local stage, for Lab and Runtime alike
+ * (worker/shared/contracts/runtimeLifecyclePolicy.ts), as the JavaScript expression the bundler
+ * substitutes.
  */
-export type RuntimeDefines = Readonly<{
-  LOCAL_REALTIME_STAND_IN?: "true";
-  LOCAL_GATE_NO_TOOLS?: "true";
-}>;
+type StartupBudgetDefines = Readonly<{ LOCAL_STARTUP_BUDGET_MS?: `${number}` }>;
+
+/**
+ * Runtime's build constants on a local stage (worker/runtimeLocalConfiguration.ts), each as the
+ * JavaScript expression the bundler substitutes, and the startup budget's.
+ */
+export type RuntimeDefines = StartupBudgetDefines &
+  Readonly<{
+    LOCAL_REALTIME_STAND_IN?: "true";
+    LOCAL_GATE_NO_TOOLS?: "true";
+  }>;
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -83,6 +98,9 @@ export function localStageEnvironment(
 
   if (options.labPort !== undefined) local[stageVariables.labPort] = String(options.labPort);
 
+  if (options.startupBudgetMs !== undefined)
+    local[stageVariables.startupBudgetMs] = String(options.startupBudgetMs);
+
   for (const [name, value] of Object.entries(options.secrets ?? {}))
     if (localSecrets.has(name) && value !== undefined && value !== "") local[name] = value;
 
@@ -90,13 +108,30 @@ export function localStageEnvironment(
 }
 
 /**
+ * The startup budget's build constant for a local stage's configuration, which Lab's and Runtime's
+ * builds both take. `pnpm dev` defines none, and keeps the full budget.
+ */
+export function startupBudgetDefines(
+  configuration: Readonly<{ startupBudgetMs?: number | undefined }>,
+): StartupBudgetDefines {
+  return configuration.startupBudgetMs === undefined
+    ? {}
+    : { LOCAL_STARTUP_BUDGET_MS: `${configuration.startupBudgetMs}` };
+}
+
+/**
  * Runtime's build constants for a local stage's configuration (worker/runtimeLocalConfiguration.ts),
- * each as the JavaScript expression the bundler substitutes. `pnpm dev` defines none.
+ * each as the JavaScript expression the bundler substitutes, and the startup budget's. `pnpm dev`
+ * defines none.
  */
 export function runtimeDefines(
-  configuration: Readonly<{ realtimeStandIn: boolean; gate?: GateTestOptions }>,
+  configuration: Readonly<{
+    realtimeStandIn: boolean;
+    gate?: GateTestOptions;
+    startupBudgetMs?: number | undefined;
+  }>,
 ): RuntimeDefines {
-  const defines: Writable<RuntimeDefines> = {};
+  const defines: Writable<RuntimeDefines> = { ...startupBudgetDefines(configuration) };
 
   if (configuration.realtimeStandIn) defines.LOCAL_REALTIME_STAND_IN = "true";
 

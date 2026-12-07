@@ -16,16 +16,18 @@
  * An offer whose session is named `lateSideConnectionSession` gets its call, but OpenAI opens that
  * call's side connection late, `lateSideConnectionLeadMs` before the session would stop waiting
  * for it. The stack's harness tests use it for a Run Runtime accepts that stays starting past
- * Lab's startup deadline: Runtime's own starting deadline falls 30 s after it created the Run,
- * moments after Lab's, and the late connection replaces it with the browser-audio deadline, 15 s
- * after the connection opened, so that Lab's deadline is the first by seconds rather than by the
- * moments between Lab's Start and Runtime's.
+ * Lab's startup deadline: Runtime's own starting deadline falls a startup budget after it created
+ * the Run (`applicationStartupBudgetMs`, a harness stage's 2 s), moments after Lab's, and the late
+ * connection replaces it with the browser-audio deadline, 15 s after the connection opened, so
+ * that Lab's deadline is the first by seconds rather than by the moments between Lab's Start and
+ * Runtime's.
  *
  * No participant speaks: a reply OpenAI is asked for is created and completed with no words and
  * no audio, a commit finds the buffer empty, and a cancel finds no reply in progress.
  */
 import { Clock, Effect, Option, Schema } from "effect";
 import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
+import { applicationStartupBudgetMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 import type {
   ProviderSocketEvent,
   ProviderWebSocket,
@@ -43,8 +45,11 @@ export const standInAnswerSdp =
  */
 export const lateSideConnectionSession = "stand-in-side-connection-late";
 
-/** How long before the session stops waiting for it a late side connection opens. */
-const lateSideConnectionLeadMs = 7_500;
+/**
+ * How long before the session stops waiting for it a late side connection opens: a quarter of the
+ * startup budget, 7.5 s of the full 30 s and 0.5 s of a harness stage's 2 s.
+ */
+const lateSideConnectionLeadMs = applicationStartupBudgetMs / 4;
 
 /** The prefix of the call ids whose side connection the stand-in opens late. */
 const lateCall = "rtc_stand_in_late_";

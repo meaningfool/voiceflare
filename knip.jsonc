@@ -40,7 +40,7 @@
     "!tooling/**!",
     "!tools/**!",
     "!scripts/*.ts!",
-    "!stack/{harness,harness.setup,vitest.config,textModules,textModules.register,describe,bundle,description,plan}.ts!",
+    "!stack/{harness,harness.setup,harnessStartupBudget,vitest.config,textModules,textModules.register,describe,bundle,description,plan}.ts!",
     "!worker/runtime/cloudflareWorkersTestShim.ts!",
     "!vite.config.ts!",
   ],

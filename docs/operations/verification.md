@@ -83,11 +83,17 @@ stops at the first failure:
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
    connection that acknowledges what Runtime sends, and answers the hang-up. For the offer the
-   startup deadline's test sends, it opens that side connection 7.5 s before Runtime would stop
-   waiting for it, so Lab's deadline passes well before Runtime's own. Everything above it,
-   from the engine to Lab, runs as in a real Run. Only the harness selects it, through the build
-   constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`, the Lab smoke test
-   and the live voice suite never do.
+   startup deadline's test sends, it opens that side connection a quarter of the startup budget
+   before Runtime would stop waiting for it, so Lab's deadline passes well before Runtime's own.
+   Everything above it, from the engine to Lab, runs as in a real Run. Only the harness selects
+   it, through the build constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`,
+   the Lab smoke test and the live voice suite never do.
+
+   The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
+   (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
+   startup deadline's test waits seconds for Lab's deadline: the real Durable Object alarm still
+   fires and still sends the real required stop to Runtime. No other caller defines it, so
+   `pnpm dev`, the Lab smoke test and the live voice suite keep the full 30 s.
 
 Besides the TypeScript and Effect rules, the lint policy holds:
 
