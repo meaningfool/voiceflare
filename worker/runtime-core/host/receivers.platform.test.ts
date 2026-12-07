@@ -1,9 +1,10 @@
 /**
  * The host delivering to Lab's real receivers on workerd (Alchemy's local runtime), and what Lab
  * stores. The platform runs the Runtime worker and Lab with its D1 database and private callback
- * binding, with the host as the Run's controller. OpenAI is the Realtime test driver and its fake
- * side connection; the test process plays OpenAI's side and answers each command as OpenAI does.
- * Time is real.
+ * binding, with the host as the Run's controller (./receivers.worker.testing.ts). OpenAI is the
+ * Realtime test driver and its fake side connection; the test process plays OpenAI's side and
+ * answers each command as OpenAI does, and waits on the events the Runtime took in, never on a
+ * pause. Time is real.
  */
 import { Option, Schema } from "effect";
 import { read, loose } from "../../shared/testing/schemaReads.ts";
@@ -12,6 +13,7 @@ import { runLab } from "../../lab/testing/labDatabase.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
 import type { StoredRuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
@@ -39,89 +41,11 @@ type Variant = "host";
 const providerLog: string[] = [];
 const sentResults = new Map<string, string[]>();
 
-const driver = `
-import { realtimeTestDriver } from "./worker/providers/openaiRealtime/testing/testDriver.ts";
-import { providerSuccess } from "./worker/runtime/providerOutcomes.ts";
-import { createFakeRealtimeSideConnection } from "./worker/providers/openaiRealtime/testing/fakeSideConnection.ts";
-const peers = new Map();
-const peerOf = (name) => peers.get(name);
-function driverFor(env, name) {
-  return realtimeTestDriver({
-    createCall: async () => providerSuccess({ status: 201, answerSdp: "v=0\\r\\nanswer", responseContentType: "application/sdp", sessionLocation: "https://provider.test/rtc_" + name, sessionId: "rtc_" + name, upstreamRequestId: "req_call" }),
-    connectSideband: async () => {
-      const side = createFakeRealtimeSideConnection();
-      peers.set(name, side.provider);
-      return providerSuccess(side.connection);
-    },
-    hangUp: async () => {
-      await env.PROVIDER.fetch("https://provider.test/hangup/" + name);
-      return providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
-    },
-  });
-}
-// The composition's probes, which reach a Run's object; any other request is Runtime's.
-function front(request, env) {
-  const [, probe, name] = new URL(request.url).pathname.split("/");
-  if (probe === "provider" || probe === "crash")
-    return env.INTERVIEW_RUNTIME_CONTROLLER.getByName(name).fetch(new Request("https://controller.test/" + probe, request));
-  return null;
-}`;
-
-const runtimes = {
-  host: `
-import { fullRuntime } from "./worker/runtime.local.ts";
-import { Effect, Layer } from "effect";
-import { InterviewHost } from "./worker/runtime/testing/platformHost.ts";
-import { hostLayer } from "./worker/runtime-core/host/hostLayer.ts";
-import { HostDelivery } from "./worker/runtime-core/host/services.ts";
-import { createRuntimeHostDelivery } from "./worker/runtimeHostDelivery.ts";
-import { ApplicationUnanswered } from "./worker/runtime/applicationCallbacks.ts";
-import { withApplicationCallbacks } from "./worker/runtime/testing/applicationCallbacks.ts";
-import { localRuntimeEntrypoint } from "./worker/runtime/testing/localRuntimeEntrypoint.ts";
-const crashes = new Set();
-export class Controller extends InterviewHost {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.name = ctx.id.name;
-  }
-  layer(ctx, bound) {
-    const name = ctx.id.name;
-    // Lab's deliveries over its RPC methods, as a local Runtime makes them.
-    const env = withApplicationCallbacks(bound);
-    const real = createRuntimeHostDelivery(env);
-    // The real transport; each result is reported before it goes out, and a Run set to crash
-    // loses its object there: after the write, before the send.
-    const delivery = Layer.succeed(HostDelivery, {
-      ...real,
-      deliver: (target, callback, delivered) => {
-        if (callback !== "completeRun") return real.deliver(target, callback, delivered);
-        // An object the alarm wakes has no name: the result names its Run.
-        const reported = Effect.promise(() =>
-          env.PROVIDER.fetch("https://provider.test/result/" + delivered.runId, { method: "POST", body: JSON.stringify(delivered) }),
-        );
-        return Effect.flatMap(reported, () => {
-          if (!crashes.delete(name)) return real.deliver(target, callback, delivered);
-          ctx.abort("crash_before_send");
-          return Effect.fail(new ApplicationUnanswered({ cause: new Error("object lost") }));
-        });
-      },
-    });
-    return hostLayer(ctx, env, fullRuntime, { driver: driverFor(env, name), delivery });
-  }
-  fetch(request) {
-    const path = new URL(request.url).pathname;
-    if (path === "/provider") return Promise.resolve(new Response(null, { status: 101, webSocket: peerOf(this.name) }));
-    if (path === "/crash") { crashes.add(this.name); return Promise.resolve(Response.json({ ok: true })); }
-    return super.fetch(request);
-  }
-}
-export default localRuntimeEntrypoint(fullRuntime, front);`,
-} as const satisfies Readonly<Record<Variant, string>>;
-
-async function bundle(contents: string) {
+/** The Runtime Worker, bundled from its typed entry module. */
+async function bundleRuntime() {
   const result = await build({
     ...platformBuildOptions,
-    stdin: { contents, resolveDir: process.cwd() },
+    entryPoints: [fileURLToPath(new URL("./receivers.worker.testing.ts", import.meta.url).href)],
   });
 
   return result.outputFiles[0]?.text ?? "";
@@ -208,7 +132,7 @@ beforeAll(async () => {
   persistence = await mkdtemp(join(tmpdir(), "interview-receivers-"));
 
   await createPlatform("host", {
-    host: await bundle(driver + runtimes.host),
+    host: await bundleRuntime(),
     lab: buildLabBundle(),
   });
 }, 120_000);
@@ -242,9 +166,15 @@ const commandSchema = loose({
  * answers each command as OpenAI does and sends the events a scenario speaks.
  */
 class OpenAi {
+  readonly #variant: Variant;
+  readonly #runId: string;
   readonly #socket: PlatformSocket;
   readonly created: string[] = [];
-  constructor(socket: PlatformSocket) {
+  /** The events sent to the Runtime so far. */
+  #sent = 0;
+  constructor(variant: Variant, runId: string, socket: PlatformSocket) {
+    this.#variant = variant;
+    this.#runId = runId;
     this.#socket = socket;
     socket.addEventListener("message", (event) => {
       const parsed = Schema.decodeUnknownOption(commandSchema)(JSON.parse(String(event.data)));
@@ -271,12 +201,36 @@ class OpenAi {
     const accepted: PlatformSocket = socket;
     accepted.accept();
 
-    return new OpenAi(accepted);
+    return new OpenAi(variant, runId, accepted);
   }
   send(...events: readonly unknown[]) {
     if (this.#socket.readyState !== PlatformSocket.READY_STATE_OPEN) return;
 
-    for (const event of events) this.#socket.send(JSON.stringify(event));
+    for (const event of events) {
+      this.#socket.send(JSON.stringify(event));
+      this.#sent += 1;
+    }
+  }
+  /**
+   * Waits until the Runtime has taken in every event sent to it, or no longer reads the
+   * connection: each event's pass has then run, and every command it sent was answered.
+   */
+  async takenIn() {
+    const reading = Schema.Struct({ takenIn: Schema.Int, open: Schema.Boolean }).pipe(read);
+
+    await expect
+      .poll(async () => {
+        const { takenIn, open } = reading(
+          await (
+            await platformOf(this.#variant).platform.dispatchFetch(
+              `https://runtime.test/taken-in/${this.#runId}`,
+            )
+          ).json(),
+        );
+
+        return !open || takenIn >= this.#sent;
+      })
+      .toBe(true);
   }
   #answer(command: (typeof commandSchema)["Type"]) {
     switch (command.type) {
@@ -493,14 +447,15 @@ async function interview(variant: Variant, application: Application, attempt: st
   openai.reply(openai.created[0] ?? "", "msg-1", " Welcome. What stood out? ");
   openai.answer("item-1", "msg-1", "  The keynote, mostly.\n");
   openai.answer("item-2", "item-1", "   ");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // The Runtime takes in the answers before the participant stops.
+  await openai.takenIn();
   const { url, body } = application.stop(runId);
   await (await post(variant, url, body)).text();
   await expect
     .poll(() => providerLog.includes(`${variant}:hangup:${runId}`), { timeout: 15_000 })
     .toBe(true);
   // OpenAI ends the session once the call is hung up, after the answers already on their way.
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await openai.takenIn();
   openai.close();
   await expect.poll(() => application.result(variant, runId), { timeout: 20_000 }).not.toBeNull();
 
@@ -683,7 +638,8 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
     await expect
       .poll(() => providerLog.includes(`${variant}:hangup:${runId}`), { timeout: 15_000 })
       .toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // OpenAI ends the session once the call is hung up, after the answers already on their way.
+    await openai.takenIn();
     openai.close();
     await expect.poll(() => lab.result(variant, runId), { timeout: 20_000 }).not.toBeNull();
 

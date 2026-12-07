@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
 import { runLab } from "../testing/labDatabase.ts";
 import { createProviderLedInput } from "../../../src/apps/lab/data/conversationPresets.ts";
@@ -18,7 +19,11 @@ import {
 import { getLabTerminalResult } from "./labTerminalResults.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
-import { runtimeBindingWithCatalogCheck } from "../../runtime/testing/runtimeWorkerBinding.ts";
+import { fakeRuntime } from "../../runtime/testing/fakeRuntime.ts";
+import {
+  RuntimeRefused,
+  type RequiredStopAcknowledgement,
+} from "../../shared/contracts/runtime.ts";
 
 let database: TestD1DatabaseHandle;
 
@@ -71,15 +76,20 @@ describe("Lab authoritative startup and canonical result receipts", () => {
 
     const env = {
       LAB_DB: database.d1,
-      RUNTIME_WORKER: {
-        fetch: async (request: Request) => {
-          received.push(await request.json());
+      RUNTIME_WORKER: fakeRuntime({
+        stopFailedStart: (runId) => {
+          received.push(runId);
 
-          if (!acknowledge) throw new Error("reply_lost");
-
-          return Response.json({ runId: run.runId, accepted: true, acceptance: "accepted" });
+          // The first reply is lost: the call fails, unanswered.
+          return acknowledge
+            ? Effect.succeed<RequiredStopAcknowledgement>({
+                runId,
+                accepted: true,
+                acceptance: "accepted",
+              })
+            : Effect.die(new Error("reply_lost"));
         },
-      },
+      }).binding,
     };
 
     const failed = await settleLabStartup(env, run.runId, run.startedAt + 30_000);
@@ -100,20 +110,21 @@ describe("Lab authoritative startup and canonical result receipts", () => {
     expect(recovered?.stopAcknowledgedAt).toEqual(expect.any(Number));
     // Runtime accepted this Run and it went live, so its result stays Runtime's to publish.
     expect(await runLab(database.d1, getLabTerminalResult(run.runId))).toBeNull();
-    expect(received).toEqual([
-      { runId: run.runId, reason: "application_startup_failed" },
-      { runId: run.runId, reason: "application_startup_failed" },
-    ]);
+    expect(received).toEqual([run.runId, run.runId]);
   });
 
   it("keeps a not-accepted stop until its failed start is recorded", async () => {
     const run = await runLab(database.d1, createLabRun());
     await runLab(database.d1, recordLabRuntimeDispatchIntent(run.runId, run.startedAt));
 
-    const runtime = {
-      fetch: async () =>
-        Response.json({ runId: run.runId, accepted: true, acceptance: "not_accepted" }),
-    };
+    const runtime = fakeRuntime({
+      stopFailedStart: (runId) =>
+        Effect.succeed<RequiredStopAcknowledgement>({
+          runId,
+          accepted: true,
+          acceptance: "not_accepted",
+        }),
+    }).binding;
 
     const failingResultWrite: typeof database.d1 = {
       prepare(sql) {
@@ -258,9 +269,10 @@ describe("Lab authoritative startup and canonical result receipts", () => {
           wake: async (_runId: string) => {},
         }),
       },
-      RUNTIME_WORKER: runtimeBindingWithCatalogCheck(async () =>
-        Response.json({ error: "connection_reply_failed" }, { status: 500 }),
-      ),
+      RUNTIME_WORKER: fakeRuntime({
+        startLabRun: () =>
+          Effect.fail(new RuntimeRefused({ status: 500, error: "connection_reply_failed" })),
+      }).binding,
     };
 
     const start = await labWorkerTestHarness.fetch(

@@ -175,14 +175,7 @@
     "effecttsgo/unstable-api-usage": "warn",
     "effecttsgo/yield-in-call-argument": "off",
     "landmines/no-test-doubles": "error",
-    "landmines/no-fixed-sleep": [
-      "error",
-      {
-        "allow": {
-          "worker/runtime-core/host/receivers.platform.test.ts": 1
-        }
-      }
-    ],
+    "landmines/no-fixed-sleep": "error",
     "landmines/no-conditional-expect": [
       "error",
       {
@@ -1022,7 +1015,7 @@
             "patterns": [
               {
                 "regex": "(?:^|/)(?:runtimeRoutes|localRuntime|labRuntimeBinding|runtimeWorkerBinding)(?:\\.ts)?$",
-                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that speak them are retired: reach Runtime through its typed RPC methods. Only the modules that imported them when this rule came keep them, frozen until their triage."
+                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that spoke them are retired and deleted (#50): reach Runtime through its typed RPC methods."
               }
             ]
           }
@@ -1058,45 +1051,7 @@
             "patterns": [
               {
                 "regex": "(?:^|/)(?:runtimeRoutes|localRuntime|labRuntimeBinding|runtimeWorkerBinding)(?:\\.ts)?$",
-                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that speak them are retired: reach Runtime through its typed RPC methods. Only the modules that imported them when this rule came keep them, frozen until their triage."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "worker/lab/persistence/labStartup.test.ts",
-        "worker/lab/testing/labWorker.ts",
-        "worker/labRealtime.test.ts",
-        "worker/localStageSecrets.test.ts",
-        "worker/runtime/testing/labRuntimeBinding.ts",
-        "worker/runtime/testing/localRuntime.ts",
-        "worker/runtime/testing/localRuntimeEntrypoint.ts",
-        "worker/runtime/testing/runtimeWorkerBinding.ts",
-        "worker/runtimeSelections.test.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "node:assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
-              },
-              {
-                "name": "node:assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
-              },
-              {
-                "name": "assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
-              },
-              {
-                "name": "assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that spoke them are retired and deleted (#50): reach Runtime through its typed RPC methods."
               }
             ]
           }
@@ -1165,12 +1120,6 @@
       }
     },
     {
-      "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.platform.test.ts"],
-      "rules": {
-        "test-policy/no-inline-bundle-source": "off"
-      }
-    },
-    {
       "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts"],
       "rules": {
         "landmines/no-test-doubles": "off"
@@ -1184,21 +1133,9 @@
       }
     },
     {
-      "files": ["worker/runtime-core/host/host.platform.test.ts"],
-      "rules": {
-        "test-policy/no-inline-bundle-source": "off"
-      }
-    },
-    {
       "files": ["worker/runtime-core/host/realtimeHost.test.ts"],
       "rules": {
         "test-policy/no-platform-binding-cast": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime-core/host/receivers.platform.test.ts"],
-      "rules": {
-        "test-policy/no-inline-bundle-source": "off"
       }
     },
     {
@@ -1206,12 +1143,6 @@
       "plugins": ["vitest"],
       "rules": {
         "vitest/expect-expect": "off"
-      }
-    },
-    {
-      "files": ["worker/runtime/applicationCallbacks.platform.test.ts"],
-      "rules": {
-        "test-policy/no-inline-bundle-source": "off"
       }
     },
     {

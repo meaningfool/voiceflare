@@ -46,9 +46,9 @@ yourself.
 - A fake stands in for the outside world at its edge only, as the fake OpenAI
   (`worker/runtime-core/run/realtime.testing.ts`) and the Realtime stand-in do. It answers as the
   provider would, and the code above it runs as in a real Run.
-- Do not add a module that translates a retired interface into the current one for tests. The
-  existing ones, Runtime's former HTTP routes and their bindings, are quarantined until their
-  triage.
+- Do not add a module that translates a retired interface into the current one for tests.
+  Runtime's former HTTP routes and their bindings were the last ones: they are deleted
+  ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and importing them stays banned.
 - Assert with Vitest's `expect`. `node:assert` is quarantined.
 
 ## Ratchets only shrink

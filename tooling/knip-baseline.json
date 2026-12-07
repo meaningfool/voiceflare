@@ -47,7 +47,6 @@
       ],
       "worker/runtime/nativeContracts.ts": ["missingCredentials", "unservedPartCredentials"],
       "worker/runtime/runtimeDelivery.ts": ["unavailableRuntimeDelivery"],
-      "worker/runtime/testing/applicationCallbacks.ts": ["withApplicationCallbacks"],
       "worker/shared/contracts/providerLedInput.ts": ["decodeProviderLedInput"],
       "worker/shared/contracts/runtimeLifecyclePolicy.ts": ["applicationRetainedOutputHeadroomMs"],
       "worker/shared/contracts/runtimeStart.ts": [
@@ -174,7 +173,7 @@
         "sampleFarewellFinishDescription",
         "sampleFarewellInstructions"
       ],
-      "worker/runtime/testing/storingDelivery.ts": ["storedAnswer", "storedAnswers"],
+      "worker/runtime/testing/storingDelivery.ts": ["storedAnswers"],
       "worker/shared/contracts/applicationStartup.ts": ["applicationStartupStatuses"],
       "worker/shared/contracts/conversationRecords.ts": [
         "conversationTransitionEndSchema",
@@ -395,15 +394,9 @@
       "worker/runtime-core/host/diagnosticPage.ts": ["diagnosticPageSchema"],
       "worker/runtime-core/host/outward.ts": ["liveEventNames"],
       "worker/runtime-core/host/realtimeHost.ts": ["hostedRealtime"],
-      "worker/shared/contracts/applicationStartup.ts": ["decodeRuntimeRequiredStopAcknowledgement"],
       "worker/shared/contracts/conversationRecords.ts": ["conversationModules"],
-      "worker/shared/contracts/conversationSelection.ts": [
-        "conversationInputCheckPath",
-        "decodeConversationCatalog"
-      ],
       "worker/shared/contracts/providerLedInput.ts": ["providerLedInputSchema"],
       "worker/shared/contracts/resultWarnings.ts": ["runtimeWarnings"],
-      "worker/shared/contracts/runtimeConnection.ts": ["decodeRuntimeConnectionResult"],
       "worker/shared/contracts/runtimeDelivery.ts": ["decodeRuntimeDeliveryTarget"],
       "worker/shared/contracts/runtimeStart.ts": ["parseInterviewExecution"],
       "worker/shared/runtimeControllerCallback.ts": ["isRuntimeTerminalOutcome"]
@@ -434,7 +427,7 @@
       "worker/runtime/nativeContracts.ts": ["ExecutionSettingsJson"],
       "worker/runtime/nodeContentContracts.ts": ["PreparedConversationNode"],
       "worker/runtimeController.ts": ["RunControllerMethodName"],
-      "worker/shared/contracts/runtime.ts": ["RpcBinding", "RuntimeHealth"],
+      "worker/shared/contracts/runtime.ts": ["RpcBinding"],
       "worker/shared/contracts/runtimeStart.ts": ["ExecutionSettings", "RuntimeInterruption"],
       "worker/shared/persistence/runDiagnosticsD1.ts": [
         "D1DatabaseCapability",

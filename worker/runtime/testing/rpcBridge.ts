@@ -1,10 +1,14 @@
 // A method's answer as Alchemy's Worker and Durable Object bridges send it, for the test
-// compositions that serve Runtime's methods or a Run controller's outside the stack, so a caller's
-// typed stub reads it as it would over RPC.
+// compositions and the tests that serve Runtime's methods or a Run controller's outside the stack,
+// so a caller's typed stub reads it as it would over RPC.
 import { ErrorTag, encodeRpcError } from "alchemy/Rpc";
 import { Cause, Effect, Exit } from "effect";
 
-import type { RuntimeRefused } from "../../shared/contracts/runtime.ts";
+import type {
+  LabRuntimeBinding,
+  LabRuntimeMethods,
+  RuntimeRefused,
+} from "../../shared/contracts/runtime.ts";
 
 /**
  * A method's answer as Alchemy's bridge sends it: its value; its typed failure as the error
@@ -23,4 +27,25 @@ export async function overTheBridge<Value, Refusal = RuntimeRefused>(
 
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: answered in place of the method's value, as the bridge answers it; the caller's stub fails with its refusal before a caller sees it.
   return envelope as never;
+}
+
+/** Runtime's methods for Lab, each answering as Alchemy's Worker bridge does. */
+export type BridgedLabMethods = Omit<LabRuntimeBinding, "fetch">;
+
+/** Lab's methods over `methods`, each answering as the bridge does. */
+export function bridgedLabMethods(methods: LabRuntimeMethods): BridgedLabMethods {
+  return {
+    listConversationSelections: () => overTheBridge(methods.listConversationSelections()),
+    checkConversationInput: (check) => overTheBridge(methods.checkConversationInput(check)),
+    startLabRun: (start) => overTheBridge(methods.startLabRun(start)),
+    continueConnection: (runId, connection) =>
+      overTheBridge(methods.continueConnection(runId, connection)),
+    stopRun: (runId, stop) => overTheBridge(methods.stopRun(runId, stop)),
+    reportPresence: (runId, mediaPresent) =>
+      overTheBridge(methods.reportPresence(runId, mediaPresent)),
+    reportMediaReady: (runId) => overTheBridge(methods.reportMediaReady(runId)),
+    stopFailedStart: (runId) => overTheBridge(methods.stopFailedStart(runId)),
+    openRunEvents: (runId, query) => overTheBridge(methods.openRunEvents(runId, query)),
+    checkHealth: () => overTheBridge(methods.checkHealth()),
+  };
 }

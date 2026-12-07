@@ -60,7 +60,7 @@ export type RequiredStopAcknowledgement = Readonly<{
 }>;
 
 /** Runtime's health, which Lab relays to its page. */
-export type RuntimeHealth = Readonly<{ ok: true; service: string }>;
+type RuntimeHealth = Readonly<{ ok: true; service: string }>;
 
 /**
  * What a Run's event stream is opened with, as the page's query names it: how long it may stay

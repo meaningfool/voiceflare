@@ -1,0 +1,552 @@
+// The Runtime Worker of the host's composition on workerd (host.platform.test.ts): Runtime's real
+// methods for Lab, serving provider-led on Realtime, with the host as the Run's controller
+// (`TestHost`). Each Run's object keeps the evidence the test reads, by its run id:
+//
+// - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
+//   process takes over. A Run's name chooses how OpenAI answers it (`refused-call`, `connecting`,
+//   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`).
+// - The Run's store and log are production's, observed: each write's bytes and each record kept,
+//   and a write the test makes fail.
+// - The application's receivers are a stand-in at the delivery transport: it records each
+//   delivery and answers as the test sets, as a receiver that stores what it gets by default. A
+//   Run's name may make its authorization fail (`authorization-refused`,
+//   `authorization-unanswered`, `authorization-broken`).
+// - The host's clock is the test's: it reads the time the test set (`/probe/clock`), and the test
+//   fires the alarm when it moves the clock past a deadline (`/probe/alarm`).
+//
+// The test reaches each object's probes as `/probe/<probe>?run=<run id>`; any other request is
+// Runtime's.
+import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
+import { ApplicationRefused, ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
+import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
+import { InterviewHost } from "../../runtime/testing/platformHost.ts";
+import {
+  testRuntimeEntrypoint,
+  type TestRuntimeEnvironment,
+} from "../../runtime/testing/runtimeEntrypoint.ts";
+import { storedAnswer } from "../../runtime/testing/storingDelivery.ts";
+import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+import {
+  createFakeRealtimeSideConnection,
+  type FakeRealtimeSideConnection,
+} from "../../providers/openaiRealtime/testing/fakeSideConnection.ts";
+import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
+import { declareRuntime } from "./declaration.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { gateLayer } from "./gate.ts";
+import { hostLayer } from "./hostLayer.ts";
+import { hostedRealtime } from "./realtimeHost.ts";
+import { HostDelivery, HostGate, type HostEnvironment } from "./services.ts";
+import { RunStore } from "./store.ts";
+
+/** The composition's environment: Runtime's, and where the test's clock starts. */
+type HostTestEnvironment = TestRuntimeEnvironment &
+  HostEnvironment &
+  Readonly<{ TEST_CLOCK_START: number }>;
+
+/** Provider-led on Realtime, which the host serves here. */
+const onRealtime = declareRuntime({ "provider-led": [hostedRealtime] });
+
+/** The test's time, which every host reads once the first object opened. */
+let clockAt: number | null = null;
+
+/** The host's clock: the test's time; its timers and its monotonic time are Effect's own. */
+function testClock(start: number): Clock.Clock {
+  clockAt ??= start;
+  const real = Effect.runSync(Effect.clockWith(Effect.succeed));
+  const now = () => clockAt ?? start;
+
+  return {
+    currentTimeMillisUnsafe: now,
+    currentTimeMillis: Effect.sync(now),
+    currentTimeNanosUnsafe: () => BigInt(now()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(now()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: real.monotonicTimeNanos,
+    sleep: (duration) => real.sleep(duration),
+  };
+}
+
+/**
+ * What the Runtime took in from a Run's latest side connection: each OpenAI event its listener
+ * returned for, the pass the event leads to run within it, since the Runtime reads the connection
+ * synchronously. A probe waiting on it is woken at each change, and when the connection closes.
+ */
+type Reading = {
+  takenIn: number;
+  readonly open: () => boolean;
+  readonly waiting: Set<() => void>;
+};
+
+/** A delivery as the receivers' stand-in recorded it. */
+type Delivered = Readonly<{ callback: string; body: unknown; at: number }>;
+
+/** What a Run's objects recorded, from every life of its object. */
+type Evidence = {
+  sides: FakeRealtimeSideConnection[];
+  reading: Reading | null;
+  /** The reason of each close the Runtime asked of a side connection, in order. */
+  closes: string[];
+  /** Opens the side connection a `late-side` Run waits for. */
+  openSide: (() => void) | null;
+  calls: unknown[];
+  hangups: string[];
+  writes: number[];
+  readiness: unknown[];
+  deliveries: Delivered[];
+  recorded: Parameters<RunDiagnosticLog["Service"]["record"]>[0][];
+};
+
+const evidence = new Map<string, Evidence>();
+/** The Runs whose next state write the storage refuses. */
+const failNextWrite = new Set<string>();
+/** How each Run's receiver answers, as the test set it; `stores` by default. */
+const receivers = new Map<string, string | null>();
+
+function evidenceOf(name: string): Evidence {
+  const existing = evidence.get(name);
+
+  if (existing !== undefined) return existing;
+  const created: Evidence = {
+    sides: [],
+    reading: null,
+    closes: [],
+    openSide: null,
+    calls: [],
+    hangups: [],
+    writes: [],
+    readiness: [],
+    deliveries: [],
+    recorded: [],
+  };
+  evidence.set(name, created);
+
+  return created;
+}
+
+/** A command the Runtime sends OpenAI: its type. */
+const commandOf = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
+);
+
+/**
+ * Runtime's end of a side connection, counting each event it takes in and each close it asks
+ * for, and refusing the commands `refuses` names, as a connection that cannot carry them.
+ */
+function observed(
+  runEvidence: Evidence,
+  native: ProviderWebSocket,
+  refuses: (type: string, replied: boolean) => boolean,
+): ProviderWebSocket {
+  const reading: Reading = { takenIn: 0, open: () => native.readyState === 1, waiting: new Set() };
+  const wake = () => {
+    for (const each of reading.waiting) each();
+  };
+  runEvidence.reading = reading;
+  native.addEventListener("close", wake);
+  const counted = new Map<
+    (event: Readonly<{ data?: unknown; code?: number }>) => void,
+    (event: Readonly<{ data?: unknown; code?: number }>) => void
+  >();
+  let replied = false;
+
+  return {
+    get readyState() {
+      return native.readyState;
+    },
+    accept: () => native.accept(),
+    close: (code, reason) => {
+      runEvidence.closes.push(reason ?? "");
+      native.close(code, reason);
+      wake();
+    },
+    addEventListener: (type, listener) => {
+      if (type !== "message") return native.addEventListener(type, listener);
+      const counting = (event: Readonly<{ data?: unknown; code?: number }>) => {
+        try {
+          listener(event);
+        } finally {
+          reading.takenIn += 1;
+          wake();
+        }
+      };
+      counted.set(listener, counting);
+      native.addEventListener(type, counting);
+    },
+    removeEventListener: (type, listener) =>
+      native.removeEventListener?.(type, counted.get(listener) ?? listener),
+    send(data) {
+      const { type } = commandOf(data);
+
+      if (refuses(type, replied)) throw new Error("the side connection cannot carry it");
+
+      if (type === "response.create") replied = true;
+      native.send(data);
+    },
+  };
+}
+
+/** OpenAI for the Run `name`, answering as its name chooses. */
+function driverFor(name: string, runEvidence: Evidence) {
+  return realtimeTestDriver({
+    createCall: async (input) => {
+      runEvidence.calls.push({
+        instructions: input.session.instructions,
+        tools: input.session.tools.map((tool) => tool.name),
+        turnDetection: input.session.inputAudio.turnDetection,
+        transcription: input.session.inputAudio.transcription,
+      });
+
+      // A Run named for it has its call refused by OpenAI, as OpenAI's driver reports an HTTP
+      // 500: it names no call.
+      if (name.includes("refused-call"))
+        return providerFailure({
+          stage: "call_creation",
+          code: "provider_call_http_500",
+          providerStatus: 500,
+          requestId: "req_refused",
+          retryable: false,
+        });
+      const callId = `rtc_${name.replaceAll("-", "_")}`;
+      const call = {
+        status: 201,
+        responseContentType: "application/sdp",
+        sessionLocation: `https://provider.test/${callId}`,
+        sessionId: callId,
+        upstreamRequestId: "req_call",
+      };
+      await input.onCallIdentified?.(call);
+
+      return providerSuccess({ ...call, answerSdp: "answer-sdp" });
+    },
+    connectSideband: async () => {
+      // A Run named for it never connects: its execution is still connecting.
+      if (name.includes("connecting")) return new Promise(() => undefined);
+
+      // A Run named for it has its side connection refused, 4 ms after it was asked for.
+      if (name.includes("refused-side")) {
+        clockAt = (clockAt ?? 0) + 4;
+
+        return providerFailure({
+          stage: "session_setup",
+          code: "sideband_connect_failed",
+          providerStatus: 503,
+          retryable: false,
+        });
+      }
+
+      // A Run named for it has its side connection open only when the test opens it.
+      if (name.includes("late-side"))
+        await new Promise<void>((resolve) => {
+          runEvidence.openSide = resolve;
+        });
+      const side = createFakeRealtimeSideConnection();
+      runEvidence.sides.push(side);
+
+      // A Run named for it has a command the side connection cannot carry: its opening's reply,
+      // or, once a reply was asked for, a session update.
+      const refuses = name.includes("unsendable-opening")
+        ? (type: string) => type === "response.create"
+        : name.includes("unsendable-update")
+          ? (type: string, replied: boolean) => replied && type === "session.update"
+          : () => false;
+
+      return providerSuccess(observed(runEvidence, side.connection, refuses));
+    },
+    hangUp: async (input) => {
+      runEvidence.hangups.push(input.callId);
+
+      return providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
+    },
+  });
+}
+
+/** The Run's store: production's, recording each write's bytes, and failing one when set to. */
+const storeFor = (name: string, runEvidence: Evidence) =>
+  Layer.effect(
+    RunStore,
+    Effect.map(RunStore.make, (real) =>
+      RunStore.of({
+        ...real,
+        writePass(write) {
+          if (failNextWrite.delete(name)) throw new Error("storage refused the write");
+          const bytes = real.writePass(write);
+          runEvidence.writes.push(bytes);
+
+          return bytes;
+        },
+      }),
+    ),
+  );
+
+/**
+ * The application's receivers, as a stand-in at the delivery transport: it records each delivery
+ * and answers as the test set it, by default as a receiver that stores what it gets. A Run named
+ * for it has its authorization fail as the delivery composition fails it: refused with a code the
+ * host's contract names, unanswered by the application, or answered with a receipt that breaks
+ * its contract.
+ */
+const deliveryFor = (name: string, runEvidence: Evidence) =>
+  Layer.succeed(HostDelivery, {
+    authorize: () =>
+      Effect.suspend(() => {
+        if (name.includes("authorization-refused"))
+          return Effect.fail(
+            new AuthorizationFailure({ message: "runtime_delivery_unauthorized" }),
+          );
+
+        if (name.includes("authorization-unanswered"))
+          return Effect.fail(
+            new AuthorizationFailure({
+              message: "runtime_delivery_unavailable",
+              cause: new Error(
+                'Worker "voiceflare-lab" not found. Make sure it is running locally.',
+              ),
+            }),
+          );
+
+        if (name.includes("authorization-broken"))
+          return Effect.fail(
+            new AuthorizationFailure({ message: "the admission receipt names no runId" }),
+          );
+
+        return Effect.void;
+      }),
+    deliver: (_target, callback, delivered) =>
+      Effect.gen(function* () {
+        if (callback === "reportReadiness") {
+          runEvidence.readiness.push(delivered);
+
+          return storedAnswer(callback, delivered);
+        }
+        runEvidence.deliveries.push({
+          callback,
+          body: delivered,
+          at: yield* Clock.currentTimeMillis,
+        });
+
+        switch (receivers.get(name) ?? "stores") {
+          case "unreachable":
+            return yield* new ApplicationUnanswered({ cause: new Error("receiver unreachable") });
+          case "unavailable":
+            return yield* new ApplicationRefused({ status: 503 });
+          case "refuses":
+            return yield* new ApplicationRefused({ status: 409, error: "conflict" });
+        }
+
+        return storedAnswer(callback, delivered);
+      }),
+  });
+
+/** The local Runtime's log, with its reader, which also keeps each record the Run recorded. */
+const observedLog = (runEvidence: Evidence) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const built = yield* Layer.build(RunDiagnosticLog.readable);
+      const real = Context.get(built, RunDiagnosticLog);
+
+      return Context.add(
+        built,
+        RunDiagnosticLog,
+        RunDiagnosticLog.of({
+          ...real,
+          record(entry) {
+            runEvidence.recorded.push(entry);
+            real.record(entry);
+          },
+        }),
+      );
+    }),
+  );
+
+export class TestHost extends InterviewHost<HostTestEnvironment> {
+  protected layer(ctx: DurableObjectState, env: HostTestEnvironment) {
+    const name = ctx.id.name ?? "";
+    const runEvidence = evidenceOf(name);
+    const driver = driverFor(name, runEvidence);
+    const store = storeFor(name, runEvidence);
+    const delivery = deliveryFor(name, runEvidence);
+    // A Run named for it runs under the voice Gate's test options, as a local build selects them.
+    const gate = name.includes("gate") ? gateLayer({ noTools: true }) : HostGate.none;
+
+    // A Run named for it is hosted as production hosts it: with the host's own log, which has no
+    // reader.
+    if (name.includes("production-log"))
+      return hostLayer(ctx, env, onRealtime, { driver, store, delivery, gate });
+
+    return hostLayer(ctx, env, onRealtime, {
+      driver,
+      store,
+      delivery,
+      gate,
+      diagnosticLog: observedLog(runEvidence),
+    });
+  }
+
+  /** The host is opened on the test's clock, which it keeps. */
+  protected override clock(env: HostTestEnvironment) {
+    return Layer.succeed(Clock.Clock, testClock(env.TEST_CLOCK_START));
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const name = this.ctx.id.name ?? "";
+    const runEvidence = evidenceOf(name);
+    const side = runEvidence.sides.at(-1);
+
+    switch (url.pathname) {
+      case "/probe/provider":
+        return side === undefined
+          ? new Response("not connected", { status: 409 })
+          : new Response(null, { status: 101, webSocket: side.provider });
+      case "/probe/open-side": {
+        // Opens the side connection a Run named for it is still waiting for.
+        const opening = runEvidence.openSide;
+        runEvidence.openSide = null;
+        opening?.();
+
+        return Response.json({ opened: opening !== null });
+      }
+      case "/probe/side":
+        return Response.json(await this.#side(runEvidence, url.searchParams));
+      case "/probe/writes":
+        // The bytes of each write the store made for the Run, in order.
+        return Response.json(runEvidence.writes);
+      case "/probe/evidence":
+        return Response.json({
+          commands: runEvidence.sides.flatMap((each) => each.commands),
+          sides: runEvidence.sides.length,
+          closes: runEvidence.closes,
+          sideAwaited: runEvidence.openSide !== null,
+          calls: runEvidence.calls,
+          hangups: runEvidence.hangups,
+          writes: runEvidence.writes,
+          readiness: runEvidence.readiness,
+          deliveries: runEvidence.deliveries,
+          recorded: runEvidence.recorded,
+          alarmAt: await this.ctx.storage.getAlarm(),
+        });
+      case "/probe/receiver":
+        receivers.set(name, url.searchParams.get("answers"));
+
+        return Response.json({ ok: true });
+      case "/probe/clock":
+        clockAt = Number(url.searchParams.get("at"));
+
+        return Response.json({ ok: true });
+      case "/probe/alarm":
+        await this.alarm();
+
+        return Response.json({ ok: true });
+      case "/probe/acceptance":
+        // The Run's Start acceptance, as its controller's typed RPC method answers it.
+        return Response.json(await this.resolveStartAcceptance(name));
+      case "/probe/fail-next-write":
+        failNextWrite.add(name);
+
+        return Response.json({ ok: true });
+      case "/probe/row": {
+        const table = url.searchParams.get("table") ?? "";
+
+        if (request.method === "POST") {
+          this.ctx.storage.sql.exec(`UPDATE ${table} SET row = ?`, await request.text());
+
+          return Response.json({ ok: true });
+        }
+
+        return Response.json(this.ctx.storage.sql.exec(`SELECT row FROM ${table}`).toArray());
+      }
+      case "/probe/log": {
+        // The diagnostic log, read as a person reads it through Cloudflare's query.
+        const present =
+          this.ctx.storage.sql
+            .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'diagnostic_log'")
+            .toArray().length > 0;
+
+        return Response.json({
+          rows: present
+            ? this.ctx.storage.sql
+                .exec("SELECT seq, at, kind, version, payload FROM diagnostic_log ORDER BY seq")
+                .toArray()
+            : null,
+        });
+      }
+      case "/probe/evict":
+        // The object leaves memory, as the platform evicts it: the next request builds a fresh
+        // instance from storage. workerd stays up.
+        this.ctx.abort("evicted");
+
+        return Response.json({ ok: true });
+      case "/probe/log-refuse":
+        // The storage refuses the log's writes while the trigger stands.
+        this.ctx.storage.sql.exec(
+          url.searchParams.get("on") === "1"
+            ? "CREATE TRIGGER refuse_log BEFORE INSERT ON diagnostic_log BEGIN SELECT RAISE(ABORT, 'storage refused the row'); END"
+            : "DROP TRIGGER IF EXISTS refuse_log",
+        );
+
+        return Response.json({ ok: true });
+      case "/probe/sever":
+        for (const each of runEvidence.sides) each.sever();
+
+        return Response.json({ ok: true });
+      case "/probe/side-error":
+        side?.raiseError();
+
+        return Response.json({ ok: side !== undefined });
+      default:
+        return super.fetch(request);
+    }
+  }
+
+  /**
+   * What the Runtime took in from its latest side connection, whether it still reads it, and the
+   * commands it sent: settle's view, without the rest of the evidence. It answers once the
+   * Runtime has taken in the `sent` events the test sent, has taken in more than the `seen` the
+   * test last read, or has stopped reading: the test waits on the Runtime's progress, never on a
+   * pause, and bounds a Runtime that makes none itself.
+   */
+  async #side(runEvidence: Evidence, query: URLSearchParams) {
+    const reading = runEvidence.reading;
+    const sent = Number(query.get("sent") ?? "0");
+    const seen = Number(query.get("seen") ?? "-1");
+    const open = () => {
+      try {
+        return reading?.open() ?? false;
+      } catch {
+        // A connection of an object that left memory is read by no one.
+        return false;
+      }
+    };
+    const answered = () =>
+      reading === null || reading.takenIn >= sent || reading.takenIn > seen || !open();
+
+    if (reading !== null && !answered())
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (!answered()) return;
+          reading.waiting.delete(check);
+          resolve();
+        };
+        reading.waiting.add(check);
+      });
+
+    return {
+      commands: runEvidence.sides.flatMap((each) => each.commands),
+      takenIn: reading?.takenIn ?? 0,
+      open: open(),
+    };
+  }
+}
+
+/** The composition's probes, which reach the object of the Run they name. */
+function front(request: Request, env: HostTestEnvironment) {
+  const url = new URL(request.url);
+
+  return url.pathname.startsWith("/probe/")
+    ? env.INTERVIEW_RUNTIME_CONTROLLER.getByName(url.searchParams.get("run") ?? "").fetch(request)
+    : null;
+}
+
+export default testRuntimeEntrypoint(onRealtime, front);
