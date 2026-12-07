@@ -232,8 +232,9 @@ Each one is a change that keeps every existing test green.
 targets and their tests did not change. Stryker's Vitest runner starts Vitest on the whole
 configuration, adds its setup file to every project, and `--testFiles` selects files across
 projects, so the configuration needs no change: every target test lands in the `node` project.
-To keep Stryker away from the DOM project entirely, the config could name a Vitest configuration
-of its own with the `node` project alone.
+Stryker's dry run on this branch after merging #34 confirms it: the same 1,018 and 878 mutants,
+and the same 33 and 52 tests, passing. To keep Stryker away from the DOM project entirely, the
+config could name a Vitest configuration of its own with the `node` project alone.
 
 ## Limitations
 
