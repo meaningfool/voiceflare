@@ -34,43 +34,6 @@ const frozen: readonly Freeze[] = [
     hits: 10,
   },
   { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
-  { rule: "landmines/no-test-doubles", file: "worker/lab/persistence/labD1.test.ts", hits: 1 },
-  { rule: "landmines/no-test-doubles", file: "worker/labRealtime.test.ts", hits: 1 },
-  {
-    rule: "landmines/no-test-doubles",
-    file: "worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts",
-    hits: 4,
-  },
-  {
-    rule: "landmines/no-test-doubles",
-    file: "worker/runtime/runtimeHostDelivery.test.ts",
-    hits: 8,
-  },
-  { rule: "landmines/no-test-doubles", file: "worker/runtimeSelections.test.ts", hits: 5 },
-  { rule: "landmines/no-test-doubles", file: "worker/shared/secretsStore.test.ts", hits: 2 },
-  // Tests whose body shows no assertion: these assert only through helpers (Vitest).
-  {
-    rule: "vitest/expect-expect",
-    file: "worker/runtime-core/executions/realtime/ending.test.ts",
-    hits: 3,
-  },
-  {
-    rule: "vitest/expect-expect",
-    file: "worker/runtime-core/run/realtimeScenarios.test.ts",
-    hits: 1,
-  },
-  { rule: "vitest/expect-expect", file: "worker/runtimeTranscriptIdentity.test.ts", hits: 1 },
-  // Hand-made objects cast to a Durable Object's state or a D1 binding.
-  {
-    rule: "test-policy/no-platform-binding-cast",
-    file: "worker/lab/testing/labDatabase.ts",
-    hits: 1,
-  },
-  {
-    rule: "test-policy/no-platform-binding-cast",
-    file: "worker/runtime-core/host/realtimeHost.test.ts",
-    hits: 1,
-  },
   // Negative assertions that pass on a missing value.
   {
     rule: "test-policy/no-weak-negative-assertion",
@@ -102,7 +65,6 @@ const quarantined: Readonly<Record<"paths" | "patterns", readonly Freeze[]>> = {
     "worker/runtime-core/lifecycle/precedence.test.ts",
     "worker/runtime-core/record/record.test.ts",
     "worker/runtime-core/record/usage.test.ts",
-    "worker/runtime-core/run/claims.testing.ts",
     "worker/runtime-core/run/closing.test.ts",
     "worker/runtime-core/run/faults.test.ts",
     "worker/runtime-core/run/pass.test.ts",

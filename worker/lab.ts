@@ -16,7 +16,7 @@ import { Lab, LabStartupDeadline } from "./labWorker.ts";
 import { labHttp } from "./lab/labApi.ts";
 import { labDeliveries } from "./lab/labDeliveries.ts";
 import { labStartupDeadline } from "./lab/labStartupDeadline.ts";
-import type { LabFetchBinding } from "./lab/types.ts";
+import { LabStartupDeadlineUnavailable, type LabFetchBinding } from "./lab/types.ts";
 import type { LabRuntimeBinding } from "./shared/contracts/runtime.ts";
 
 export { LabStartupDeadline } from "./labWorker.ts";
@@ -34,12 +34,19 @@ export default Lab.make(
     const deadlines = yield* LabStartupDeadline;
     const env: LabBindings = yield* Cloudflare.Workers.WorkerEnvironment;
     const deadline = (runId: string) => deadlines.getByName(runId);
-    // Lab's routes await their calls to the startup deadlines with the Worker's services, each in
-    // a scope of its own.
+    // Lab's routes call the startup deadlines with the Worker's services, each call in a scope of
+    // its own; a call the object refuses, or that does not reach it, fails as unavailable.
     const services = yield* Effect.context<never>();
 
-    const run = <A, E>(call: Effect.Effect<A, E>) =>
-      Effect.runPromiseWith(services)(Effect.scoped(call));
+    const withServices = <A, E extends Readonly<{ message: string }>>(call: Effect.Effect<A, E>) =>
+      Effect.provideContext(Effect.scoped(call), services).pipe(
+        Effect.mapError(
+          (failure) =>
+            new LabStartupDeadlineUnavailable({
+              reason: failure.message.length > 0 ? failure.message : "startup_deadline_unavailable",
+            }),
+        ),
+      );
 
     return {
       ...labDeliveries({
@@ -51,8 +58,8 @@ export default Lab.make(
         RUNTIME_WORKER: env.RUNTIME_WORKER,
         ASSETS: env.ASSETS,
         LAB_STARTUP_DEADLINE: {
-          arm: (runId, expiresAt) => run(deadline(runId).arm(runId, expiresAt)),
-          wake: (runId) => run(deadline(runId).wake(runId)),
+          arm: (runId, expiresAt) => withServices(deadline(runId).arm(runId, expiresAt)),
+          wake: (runId) => withServices(deadline(runId).wake(runId)),
         },
       }),
     };

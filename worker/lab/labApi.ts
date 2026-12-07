@@ -40,7 +40,7 @@ import {
   recordSetupFailure,
   updatePrompt,
 } from "./routes/labStorage.ts";
-import type { LabEnvironmentCapabilities } from "./types.ts";
+import type { LabEnvironmentCapabilities, LabFetchBinding } from "./types.ts";
 
 export { LabRoutes } from "./labRoutes.ts";
 
@@ -112,27 +112,31 @@ const otherwise = (env: LabEnvironmentCapabilities) =>
   Effect.gen(function* () {
     const request = yield* webRequest;
 
-    return HttpServerResponse.fromWeb(yield* Effect.promise(() => answerOtherwise(request, env)));
+    return HttpServerResponse.fromWeb(yield* answerOtherwise(request, env));
   });
 
-async function answerOtherwise(
+function answerOtherwise(
   request: Request,
   env: LabEnvironmentCapabilities,
-): Promise<Response> {
+): Effect.Effect<Response> {
   const url = new URL(request.url);
 
   if (request.method === "OPTIONS")
-    return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+    return Effect.succeed(new Response(null, { status: 204, headers: corsHeaders(request, env) }));
 
   if (request.method === "GET" || request.method === "HEAD") {
     if (env.ASSETS !== undefined && (url.pathname === "/" || url.pathname.startsWith("/assets/")))
-      return env.ASSETS.fetch(request);
+      return pageAsset(env.ASSETS, request);
 
-    if (isBrowserNavigation(request)) return htmlNotFoundResponse(request);
+    if (isBrowserNavigation(request)) return Effect.succeed(htmlNotFoundResponse(request));
   }
 
-  return jsonResponse(request, env, { error: "not_found" }, 404);
+  return Effect.succeed(jsonResponse(request, env, { error: "not_found" }, 404));
 }
+
+/** One of the page's built files, from the Workers assets binding, whose `fetch` is a promise. */
+const pageAsset = (assets: LabFetchBinding, request: Request): Effect.Effect<Response> =>
+  Effect.promise(async () => assets.fetch(request));
 
 /**
  * Paths match as written, as the routes always matched them: a trailing slash or another letter

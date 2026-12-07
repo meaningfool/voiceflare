@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import {
   normalizeRealtimeUsage,
   normalizeTranscriptionUsage,
@@ -119,11 +119,11 @@ function liveWith(events: readonly OpenAiEvent[], writes: readonly string[]) {
   const sim = onSteps();
   const claims = claim(sim, label);
   goLive(sim);
-  claims.commands(["call create", "respond reply-1.3"]);
-  claims.writes(["start", "execution_connected", "browser_audio_ready"]);
+  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+  expect(claims.writes()).toEqual(["start", "execution_connected", "browser_audio_ready"]);
   feed(sim, events.map(delivered));
-  claims.commands([]);
-  claims.writes(writes);
+  expect(claims.commands()).toEqual([]);
+  expect(claims.writes()).toEqual(writes);
 
   return { sim, claims };
 }
@@ -247,13 +247,13 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
 test("D29 · Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
   const { sim: closed, claims: closedClaims } = liveWith(answered, answeredWrites);
   feed(closed, recorded.sessionClosed());
-  closedClaims.commands(releaseCommands);
+  expect(closedClaims.commands()).toEqual(releaseCommands);
   // The close reports first that what was still unreported is unknown.
-  closedClaims.writes(["usage_reported", "connection_lost"]);
+  expect(closedClaims.writes()).toEqual(["usage_reported", "connection_lost"]);
   const { sim: restarted, claims: restartedClaims } = liveWith(answered, answeredWrites);
   restarted.restart();
-  restartedClaims.commands(releaseCommands);
-  restartedClaims.writes(["restart"]);
+  expect(restartedClaims.commands()).toEqual(releaseCommands);
+  expect(restartedClaims.writes()).toEqual(["restart"]);
 
   assert.deepEqual(
     [closed, restarted].map((sim) => sealUsage(sim.stored().record.usage).completeness),

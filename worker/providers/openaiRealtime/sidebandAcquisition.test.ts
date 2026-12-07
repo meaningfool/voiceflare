@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
@@ -35,9 +35,32 @@ const advance = (ms: number) =>
 
 describe("acquireSideband", () => {
   it.effect.each([
-    { mode: "last_rejection", deadlineAt: 1_100 },
-    { mode: "pending_later_attempt", deadlineAt: 4_000 },
-  ] as const)("preserves actual native cutoff evidence ($mode)", ({ mode, deadlineAt }) =>
+    {
+      mode: "last_rejection",
+      deadlineAt: 1_100,
+      // The cutoff comes before the next attempt's pause ends: the rejection stands.
+      attempts: 1,
+      failure: {
+        kind: "provider_failure",
+        stage: "session_setup",
+        code: "sideband_call_id_not_found",
+        providerStatus: 404,
+        requestId: "req_controlled_cutoff",
+        retryable: true,
+      },
+    },
+    {
+      mode: "pending_later_attempt",
+      deadlineAt: 4_000,
+      attempts: 2,
+      failure: {
+        kind: "provider_failure",
+        stage: "session_setup",
+        code: "sideband_connect_failed",
+        retryable: false,
+      },
+    },
+  ] as const)("preserves actual native cutoff evidence ($mode)", ({ deadlineAt, ...expected }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_000);
       let attempts = 0;
@@ -70,41 +93,52 @@ describe("acquireSideband", () => {
       );
 
       yield* advance(deadlineAt - 1_000);
+      const attemptsAtCutoff = attempts;
 
-      if (mode === "pending_later_attempt") expect(attempts).toBe(2);
-
-      if (mode === "last_rejection")
-        expect(yield* Fiber.join(result)).toEqual({
-          kind: "provider_failure",
-          stage: "session_setup",
-          code: "sideband_call_id_not_found",
-          providerStatus: 404,
-          requestId: "req_controlled_cutoff",
-          retryable: true,
-        });
-      else
-        expect(yield* Fiber.join(result)).toEqual({
-          kind: "provider_failure",
-          stage: "session_setup",
-          code: "sideband_connect_failed",
-          retryable: false,
-        });
+      expect({ attempts: attemptsAtCutoff, failure: yield* Fiber.join(result) }).toEqual({
+        attempts: expected.attempts,
+        failure: expected.failure,
+      });
     }),
   );
 
-  it.effect.each(["upgrade", "terminal_rejection"] as const)(
-    "contains late acquisition at its original cutoff before the timer runs (%s)",
-    (nativeOutcome) =>
+  it.effect.each([
+    {
+      nativeOutcome: "upgrade",
+      // The side connection that arrives late is closed, and the acquisition fails.
+      failure: {
+        kind: "provider_failure",
+        stage: "session_setup",
+        code: "sideband_connect_failed",
+        retryable: true,
+      },
+      closes: [[1000, "sideband_restore_no_longer_allowed"]],
+    },
+    {
+      nativeOutcome: "terminal_rejection",
+      failure: {
+        kind: "provider_failure",
+        stage: "session_setup",
+        code: "sideband_call_id_not_found",
+        providerStatus: 404,
+        retryable: true,
+      },
+      closes: [],
+    },
+  ] as const)(
+    "contains late acquisition at its original cutoff before the timer runs ($nativeOutcome)",
+    ({ nativeOutcome, ...expected }) =>
       Effect.gen(function* () {
         // The platform's time passes the cutoff before the cutoff's timer is delivered.
         const clock = heldClock(1_000);
+        const closes: Array<readonly [code: number | undefined, reason: string | undefined]> = [];
 
-        const socket = {
+        const socket: ProviderWebSocket = {
           readyState: 1,
-          accept: vi.fn(),
-          send: vi.fn(),
-          close: vi.fn(),
-          addEventListener: vi.fn(),
+          accept: () => undefined,
+          send: () => undefined,
+          close: (code, reason) => void closes.push([code, reason]),
+          addEventListener: () => undefined,
         };
 
         let finish: (result: ProviderOutcome<ProviderWebSocket>) => void = () => {};
@@ -149,26 +183,8 @@ describe("acquireSideband", () => {
         });
 
         finish(nativeOutcome === "upgrade" ? providerSuccess(socket) : terminalRejection);
-        expect(yield* Fiber.join(result)).toEqual(
-          nativeOutcome === "upgrade"
-            ? {
-                kind: "provider_failure",
-                stage: "session_setup",
-                code: "sideband_connect_failed",
-                retryable: true,
-              }
-            : {
-                kind: "provider_failure",
-                stage: "session_setup",
-                code: "sideband_call_id_not_found",
-                providerStatus: 404,
-                retryable: true,
-              },
-        );
-
-        if (nativeOutcome === "upgrade")
-          expect(socket.close.mock.calls).toEqual([[1000, "sideband_restore_no_longer_allowed"]]);
-        else expect(socket.close).not.toHaveBeenCalled();
+        expect(yield* Fiber.join(result)).toEqual(expected.failure);
+        expect(closes).toEqual(expected.closes);
         yield* Effect.promise(() => Promise.all(retained));
       }),
   );

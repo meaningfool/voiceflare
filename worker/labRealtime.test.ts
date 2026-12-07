@@ -9,13 +9,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
 import { fakeRuntime } from "./runtime/testing/fakeRuntime.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
-import { loose } from "./shared/testing/schemaReads.ts";
+import { heldClock } from "./providers/openaiRealtime/testing/heldClock.ts";
 import {
   prepareRealtimeSettings,
   summarizePreparedModelSession,
 } from "./providers/openaiRealtime/preparedModelSession.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
 import type { RuntimeStartRequest } from "./shared/contracts/runtimeStart.ts";
+import type { StructuredLogSink } from "./shared/structuredLog.ts";
 
 type LabStartFixture = {
   profile: string;
@@ -39,22 +40,18 @@ const rawExecution = (instructions = "Lab prompt") => ({
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
-/** Records Lab's error stream, where it logs each Start it could not set up. */
+/** Lab's structured log, where it logs each Start it could not set up, kept for the test. */
 function captureLabLogs() {
-  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const logged: Parameters<StructuredLogSink["error"]>[0][] = [];
+  const sink: StructuredLogSink = { error: (entry) => void logged.push(entry) };
 
   return {
-    /** The setup failures Lab logged, each one JSON line. */
-    setupFailures: () =>
-      errors.mock.calls
-        .map(([line]) =>
-          Schema.decodeUnknownSync(loose({ event: Schema.String }))(JSON.parse(String(line))),
-        )
-        .filter((logged) => logged.event === "lab_setup_failed"),
+    /** The log a test gives Lab's environment. */
+    sink,
+    /** The setup failures Lab logged. */
+    setupFailures: () => logged.filter((entry) => entry.event === "lab_setup_failed"),
   };
 }
 
@@ -557,32 +554,38 @@ describe("Lab Worker routes", () => {
       },
     });
 
+    /** Lab's answer to the exchange for `runId`: its status and body. */
+    const exchange = async (runId: string) => {
+      const response = await labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs/${runId}/connection`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ exchangeId: "next", input: ["opaque", 2] }),
+        }),
+        {
+          LAB_STARTUP_DEADLINE: startupDeadline,
+          LAB_DB: database.d1,
+          RUNTIME_WORKER: runtime.binding,
+        },
+      );
+
+      return { status: response.status, body: await response.json() };
+    };
+
     try {
-      for (const runId of [created.runId, "missing"]) {
-        const response = await labWorker.fetch(
-          new Request(`${labUrl}/_api/runtime/runs/${runId}/connection`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ exchangeId: "next", input: ["opaque", 2] }),
-          }),
-          {
-            LAB_STARTUP_DEADLINE: startupDeadline,
-            LAB_DB: database.d1,
-            RUNTIME_WORKER: runtime.binding,
-          },
-        );
-
-        expect(response.status).toBe(runId === created.runId ? 200 : 404);
-
-        if (runId === created.runId)
-          await expect(response.json()).resolves.toEqual({
-            runId,
-            exchangeId: "next",
-            acceptance: "accepted",
-            reply: { next: true },
-          });
-      }
-
+      await expect(exchange(created.runId)).resolves.toEqual({
+        status: 200,
+        body: {
+          runId: created.runId,
+          exchangeId: "next",
+          acceptance: "accepted",
+          reply: { next: true },
+        },
+      });
+      await expect(exchange("missing")).resolves.toEqual({
+        status: 404,
+        body: { error: "lab_run_not_found" },
+      });
       expect(exchanges).toEqual([
         { runId: created.runId, connection: { exchangeId: "next", input: ["opaque", 2] } },
       ]);
@@ -1004,6 +1007,7 @@ describe("Lab Worker routes", () => {
             LAB_DB: database.d1,
             LAB_STARTUP_DEADLINE: startupDeadline,
             RUNTIME_WORKER: runtime.binding,
+            log: logs.sink,
           },
         );
 
@@ -1050,6 +1054,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
           RUNTIME_WORKER: runtime.binding,
+          log: logs.sink,
         },
       );
 
@@ -1077,12 +1082,7 @@ describe("Lab Worker routes", () => {
   it("delegates run-level Runtime Controller close for a Lab Run", async () => {
     const database = createTestLabD1Database();
 
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const stops: unknown[] = [];
 
@@ -1175,12 +1175,7 @@ describe("Lab Worker routes", () => {
   it("forwards browser presence heartbeats to the Runtime Controller", async () => {
     const database = createTestLabD1Database();
 
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const reports: unknown[] = [];
 
@@ -1221,7 +1216,7 @@ describe("Lab Worker routes", () => {
 
   it("forwards media readiness for an existing Lab run and rejects invalid requests", async () => {
     const database = createTestLabD1Database();
-    const created = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
     const forwarded: string[] = [];
 
     const runtime = fakeRuntime({
@@ -1291,12 +1286,7 @@ describe("Lab Worker routes", () => {
   it("rejects Lab presence heartbeats without an explicit media state", async () => {
     const database = createTestLabD1Database();
 
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const runtime = fakeRuntime();
 
@@ -1354,6 +1344,7 @@ describe("Lab Worker routes", () => {
             checkConversationInput: notRunning,
             startLabRun: notRunning,
           }).binding,
+          log: logs.sink,
         },
       );
 
@@ -1434,6 +1425,7 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
+          log: logs.sink,
         },
       );
 
@@ -1468,12 +1460,7 @@ describe("Lab Worker routes", () => {
     const statements: string[] = [];
     const database = createTestLabD1Database({ beforeRun: ({ sql }) => void statements.push(sql) });
 
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const stream = [
       sse("session.connected", { runId: created.runId, sessionId: "rtc_provider_call" }),

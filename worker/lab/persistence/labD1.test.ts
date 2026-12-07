@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { heldClock } from "../../providers/openaiRealtime/testing/heldClock.ts";
 import { runLab } from "../testing/labDatabase.ts";
 
 import {
@@ -22,9 +23,11 @@ import type {
 
 let database: TestD1DatabaseHandle;
 
+/** The identifier a Run is allocated under when its Start names no attempt. */
+const mintRunId = () => "00000000-0000-4000-8000-000000000001";
+
 beforeEach(() => {
   database = createTestLabD1Database();
-  vi.spyOn(crypto, "randomUUID").mockReturnValue("00000000-0000-4000-8000-000000000001");
 });
 
 function interleaveAfterSnapshotWrite(
@@ -69,7 +72,6 @@ function interleaveAfterSnapshotWrite(
 }
 
 afterEach(() => {
-  vi.restoreAllMocks();
   database.close();
 });
 
@@ -131,7 +133,7 @@ describe("Lab D1 persistence", () => {
   });
 
   it("retains selected model and output cap, and keeps each turn as delivered, a repeat of it recognised and a changed field refused", async () => {
-    const run = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
+    const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
     await runLab(
       database.d1,
       recordLabRunSettings({
@@ -176,7 +178,7 @@ describe("Lab D1 persistence", () => {
   });
 
   it("keeps setup-failure persistence out of current transcript state", async () => {
-    const run = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
+    const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const snapshot = await createRuntimeTranscriptSnapshot(1, {
       turns: [{ role: "participant", text: "The Runtime is already active." }],
@@ -197,12 +199,7 @@ describe("Lab D1 persistence", () => {
   });
 
   it("reports the actual Lab snapshot winner when a higher revision races the receipt", async () => {
-    const run = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     const first = await createRuntimeTranscriptSnapshot(1, {
       turns: [{ role: "participant", text: "First." }],
@@ -245,10 +242,7 @@ describe("Lab D1 persistence", () => {
     await expect(
       runLab(
         database.d1,
-        createLabRun({
-          promptProvenance,
-          now: () => 1_700_000_000_000,
-        }),
+        heldClock(1_700_000_000_000).provide(createLabRun({ promptProvenance, mintRunId })),
       ),
     ).resolves.toEqual({
       runId: "lab_00000000-0000-4000-8000-000000000001",
@@ -319,12 +313,7 @@ describe("Lab D1 persistence", () => {
   });
 
   it("preserves historical ended Lab Runs without an end reason", async () => {
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     await database.d1
       .prepare("UPDATE lab_runs SET ended_at = ?, outcome = ? WHERE run_id = ?")
@@ -353,12 +342,7 @@ describe("Lab D1 persistence", () => {
   });
 
   it("preserves malformed-row failures at each Lab persistence ingress", async () => {
-    const created = await runLab(
-      database.d1,
-      createLabRun({
-        now: () => 1_700_000_000_000,
-      }),
-    );
+    const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
     await database.d1
       .prepare("UPDATE lab_runs SET started_at = ? WHERE run_id = ?")

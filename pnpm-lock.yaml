@@ -54,9 +54,6 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.6
         version: 4.1.6(effect@4.1.6)(redis@6.4.0)
-      '@effect/sql-d1':
-        specifier: 4.1.6
-        version: 4.1.6(effect@4.1.6)
       '@effect/tsgo':
         specifier: 0.67.4
         version: 0.67.4

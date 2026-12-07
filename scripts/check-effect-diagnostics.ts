@@ -47,7 +47,7 @@ export const effectRulesOff = {
     "Workers, browsers, tests and scripts mint identifiers with the platform's crypto.randomUUID.",
   "effecttsgo/crypto-random-uuid-in-effect":
     "Runtime, Lab Worker and stack test harness Effect code mints identifiers with the " +
-    "platform's crypto.randomUUID (6 places); moving them to Effect's Random is a separate change.",
+    "platform's crypto.randomUUID (3 places); moving them to Effect's Random is a separate change.",
   "effecttsgo/deterministic-keys":
     "Service identifiers follow the repository's <area>/<Name> scheme, not the " +
     "file-path scheme this rule derives (17 identifiers).",
@@ -386,17 +386,38 @@ export const effectEdges: readonly EffectEdge[] = [
     crossings: ["promise"],
     reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",
   },
+  {
+    file: "worker/lab/labApi.ts",
+    within: "pageAsset",
+    crossings: ["promise"],
+    reason: "The page's built files: the Workers assets binding's fetch is a promise API.",
+  },
+  {
+    file: "worker/lab/routes/labRuntime.ts",
+    within: "forwardMediaAttachment",
+    crossings: ["promise"],
+    reason:
+      "A Run's media WebSocket upgrade: RPC cannot carry a socket, so it is forwarded to " +
+      "Runtime over its service binding's fetch, a promise API.",
+  },
+  {
+    file: "worker/lab/persistence/labTranscriptDigest.ts",
+    crossings: ["promise"],
+    reason:
+      "Lab's transcript digests: the platform's WebCrypto digest (crypto.subtle) is a " +
+      "promise API, as it is for the Run's own (hostedRun.ts).",
+  },
 ];
 
 /** What a finding of these checks is: an unseen clock read, or one kind of crossing. */
 export type EffectFinding = "clock" | EffectCrossing;
 
 /**
- * A finding frozen untouched until its triage (#38): code that broke these checks when their
- * scope grew to the Lab Worker's code. Each freeze names a declaration (`Class.member`, or the
- * outermost function or variable around the finding), the kind of finding and exactly how many
- * the declaration makes. A declaration that makes more fails, and so does one that makes fewer:
- * lower the count, and remove the freeze at 0.
+ * A finding frozen untouched until its triage: code that broke these checks when their scope
+ * grew. Each freeze names a declaration (`Class.member`, or the outermost function or variable
+ * around the finding), the kind of finding and exactly how many the declaration makes. A
+ * declaration that makes more fails, and so does one that makes fewer: lower the count, and
+ * remove the freeze at 0. A new freeze needs the maintainer's review.
  */
 export type EffectFreeze = Readonly<{
   file: string;
@@ -405,52 +426,12 @@ export type EffectFreeze = Readonly<{
   count: number;
 }>;
 
-/** The frozen findings, all in the Lab Worker's code. */
-export const effectFreezes: readonly EffectFreeze[] = [
-  { file: "worker/lab.ts", within: "run", finding: "launch", count: 1 },
-  { file: "worker/lab/labApi.ts", within: "otherwise", finding: "promise", count: 1 },
-  { file: "worker/lab/labDeliveries.ts", within: "labDeliveries", finding: "promise", count: 1 },
-  {
-    file: "worker/lab/labRuntimeClient.ts",
-    within: "callLabRuntime",
-    finding: "launch",
-    count: 1,
-  },
-  {
-    file: "worker/lab/labRuntimeClient.ts",
-    within: "requestLabRequiredStop",
-    finding: "promise",
-    count: 1,
-  },
-  { file: "worker/lab/persistence/labD1.ts", within: "createLabRun", finding: "clock", count: 1 },
-  { file: "worker/lab/persistence/labD1.ts", within: "createLabRun", finding: "promise", count: 1 },
-  {
-    file: "worker/lab/persistence/labD1.ts",
-    within: "persistLabRunTranscriptSnapshot",
-    finding: "promise",
-    count: 1,
-  },
-  { file: "worker/lab/routes/labRuntime.ts", within: "askRuntime", finding: "promise", count: 1 },
-  {
-    file: "worker/lab/routes/labRuntime.ts",
-    within: "readLabRunStartup",
-    finding: "promise",
-    count: 1,
-  },
-  { file: "worker/lab/routes/labRuntime.ts", within: "startLabRun", finding: "promise", count: 2 },
-  {
-    file: "worker/lab/routes/labRuntime.ts",
-    within: "attachLabRunMedia",
-    finding: "promise",
-    count: 1,
-  },
-  {
-    file: "worker/lab/routes/labRuntime.ts",
-    within: "requestLabStartupWake",
-    finding: "promise",
-    count: 1,
-  },
-];
+/**
+ * The frozen findings: none. The Lab Worker's, frozen when these checks' scope grew to its code
+ * (#34), were resolved in #51: its code stays in Effect, and its native promises cross at its
+ * listed edges.
+ */
+export const effectFreezes: readonly EffectFreeze[] = [];
 
 type Located = Readonly<{ file: string; line: number; within: string; finding: EffectFinding }>;
 
@@ -686,6 +667,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `Effect checks passed: the lint policy names all ${shippedEffectRules.length} ` +
       "@effect/tsgo rules; Runtime and Lab Worker code reads no unseen clock and crosses into " +
-      "Effect only at its listed edges, apart from its frozen findings.",
+      `Effect only at its listed edges${effectFreezes.length === 0 ? "" : ", apart from its frozen findings"}.`,
   );
 }

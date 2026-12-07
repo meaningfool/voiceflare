@@ -32,6 +32,7 @@ import {
   HostGate,
   HostPlatform,
   type HostEnvironment,
+  type HostState,
 } from "./services.ts";
 import { RunStore } from "./store.ts";
 
@@ -66,7 +67,7 @@ export const localHostLayers: HostLayers = { diagnosticLog: RunDiagnosticLog.rea
  * Runtime's entry declares on the executions it plugs in (`declaration.ts`).
  */
 export function hostLayer(
-  ctx: DurableObjectState,
+  ctx: HostState,
   env: HostEnvironment,
   declaration: RuntimeDeclaration,
   layers: HostLayers = {},

@@ -45,7 +45,6 @@
     "@alchemy.run/cloudflare-runtime": "2.0.0-beta.87",
     "@alchemy.run/test": "2.0.0-beta.87",
     "@effect/platform-node": "4.1.6",
-    "@effect/sql-d1": "4.1.6",
     "@effect/tsgo": "0.67.4",
     "@effect/vitest": "4.1.6",
     "@interfere/landmines": "0.4.0",

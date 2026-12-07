@@ -3,7 +3,7 @@
 // RPC methods for Lab (worker/shared/contracts/runtime.ts). The API decodes each body
 // (worker/lab/labRequests.ts). Runtime's answers, its refusals included, are relayed as Runtime gave
 // them; a Run's media WebSocket stays an HTTP upgrade, forwarded over the binding.
-import { Clock, Data, Exit, Option, Result, Schema } from "effect";
+import { Cause, Clock, Data, Exit, Option, Result, Schema } from "effect";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -20,6 +20,7 @@ import type {
   RuntimeConnectionResult,
 } from "../../shared/contracts/runtimeConnection.ts";
 import { redactSecrets, safeString } from "../../shared/http.ts";
+import { consoleLog } from "../../shared/structuredLog.ts";
 import {
   createLabRun,
   labRunExists,
@@ -43,7 +44,7 @@ import {
   type RunEventsQuery,
   type RunStopRequest,
 } from "../../shared/contracts/runtime.ts";
-import type { LabEnvironmentCapabilities } from "../types.ts";
+import { LabStartupDeadlineUnavailable, type LabEnvironmentCapabilities } from "../types.ts";
 import { completeEmptyRuntimeUsage } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { persistLabTerminalResult } from "../persistence/labTerminalResults.ts";
 import {
@@ -143,13 +144,6 @@ export const requireRuntime = (env: LabEnvironmentCapabilities) =>
     ? Effect.fail(runtimeWorkerUnavailable("missing_binding"))
     : Effect.succeed(env.RUNTIME_WORKER);
 
-/** One of Runtime's methods for Lab, answered, refused or unanswered. */
-const askRuntime = <Value>(
-  runtime: LabRuntimeBinding,
-  operation: Parameters<typeof callLabRuntime<Value>>[1],
-  deadlineAt?: number,
-) => Effect.promise(() => callLabRuntime(runtime, operation, deadlineAt));
-
 /** A Run's startup, as the page polls it. */
 export const readLabRunStartup = (env: LabEnvironmentCapabilities, param: string) =>
   Effect.gen(function* () {
@@ -159,7 +153,7 @@ export const readLabRunStartup = (env: LabEnvironmentCapabilities, param: string
     const state = yield* Effect.orDie(statements(resolveOverdueLabStartup(runId, now)));
 
     if (state === null) return yield* refused(404, { error: "lab_run_not_found" });
-    yield* Effect.promise(() => wakeLabStartupDeadline(env, runId));
+    yield* Effect.orDie(wakeLabStartupDeadline(env, runId));
 
     return yield* labJson(env, toLabStartupDisposition(state));
   });
@@ -171,7 +165,7 @@ export const readLabRuntimeHealth = (env: LabEnvironmentCapabilities) =>
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.checkHealth()),
+      yield* callLabRuntime(runtime, (methods) => methods.checkHealth()),
     );
   });
 
@@ -182,7 +176,7 @@ export const listLabConversationSelections = (env: LabEnvironmentCapabilities) =
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.listConversationSelections()),
+      yield* callLabRuntime(runtime, (methods) => methods.listConversationSelections()),
     );
   });
 
@@ -199,7 +193,7 @@ export const continueLabRunConnection = (
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.continueConnection(runId, exchange)),
+      yield* callLabRuntime(runtime, (methods) => methods.continueConnection(runId, exchange)),
     );
   });
 
@@ -235,18 +229,22 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     const ranRefused = (status: number, body: LabRouteRefused["body"]) =>
       refused(status, body, labRunHeaders(labRun));
 
-    const armed = yield* Effect.result(
-      Effect.tryPromise({
-        try: () => armLabStartupDeadline(env, runId, expiresAt),
-        catch: (error) => (error instanceof Error ? error.message : "startup_deadline_unavailable"),
-      }),
-    );
+    const armed = yield* Effect.exit(armLabStartupDeadline(env, runId, expiresAt));
 
-    if (Result.isFailure(armed)) {
-      logLabSetupFailure({
+    // An object that refuses, or a call that does not reach it, fails or dies: either way the Run
+    // has no deadline.
+    if (Exit.isFailure(armed)) {
+      const error = Cause.squash(armed.cause);
+
+      yield* logLabSetupFailure(env, {
         runId,
         failureKind: "runtime_worker_unavailable",
-        errorText: armed.failure,
+        errorText:
+          error instanceof LabStartupDeadlineUnavailable
+            ? error.reason
+            : error instanceof Error
+              ? error.message
+              : "startup_deadline_unavailable",
         code: "startup_deadline_unavailable",
       });
       yield* recordRuntimeFailedEnd(statements, runId);
@@ -255,7 +253,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     }
 
     if (env.RUNTIME_WORKER === undefined) {
-      logLabSetupFailure({
+      yield* logLabSetupFailure(env, {
         runId,
         failureKind: "runtime_worker_unavailable",
         errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
@@ -276,30 +274,20 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     } satisfies RuntimeDiagnosticsContext;
 
     const built = yield* Effect.result(
-      Effect.tryPromise({
-        try: () =>
-          buildRawInstructionsLabRuntimeStartRequest({
-            runId,
-            startedAt: labRun.startedAt,
-            profile: start.profile,
-            connection: start.connection,
-            selection: start.selection,
-            agentInput: start.agentInput,
-            reasoningEffort: start.reasoningEffort,
-            executionSettings: start.executionSettings,
-            interruption: start.interruption,
-            language: start.language,
-            startupExpiresAt: expiresAt,
-            diagnosticsContext,
-            checkInput: (check) => checkLabConversationInput(runtime, check, expiresAt),
-          }),
-        // Lab names a failure without a message by the request it could not build.
-        catch: (error) =>
-          error instanceof LabConversationInputCheckUnavailable
-            ? error
-            : new LabStartUnbuilt({
-                code: error instanceof Error ? error.message : "invalid_runtime_start_request",
-              }),
+      buildRawInstructionsLabRuntimeStartRequest({
+        runId,
+        startedAt: labRun.startedAt,
+        profile: start.profile,
+        connection: start.connection,
+        selection: start.selection,
+        agentInput: start.agentInput,
+        reasoningEffort: start.reasoningEffort,
+        executionSettings: start.executionSettings,
+        interruption: start.interruption,
+        language: start.language,
+        startupExpiresAt: expiresAt,
+        diagnosticsContext,
+        checkInput: (check) => checkLabConversationInput(runtime, check, expiresAt),
       }),
     );
 
@@ -307,7 +295,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       const error = built.failure;
 
       if (error instanceof LabConversationInputCheckUnavailable) {
-        logLabSetupFailure({
+        yield* logLabSetupFailure(env, {
           runId,
           failureKind: "runtime_worker_unavailable",
           errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
@@ -320,7 +308,12 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
 
       const code = error.code;
 
-      logLabSetupFailure({ runId, failureKind: "provider_signaling", errorText: code, code });
+      yield* logLabSetupFailure(env, {
+        runId,
+        failureKind: "provider_signaling",
+        errorText: code,
+        code,
+      });
       yield* recordRuntimeFailedEnd(statements, runId);
 
       // A combination Runtime cannot start is unavailable, as Runtime's Start answers it.
@@ -342,14 +335,14 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     )
       return yield* ranRefused(409, { error: "lab_startup_expired" });
 
-    const answer = yield* askRuntime(
+    const answer = yield* callLabRuntime(
       runtime,
       (methods) => methods.startLabRun(runtimeStartRequest),
       expiresAt,
     );
 
     if (answer.kind === "unanswered") {
-      logLabSetupFailure({
+      yield* logLabSetupFailure(env, {
         runId,
         failureKind: "runtime_worker_unavailable",
         errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
@@ -370,7 +363,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       if (summary !== null)
         yield* Effect.exit(statements(recordLabRunSettings({ runId, settingsSummary: summary })));
     } else {
-      logLabSetupFailure({
+      yield* logLabSetupFailure(env, {
         runId,
         failureKind: "provider_signaling",
         errorText: describeRuntimeRefusal(answer.refusal),
@@ -405,7 +398,7 @@ export const stopLabRun = (
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.stopRun(runId, stop)),
+      yield* callLabRuntime(runtime, (methods) => methods.stopRun(runId, stop)),
       runStopStatus,
     );
   });
@@ -426,23 +419,28 @@ export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string
     yield* requireLabRun(env, runId);
     const runtime = yield* requireRuntime(env);
 
-    const attached = yield* Effect.exit(
-      Effect.tryPromise(() =>
-        runtime.fetch(
-          // The binding routes by path alone; the request's own origin names no destination.
-          new Request(
-            new URL(`/_runtime/controllers/${encodeURIComponent(runId)}/attachment`, request.url),
-            { headers: request.headers },
-          ),
-        ),
-      ),
-    );
+    const attached = yield* Effect.exit(forwardMediaAttachment(runtime, runId, request));
 
     if (Exit.isFailure(attached))
       return yield* runtimeWorkerUnavailable("service_binding_fetch_failed");
 
     return HttpServerResponse.raw(attached.value, { status: attached.value.status });
   });
+
+/**
+ * Forwards a Run's media WebSocket upgrade to Runtime over its binding, whose `fetch` is the
+ * platform's promise: RPC cannot carry a socket.
+ */
+const forwardMediaAttachment = (runtime: LabRuntimeBinding, runId: string, request: Request) =>
+  Effect.tryPromise(() =>
+    runtime.fetch(
+      // The binding routes by path alone; the request's own origin names no destination.
+      new Request(
+        new URL(`/_runtime/controllers/${encodeURIComponent(runId)}/attachment`, request.url),
+        { headers: request.headers },
+      ),
+    ),
+  );
 
 /** The page's report that its Run's media is ready, which Runtime answers. */
 export const reportLabRunMediaReady = (env: LabEnvironmentCapabilities, param: string) =>
@@ -453,7 +451,7 @@ export const reportLabRunMediaReady = (env: LabEnvironmentCapabilities, param: s
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.reportMediaReady(runId)),
+      yield* callLabRuntime(runtime, (methods) => methods.reportMediaReady(runId)),
     );
   });
 
@@ -479,7 +477,7 @@ export const reportLabRunPresence = (
 
     return yield* relayRuntimeAnswer(
       env,
-      yield* askRuntime(runtime, (methods) => methods.reportPresence(runId, mediaPresent)),
+      yield* callLabRuntime(runtime, (methods) => methods.reportPresence(runId, mediaPresent)),
     );
   });
 
@@ -498,7 +496,7 @@ export const relayLabRunEvents = (env: LabEnvironmentCapabilities) =>
 
     if (sessionId !== null) query.sessionId = sessionId;
 
-    const answer = yield* askRuntime(runtime, (methods) => methods.openRunEvents(runId, query));
+    const answer = yield* callLabRuntime(runtime, (methods) => methods.openRunEvents(runId, query));
 
     if (answer.kind !== "answered") return yield* relayRuntimeAnswer(env, answer);
     const headers = yield* labCorsHeaders(env);
@@ -512,27 +510,28 @@ export const relayLabRunEvents = (env: LabEnvironmentCapabilities) =>
   });
 
 /** Arms the Run's startup deadline; Lab cannot start a Run without one. */
-async function armLabStartupDeadline(
+const armLabStartupDeadline = (
   env: LabEnvironmentCapabilities,
   runId: string,
   expiresAt: number,
-): Promise<void> {
-  if (env.LAB_STARTUP_DEADLINE === undefined) throw new Error("missing_startup_deadline");
-  await env.LAB_STARTUP_DEADLINE.arm(runId, expiresAt);
-}
+): Effect.Effect<void, LabStartupDeadlineUnavailable> =>
+  env.LAB_STARTUP_DEADLINE === undefined
+    ? Effect.fail(new LabStartupDeadlineUnavailable({ reason: "missing_startup_deadline" }))
+    : env.LAB_STARTUP_DEADLINE.arm(runId, expiresAt);
 
 /** Asks the Run's startup deadline to settle the Run's start now. */
-export async function wakeLabStartupDeadline(
+const wakeLabStartupDeadline = (
   env: LabEnvironmentCapabilities,
   runId: string,
-): Promise<void> {
-  if (env.LAB_STARTUP_DEADLINE === undefined) return;
-  await env.LAB_STARTUP_DEADLINE.wake(runId);
-}
+): Effect.Effect<void, LabStartupDeadlineUnavailable> =>
+  env.LAB_STARTUP_DEADLINE === undefined ? Effect.void : env.LAB_STARTUP_DEADLINE.wake(runId);
 
-/** The deadline owner sends the failed Start's required stop now; its schedule remains the fallback. */
+/**
+ * The deadline owner sends the failed Start's required stop now; its schedule remains the
+ * fallback, so a wake that fails, or dies, changes nothing here.
+ */
 const requestLabStartupWake = (env: LabEnvironmentCapabilities, runId: string) =>
-  Effect.promise(() => wakeLabStartupDeadline(env, runId).catch(() => undefined));
+  wakeLabStartupDeadline(env, runId).pipe(Effect.exit, Effect.asVoid);
 
 /** Records that the Run failed to start: its terminal result, or its end once Runtime may hold it. */
 const recordRuntimeFailedEnd = (statements: LabStatementsRunner, runId: string) =>
@@ -658,13 +657,15 @@ function settingsSummaryOf(
 
 /**
  * Lab's structured log line for a Start it could not set up, with the Run and the reason: one JSON
- * object on the error stream, which Workers Logs keeps. Lab records no diagnostics of its own.
+ * object on the error stream, which Workers Logs keeps (`worker/shared/structuredLog.ts`), or on
+ * the log a test gives Lab. Lab records no diagnostics of its own.
  */
-function logLabSetupFailure(
+const logLabSetupFailure = (
+  env: LabEnvironmentCapabilities,
   failure: Readonly<{ runId: string; failureKind: string; errorText: string; code: string }>,
-): void {
-  console.error(
-    JSON.stringify({
+) =>
+  Effect.sync(() =>
+    (env.log ?? consoleLog).error({
       event: "lab_setup_failed",
       runId: failure.runId,
       failureKind: failure.failureKind,
@@ -673,7 +674,6 @@ function logLabSetupFailure(
       service: "voiceflare-lab",
     }),
   );
-}
 
 /** Runtime's refusal as the log names it: its error and message, or its status. */
 function describeRuntimeRefusal(refusal: LabRuntimeRefusal): string {
@@ -709,10 +709,10 @@ function isFiniteTimestamp<Value>(value: Value): value is Value & number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Runtime could not answer the check of a Start's input: the Start fails as unreachable. */
 /** A Start Lab could not build for Runtime, named by the reason it failed. */
 class LabStartUnbuilt extends Data.TaggedError("LabStartUnbuilt")<{ readonly code: string }> {}
 
+/** Runtime could not answer the check of a Start's input: the Start fails as unreachable. */
 class LabConversationInputCheckUnavailable extends Data.TaggedError(
   "LabConversationInputCheckUnavailable",
 )<{ readonly reason: LabRuntimeUnanswered }> {}
@@ -723,46 +723,54 @@ class LabConversationInputCheckUnavailable extends Data.TaggedError(
  */
 const labRejectedConversationInput = "The boundary schema rejected the input";
 
+/** Why a Start Lab could not build failed: its input, or Runtime unreachable for its check. */
+type LabStartBuildFailure = LabStartUnbuilt | LabConversationInputCheckUnavailable;
+
 /**
  * Asks Runtime's catalog whether the selected Conversation accepts the input, and its execution
- * the settings, before any Run starts. A refusal throws the code Lab answers with; an
- * unreachable Runtime throws `LabConversationInputCheckUnavailable`.
+ * the settings, before any Run starts. A refusal fails with the code Lab answers with; an
+ * unreachable Runtime fails with `LabConversationInputCheckUnavailable`.
  */
-async function checkLabConversationInput(
+const checkLabConversationInput = (
   runtime: LabRuntimeBinding,
   check: ConversationInputCheck,
   expiresAt: number,
-): Promise<void> {
-  const answer = await callLabRuntime(
-    runtime,
-    (methods) => methods.checkConversationInput(check),
-    expiresAt,
-  );
+): Effect.Effect<void, LabStartBuildFailure> =>
+  Effect.gen(function* () {
+    const answer = yield* callLabRuntime(
+      runtime,
+      (methods) => methods.checkConversationInput(check),
+      expiresAt,
+    );
 
-  if (answer.kind === "answered") return;
+    if (answer.kind === "answered") return;
 
-  if (answer.kind === "unanswered")
-    throw new LabConversationInputCheckUnavailable({ reason: answer.reason });
+    if (answer.kind === "unanswered")
+      return yield* new LabConversationInputCheckUnavailable({ reason: answer.reason });
 
-  // Runtime refuses input it cannot accept with 400 and its code; any other refusal means the
-  // check itself could not be made.
-  let verdict: ReturnType<typeof decodeConversationInputRefusal>;
+    // Runtime refuses input it cannot accept with 400 and its code; any other refusal means the
+    // check itself could not be made.
+    const unchecked = new LabConversationInputCheckUnavailable({
+      reason: "service_binding_unavailable",
+    });
 
-  try {
-    if (answer.refusal.status !== 400) throw new Error("conversation_input_check_failed");
-    verdict = decodeConversationInputRefusal({ error: answer.refusal.error });
-  } catch {
-    throw new LabConversationInputCheckUnavailable({ reason: "service_binding_unavailable" });
-  }
+    if (answer.refusal.status !== 400) return yield* unchecked;
+    const { error } = answer.refusal;
 
-  throw new Error(
-    verdict === "invalid_conversation_input" ? labRejectedConversationInput : verdict,
-  );
-}
+    const verdict = yield* Effect.try({
+      try: () => decodeConversationInputRefusal({ error }),
+      catch: () => unchecked,
+    });
+
+    return yield* new LabStartUnbuilt({
+      code: verdict === "invalid_conversation_input" ? labRejectedConversationInput : verdict,
+    });
+  });
 
 const decodeJson = Schema.decodeUnknownOption(Schema.MutableJson);
 
-async function buildRawInstructionsLabRuntimeStartRequest({
+/** Lab's Start for Runtime, once Runtime's catalog accepted its input, or why it failed. */
+function buildRawInstructionsLabRuntimeStartRequest({
   runId,
   startedAt,
   profile,
@@ -792,55 +800,55 @@ async function buildRawInstructionsLabRuntimeStartRequest({
   language: unknown;
   startupExpiresAt: number;
   diagnosticsContext: RuntimeDiagnosticsContext;
-  checkInput: (check: ConversationInputCheck) => Promise<void>;
-}>): Promise<RuntimeStartRequest> {
-  const realtime = selected.execution.id === "realtime" && selected.execution.version === 1;
-  // The page's execution settings belong to the selected execution, which reads them. A Realtime
-  // Start without settings takes Lab's Realtime defaults; any other Start without settings
-  // carries none.
-  const settings = requestedSettings ?? (realtime ? defaultLabRealtimeSettings : undefined);
-  const executionSettings = settings === undefined ? undefined : decodeJson(settings);
+  checkInput: (check: ConversationInputCheck) => Effect.Effect<void, LabStartBuildFailure>;
+}>): Effect.Effect<RuntimeStartRequest, LabStartBuildFailure> {
+  return Effect.gen(function* () {
+    const realtime = selected.execution.id === "realtime" && selected.execution.version === 1;
+    // The page's execution settings belong to the selected execution, which reads them. A
+    // Realtime Start without settings takes Lab's Realtime defaults; any other Start without
+    // settings carries none.
+    const settings = requestedSettings ?? (realtime ? defaultLabRealtimeSettings : undefined);
+    const executionSettings = settings === undefined ? undefined : decodeJson(settings);
 
-  if (executionSettings !== undefined && Option.isNone(executionSettings))
-    throw new Error("invalid_runtime_start_request");
-  const settingsValue = executionSettings === undefined ? undefined : executionSettings.value;
+    if (executionSettings !== undefined && Option.isNone(executionSettings))
+      return yield* new LabStartUnbuilt({ code: "invalid_runtime_start_request" });
+    const settingsValue = executionSettings === undefined ? undefined : executionSettings.value;
 
-  // Runtime's catalog decides whether the selection exists and accepts this input, and the
-  // selected execution whether it can prepare these settings, before Lab dispatches its Start.
-  await checkInput(
-    settingsValue === undefined
-      ? { selection: selected, agentInput }
-      : { selection: selected, agentInput, executionSettings: settingsValue },
-  );
-  const execution = { agentInput };
+    // Runtime's catalog decides whether the selection exists and accepts this input, and the
+    // selected execution whether it can prepare these settings, before Lab dispatches its Start.
+    yield* checkInput(
+      settingsValue === undefined
+        ? { selection: selected, agentInput }
+        : { selection: selected, agentInput, executionSettings: settingsValue },
+    );
+    const execution = { agentInput };
 
-  const runtimeStartCandidate: RawInstructionsRuntimeStartCandidate = {
-    runId,
-    createdAt: startedAt,
-    selection: selected,
-    profile,
-    connection,
-    startupExpiresAt,
-    execution,
-    deliveryTarget: { integration: "lab", context: { runId } },
-    diagnosticsContext,
-  };
+    const runtimeStartCandidate: RawInstructionsRuntimeStartCandidate = {
+      runId,
+      createdAt: startedAt,
+      selection: selected,
+      profile,
+      connection,
+      startupExpiresAt,
+      execution,
+      deliveryTarget: { integration: "lab", context: { runId } },
+      diagnosticsContext,
+    };
 
-  if (reasoningEffort !== undefined) {
-    runtimeStartCandidate.reasoningEffort = reasoningEffort;
-  }
+    if (reasoningEffort !== undefined) {
+      runtimeStartCandidate.reasoningEffort = reasoningEffort;
+    }
 
-  if (settingsValue !== undefined) runtimeStartCandidate.executionSettings = settingsValue;
+    if (settingsValue !== undefined) runtimeStartCandidate.executionSettings = settingsValue;
 
-  if (interruption !== undefined) runtimeStartCandidate.interruption = interruption;
+    if (interruption !== undefined) runtimeStartCandidate.interruption = interruption;
 
-  if (language !== undefined) runtimeStartCandidate.language = language;
+    if (language !== undefined) runtimeStartCandidate.language = language;
 
-  const parsed = parseRuntimeStartRequest(runtimeStartCandidate);
+    const parsed = parseRuntimeStartRequest(runtimeStartCandidate);
 
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
+    if (!parsed.ok) return yield* new LabStartUnbuilt({ code: parsed.error });
 
-  return parsed.value;
+    return parsed.value;
+  });
 }
