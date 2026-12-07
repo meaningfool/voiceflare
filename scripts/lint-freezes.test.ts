@@ -113,11 +113,6 @@ const frozen: readonly Freeze[] = [
     file: "stack/system.harness.test.ts",
     hits: 1,
   },
-  {
-    rule: "test-policy/no-weak-negative-assertion",
-    file: "worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts",
-    hits: 1,
-  },
   // A module-relative file URL's `pathname` used as a file path.
   { rule: "test-policy/no-url-pathname-path", file: "stack/lab.ts", hits: 1 },
   { rule: "test-policy/no-url-pathname-path", file: "stack/vitest.config.ts", hits: 1 },
