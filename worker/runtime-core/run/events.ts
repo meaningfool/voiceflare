@@ -66,7 +66,7 @@ export const routeKeys = [
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Compile-time proof that the list above names exactly the route keys. */
-export const routeKeysAreComplete = true satisfies Same<RouteKey, (typeof routeKeys)[number]>;
+void (true satisfies Same<RouteKey, (typeof routeKeys)[number]>);
 
 /** An event's route key: its row depends on the timer's owner and type (D26). */
 export function routeKeyOf(event: RunEvent): RouteKey {

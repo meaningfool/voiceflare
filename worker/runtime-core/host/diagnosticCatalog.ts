@@ -283,10 +283,7 @@ export type DiagnosticKind = keyof typeof diagnosticCatalog;
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 /** Compile-time proof that the catalog lists exactly the kinds whose payloads are declared. */
-export const catalogListsEveryPayload = true satisfies Same<
-  DiagnosticKind,
-  keyof DiagnosticSchemas
->;
+void (true satisfies Same<DiagnosticKind, keyof DiagnosticSchemas>);
 
 /** The payload a record of `Kind` carries, as its schema accepts it. */
 export type DiagnosticPayload<Kind extends DiagnosticKind> = DiagnosticSchemas[Kind]["Type"];

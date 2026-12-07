@@ -135,10 +135,7 @@ type DesignKey<Kind> = Kind extends "time_limit"
     : Kind;
 
 /** The events the route table sends to the Design are exactly those the Design API declares. */
-export const designHearsWhatTheTableSays = true satisfies Same<
-  DesignHeardKey,
-  DesignKey<DesignEvent["kind"]>
->;
+void (true satisfies Same<DesignHeardKey, DesignKey<DesignEvent["kind"]>>);
 
 type LifecycleKey<Event> =
   Event extends Readonly<{ kind: "timer_fired" }>
@@ -148,10 +145,7 @@ type LifecycleKey<Event> =
       : never;
 
 /** The events the route table sends to the Lifecycle are exactly those it declares. */
-export const lifecycleHearsWhatTheTableSays = true satisfies Same<
-  LifecycleHeardKey,
-  LifecycleKey<LifecycleEvent>
->;
+void (true satisfies Same<LifecycleHeardKey, LifecycleKey<LifecycleEvent>>);
 
 /** Takes the next entry from the inbox at `now` and runs one pass for it, or returns null. */
 export function runNextPass<Raw, Command>(
