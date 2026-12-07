@@ -18,7 +18,10 @@ type SelectFieldOption = {
   disabled?: boolean;
 };
 
-/** A Lab run setting: a select named by its control name, mirrored by a native select. */
+/**
+ * A Lab run setting: a select whose trigger carries its name (`data-lab-run-setting`) and whose
+ * options carry their values (`data-lab-setting-option`).
+ */
 export function LabSelectField({
   className,
   disabled,
@@ -72,22 +75,6 @@ export function LabSelectField({
           </SelectGroup>
         </SelectContent>
       </Select>
-      <select
-        aria-hidden="true"
-        className="live-select-native-mirror"
-        disabled={disabled}
-        name={name}
-        onChange={(event) => onValueChange(event.currentTarget.value)}
-        tabIndex={-1}
-        value={value ?? ""}
-      >
-        {options.length === 0 ? <option value="">{placeholder}</option> : null}
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </option>
-        ))}
-      </select>
     </Field>
   );
 }

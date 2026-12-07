@@ -31,7 +31,7 @@ export const LabPrompt = Schema.Struct({
 });
 
 /** A Run Lab created for the page. */
-export const CreatedLabRun = Schema.Struct({ runId: Schema.String, startedAt: Schema.Finite });
+const CreatedLabRun = Schema.Struct({ runId: Schema.String, startedAt: Schema.Finite });
 
 export const LabRunEndOutcome = Schema.Literals(["ended", "failed"]);
 
