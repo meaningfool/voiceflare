@@ -965,14 +965,7 @@
             }
           }
         ],
-        "landmines/no-flake-masking": [
-          "error",
-          {
-            "allow": {
-              "worker/runtime-core/run/histories.test.ts": 7
-            }
-          }
-        ]
+        "landmines/no-flake-masking": "error"
       }
     },
     {

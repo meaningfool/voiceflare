@@ -46,43 +46,36 @@ function fedOverPairings(generated?: Parameters<typeof fedVariants>[2]) {
 it.effect(
   "D12 · R8 · over generated histories on every design and execution, every Run has one outcome and one end reason from the delivered lists, set once and kept, and every delivery carries them",
   () => holds("D12 · R8"),
-  15_000,
 );
 
 it.effect(
   "D23 · over generated histories on every design and execution, the phase only moves forward through starting, live, closing, ending, ended and delivered",
   () => holds("D23"),
-  15_000,
 );
 
 it.effect(
   "D14 · D21 · over generated histories on every design and execution, a restart is handled first and ends the Run, as runtime_failed unless closing had set the reason, and no decided step runs after it",
   () => holds("D14 · D21"),
-  15_000,
 );
 
 it.effect(
   "X4 · Realtime · over generated histories on every design, every tool call while live or closing is answered before the next reply",
   () => holds("X4"),
-  15_000,
 );
 
 it.effect(
   "D26 · over generated histories on every design and execution, at most one Lifecycle timer of each type is armed, and its id is its type",
   () => holds("D26"),
-  15_000,
 );
 
 it.effect(
   "R2 · over generated histories on every design and execution, a pass that changed stored state writes it once, before its commands; one that did not writes nothing",
   () => holds("R2"),
-  15_000,
 );
 
 it.effect(
   "D27 · over generated histories on every design and execution, the frozen result is delivered unchanged and settles as delivered, blocked or expired within 30 s",
   () => holds("D27"),
-  15_000,
 );
 
 it.effect(
