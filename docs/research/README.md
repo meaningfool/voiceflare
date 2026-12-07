@@ -1,14 +1,22 @@
 # Research
 
-Dated research notes carried over from [EventPulse](https://github.com/meaningfool/eventpulse),
-where voiceflare's runtime was first built. They are read-only history: each records what was
-found, compared or proposed on its date, about the code of that time. They are not live
-specifications, and nobody keeps them up to date. What holds now is in the code, in
-[the invariants](../invariants.md) and in [the plans](../plans/).
+Dated research notes — voiceflare's own audits and notes carried over from
+[EventPulse](https://github.com/meaningfool/eventpulse), where voiceflare's runtime was first
+built. They are read-only history: each records what was found, compared or proposed on its date,
+about the code of that time. They are not live specifications, and nobody keeps them up to date.
+What holds now is in the code, in [the invariants](../invariants.md) and in
+[the plans](../plans/).
 
-Each file is copied verbatim. Its relative links point into EventPulse's tree (its plans, other
-research and code) and may not resolve here; follow them in EventPulse at the revision named under
-[Sources](#sources).
+The EventPulse files are copied verbatim. Their relative links point into EventPulse's tree (its
+plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
+named under [Sources](#sources).
+
+## Testing strategy (2026-12-07)
+
+- [testing-strategy-audit-2026-12-07.md](testing-strategy-audit-2026-12-07.md): baseline audit of
+  voiceflare's test suite and guardrails on `main` at `03e6382` (post-PR #28 and PR #29), ahead of
+  Milestone 2. Records the five systemic failure classes observed, tool prioritization, and the
+  three-phase execution roadmap under [#30](https://github.com/meaningfool/voiceflare/issues/30).
 
 ## Structuring conversation logic (2026-12-01)
 
@@ -49,6 +57,8 @@ research and code) and may not resolve here; follow them in EventPulse at the re
 
 ## Sources
 
+- `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
+  [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come
   from EventPulse pull request [#1372](https://github.com/meaningfool/eventpulse/pull/1372), branch
   `claude/beautiful-lovelace-wj9unc` at
