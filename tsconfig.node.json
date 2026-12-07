@@ -15,7 +15,6 @@
     "worker/shared/testing/localPlatform.ts",
     "worker/shared/persistence/runDiagnosticsD1.ts",
     "worker/shared/http.ts",
-    "worker/runtime/toolCallRecord.ts",
     "worker/shared/contracts/gateTestOptions.ts",
     "worker/shared/contracts/runtimeTerminalResult.ts",
     "worker/shared/contracts/conversationRecords.ts",

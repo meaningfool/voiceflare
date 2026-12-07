@@ -9,6 +9,12 @@
     "tsBuildInfoFile": "../node_modules/.cache/voiceflare-tsc/runtime.tsbuildinfo",
     "types": ["node"]
   },
+  // The build-gated Realtime stand-in, which runtimeLocalConfiguration.ts imports, and the test
+  // driver it builds on: the only test code Runtime's project holds (`pnpm architecture:check`).
+  "files": [
+    "providers/openaiRealtime/testing/standInDriver.ts",
+    "providers/openaiRealtime/testing/testDriver.ts"
+  ],
   "include": [
     "runtime-core/**/*.ts",
     "providers/**/*.ts",
@@ -27,7 +33,6 @@
     "../stack/stages.ts",
     "runtimeWorker.ts",
     "runtimeLocalConfiguration.ts",
-    "runtimeLocalInterviewScript.ts",
     "runtimeHostDelivery.ts",
     "runtime/**/*.ts",
     "shared/**/*.ts",
@@ -39,6 +44,7 @@
     "runtime-core/**/*.testing.ts",
     "runtime-core/**/*.typecheck.ts",
     "providers/**/*.test.ts",
+    "providers/**/testing/**/*.ts",
     "runtime/**/*.test.ts",
     "runtime/testing/**/*.ts",
     "runtime/cloudflareWorkersTestShim.ts",

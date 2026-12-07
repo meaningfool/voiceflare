@@ -1,15 +1,18 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { basename, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
+import { effectEdges } from "../scripts/check-effect-diagnostics.ts";
 import { describeStack } from "../stack/description.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const javascriptExtensions = new Set([".cjs", ".js", ".jsx", ".mjs"]);
 const ignoredDirectories = new Set([".astro", "dist", "dist-cc", "node_modules"]);
 const ignoredJavaScriptRoots = new Set(["worker/generated"]);
-const expectErrorContractPaths = new Set(["worker/runtime/openaiRealtimeDriver.test.ts"]);
+// Files besides the `*.typecheck.ts` compile contracts that may expect an explained type error.
+const expectErrorContractPaths = new Set<string>();
 const typePolicyFixtureDirectory = resolve(repositoryRoot, "tooling/type-policy-fixtures");
 const lintTypePolicyFixtureDirectory = resolve(typePolicyFixtureDirectory, "lint");
 
@@ -46,8 +49,31 @@ export const typeScriptFoundation: TypeScriptFoundation = {
   workerCompatibility: stackCompatibility,
 };
 
+/**
+ * The TypeScript projects of what ships, the Lab page and the two Workers, each with the test code
+ * it may resolve.
+ */
+const productionProjects: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["tsconfig.browser.json", new Set<string>()],
+  // The build-gated Realtime stand-in: worker/runtimeLocalConfiguration.ts imports it and selects
+  // it only on a local build's LOCAL_REALTIME_STAND_IN constant. It builds on the test driver.
+  [
+    "worker/tsconfig.runtime.json",
+    new Set([
+      "worker/providers/openaiRealtime/testing/standInDriver.ts",
+      "worker/providers/openaiRealtime/testing/testDriver.ts",
+    ]),
+  ],
+  ["worker/tsconfig.lab.json", new Set<string>()],
+]);
+
+/** Test code: test and spec files, the test folders and the test helpers' `testing/` folders. */
+const testCodePath = /(?:^|\/)(?:test|tests|testing)\/|\.(?:test|testing|spec|pw)\.[cm]?[jt]sx?$/u;
+
 export async function checkTypeScriptFoundation(foundation: TypeScriptFoundation): Promise<void> {
   await checkNoMaintainedJavaScript(foundation.maintainedRoots);
+  await checkConfiguredPathsExist(foundation.maintainedRoots);
+  checkProductionProjectsResolveNoTestCode(productionProjects);
   await checkWorkerRuntimeAlignment(await foundation.workerCompatibility());
   await checkTypePolicyFixtures();
   await checkAuthorTypeScriptPolicy(foundation);
@@ -57,6 +83,173 @@ export async function checkTypeScriptFoundation(foundation: TypeScriptFoundation
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await checkTypeScriptFoundation(typeScriptFoundation);
+}
+
+/**
+ * Every path a TypeScript project names without a wildcard (`include`, `exclude`, `files`,
+ * `references`), and every file the checks list (`expectErrorContractPaths`, `effectEdges`),
+ * exists: a stale entry names a file that moved or was deleted.
+ */
+async function checkConfiguredPathsExist(maintainedRoots: readonly string[]): Promise<void> {
+  const missing: string[] = [];
+
+  for (const project of await collectTypeScriptProjects(maintainedRoots)) {
+    for (const { key, path } of configuredPaths(project)) {
+      if (!existsSync(resolve(repositoryRoot, dirname(project), path))) {
+        missing.push(`${project} ${key}: ${path}`);
+      }
+    }
+  }
+
+  for (const path of expectErrorContractPaths) {
+    if (!existsSync(resolve(repositoryRoot, path))) {
+      missing.push(`tooling/check-typescript-foundation.ts expectErrorContractPaths: ${path}`);
+    }
+  }
+
+  for (const { file } of effectEdges) {
+    if (!existsSync(resolve(repositoryRoot, file))) {
+      missing.push(`scripts/check-effect-diagnostics.ts effectEdges: ${file}`);
+    }
+  }
+
+  assert(
+    missing.length === 0,
+    `Configured paths must exist; correct or remove each stale entry:\n${formatPaths(missing)}`,
+  );
+}
+
+/** The TypeScript projects (`tsconfig*.json`) at the checkout's root and in its source roots. */
+async function collectTypeScriptProjects(maintainedRoots: readonly string[]): Promise<string[]> {
+  const rootProjects = (await readdir(repositoryRoot, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && isTypeScriptProjectPath(entry.name))
+    .map((entry) => entry.name);
+
+  const nestedProjects = await Promise.all(
+    maintainedRoots.map((root) => collectTypeScriptProjectsIn(resolve(repositoryRoot, root))),
+  );
+
+  return [...rootProjects, ...nestedProjects.flat()].sort();
+}
+
+async function collectTypeScriptProjectsIn(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const paths: string[] = [];
+
+  for (const entry of entries) {
+    const absolutePath = resolve(directory, entry.name);
+
+    if (entry.isDirectory()) {
+      if (!ignoredDirectories.has(entry.name)) {
+        paths.push(...(await collectTypeScriptProjectsIn(absolutePath)));
+      }
+
+      continue;
+    }
+
+    if (entry.isFile() && isTypeScriptProjectPath(entry.name)) {
+      paths.push(relative(repositoryRoot, absolutePath));
+    }
+  }
+
+  return paths;
+}
+
+function isTypeScriptProjectPath(name: string): boolean {
+  return /^tsconfig(?:\..+)?\.json$/u.test(name);
+}
+
+type ConfiguredPath = Readonly<{ key: string; path: string }>;
+
+/** The paths a project names without a wildcard, each relative to the project's folder. */
+function configuredPaths(project: string): ConfiguredPath[] {
+  const read = ts.readConfigFile(resolve(repositoryRoot, project), (path) => ts.sys.readFile(path));
+  const fields: unknown = read.config;
+
+  assert(
+    read.error === undefined && typeof fields === "object" && fields !== null,
+    `${project} must be a readable TypeScript configuration.`,
+  );
+
+  const field = (key: string): unknown[] => {
+    const value: unknown = key in fields ? Reflect.get(fields, key) : undefined;
+
+    return Array.isArray(value) ? value : [];
+  };
+
+  const paths = (key: string): ConfiguredPath[] =>
+    field(key).flatMap((path) => (typeof path === "string" ? [{ key, path }] : []));
+
+  const references = field("references").flatMap((reference) =>
+    typeof reference === "object" &&
+    reference !== null &&
+    "path" in reference &&
+    typeof reference.path === "string"
+      ? [{ key: "references", path: reference.path }]
+      : [],
+  );
+
+  return [...paths("include"), ...paths("exclude"), ...paths("files"), ...references].filter(
+    ({ path }) => !/[*?[{]/u.test(path),
+  );
+}
+
+/**
+ * What ships typechecks without test code: the program of each production project, its included
+ * files and every file they import, holds no test file or test helper but those it may resolve.
+ */
+function checkProductionProjectsResolveNoTestCode(
+  projects: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
+  const violations: string[] = [];
+
+  for (const [project, allowed] of projects) {
+    const resolved = resolvedProjectFiles(project);
+
+    for (const path of resolved) {
+      if (testCodePath.test(path) && !allowed.has(path)) {
+        violations.push(`${project} resolves ${path}`);
+      }
+    }
+
+    for (const path of allowed) {
+      if (!resolved.includes(path)) {
+        violations.push(
+          `${project} may resolve ${path}, but no longer does; remove it from the list`,
+        );
+      }
+    }
+  }
+
+  assert(
+    violations.length === 0,
+    `Production TypeScript projects must not resolve test code; exclude it from the project or stop importing it:\n${formatPaths(violations)}`,
+  );
+}
+
+/** The checkout's files in a project's program: its root files and every file they import. */
+function resolvedProjectFiles(project: string): string[] {
+  const failures: ts.Diagnostic[] = [];
+
+  const parsed = ts.getParsedCommandLineOfConfigFile(resolve(repositoryRoot, project), undefined, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+      failures.push(diagnostic);
+    },
+  });
+
+  assert(
+    parsed !== undefined && failures.length === 0 && parsed.errors.length === 0,
+    `${project} must be a readable TypeScript configuration.`,
+  );
+
+  const program = ts.createProgram({ rootNames: parsed.fileNames, options: parsed.options });
+
+  return program
+    .getSourceFiles()
+    .map((source) => relative(repositoryRoot, source.fileName))
+    .filter((path) => !path.startsWith("..") && !path.split("/").includes("node_modules"))
+    .sort();
 }
 
 async function checkNoMaintainedJavaScript(maintainedRoots: readonly string[]): Promise<void> {
