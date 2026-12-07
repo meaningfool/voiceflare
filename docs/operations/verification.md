@@ -3,11 +3,12 @@
 What checks voiceflare has, what each one covers, and when it runs. Setting up and running the
 stack on your machine is in [local development](local-dev.md).
 
-| Check            | Command               | Provider key     | Cost | On GitHub                             |
-| ---------------- | --------------------- | ---------------- | ---- | ------------------------------------- |
-| Keyless checks   | `pnpm check`          | none             | free | every pull request into `main`        |
-| Lab smoke test   | `pnpm test:lab-smoke` | none             | free | every pull request into `main`        |
-| Live voice suite | `pnpm test:voice`     | `OPENAI_API_KEY` | paid | started by hand, on a reviewed commit |
+| Check            | Command               | Provider key       | Cost | On GitHub                             |
+| ---------------- | --------------------- | ------------------ | ---- | ------------------------------------- |
+| Keyless checks   | `pnpm check`          | none               | free | every pull request into `main`        |
+| Lab smoke test   | `pnpm test:lab-smoke` | none               | free | every pull request into `main`        |
+| Live voice suite | `pnpm test:voice`     | `OPENAI_API_KEY`   | paid | started by hand, on a reviewed commit |
+| Semantic lint    | `pnpm lint:semantic`  | `TYPESAFE_API_KEY` | paid | never                                 |
 
 ## `pnpm check`
 
@@ -172,6 +173,26 @@ provider key, and checks that:
 It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
 voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
+
+## Semantic lint
+
+`pnpm lint:semantic` (`scripts/lint-semantic.ts`) lints the TypeScript files a branch changes with
+plain-English rules that [TypeSafe Jev](https://typesafe.ai) answers, through
+[oxlint-plugin-jev](https://www.npmjs.com/package/oxlint-plugin-jev) and its own configuration,
+`.oxlintrc.semantic.json`. Its five rules ask whether production UI renders a hidden element only
+for tests, whether production code keeps a test-only hook or export alive, and whether a test
+neutralizes the condition it checks, mirrors the implementation, or mocks internal collaborators
+or platform boundaries with ad-hoc fakes. Its findings are warnings: it advises, it gates nothing.
+
+**It is paid**: every file it lints is a request to Jev, with `TYPESAFE_API_KEY` from the
+environment. Nothing runs it: neither `pnpm check`, nor the commit hook, nor the Checks workflow,
+and `pnpm lint` never reads its configuration. With no argument it lints the `.ts` and `.tsx`
+files changed since the merge base with `origin/main` (`--base <ref>` names another); files given
+as arguments are linted instead, never a directory. It fails, rather than passing silently, when
+the key is missing or Jev cannot be reached.
+
+Its benchmark on 13 known files is in the
+[spike report](../research/spike-oxlint-plugin-jev-2026-12-07.md).
 
 ## Checks on GitHub
 

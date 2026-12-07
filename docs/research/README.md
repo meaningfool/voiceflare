@@ -17,6 +17,11 @@ named under [Sources](#sources).
   voiceflare's test suite and guardrails on `main` at `03e6382` (post-PR #28 and PR #29), ahead of
   Milestone 2. Records the five systemic failure classes observed, tool prioritization, and the
   three-phase execution roadmap under [#30](https://github.com/meaningfool/voiceflare/issues/30).
+- [spike-oxlint-plugin-jev-2026-12-07.md](spike-oxlint-plugin-jev-2026-12-07.md): the
+  [#36](https://github.com/meaningfool/voiceflare/issues/36) spike, a benchmark of semantic lint
+  rules answered by TypeSafe Jev (oxlint-plugin-jev) on 13 known-bad and known-good files at
+  `c8a857e`: its confusion matrix, latency, repeatability and the `DROP` recommendation for
+  Checkpoint #1 ([#38](https://github.com/meaningfool/voiceflare/issues/38)).
 
 ## Structuring conversation logic (2026-12-01)
 
@@ -59,6 +64,8 @@ named under [Sources](#sources).
 
 - `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
   [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
+- `spike-oxlint-plugin-jev-2026-12-07.md` was written in voiceflare for
+  [#36](https://github.com/meaningfool/voiceflare/issues/36) against `main` at `c8a857e`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come
   from EventPulse pull request [#1372](https://github.com/meaningfool/eventpulse/pull/1372), branch
   `claude/beautiful-lovelace-wj9unc` at
