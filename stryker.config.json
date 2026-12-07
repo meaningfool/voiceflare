@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "plugins": ["./node_modules/@stryker-mutator/vitest-runner/dist/src/index.js"],
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vite.config.ts", "related": false },
+  "coverageAnalysis": "perTest",
+  "tsconfigFile": "no-tsconfig-rewrite",
+  "mutate": [
+    "tests/voice/checks.ts",
+    "worker/runtime-core/lifecycle/*.ts",
+    "!worker/runtime-core/lifecycle/*.test.ts"
+  ],
+  "testFiles": [
+    "tests/voice/checks.test.ts",
+    "worker/runtime-core/lifecycle/*.test.ts",
+    "worker/runtime-core/run/histories.test.ts"
+  ],
+  "concurrency": 3,
+  "timeoutMS": 10000,
+  "timeoutFactor": 2,
+  "dryRunTimeoutMinutes": 2,
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "ignorePatterns": [".alchemy", ".wrangler", "dist", "test-results", "docs", "reports"],
+  "reporters": ["clear-text", "progress", "json", "html"],
+  "clearTextReporter": { "allowColor": false, "logTests": false, "reportTests": false },
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "htmlReporter": { "fileName": "reports/mutation/mutation.html" }
+}

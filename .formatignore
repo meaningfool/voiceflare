@@ -13,5 +13,7 @@ node_modules
 .wrangler
 dist
 test-results
+/.stryker-tmp
+/reports
 worker/generated
 pnpm-lock.yaml
