@@ -63,13 +63,6 @@ const frozen: readonly Freeze[] = [
     hits: 1,
   },
   { rule: "vitest/expect-expect", file: "worker/runtimeTranscriptIdentity.test.ts", hits: 1 },
-  // Async assertions that are not awaited (Vitest).
-  {
-    rule: "vitest/valid-expect",
-    file: "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts",
-    hits: 2,
-  },
-  { rule: "vitest/valid-expect", file: "src/browser/conversationSession.test.ts", hits: 2 },
   // Code bundled from esbuild's `stdin.contents`, which no checker reads (tools/oxlint/test-policy/).
   {
     rule: "test-policy/no-inline-bundle-source",

@@ -1131,10 +1131,8 @@
     },
     {
       "files": ["src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts"],
-      "plugins": ["vitest"],
       "rules": {
-        "landmines/no-test-doubles": "off",
-        "vitest/valid-expect": "off"
+        "landmines/no-test-doubles": "off"
       }
     },
     {
@@ -1145,10 +1143,8 @@
     },
     {
       "files": ["src/browser/conversationSession.test.ts"],
-      "plugins": ["vitest"],
       "rules": {
-        "landmines/no-test-doubles": "off",
-        "vitest/valid-expect": "off"
+        "landmines/no-test-doubles": "off"
       }
     },
     {
