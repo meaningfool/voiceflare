@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -160,21 +159,6 @@ export function runOwning(owned: OwnedProcesses, work: () => Promise<number>): v
 
     await finish(code);
   })();
-}
-
-/** A free loopback port, for a check's own Lab. */
-export async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-
-  if (address === null || typeof address === "string") throw new Error("No free port");
-
-  return address.port;
 }
 
 /** The exit code of the process serving a Worker, once it has exited. */

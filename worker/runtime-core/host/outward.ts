@@ -25,7 +25,7 @@ import type { DeliveredResult } from "../record/result.ts";
  * the Runtime's live state, ending and completion. Diagnostics never go on the stream; the Run's
  * log keeps them (`diagnosticLog.ts`).
  */
-export const liveEventNames = [
+const liveEventNames = [
   "session.provider_event",
   "session.connected",
   "session.control_sent",
@@ -185,7 +185,7 @@ export function failedCompletion(runId: string): Completion {
 type ControllerPhase = "starting" | "live" | "closing" | "ending" | "ended";
 
 /** The Run's phase (D23); a delivered Run is still `ended`, whose `callback` says it was delivered. */
-export function controllerPhase(lifecycle: LifecycleState): ControllerPhase {
+function controllerPhase(lifecycle: LifecycleState): ControllerPhase {
   return lifecycle.phase === "delivered" ? "ended" : lifecycle.phase;
 }
 

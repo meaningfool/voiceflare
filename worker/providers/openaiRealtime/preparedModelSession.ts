@@ -1,5 +1,4 @@
 import {
-  isReasoningEffort,
   realtimeExecutionSettingsSchema,
   runtimeReasoningEffortValues,
   type RealtimeExecutionSettings,
@@ -28,27 +27,23 @@ const decodeRequestedSettings = Schema.decodeUnknownOption(
   { onExcessProperty: "error" },
 );
 
-export const REASONING_EFFORTS = runtimeReasoningEffortValues;
-
-export { isReasoningEffort };
-
 export type ReasoningEffort = RuntimeReasoningEffort;
 
-export type OutputModality = "audio" | "text";
+type OutputModality = "audio" | "text";
 
-export type PreparedInstructions = Readonly<{
+type PreparedInstructions = Readonly<{
   kind: "literal";
   text: string;
 }>;
 
-export type PreparedTool = Readonly<{
+type PreparedTool = Readonly<{
   type: "function";
   name: string;
   description: string;
   parameters: Readonly<Record<string, unknown>>;
 }>;
 
-export type PreparedToolChoice =
+type PreparedToolChoice =
   | "auto"
   | "none"
   | Readonly<{
@@ -56,7 +51,7 @@ export type PreparedToolChoice =
       name: string;
     }>;
 
-export type PreparedInputAudio = Readonly<{
+type PreparedInputAudio = Readonly<{
   noiseReduction: Readonly<{
     type: string;
   }>;
@@ -73,7 +68,7 @@ export type PreparedInputAudio = Readonly<{
   }>;
 }>;
 
-export type PreparedOutputAudio = Readonly<{
+type PreparedOutputAudio = Readonly<{
   voice: string;
   speed: number;
 }>;
@@ -135,10 +130,10 @@ type MutablePreparedModelSessionSummary = {
 };
 
 /** The settings a session event or configuration reports, as the Runtime's records keep them. */
-export type ProviderRealtimeSessionSummary = ObservedSession;
+type ProviderRealtimeSessionSummary = ObservedSession;
 
-export const REALTIME_MODEL = "gpt-realtime-2.1";
-export const TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe";
+const REALTIME_MODEL = "gpt-realtime-2.1";
+const TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe";
 const VOICE = "marin";
 const INPUT_NOISE_REDUCTION_TYPE = "far_field";
 const SEMANTIC_VAD_EAGERNESS = "low";
@@ -228,7 +223,7 @@ interface ProviderRealtimeSessionEventSummarizer {
   (event: unknown): ProviderRealtimeSessionSummary | null;
 }
 
-export function selectInterviewModels(): RealtimeUsageModels {
+function selectInterviewModels(): RealtimeUsageModels {
   return { speechToSpeech: REALTIME_MODEL, speechToText: TRANSCRIPTION_MODEL };
 }
 
@@ -284,7 +279,7 @@ export function prepareRealtimeSettings(
   };
 }
 
-export function prepareTurnDetection(
+function prepareTurnDetection(
   settings: Pick<RealtimeExecutionSettings, "semanticVadEagerness"> | undefined,
 ): PreparedInputAudio["turnDetection"] {
   return {

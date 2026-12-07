@@ -15,7 +15,7 @@ import type { StopCause } from "../lifecycle/endReasons.ts";
 import type { DeliveryAnswer, FiredLifecycleTimer } from "../lifecycle/lifecycle.ts";
 import { lifecycleTimerTags, type LifecycleTimerTag } from "../lifecycle/timers.ts";
 
-export type BrowserEvent =
+type BrowserEvent =
   | Readonly<{ source: "browser"; kind: "browser_audio_ready" }>
   /** A Stop, with the end reason of the request that asked for it (D12). */
   | Readonly<{ source: "browser"; kind: "stop"; cause: StopCause }>
@@ -28,12 +28,12 @@ export type FiredDesignTimer = Readonly<{ id: string; owner: "design"; body: unk
 export type FiredPerformerTimer = PerformerTimerValue & Readonly<{ owner: "performer" }>;
 
 /** A timer as its owner set it: an id, the owner and a body of the owner's type (D26). */
-export type FiredTimer = FiredLifecycleTimer | FiredDesignTimer | FiredPerformerTimer;
+type FiredTimer = FiredLifecycleTimer | FiredDesignTimer | FiredPerformerTimer;
 
 /** The one clock's one kind of event (R11, D26). */
 export type ClockEvent = Readonly<{ source: "clock"; kind: "timer_fired"; timer: FiredTimer }>;
 
-export type RuntimeEvent =
+type RuntimeEvent =
   /** The delivery driver's answer for the attempt it names (D27). */
   | (Readonly<{ source: "runtime"; kind: "delivery_outcome" }> & DeliveryAnswer)
   | Readonly<{ source: "runtime"; kind: "restart" }>;
@@ -51,7 +51,7 @@ export type RouteKey =
   | `timer_fired:lifecycle:${LifecycleTimerTag}`;
 
 /** Every route key, as data, so the route table can be checked against it. */
-export const routeKeys = [
+const routeKeys = [
   ...driverEventKinds,
   "browser_audio_ready",
   "stop",

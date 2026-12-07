@@ -15,7 +15,7 @@ import { Clock, Effect } from "effect";
  */
 
 /** The time left before `deadlineAt` at `now`, by the rule above; zero once it has passed. */
-export function millisecondsUntil(deadlineAt: number, now: number): number {
+function millisecondsUntil(deadlineAt: number, now: number): number {
   return Math.max(0, Math.ceil(deadlineAt - now));
 }
 

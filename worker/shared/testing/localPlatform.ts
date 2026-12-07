@@ -38,13 +38,13 @@ import { join } from "node:path";
 import WebSocket from "ws";
 
 /** A Worker's module: its path in the bundle, its kind and its source. */
-export type PlatformModule = Module;
+type PlatformModule = Module;
 
 /** A Node function answering a Worker's requests, as a Worker's `fetch` would. */
-export type FetchHandler = (request: Request) => Response | Promise<Response>;
+type FetchHandler = (request: Request) => Response | Promise<Response>;
 
 /** Another Worker of the platform, by name and entrypoint, or a Node function in its place. */
-export type ServiceTarget = string | Readonly<{ name: string; entrypoint?: string }> | FetchHandler;
+type ServiceTarget = string | Readonly<{ name: string; entrypoint?: string }> | FetchHandler;
 
 export type PlatformWorker = Readonly<{
   name: string;
@@ -76,14 +76,14 @@ export type PlatformOptions = Readonly<{
 }>;
 
 /** A Response, with the WebSocket a successful upgrade answered. */
-export type PlatformResponse = Response & { readonly webSocket: PlatformSocket | null };
+type PlatformResponse = Response & { readonly webSocket: PlatformSocket | null };
 
 /** The D1 surface test support reads and writes through (worker/shared/persistence). */
-export type PlatformD1 = Readonly<{
+type PlatformD1 = Readonly<{
   prepare(sql: string): PlatformStatement;
 }>;
 
-export type PlatformStatement = Readonly<{
+type PlatformStatement = Readonly<{
   bind(...values: unknown[]): PlatformStatement;
   run(): Promise<Readonly<{ success: boolean; meta: Readonly<Record<string, unknown>> }>>;
   all(): Promise<

@@ -99,28 +99,28 @@ import {
 } from "./timers.ts";
 
 /** The margin after the final output has played before the closing ends (D18, #1018). */
-export const marginMs = 2_000;
+const marginMs = 2_000;
 
 /** Ending's cutoff: the finalization allowance (D19). */
-export const endingCutoffMs = runtimeFinalizationAllowanceMs;
+const endingCutoffMs = runtimeFinalizationAllowanceMs;
 
 /** The execution connects within the start budget, counted from the Run's creation. */
-export const startingBudgetMs = applicationStartupBudgetMs;
+const startingBudgetMs = applicationStartupBudgetMs;
 
 /**
  * Browser audio is ready within the media deadline, counted from the execution's connection.
  */
-export const browserAudioDeadlineMs = 15_000;
+const browserAudioDeadlineMs = 15_000;
 
 /** The presence grace: how long the Run waits for the browser's next presence report. */
-export const presenceGraceMs = 15_000;
+const presenceGraceMs = 15_000;
 
 /**
  * The bounded delivery retries: the first retry waits 2 s, each next one twice as long, at most
  * 8 s.
  */
-export const deliveryRetryFirstMs = 2_000;
-export const deliveryRetryMaxMs = 8_000;
+const deliveryRetryFirstMs = 2_000;
+const deliveryRetryMaxMs = 8_000;
 
 /** Retries stop this long after the result froze: the result delivery grace. */
 export const deliveryLimitMs = resultDeliveryGraceMs;
@@ -134,7 +134,7 @@ export const closingOutputId = "run:closing";
 export type LifecycleLimits = Readonly<{ timeLimitMs: number; closingAllowanceMs: number }>;
 
 /** How delivering the frozen result stands: still trying, or how it stopped (D27). */
-export type Delivery = Readonly<{
+type Delivery = Readonly<{
   status: "pending" | "delivered" | "blocked" | "expired";
   attempts: number;
   frozenAt: number;
@@ -146,7 +146,7 @@ export type DeliveryOutcome = "delivered" | "temporary_failure" | "permanent_ref
 /** The delivery driver's answer for one attempt, which it names by its number (D27). */
 export type DeliveryAnswer = Readonly<{ attempt: number; outcome: DeliveryOutcome }>;
 
-export type End = Readonly<{
+type End = Readonly<{
   reason: RuntimeEndReason;
   outcome: RuntimeTerminalOutcome;
   cause: string;
@@ -161,7 +161,7 @@ export type End = Readonly<{
  * The output whose playback ends the closing; none when there is nothing left to hear.
  * `retainedReply` marks a reply left to finish rather than a farewell.
  */
-export type FinalOutput = Readonly<{
+type FinalOutput = Readonly<{
   outputId: string | null;
   played: boolean;
   retainedReply: boolean;
@@ -190,11 +190,11 @@ export type LifecycleState = Readonly<{
   endingAt: number | null;
 }>;
 
-export type LifecycleRequest =
+type LifecycleRequest =
   | Readonly<{ kind: "close"; farewell: Farewell }>
   | Readonly<{ kind: "fail"; cause: string }>;
 
-export type LifecycleProposal<M> =
+type LifecycleProposal<M> =
   | Readonly<{ kind: "moves"; moves: readonly M[] }>
   | Readonly<{ kind: "request"; request: LifecycleRequest }>;
 

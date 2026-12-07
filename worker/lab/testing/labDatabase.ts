@@ -6,7 +6,7 @@
 import { Effect, Layer, Stream } from "effect";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import { SqlClient, SqlError, Statement, type SqlConnection } from "effect/sql";
-import type { D1DatabaseCapability } from "../../shared/persistence/runDiagnosticsD1.ts";
+import type { D1DatabaseCapability } from "../../shared/testing/d1.ts";
 
 /**
  * One connection over a test database: each statement prepared, bound and read with `all()`, and a
@@ -50,7 +50,7 @@ const connectionOver = (d1: D1DatabaseCapability): SqlConnection.Connection => {
 };
 
 /** Effect SQL over a test database, as Lab's Worker reads its database. */
-export const testLabSql = (d1: D1DatabaseCapability) =>
+const testLabSql = (d1: D1DatabaseCapability) =>
   Layer.effect(
     SqlClient.SqlClient,
     SqlClient.make({

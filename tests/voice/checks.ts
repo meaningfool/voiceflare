@@ -33,7 +33,7 @@ export type Settlement = Readonly<{
   turns: readonly Turn[];
 }>;
 
-export type EndReason = "agent_requested_end" | "participant_stopped" | "timebox_reached";
+type EndReason = "agent_requested_end" | "participant_stopped" | "timebox_reached";
 
 /** A recorded answer: its text, its length and its measured phrases. */
 export type Clip = Readonly<{
@@ -76,14 +76,14 @@ export function activityOf(
 }
 
 /** Whether audio played at some moment from `from` to `to`. */
-export const playedDuring = (activity: Activity, from: number, to = Infinity) =>
+const playedDuring = (activity: Activity, from: number, to = Infinity) =>
   activity.some(({ start, end }) => start <= to && (end ?? Infinity) >= from);
 
 /**
  * The start of the first silence of at least `minimumMs` that begins from `from` to `to`, or null.
  * A silence after the last stretch lasts until `observedUntil`.
  */
-export function silenceStarting(
+function silenceStarting(
   activity: Activity,
   window: Readonly<{ from: number; to: number; minimumMs: number; observedUntil: number }>,
 ): number | null {
@@ -100,7 +100,7 @@ export function silenceStarting(
 }
 
 /** Text as speech recognition's words: lower case, without punctuation. */
-export function transcriptCharacters(text: string): string {
+function transcriptCharacters(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, "")
@@ -109,7 +109,7 @@ export function transcriptCharacters(text: string): string {
 }
 
 /** The share of `expected`'s words that `heard` contains, each word counted as often as it occurs. */
-export function wordRecall(expected: string, heard: string): number {
+function wordRecall(expected: string, heard: string): number {
   const words = transcriptCharacters(expected).split(" ").filter(Boolean);
   const available = new Map<string, number>();
 
@@ -133,7 +133,7 @@ export function wordRecall(expected: string, heard: string): number {
  * What a clip had said after `elapsedSeconds`: its whole phrases, then the words of the phrase in
  * progress in proportion to its progress.
  */
-export function spokenPrefix(clip: Clip, elapsedSeconds: number): string {
+function spokenPrefix(clip: Clip, elapsedSeconds: number): string {
   const parts: string[] = [];
 
   for (const segment of clip.segments) {
@@ -174,7 +174,7 @@ const counted = (turns: readonly Turn[]) =>
  * A clean settlement: Lab stored the Run as ended for `reason`, Runtime's result is completed for
  * it with a complete transcript, and Runtime's completion carries no warning.
  */
-export function settledCleanly(settled: Settlement, reason: EndReason): Check {
+function settledCleanly(settled: Settlement, reason: EndReason): Check {
   const { result, warnings } = settled;
 
   const ok =
@@ -205,7 +205,7 @@ export function settledCleanly(settled: Settlement, reason: EndReason): Check {
 }
 
 /** The participant's answer was heard and counted as a turn. */
-export function answerCounted(turns: readonly Turn[], answer: string): Check {
+function answerCounted(turns: readonly Turn[], answer: string): Check {
   const heard = counted(turns);
   const match = heard.find((turn) => wordRecall(answer, turn.text) >= 0.75);
 
@@ -218,7 +218,7 @@ export function answerCounted(turns: readonly Turn[], answer: string): Check {
 }
 
 /** No interviewer turn was cut. */
-export function nothingCut(turns: readonly Turn[]): Check {
+function nothingCut(turns: readonly Turn[]): Check {
   const cut = interviewer(turns).find((turn) => turn.cut);
 
   return cut === undefined
@@ -231,7 +231,7 @@ export function nothingCut(turns: readonly Turn[]): Check {
  * never announced one. A run with one closes with a closing output that says it, not cut, which the
  * page announced.
  */
-export function farewell(
+function farewell(
   observed: Readonly<{
     turns: readonly Turn[];
     farewell: string | null;
@@ -775,7 +775,7 @@ export type TrackTransition = Readonly<{
 }>;
 
 /** Whether the page's microphone was on, a track enabled and live, at a moment from `from` to `to`. */
-export function microphoneOnDuring(
+function microphoneOnDuring(
   transitions: readonly TrackTransition[],
   from: number,
   to: number,

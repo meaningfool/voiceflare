@@ -6,7 +6,7 @@ import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect, Predicate } from "effect";
 
 /** The fields of an application's refusal, as Lab's tagged error carries them. */
-export type DeliveryRefusal = { status: number; error?: string; receipt?: unknown };
+type DeliveryRefusal = { status: number; error?: string; receipt?: unknown };
 
 /** An application's tagged refusal, or the platform's failure to reach it. */
 type Failure = (DeliveryRefusal & Readonly<{ _tag: string }>) | RpcCallError;

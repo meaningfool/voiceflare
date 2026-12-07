@@ -14,7 +14,6 @@ import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";
 import type { RealtimeCommand, RealtimeRaw } from "./messages.ts";
 import {
-  defaultRealtimeSettings,
   handleOf,
   initialState,
   playbackOf,
@@ -43,7 +42,7 @@ export function realtimeExecution(
  * repeated speech start makes it ambiguous, and a side connection that closed unexpectedly or was
  * open when the Runtime restarted may have carried events the Run never received.
  */
-export const realtimeResultWarnings = [
+const realtimeResultWarnings = [
   "final_input_may_be_incomplete",
   "ambiguous_final_activity",
   "provider_observation_gap",
@@ -61,9 +60,6 @@ const closedWithPendingInput = "session_closed_with_pending_input";
  * played (#1154).
  */
 const closingLeaked = "post_end_output_leaked";
-
-/** Realtime with its default settings. */
-export const defaultRealtime = realtimeExecution(defaultRealtimeSettings);
 
 function performerOf(state: RealtimeState): Performer<RealtimeRaw, RealtimeCommand> {
   return {

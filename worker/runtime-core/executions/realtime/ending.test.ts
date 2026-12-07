@@ -22,8 +22,14 @@ import {
   type RealtimeSimulation,
 } from "../../run/realtime.testing.ts";
 import { fakeInput } from "../../run/scenario.testing.ts";
-import { closingInstruction } from "./closing.ts";
 import { readHandle } from "./handle.ts";
+
+/**
+ * The instruction the closing reply is given before its sentence, as approved on 2026-11-05
+ * (#1025): written out here, so that any change of the wording fails this test.
+ */
+const closingInstruction =
+  "Speak only the following closing message, verbatim. Do not add, omit, or rephrase any words. Do not ask a question, request confirmation, or call a tool.";
 
 /** Ending's drain checkpoint, 9 s after Ending started. */
 const drainCheckpointPeriodMs = 9_000;

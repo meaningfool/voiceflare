@@ -18,9 +18,9 @@ const performerTimer =
 
 const asTranslated = "as that event's row";
 
-export type TranslateCell = "driver's only" | "yes" | typeof performerTimer | "–";
+type TranslateCell = "driver's only" | "yes" | typeof performerTimer | "–";
 
-export type DesignCell =
+type DesignCell =
   | "yes"
   | "unless ignored (D9)"
   | "if offered and not cut"
@@ -28,14 +28,14 @@ export type DesignCell =
   | typeof asTranslated
   | "–";
 
-export type LifecycleCell =
+type LifecycleCell =
   | "goes live when all are in"
   | "applies the proposal"
   | "yes"
   | typeof asTranslated
   | "–";
 
-export type CarryOutCell =
+type CarryOutCell =
   | "releases the opening moves"
   | "automatic reply"
   | "cuts the output if interruption is allowed (X3)"
@@ -45,7 +45,7 @@ export type CarryOutCell =
   | typeof asTranslated
   | "–";
 
-export type RecordCell = "yes";
+type RecordCell = "yes";
 
 export type Route = Readonly<{
   event: string;
@@ -57,7 +57,7 @@ export type Route = Readonly<{
   record: RecordCell;
 }>;
 
-export const routeTable = [
+const routeTable = [
   {
     event: "Browser audio ready (browser); execution connected (driver)",
     keys: ["browser_audio_ready", "execution_connected"],

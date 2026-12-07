@@ -17,12 +17,10 @@ import type { EndingOperation } from "./directives.ts";
 import type { DriverEvent, EndingOutcome, Settlement } from "./events.ts";
 import type { SpeechMove } from "./moves.ts";
 import type {
-  CarryOut,
   CarryOutInput,
   CutOutput,
   Execution,
   Performer,
-  Translation,
   TranslateInput,
 } from "./performer.ts";
 import {
@@ -74,6 +72,11 @@ export type FakeCommand =
       attempt: number;
       handle: string | null;
     }>;
+
+/** What the fake's Performer answers a message with, and a pass's carry-out with. */
+type FakeTranslation = ReturnType<Performer<FakeRaw, FakeCommand>["translate"]>;
+
+type FakeCarryOut = ReturnType<Performer<FakeRaw, FakeCommand>["carryOut"]>;
 
 type FakeState = Readonly<{
   handle: string | null;
@@ -133,10 +136,7 @@ function stepOf(state: FakeState, outputId: string): string {
 
 // Translate
 
-function translate(
-  state: FakeState,
-  input: TranslateInput<FakeRaw>,
-): Translation<FakeRaw, FakeCommand> {
+function translate(state: FakeState, input: TranslateInput<FakeRaw>): FakeTranslation {
   if (input.kind === "timer")
     return {
       performer: performerOf(state),
@@ -340,7 +340,7 @@ type Work = Readonly<{
   cut: readonly CutOutput[];
 }>;
 
-function carryOut(state: FakeState, input: CarryOutInput): CarryOut<FakeRaw, FakeCommand> {
+function carryOut(state: FakeState, input: CarryOutInput): FakeCarryOut {
   // The event's own reaction first: an automatic reply starts from the view the provider already
   // has (X1). Then the Design's new view, so the outputs its moves create belong to the new step.
   const afterEvent = reactToEvent({ state, commands: [], cut: [] }, input);

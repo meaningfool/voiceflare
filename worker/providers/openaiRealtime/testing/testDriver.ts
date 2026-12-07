@@ -2,16 +2,32 @@ import { Data, Effect, Layer } from "effect";
 import {
   openAiRealtimeDriver,
   RealtimeDriver,
-  type ProviderCall,
-  type ProviderHangup,
   type ProviderWebSocket,
-  type RealtimeCallRequest,
   type RealtimeDriverLayer,
-  type RealtimeHangupRequest,
   type RealtimeProviderDriver,
   type RealtimeSidebandRequest,
 } from "../openaiRealtimeDriver.ts";
-import type { ProviderOutcome } from "../../../runtime/providerOutcomes.ts";
+
+/** The request of the driver's call creation, as `RealtimeProviderDriver` declares it. */
+export type RealtimeCallRequest = Parameters<RealtimeProviderDriver["createCall"]>[0];
+
+/** The request of the driver's hang-up, as `RealtimeProviderDriver` declares it. */
+export type RealtimeHangupRequest = Parameters<RealtimeProviderDriver["hangUp"]>[0];
+
+/** An event the provider's side connection hands its listeners. */
+export type ProviderSocketEvent = Parameters<
+  Parameters<ProviderWebSocket["addEventListener"]>[1]
+>[0];
+
+/** What the side connection reports of each attempt (`RealtimeSidebandRequest.observeAttempt`). */
+export type ProviderSidebandAttemptObservation = Parameters<
+  NonNullable<RealtimeSidebandRequest["observeAttempt"]>
+>[0];
+
+/** The outcome a driver operation answers with. */
+type Answer<Name extends keyof RealtimeProviderDriver> = Effect.Success<
+  ReturnType<RealtimeProviderDriver[Name]>
+>;
 
 /** A scripted provider operation's outcome: a promise, as a test writes it, or an Effect. */
 type Scripted<A> = Promise<A> | Effect.Effect<A>;
@@ -23,11 +39,11 @@ type Scripted<A> = Promise<A> | Effect.Effect<A>;
  */
 export type RealtimeDriverScript = Partial<
   Readonly<{
-    createCall(input: RealtimeCallRequest): Scripted<ProviderOutcome<ProviderCall>>;
+    createCall(input: RealtimeCallRequest): Scripted<Answer<"createCall">>;
     connectSideband(
       input: RealtimeSidebandRequest & Readonly<{ signal: AbortSignal }>,
-    ): Scripted<ProviderOutcome<ProviderWebSocket>>;
-    hangUp(input: RealtimeHangupRequest): Scripted<ProviderOutcome<ProviderHangup>>;
+    ): Scripted<Answer<"connectSideband">>;
+    hangUp(input: RealtimeHangupRequest): Scripted<Answer<"hangUp">>;
   }>
 >;
 
@@ -76,7 +92,7 @@ function scripted<A>(operation: () => Scripted<A>): Effect.Effect<A> {
 function scriptedConnection(
   connect: NonNullable<RealtimeDriverScript["connectSideband"]>,
   input: RealtimeSidebandRequest,
-): Effect.Effect<ProviderOutcome<ProviderWebSocket>> {
+): Effect.Effect<Answer<"connectSideband">> {
   return Effect.suspend(() => {
     const controller = new AbortController();
     const outcome = connect({ ...input, signal: controller.signal });

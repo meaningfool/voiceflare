@@ -6,7 +6,7 @@ import { Schema } from "effect";
  * An execution's own steps are its own diagnostics. Runtime
  * records each stage it reaches in the Run's log as `runtime.startup`.
  */
-export const startupStages = [
+const startupStages = [
   "browserStarted",
   "microphoneReady",
   "connectionInputReady",
@@ -26,9 +26,7 @@ export const startupStages = [
   "firstPresence",
 ] as const;
 
-export const startupStageSchema = Schema.Literals(startupStages);
-
-export type StartupStage = typeof startupStageSchema.Type;
+const startupStageSchema = Schema.Literals(startupStages);
 
 const timestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 

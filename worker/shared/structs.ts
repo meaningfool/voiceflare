@@ -36,7 +36,7 @@ export function serialized<S extends Schema.Top>(schema: S) {
  * An object's own fields, copied: an inherited field is not part of the copy, so it never
  * satisfies the contract the copy is then decoded with.
  */
-export const OwnFields = Schema.Record(Schema.String, Schema.Unknown);
+const OwnFields = Schema.Record(Schema.String, Schema.Unknown);
 
 /**
  * A struct read from an object's own fields only, as `JSON.parse` would have given them: an

@@ -8,7 +8,7 @@
  * Implements: D7
  */
 
-export type ToolOffer = Readonly<{ name: string; description: string }>;
+type ToolOffer = Readonly<{ name: string; description: string }>;
 
 export type View = Readonly<{
   stepLabel: string;

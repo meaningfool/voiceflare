@@ -7,9 +7,7 @@ const timestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const strict = { onExcessProperty: "error" } as const;
 
-export const applicationStartupStatuses = ["pending", "succeeded", "failed"] as const;
-
-export type ApplicationStartupStatus = (typeof applicationStartupStatuses)[number];
+const applicationStartupStatuses = ["pending", "succeeded", "failed"] as const;
 
 export const decodeRuntimeReadinessCallback = Schema.decodeUnknownSync(
   serialized(Schema.Struct({ runId, liveAt: timestamp })),

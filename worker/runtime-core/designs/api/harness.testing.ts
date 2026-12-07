@@ -16,20 +16,18 @@ import {
   type Design,
   type DesignEvent,
   type Frozen,
-  type Move,
-  type Proposal,
   type View,
 } from "./design.ts";
-import { proposalProblems } from "./proposal.ts";
+import { proposalProblems, type MoveOf, type ProposalOf } from "./proposal.ts";
 import { decodeStrictly } from "./strict.ts";
 
-export type HarnessStep<Timer> = Readonly<{
-  proposal: Proposal<Timer>;
+type HarnessStep<Timer> = Readonly<{
+  proposal: ProposalOf<MoveOf<Timer>>;
   view: View;
 }>;
 
 export interface DesignHarness<State, Timer> {
-  readonly opening: readonly Move<Timer>[];
+  readonly opening: readonly MoveOf<Timer>[];
   view(): View;
   state(): State;
   /** Hands the design one event; throws when its proposal or view would fault in a Run. */

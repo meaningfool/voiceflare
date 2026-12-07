@@ -6,7 +6,7 @@ import type {
 } from "../interviewClient";
 
 /** The Realtime client's interview: the shared config and the Realtime run settings. */
-export type LabRealtimeClientConfig = LabInterviewConfig & {
+type LabRealtimeClientConfig = LabInterviewConfig & {
   realtimeSettings?: LabRealtimeSettings;
 };
 

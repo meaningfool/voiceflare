@@ -32,8 +32,8 @@ import {
   type ProviderFailureOutcome,
 } from "../../runtime/providerOutcomes.ts";
 
-export const OPENAI_BASE = "https://api.openai.com/v1";
-export const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
+const OPENAI_BASE = "https://api.openai.com/v1";
+const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
 const SIDEBAND_MAX_ATTEMPTS = 38;
 const sidebandDeadlineFailure = { code: "sideband_connect_failed", retryable: false } as const;
 
@@ -51,18 +51,18 @@ class ProviderHeaderObservationDefect extends Data.TaggedError("ProviderHeaderOb
 }> {}
 
 /** Only rejected persistence at the identity facade is an expected handoff failure. */
-export class ProviderIdentityPersistenceError extends Data.TaggedError(
+class ProviderIdentityPersistenceError extends Data.TaggedError(
   "ProviderIdentityPersistenceError",
 )<{
   readonly cause: unknown;
   readonly message: string;
 }> {}
 
-export type ProviderCommandSocket = Readonly<{
+type ProviderCommandSocket = Readonly<{
   send(data: string): void;
 }>;
 
-export type ProviderSocketEvent = Readonly<{ data?: unknown; code?: number }>;
+type ProviderSocketEvent = Readonly<{ data?: unknown; code?: number }>;
 
 export type ProviderWebSocket = ProviderCommandSocket &
   Readonly<{
@@ -79,7 +79,7 @@ export type ProviderWebSocket = ProviderCommandSocket &
     close(code?: number, reason?: string): void;
   }>;
 
-export type ProviderCall = Readonly<{
+type ProviderCall = Readonly<{
   status: number;
   answerSdp: string;
   responseContentType: string | null;
@@ -88,7 +88,7 @@ export type ProviderCall = Readonly<{
   upstreamRequestId: string | null;
 }>;
 
-export type ProviderCallIdentity = Readonly<{
+type ProviderCallIdentity = Readonly<{
   status: number;
   responseContentType: string | null;
   sessionLocation: string | null;
@@ -96,7 +96,7 @@ export type ProviderCallIdentity = Readonly<{
   upstreamRequestId: string | null;
 }>;
 
-export type ProviderHangup = Readonly<{
+type ProviderHangup = Readonly<{
   status: number;
   upstreamRequestId: string | null;
 }>;
@@ -140,7 +140,7 @@ type ProviderSidebandAttempt = {
  * so it is persisted even when the caller stops waiting at `deadlineAt`; `retainCallIdentity`
  * receives that continuation, for the platform to keep until it settles.
  */
-export type RealtimeCallRequest = Readonly<{
+type RealtimeCallRequest = Readonly<{
   apiKey: string;
   sdp: string;
   session: PreparedModelSession;
@@ -149,7 +149,7 @@ export type RealtimeCallRequest = Readonly<{
   retainCallIdentity?: (task: Promise<void>) => void;
 }>;
 
-export type ProviderSidebandAttemptObservation =
+type ProviderSidebandAttemptObservation =
   | Readonly<{ kind: "started"; deadlineFailure: ProviderFailureOutcome }>
   | Readonly<{ kind: "failed"; failure: ProviderFailureOutcome }>;
 
@@ -169,7 +169,7 @@ export type RealtimeSidebandRequest = Readonly<{
 }>;
 
 /** The hang-up of one exact call, bounded by `timeoutMs` (8 s without it). */
-export type RealtimeHangupRequest = Readonly<{
+type RealtimeHangupRequest = Readonly<{
   apiKey: string;
   callId: string;
   timeoutMs?: number;
@@ -671,7 +671,7 @@ function connectSideband(
   });
 }
 
-export function getProviderCallId(sessionLocation: string | null): string | null {
+function getProviderCallId(sessionLocation: string | null): string | null {
   if (sessionLocation === null) {
     return null;
   }

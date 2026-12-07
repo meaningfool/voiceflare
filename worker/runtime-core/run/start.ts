@@ -28,7 +28,7 @@ export type StartSpec<State, Input, Timer, Raw, Command> = Readonly<{
   now: number;
 }>;
 
-export type Refusal = Readonly<{ kind: "refused"; cause: "input"; problems: readonly string[] }>;
+type Refusal = Readonly<{ kind: "refused"; cause: "input"; problems: readonly string[] }>;
 
 export type Started<Raw, Command> =
   | Refusal

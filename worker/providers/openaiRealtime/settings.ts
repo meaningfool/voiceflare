@@ -39,13 +39,3 @@ export const realtimeExecutionSettingsSchema = Schema.Struct({
 });
 
 export type RealtimeExecutionSettings = typeof realtimeExecutionSettingsSchema.Type;
-
-interface ReasoningEffortGuard {
-  (
-    value: unknown,
-  ): value is import("../../shared/contracts/runtimeStart.ts").RuntimeReasoningEffort;
-}
-
-export const isReasoningEffort: ReasoningEffortGuard = Schema.is(
-  Schema.Literals(runtimeReasoningEffortValues),
-);

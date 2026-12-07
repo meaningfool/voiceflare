@@ -15,11 +15,12 @@ import { persistLabTerminalResult, getLabTerminalResult } from "./labTerminalRes
 import { getLabStartupState } from "./labStartup.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
-import { createTestLabD1Database, type TestD1DatabaseHandle } from "../../shared/testing/d1.ts";
-import type {
-  D1DatabaseCapability,
-  D1PreparedStatementCapability,
-} from "../../shared/persistence/runDiagnosticsD1.ts";
+import {
+  createTestLabD1Database,
+  type D1DatabaseCapability,
+  type D1PreparedStatementCapability,
+  type TestD1DatabaseHandle,
+} from "../../shared/testing/d1.ts";
 
 let database: TestD1DatabaseHandle;
 

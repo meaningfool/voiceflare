@@ -70,7 +70,8 @@ import { runNextPass, type Act, type PassResult, type Run } from "../run/pass.ts
 import type { RecordFact, RecordInput } from "../record/record.ts";
 import { resumeAfterRestart } from "../run/start.ts";
 import { RunAlarm } from "./alarm.ts";
-import type { DiagnosticKind, DiagnosticPayload, FiledEntry } from "./diagnosticCatalog.ts";
+import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
+import type { FiledEntry } from "./hostDiagnostics.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { deliverResult, deliverSnapshot, type AttemptOutcome } from "./delivery.ts";
 import {
@@ -119,7 +120,7 @@ type BrowserEventEnvelope = {
 };
 
 /** One browser event, in its envelope. */
-export type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
+type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
 
 /**
  * A browser event's data as the stream carries it: every string in it, however deep, has its
@@ -330,7 +331,7 @@ const fingerprintOf = (text: string) =>
   );
 
 /**
- * What became of a tool call, in `runtime.tool_call_handled`'s terms (`diagnosticCatalog.ts`):
+ * What became of a tool call, in `runtime.tool_call_handled`'s terms (`hostDiagnostics.ts`):
  * heard by the interview, it moved it when its position changed, to another step or into the
  * closing, else it kept its position; a tool the call's reply was not offered was not accepted; a
  * call from a cut reply belongs to an earlier step; and outside the live interview it was not

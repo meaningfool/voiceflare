@@ -21,7 +21,7 @@ import { persistLabTerminalResult } from "./persistence/labTerminalResults.ts";
 export const stopRetryLimitMs = 10 * 60_000;
 
 /** The wait after an unanswered stop attempt: 10 s, doubling, at most 10 minutes. */
-export const stopRetryDelayMs = (attemptsBefore: number) =>
+const stopRetryDelayMs = (attemptsBefore: number) =>
   Math.min(stopRetryLimitMs, 10_000 * 2 ** Math.min(Math.max(0, Math.floor(attemptsBefore)), 6));
 
 /** One attempt at Runtime's required stop: its acknowledgement, or null without one. */

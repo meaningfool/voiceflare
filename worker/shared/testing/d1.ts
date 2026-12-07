@@ -2,12 +2,31 @@ import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { URL as NodeUrl } from "node:url";
 
-import type {
-  D1DatabaseCapability,
-  D1PreparedStatementCapability,
-  D1RowsResultCapability,
-  D1RunResultCapability,
-} from "../persistence/runDiagnosticsD1.ts";
+/**
+ * The D1 capabilities the test databases implement, which test support writes through. The
+ * Workers themselves read their databases through Effect SQL.
+ */
+type D1RunResultCapability = Readonly<{
+  success?: boolean;
+  meta?: Readonly<Record<string, unknown>>;
+}>;
+
+type D1RowsResultCapability = Readonly<{
+  results: readonly Readonly<Record<string, unknown>>[];
+  success?: boolean;
+  meta?: Readonly<Record<string, unknown>>;
+}>;
+
+export interface D1PreparedStatementCapability {
+  bind(...values: unknown[]): D1PreparedStatementCapability;
+  run(): Promise<D1RunResultCapability>;
+  all(): Promise<D1RowsResultCapability>;
+  first(): Promise<Readonly<Record<string, unknown>> | null>;
+}
+
+export interface D1DatabaseCapability {
+  prepare(query: string): D1PreparedStatementCapability;
+}
 
 type BeforeRun = (
   input: Readonly<{ params: readonly unknown[]; sql: string }>,
@@ -31,7 +50,7 @@ export function createTestLabD1Database(options: TestD1Options = {}): TestD1Data
 }
 
 /** The SQL of every migration in a folder, in the order D1 applies them. */
-export function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
+function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
   return readdirSync(directoryUrl)
     .filter((fileName) => fileName.endsWith(".sql"))
     .sort()
@@ -39,7 +58,7 @@ export function readMigrationSqlStatements(directoryUrl: NodeUrl): string[] {
 }
 
 /** An in-memory database with these migrations applied, behind the D1 capability. */
-export function createTestD1Database(
+function createTestD1Database(
   migrationSqlStatements: readonly string[],
   { beforeRun }: TestD1Options = {},
 ): TestD1DatabaseHandle {

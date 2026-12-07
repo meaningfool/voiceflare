@@ -10,18 +10,19 @@ import {
 } from "./lab/persistence/labD1.ts";
 import type { DeliveryAnswer } from "./runtime/testing/deliveryAnswer.ts";
 import { labCompletion, labTranscript } from "./lab/testing/labWorker.ts";
-import {
-  runtimeTranscriptUpdatedCallbackType,
-  type RuntimeTranscript,
-} from "./shared/runtimeControllerCallback.ts";
-import type { CompletedResult } from "./shared/contracts/runtimeTerminalResult.ts";
+import { runtimeTranscriptUpdatedCallbackType } from "./shared/runtimeControllerCallback.ts";
+import type { RuntimeTerminalResult } from "./shared/contracts/runtimeTerminalResult.ts";
 import {
   createRuntimeTranscriptSnapshot,
+  type RuntimeTranscript,
   type RuntimeTranscriptSnapshot,
 } from "./shared/runtimeTranscriptSnapshot.ts";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "./shared/testing/d1.ts";
 import { loose } from "./shared/testing/schemaReads.ts";
 import { heldClock } from "./providers/openaiRealtime/testing/heldClock.ts";
+
+/** The result of a Run that completed. */
+type CompletedResult = Extract<RuntimeTerminalResult, { outcome: "completed" }>;
 
 const labDatabases: TestD1DatabaseHandle[] = [];
 

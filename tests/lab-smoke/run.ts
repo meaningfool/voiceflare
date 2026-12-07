@@ -5,13 +5,8 @@
 // Arguments go to Playwright.
 import { fileURLToPath } from "node:url";
 import { buildLabPage, startStack } from "../../scripts/dev/lab.ts";
-import {
-  bin,
-  freePort,
-  OwnedProcesses,
-  runOwning,
-  waitForWorker,
-} from "../../scripts/dev/processes.ts";
+import { bin, OwnedProcesses, runOwning, waitForWorker } from "../../scripts/dev/processes.ts";
+import { freePort } from "../freePort.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const owned = new OwnedProcesses(root);

@@ -6,9 +6,7 @@
 // The Run controller's logical id is `INTERVIEW_RUNTIME_CONTROLLER` and its class name
 // `RunController`.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type * as Alchemy from "alchemy";
 import type * as Effect from "effect/Effect";
-import type * as Layer from "effect/Layer";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { RuntimeRefused, type LabRuntimeMethods } from "./shared/contracts/runtime.ts";
@@ -19,7 +17,7 @@ import { RuntimeRefused, type LabRuntimeMethods } from "./shared/contracts/runti
  * implement and call (`worker/runtimeHost.ts`); this module names them alone, so the projects that
  * read the class do not compile the host.
  */
-export type RunControllerMethodName =
+type RunControllerMethodName =
   | "startRun"
   | "continueConnection"
   | "stopRun"
@@ -59,9 +57,3 @@ export class RunController extends Cloudflare.DurableObject<RunController, RunCo
  * (worker/shared/contracts/runtime.ts, #1328).
  */
 export class Runtime extends Cloudflare.Worker<Runtime, LabRuntimeMethods>()("Runtime") {}
-
-/**
- * The Layer Runtime's entry makes: Runtime's Worker, which the stack provides with what it gives
- * on the stage (stack/runtime.ts).
- */
-export type RuntimeLayer = Layer.Layer<Runtime, never, Cloudflare.Providers | Alchemy.Stage>;

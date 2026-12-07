@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
-import { createProviderLedInput } from "../src/apps/lab/data/conversationPresets.ts";
+import { providerLedInputBuilder } from "../src/apps/lab/data/conversationPresets.ts";
 import { defaultFinishToolDescription } from "../src/apps/lab/content/presets.ts";
 import { getLabStartupState } from "./lab/persistence/labStartup.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,11 +18,27 @@ import { createTestLabD1Database } from "./shared/testing/d1.ts";
 import type { RuntimeStartRequest } from "./shared/contracts/runtimeStart.ts";
 import type { StructuredLogSink } from "./shared/structuredLog.ts";
 
+/** The input the Lab page builds from its form (`providerLedInputBuilder`). */
+const labInput = (
+  instructions: string,
+  finishToolDescription?: string,
+  maxDurationMs = 300_000,
+  maximumClosingDurationMs?: number,
+  farewell?: string,
+) =>
+  providerLedInputBuilder.build({
+    instructions,
+    finishToolDescription,
+    maxDurationMs,
+    maximumClosingDurationMs,
+    farewell,
+  });
+
 type LabStartFixture = {
   profile: string;
   connection: { exchangeId: string; input: { token: string } };
   selection: typeof providerLedRealtimeSelection;
-  agentInput: ReturnType<typeof createProviderLedInput>;
+  agentInput: ReturnType<typeof labInput>;
 };
 
 const startupDeadline = {
@@ -35,7 +51,7 @@ const startupDeadline = {
 const labUrl = "https://lab.example.test";
 
 const rawExecution = (instructions = "Lab prompt") => ({
-  agentInput: createProviderLedInput(instructions),
+  agentInput: labInput(instructions),
 });
 
 afterEach(() => {
@@ -96,7 +112,7 @@ describe("Lab connection start boundary", () => {
     profile: "realtime-v1",
     connection: { exchangeId: "first", input: { token: "opaque" } },
     selection: providerLedRealtimeSelection,
-    agentInput: createProviderLedInput("Ask why"),
+    agentInput: labInput("Ask why"),
   };
 
   const refusal = {
@@ -167,7 +183,7 @@ describe("Lab Worker routes", () => {
     const database = createTestLabD1Database();
     const dispatched: unknown[] = [];
 
-    const accepted = createProviderLedInput(
+    const accepted = labInput(
       "Lab instructions",
       "Lab finish description",
       180_000,
@@ -289,7 +305,7 @@ describe("Lab Worker routes", () => {
       profile: "realtime-v1",
       connection: { exchangeId: "retained", input: { sdp: "original-offer" } },
       selection: providerLedRealtimeSelection,
-      agentInput: createProviderLedInput("Lab prompt"),
+      agentInput: labInput("Lab prompt"),
     };
 
     const start = (body: typeof input) =>
@@ -351,7 +367,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Lab prompt"),
+            agentInput: labInput("Lab prompt"),
           }),
         }),
         {
@@ -411,7 +427,7 @@ describe("Lab Worker routes", () => {
           profile: "realtime-v1",
           connection: { exchangeId: "initial", input: { sdp: "v=0" } },
           selection: providerLedRealtimeSelection,
-          agentInput: createProviderLedInput("Lab prompt"),
+          agentInput: labInput("Lab prompt"),
         }),
       }),
       {
@@ -472,11 +488,10 @@ describe("Lab Worker routes", () => {
           profile: "test-connection",
           connection: { exchangeId: "exchange_1", input: { token: "opaque" } },
           selection: providerLedRealtimeSelection,
-          agentInput: createProviderLedInput("Lab instructions"),
+          agentInput: labInput("Lab instructions"),
         };
 
-        if (attempt === 1)
-          body.agentInput = createProviderLedInput("Lab instructions", "  Lab closing policy  ");
+        if (attempt === 1) body.agentInput = labInput("Lab instructions", "  Lab closing policy  ");
 
         const response = await labWorker.fetch(
           new Request(`${labUrl}/_api/runtime/runs`, {
@@ -886,7 +901,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Lab prompt"),
+            agentInput: labInput("Lab prompt"),
             reasoningEffort: "high",
             promptProvenance: {
               promptId: "sample-prompt",
@@ -931,7 +946,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Ask why"),
+            agentInput: labInput("Ask why"),
             executionSettings: {
               model: "gpt-realtime-2.1",
               voice: "cedar",
@@ -972,7 +987,7 @@ describe("Lab Worker routes", () => {
         conversation: { id: "unknown-interview", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createProviderLedInput("Lab prompt"),
+      agentInput: labInput("Lab prompt"),
       error: "conversation_selection_unavailable",
     },
     {
@@ -981,7 +996,7 @@ describe("Lab Worker routes", () => {
         conversation: { id: "provider-led", version: 1 },
         execution: { id: "unknown-execution", version: 1 },
       },
-      agentInput: createProviderLedInput("Lab prompt"),
+      agentInput: labInput("Lab prompt"),
       error: "conversation_selection_unavailable",
     },
   ])(
@@ -1047,7 +1062,7 @@ describe("Lab Worker routes", () => {
             selection: providerLedRealtimeSelection,
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-            agentInput: createProviderLedInput("Lab prompt"),
+            agentInput: labInput("Lab prompt"),
           }),
         }),
         {
@@ -1334,7 +1349,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Lab prompt"),
+            agentInput: labInput("Lab prompt"),
           }),
         }),
         {
@@ -1380,7 +1395,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Lab prompt"),
+            agentInput: labInput("Lab prompt"),
           }),
         }),
         {
@@ -1419,7 +1434,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
-            agentInput: createProviderLedInput("Ask why"),
+            agentInput: labInput("Ask why"),
           }),
         }),
         {

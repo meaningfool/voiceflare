@@ -11,7 +11,6 @@ import {
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
-import { conversationModules } from "./shared/contracts/conversationRecords.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
 import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
@@ -184,10 +183,9 @@ const { selections: entries } = await Effect.runPromise(
 it.each(entries)(
   "lists catalog entry $id with its interview's records, each warning and usage entry once",
   ({ selection, usage, warnings }) => {
-    // Its interview is one whose records Lab and the voice suite read.
-    expect(conversationModules.map(({ identity }) => identity)).toContainEqual(
-      selection.conversation,
-    );
+    // Its interview is provider-led, the one conversation whose records Lab and the voice suite
+    // read.
+    expect(selection.conversation).toEqual(providerLedRealtimeSelection.conversation);
     expect(new Set(warnings).size).toBe(warnings.length);
     expect(usage.length).toBeGreaterThan(0);
     expect(new Set(usage.map((declaration) => JSON.stringify(declaration))).size).toBe(

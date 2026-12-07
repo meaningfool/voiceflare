@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { runtimeWarnings } from "../../shared/contracts/resultWarnings.ts";
+import type { RuntimeWarning } from "../../shared/contracts/resultWarnings.ts";
 import { fakeInput, goLive, scenario, settleEnding } from "../run/scenario.testing.ts";
 import type { FakeSimulation } from "../run/scenario.testing.ts";
 import { timerAt, type DeliveryOutcome } from "./lifecycle.ts";
@@ -478,6 +478,27 @@ function warningsOf(scenarioSteps: WarningScenario): readonly string[] {
   return sim.deliveries()[0]?.warnings ?? ["<not delivered>"];
 }
 
+/** Every warning Runtime declares, which the compiler holds to Runtime's list. */
+const everyRuntimeWarning = {
+  ambiguous_final_activity: true,
+  final_input_may_be_incomplete: true,
+  participant_transcription_failed: true,
+  drain_timed_out: true,
+  session_closed_with_pending_input: true,
+  agent_output_not_fully_delivered: true,
+  post_end_input_leaked: true,
+  post_end_output_leaked: true,
+  session_release_failed: true,
+  session_release_timed_out: true,
+  session_release_uncertain: true,
+  session_close_unconfirmed: true,
+  runtime_failed_during_finalization: true,
+  closing_response_failed: true,
+  closing_cutoff_exhausted: true,
+  closing_recovery_uncertain: true,
+  closing_interrupted: true,
+} satisfies Record<RuntimeWarning, true>;
+
 test("D22 · closing and Ending produce each warning in its scenario, and every warning Runtime declares", () => {
   const produced = Object.fromEntries(
     Object.entries(warningScenarios).map(([name, steps]) => [name, warningsOf(steps)]),
@@ -519,7 +540,7 @@ test("D22 · closing and Ending produce each warning in its scenario, and every 
   });
   const names = new Set(Object.values(produced).flat());
   assert.deepEqual(
-    runtimeWarnings.filter((warning) => !names.has(warning)),
+    Object.keys(everyRuntimeWarning).filter((warning) => !names.has(warning)),
     [],
   );
 });

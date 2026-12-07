@@ -12,10 +12,13 @@
  * only build the messages those drivers deliver.
  */
 import type { UsageReading } from "../contract/usage.ts";
-import type { HangupStatus, RealtimeRaw, ResponseStatus, SessionUpdate } from "./messages.ts";
+import type { HangupStatus, RealtimeRaw, SessionUpdate } from "./messages.ts";
+
+/** How OpenAI says a reply ended, as its `response.done` carries it. */
+export type ResponseStatus = Extract<RealtimeRaw, { type: "response.done" }>["response"]["status"];
 
 /** OpenAI's account of an operation, read by the provider's decoder: none used, by default. */
-export const noUsage: UsageReading = { status: "valid", observations: [] };
+const noUsage: UsageReading = { status: "valid", observations: [] };
 
 /** The call driver: the call exists and its side connection is open. */
 export function connected(callId: string): readonly RealtimeRaw[] {

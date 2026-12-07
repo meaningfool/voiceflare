@@ -17,8 +17,6 @@
  */
 import type { RuntimeUsageObservation } from "../../../shared/contracts/runtimeTerminalResult.ts";
 
-export type { RuntimeUsageObservation };
-
 export type UsageEvidence =
   | Readonly<{ status: "expected"; componentRole: string; key: string }>
   | Readonly<{

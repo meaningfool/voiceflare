@@ -18,8 +18,8 @@ import type { DeliveredResult } from "../record/result.ts";
 import { nextDueAt } from "./clock.ts";
 import type { OutsideEvent, RouteKey } from "./events.ts";
 import { enqueue, type InboxItem } from "./inbox.ts";
-import { runNextPass, type Act, type PassReport, type Run, type Stored } from "./pass.ts";
-import { resumeAfterRestart, startRun, type Refusal, type StartSpec } from "./start.ts";
+import { runNextPass, type Act, type PassResult, type Run, type Stored } from "./pass.ts";
+import { resumeAfterRestart, startRun, type StartSpec, type Started } from "./start.ts";
 
 /**
  * One thing the host sent out, in the order it sends them: a pass's write, then its commands and
@@ -33,11 +33,11 @@ export type SimulatedOutput<Command> = Readonly<{ source: OutputSource }> &
     | Readonly<{ kind: "delivery"; result: DeliveredResult }>
   );
 
-export type OutputSource = RouteKey | "start" | null;
+type OutputSource = RouteKey | "start" | null;
 
 export type SimulatedPass<Command> = Readonly<{
   at: number;
-  report: PassReport;
+  report: PassResult<unknown, unknown>["report"];
   wrote: boolean;
   commands: readonly Command[];
   /** What this pass sent out, in order. */
@@ -80,7 +80,7 @@ const presenceReportEveryMs = 5_000;
 
 const passLimit = 1_000;
 
-function refusalDetail(refusal: Refusal): string {
+function refusalDetail(refusal: Extract<Started<unknown, unknown>, { kind: "refused" }>): string {
   return refusal.problems.join("; ");
 }
 

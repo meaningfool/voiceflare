@@ -1,16 +1,4 @@
-/**
- * What a provider connection gives its model, as the host's executions prepare it: the
- * instructions, the tools, and a tool call as the provider reports it.
- */
-export type PreparedInstructions = Readonly<{ kind: "literal"; text: string }>;
-
-export type PreparedTool = Readonly<{
-  type: "function";
-  name: string;
-  description: string;
-  parameters: Readonly<Record<string, unknown>>;
-}>;
-
+/** A tool call as the provider reports it to the host's executions. */
 export type ConversationToolInvocation = Readonly<{
   toolName: string;
   arguments?: unknown;
@@ -18,10 +6,4 @@ export type ConversationToolInvocation = Readonly<{
   itemId?: string;
   responseId?: string;
   type?: string;
-}>;
-
-export type PreparedConversationNode = Readonly<{
-  instructions: PreparedInstructions;
-  operationalInstructions: string;
-  tools: readonly PreparedTool[];
 }>;

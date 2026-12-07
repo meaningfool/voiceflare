@@ -65,7 +65,7 @@ export type SessionUpdate = Readonly<{
 }>;
 
 /** A reply the Performer asks for, tagged with the procedure that asked (its metadata). */
-export type TrackedResponse = Readonly<{
+type TrackedResponse = Readonly<{
   type: "response.create";
   event_id: string;
   response: Readonly<{ metadata: Readonly<{ runtime_operation_id: string }> }>;
@@ -113,7 +113,7 @@ export type RealtimeCommand =
   | Readonly<{ driver: "call"; op: "hang_up"; callId: string | null }>
   | Readonly<{ driver: "side"; event: ClientEvent }>;
 
-export type ResponseStatus = "completed" | "cancelled" | "failed" | "incomplete";
+type ResponseStatus = "completed" | "cancelled" | "failed" | "incomplete";
 
 /** How a hang-up went, as the call driver reports it. */
 export type HangupStatus = "ok" | "failed" | "uncertain";

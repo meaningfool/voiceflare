@@ -112,7 +112,7 @@ export const labRun = (lab: string, runId: string) =>
  * A session description offer, as the page's peer connection makes one. The Realtime stand-in
  * answers any offer Runtime accepts, and opens no media.
  */
-export const sdpOffer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+const sdpOffer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
 
 /**
  * An offer the Realtime stand-in creates a call for and opens its side connection late, by its

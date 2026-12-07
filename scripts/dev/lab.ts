@@ -6,10 +6,10 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Schema } from "effect";
 import { localStageEnvironment, type LocalStageOptions } from "../../stack/environment.ts";
 import { stackName } from "../../stack/stages.ts";
 import { bin, type OwnedProcesses } from "./processes.ts";
+import { decodeStackUrls, type StackUrls } from "./stackUrls.ts";
 
 /** Alchemy's command line, which runs the stack of the working directory. */
 const alchemyCli = fileURLToPath(new URL("../../node_modules/alchemy/bin/cli.js", import.meta.url));
@@ -19,16 +19,6 @@ const textModules = new URL("../../stack/textModules.register.ts", import.meta.u
 
 /** How long the stack may take to start, its first build included. */
 const startDeadline = 300_000;
-
-/**
- * The URLs the stack outputs (alchemy.run.ts), from the outputs file Alchemy writes for the stage:
- * Runtime's and Lab's, each a string. Any other output is dropped; nothing here reads one.
- */
-export const decodeStackUrls = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ runtime: Schema.String, lab: Schema.String })),
-);
-
-export type StackUrls = ReturnType<typeof decodeStackUrls>;
 
 /** The exit code of Alchemy's command line, once it has exited. */
 type CliExit = { code?: number };

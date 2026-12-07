@@ -22,12 +22,8 @@ import type { Execution } from "../executions/contract/performer.ts";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { Act } from "../run/pass.ts";
-import type {
-  DiagnosticKind,
-  DiagnosticPayload,
-  SentCommand,
-  UnclosedFragments,
-} from "./diagnosticCatalog.ts";
+import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
+import type { SentCommand, UnclosedFragments } from "./hostDiagnostics.ts";
 import type { RequestFailure } from "./errors.ts";
 import type { LiveEventName } from "./outward.ts";
 import type { StoredCall, StoredStart } from "./storedState.ts";
@@ -93,13 +89,13 @@ export type HostedContext<Raw> = Readonly<{
 }>;
 
 /** A Start the execution prepared: its settings, as stored, and the execution they make. */
-export type PreparedStart<Raw, Command> = Readonly<{
+type PreparedStart<Raw, Command> = Readonly<{
   settings: StoredStart["settings"];
   execution: Execution<Raw, Command>;
 }>;
 
 /** How a created Run's Start is answered: its reply, its diagnostics and the Start kept. */
-export type Connected = Readonly<{
+type Connected = Readonly<{
   reply: ConnectionPayload;
   diagnostics: ConnectionPayload;
   kept: StoredStart;
@@ -120,12 +116,12 @@ export type Degradation = Readonly<{
  * The provider message a driver message was read from, as a pass's record names it: the
  * provider's id for it, and whether it is a word-by-word fragment of a longer message.
  */
-export type ProviderMessage = Readonly<{ eventId: string | null; fragment: boolean }>;
+type ProviderMessage = Readonly<{ eventId: string | null; fragment: boolean }>;
 
 /** What a tool call's provider said of it: the reply it came in, and its arguments' size. */
 export type ToolCallSource = Readonly<{ responseId: string | null; bytes: number | null }>;
 
-export type ExecutionHost<Raw, Command> = Readonly<{
+type ExecutionHost<Raw, Command> = Readonly<{
   /**
    * Refusals before any Run: the profile's and the selection's execution, the execution
    * settings, the connection input and the credentials, in that order.

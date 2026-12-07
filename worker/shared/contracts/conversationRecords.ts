@@ -7,8 +7,6 @@ import { closedStruct } from "../structs.ts";
  * they use the live events' vocabulary (#1257, as `runtime.conversation_state` since #1230): live,
  * the design's step label; in the closing, whether it speaks a farewell.
  */
-type ConversationIdentity = Readonly<{ id: string; version: number }>;
-
 const livePosition = closedStruct({ phase: Schema.Literal("live"), step: Schema.NonEmptyString });
 
 const closingPosition = closedStruct({
@@ -25,7 +23,7 @@ export const conversationPositionSchema = Schema.Union([livePosition, closingPos
 export type ConversationPosition = typeof conversationPositionSchema.Type;
 
 /** Either end of a `conversation.transition`: a position, or the Run's ending, which ends it. */
-export const conversationTransitionEndSchema = Schema.Union([
+const conversationTransitionEndSchema = Schema.Union([
   livePosition,
   closingPosition,
   closedStruct({ phase: Schema.Literal("ending") }),
@@ -37,8 +35,6 @@ const transitionSchema = closedStruct({
   from: conversationTransitionEndSchema,
   to: conversationTransitionEndSchema,
 });
-
-export const providerLedIdentity = Object.freeze({ id: "provider-led", version: 1 });
 
 const closingLimitationSchema = Schema.Literals([
   "agent_output_not_fully_delivered",
@@ -62,9 +58,3 @@ export const providerLedDiagnostics = Object.freeze({
   [closingAssessmentType]: closingAssessmentSchema,
   "conversation.transition": transitionSchema,
 });
-
-/** Every conversation, by identity, with the records it declares: provider-led alone. */
-export const conversationModules: readonly Readonly<{
-  identity: ConversationIdentity;
-  diagnostics: Readonly<Record<string, Schema.Top>>;
-}>[] = Object.freeze([{ identity: providerLedIdentity, diagnostics: providerLedDiagnostics }]);

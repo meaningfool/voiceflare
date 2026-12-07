@@ -43,7 +43,7 @@ export type LabMaxDurationPreset = {
 };
 
 /** Lab's saved prompts, which the page offers when the selected execution's panel has them. */
-export type LabSavedPrompts = Readonly<{
+type LabSavedPrompts = Readonly<{
   options: readonly LabPromptOption[];
   selectedPromptId: string | null;
   onPromptChange: (promptId: string) => void;

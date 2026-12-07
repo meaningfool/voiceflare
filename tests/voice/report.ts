@@ -17,7 +17,7 @@ const ScenarioResult = Schema.Struct({
 /** A scenario's result: Playwright's status for its test, and its finding. */
 export type ScenarioResult = typeof ScenarioResult.Type;
 
-export const decodeScenarioResult = Schema.decodeUnknownSync(Schema.fromJsonString(ScenarioResult));
+const decodeScenarioResult = Schema.decodeUnknownSync(Schema.fromJsonString(ScenarioResult));
 
 const statusLabels: Readonly<Record<ScenarioResult["status"], string>> = {
   passed: "passed",

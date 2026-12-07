@@ -6,10 +6,8 @@
 // The startup-deadline object keeps its namespace: the logical id `LAB_STARTUP_DEADLINE` and the
 // class name `LabStartupDeadline` stay.
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type * as Alchemy from "alchemy";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
-import type * as Layer from "effect/Layer";
 import type { LabMethods } from "./shared/contracts/lab.ts";
 
 /** A Run's startup deadline is already armed with another Run or another expiry. */
@@ -44,6 +42,3 @@ export class LabStartupDeadline extends Cloudflare.DurableObject<
  * (worker/shared/contracts/lab.ts).
  */
 export class Lab extends Cloudflare.Worker<Lab, LabMethods>()("Lab") {}
-
-/** The Layer Lab's entry makes: Lab's Worker, which the stack provides on a local stage. */
-export type LabLayer = Layer.Layer<Lab, never, Cloudflare.Providers | Alchemy.Stage>;

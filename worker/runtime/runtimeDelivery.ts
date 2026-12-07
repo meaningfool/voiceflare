@@ -33,10 +33,3 @@ export type RuntimeDelivery = Readonly<{
     delivery: ApplicationDelivery<Callback>,
   ): Effect.Effect<ApplicationAnswer<Callback>, ApplicationRefused | ApplicationUnanswered>;
 }>;
-
-export const unavailableRuntimeDelivery: RuntimeDelivery = {
-  authorize: () =>
-    Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unconfigured" })),
-  deliver: () =>
-    Effect.fail(new ApplicationUnanswered({ cause: new Error("runtime_delivery_unconfigured") })),
-};

@@ -8,8 +8,6 @@ import { serialized } from "../../worker/shared/structs.ts";
  */
 export const runtimeUsageUnits = ["token", "character", "audio_millisecond"] as const;
 
-export type RuntimeUsageUnit = (typeof runtimeUsageUnits)[number];
-
 const usageName = Schema.Trim.check(Schema.isNonEmpty());
 
 /** The result formats refuse a field they do not name. */
@@ -22,7 +20,7 @@ const usageDeclarationFields = {
   unit: Schema.Literals(runtimeUsageUnits),
 };
 
-export const runtimeUsageObservationSchema = Schema.Struct({
+const runtimeUsageObservationSchema = Schema.Struct({
   ...usageDeclarationFields,
   model: usageName,
   quantity: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -39,7 +37,7 @@ export const usageDeclarationSchema = Schema.Struct(usageDeclarationFields);
 
 export type UsageDeclaration = typeof usageDeclarationSchema.Type;
 
-export const runtimeUsageObservationsSchema = Schema.Array(runtimeUsageObservationSchema).check(
+const runtimeUsageObservationsSchema = Schema.Array(runtimeUsageObservationSchema).check(
   Schema.makeFilter(
     (observations) => {
       const keys = observations.map((item) =>
@@ -56,7 +54,7 @@ export const runtimeUsageObservationsSchema = Schema.Array(runtimeUsageObservati
   ),
 );
 
-export const runtimeUsageAggregateSchema = Schema.Struct({
+const runtimeUsageAggregateSchema = Schema.Struct({
   completeness: Schema.Literals(["complete", "incomplete"]),
   observations: runtimeUsageObservationsSchema,
 });
@@ -78,7 +76,7 @@ const runId = Schema.Trim.check(Schema.isNonEmpty());
 
 const terminalTimeSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const failedToStartResultSchema = Schema.Struct({
+const failedToStartResultSchema = Schema.Struct({
   runId,
   outcome: Schema.Literal("failed_to_start"),
   endedAt: terminalTimeSchema,
@@ -86,11 +84,9 @@ export const failedToStartResultSchema = Schema.Struct({
   runtimeVersion: runtimeVersionSchema,
 });
 
-export type FailedToStartResult = typeof failedToStartResultSchema.Type;
-
 const transcriptItemRole = Schema.Literals(["participant", "conversationAgent"]);
 
-export const transcriptIncompleteReasonSchema = Schema.Union([
+const transcriptIncompleteReasonSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("eligible_transcript_item_pending"),
     itemId: Schema.Trim.check(Schema.isNonEmpty()),
@@ -128,12 +124,6 @@ const liveTerminalResultBaseFields = {
 const currentLiveTerminalResultFields = {
   ...liveTerminalResultBaseFields,
   transcriptIncompleteReasons: Schema.Array(transcriptIncompleteReasonSchema),
-};
-
-const storedLiveTerminalResultFields = {
-  ...liveTerminalResultBaseFields,
-  // Compatibility is confined to application records written before the current callback contract.
-  transcriptIncompleteReasons: Schema.optional(Schema.Array(transcriptIncompleteReasonSchema)),
 };
 
 type LiveResultChecked = Readonly<{
@@ -179,20 +169,16 @@ const completedReason = Schema.Literals([
   "agent_requested_end",
 ]);
 
-export const interruptedResultSchema = Schema.Struct({
+const interruptedResultSchema = Schema.Struct({
   ...currentLiveTerminalResultFields,
   outcome: Schema.Literal("interrupted"),
 }).check(liveResultChecks);
 
-export type InterruptedResult = typeof interruptedResultSchema.Type;
-
-export const completedResultSchema = Schema.Struct({
+const completedResultSchema = Schema.Struct({
   ...currentLiveTerminalResultFields,
   outcome: Schema.Literal("completed"),
   reason: completedReason,
 }).check(liveResultChecks);
-
-export type CompletedResult = typeof completedResultSchema.Type;
 
 export const runtimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
@@ -209,27 +195,3 @@ const decodeRuntimeTerminalResult = Schema.decodeUnknownOption(
 
 export const parseRuntimeTerminalResult = (value: unknown): RuntimeTerminalResult | null =>
   Option.getOrNull(decodeRuntimeTerminalResult(value));
-
-const storedRuntimeTerminalResultSchema = Schema.Union([
-  failedToStartResultSchema,
-  Schema.Struct({
-    ...storedLiveTerminalResultFields,
-    outcome: Schema.Literal("interrupted"),
-  }).check(liveResultChecks),
-  Schema.Struct({
-    ...storedLiveTerminalResultFields,
-    outcome: Schema.Literal("completed"),
-    reason: completedReason,
-  }).check(liveResultChecks),
-]);
-
-export type StoredRuntimeTerminalResult = typeof storedRuntimeTerminalResultSchema.Type;
-
-const decodeStoredRuntimeTerminalResult = Schema.decodeUnknownOption(
-  serialized(storedRuntimeTerminalResultSchema),
-  strict,
-);
-
-export const parseStoredRuntimeTerminalResult = (
-  value: unknown,
-): StoredRuntimeTerminalResult | null => Option.getOrNull(decodeStoredRuntimeTerminalResult(value));

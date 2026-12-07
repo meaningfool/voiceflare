@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeStackUrls } from "./lab.ts";
+import { decodeStackUrls } from "./stackUrls.ts";
 
 describe("the stack's URLs, as pnpm dev and the Lab smoke test read Alchemy's outputs file", () => {
   it("are Runtime's and Lab's, without any other output", () => {

@@ -11,7 +11,7 @@ function complete(text: string | undefined): text is string {
  * description, the duration and the closing's cap, and the farewell when it is not blank. A blank
  * farewell means none: the closing then speaks nothing of its own.
  */
-export function createProviderLedInput(
+function createProviderLedInput(
   instructions: string | undefined,
   finishToolDescription: string | undefined = defaultFinishToolDescription,
   durationMs = 300_000,
@@ -33,7 +33,7 @@ export function createProviderLedInput(
 }
 
 /** The Lab settings a Conversation's input is built from. */
-export type LabInterviewInputFields = Readonly<{
+type LabInterviewInputFields = Readonly<{
   instructions?: string | undefined;
   finishToolDescription?: string | undefined;
   /** The closing's farewell; blank or absent, the closing speaks none. */

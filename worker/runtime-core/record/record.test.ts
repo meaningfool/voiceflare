@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { goLive, scenario, settleEnding } from "../run/scenario.testing.ts";
-import { createRecord, recordStep, type CutFact, type RecordFact } from "./record.ts";
+import { createRecord, recordStep, type RecordFact, type RecordInput } from "./record.ts";
+
+type CutFact = RecordInput["cut"][number];
 
 /** One pass's filing: a fact, the outputs cut in it, nothing else. */
 const filing = (fact: RecordFact | null, cut: readonly CutFact[] = []) => ({

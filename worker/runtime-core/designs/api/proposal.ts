@@ -31,7 +31,7 @@ export type MoveOf<Timer> =
   | Readonly<{ kind: "set_timer"; timer: DesignTimer<Timer>; afterMs: number }>
   | Readonly<{ kind: "clear_timer"; timerId: string }>;
 
-export type Request =
+type Request =
   | Readonly<{ kind: "close"; farewell: Farewell }>
   | Readonly<{ kind: "fail"; cause: string }>;
 
@@ -45,10 +45,6 @@ export function propose<M>(...moves: readonly M[]): ProposalOf<M> {
 
 export function requestClose(farewell: Farewell): ProposalOf<never> {
   return { kind: "request", request: { kind: "close", farewell } };
-}
-
-export function requestFail(cause: string): ProposalOf<never> {
-  return { kind: "request", request: { kind: "fail", cause } };
 }
 
 /** What a design declared that the check of its proposals depends on: its timer type. */

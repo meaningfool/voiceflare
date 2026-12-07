@@ -50,7 +50,9 @@ stops at the first failure:
    category, Knip's issue type, file and symbol. The categories are `unused` (nothing uses it),
    `usedOnlyInOwnFile` (an export only its own module uses) and `usedOnlyByTests` (unused in what
    ships, used only by tests, their helpers or tooling). A new finding fails, and so does a frozen
-   one that no longer holds, which then leaves the baseline. Nothing may hide a finding instead:
+   one that no longer holds, which then leaves the baseline. The baseline is empty since
+   [#53](https://github.com/meaningfool/voiceflare/issues/53), so any finding fails; freezing one
+   again needs the maintainer's review. Nothing may hide a finding instead:
    `knip.jsonc` sets only the entries, the project files, the plugins and the dependencies that
    only a tool runs, and no source carries a JSDoc tag Knip skips exports for (`@public`, `@beta`,
    `@alias`, `@internal`). `node tooling/check-knip.ts --print` prints the current findings in the
@@ -69,9 +71,9 @@ stops at the first failure:
    (`restoreMocks`, `unstubGlobals`); neither undoes a global replaced in another way, such as
    with `Object.defineProperty`.
 
-   `pnpm test:shuffle` runs the same suites in a random order, the files and the tests within
-   them (`--sequence.shuffle`; add `--sequence.seed=<n>` to repeat an order). It shows tests that
-   depend on one another's state. `pnpm check` does not run it yet.
+   The suites run in a random order, the files and the tests within them (`sequence.shuffle`),
+   so that a test that depends on another's state fails. Each run prints its seed
+   (`Running tests with seed "<n>"`); `pnpm test:run --sequence.seed=<n>` repeats that order.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
@@ -180,16 +182,19 @@ that the debt can only shrink:
   `no-unsignaled-poll`, burned to 0 in [#49](https://github.com/meaningfool/voiceflare/issues/49)
   and [#51](https://github.com/meaningfool/voiceflare/issues/51), and a new one needs the
   maintainer's review;
-- every other rule is turned off, or for `no-unused-vars` relaxed, in an override that names the
-  frozen file alone. `scripts/lint-freezes.test.ts` lists each frozen file with its count, and
-  counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
-  breaks the rule more or less often than its count, when a frozen file has no override of its
-  own, and when the rule is set any other way than as an error outside the frozen files. Only
-  `no-unused-vars` keeps a frozen file: the last of `no-weak-negative-assertion` burned to 0 in
-  [#52](https://github.com/meaningfool/voiceflare/issues/52);
+- every other rule is turned off, or relaxed, in an override that names the frozen file alone.
+  `scripts/lint-freezes.test.ts` lists each frozen file with its count, and counts its hits with
+  the rule set as the policy sets it everywhere else. It fails when a file breaks the rule more or
+  less often than its count, when a frozen file has no override of its own, and when the rule is
+  set any other way than as an error outside the frozen files. None is left: the last of
+  `no-weak-negative-assertion` burned to 0 in
+  [#52](https://github.com/meaningfool/voiceflare/issues/52), and the last of `no-unused-vars`, in
+  `worker/lab/labDeliveries.ts`, in [#53](https://github.com/meaningfool/voiceflare/issues/53);
 - the `node:assert` ban is lifted for the modules that already imported it, in one override, and
   `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
-  same way. No override lifts the ban of Runtime's former routes.
+  same way. These 18 test modules of `worker/runtime-core/` are the one debt left: Checkpoint #1
+  deferred them, so no module joins them, and one leaves when a change converts it to `expect`.
+  No override lifts the ban of Runtime's former routes.
 
 `scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { Result, Schema } from "effect";
+import { Schema } from "effect";
 import { test } from "vitest";
-import { providerLedInputSchema } from "../../shared/contracts/providerLedInput.ts";
 import { sampleFarewell, withFarewell, withoutFarewell } from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
-import { defaultRealtime } from "../executions/realtime/performer.ts";
+import { realtimeExecution } from "../executions/realtime/performer.ts";
+import { defaultRealtimeSettings } from "../run/realtime.testing.ts";
 import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
 import type { DesignEvent } from "./api/design.ts";
 import { designHarness } from "./api/harness.testing.ts";
@@ -59,17 +59,6 @@ test("D11 · provider-led's input contract is strict: optional farewell and clos
   assert.deepEqual(
     Object.fromEntries(contractCases.map(([name, input]) => [name, accepted(input)])),
     Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])),
-  );
-});
-
-test("D11 · the application's copy of the contract accepts exactly what the design accepts", () => {
-  const decode = Schema.decodeUnknownResult(providerLedInputSchema, {
-    onExcessProperty: "error",
-  });
-
-  assert.deepEqual(
-    contractCases.map(([, input]) => Result.isSuccess(decode(input))),
-    contractCases.map(([, , expected]) => expected),
   );
 });
 
@@ -133,7 +122,12 @@ test("D11 · the time limit is the input's duration, and the closing allowance i
 });
 
 test("D11 · the catalog starts provider-led by its input's contract, only on an execution it lists", () => {
-  const onListed = startFromCatalog(defaultRealtime, "provider-led-input/v1", withFarewell, 0);
+  const onListed = startFromCatalog(
+    realtimeExecution(defaultRealtimeSettings),
+    "provider-led-input/v1",
+    withFarewell,
+    0,
+  );
   const onUnlisted = startFromCatalog(fakeExecution, "provider-led-input/v1", withFarewell, 0);
 
   assert.equal(onListed.kind, "started");
@@ -148,7 +142,12 @@ test("D11 · the catalog refuses an input contract it does not hold", () => {
   const contract = "unlisted-input/v1";
 
   assert.deepEqual(
-    startFromCatalog(defaultRealtime, contract, edited(withoutFarewell, "contract", contract), 0),
+    startFromCatalog(
+      realtimeExecution(defaultRealtimeSettings),
+      contract,
+      edited(withoutFarewell, "contract", contract),
+      0,
+    ),
     { kind: "refused", cause: "catalog", contract },
   );
 });

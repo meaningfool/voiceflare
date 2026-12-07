@@ -28,22 +28,17 @@
 import { Clock, Effect, Option, Schema } from "effect";
 import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
 import { applicationStartupBudgetMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
-import type {
-  ProviderSocketEvent,
-  ProviderWebSocket,
-  RealtimeDriverLayer,
-} from "../openaiRealtimeDriver.ts";
-import { realtimeTestDriver } from "./testDriver.ts";
+import type { ProviderWebSocket, RealtimeDriverLayer } from "../openaiRealtimeDriver.ts";
+import { realtimeTestDriver, type ProviderSocketEvent } from "./testDriver.ts";
 
 /** The stand-in's answer to the browser's offer: a session description with no media. */
-export const standInAnswerSdp =
-  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=realtime-stand-in\r\nt=0 0\r\n";
+const standInAnswerSdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=realtime-stand-in\r\nt=0 0\r\n";
 
 /**
  * The session name (`s=` line) of an offer whose call's side connection opens late
  * (`sdpOfferLateSideConnection` in stack/harness.ts).
  */
-export const lateSideConnectionSession = "stand-in-side-connection-late";
+const lateSideConnectionSession = "stand-in-side-connection-late";
 
 /**
  * How long before the session stops waiting for it a late side connection opens: a quarter of the
@@ -85,7 +80,7 @@ type Listener = (event: ProviderSocketEvent) => void;
  * An open side connection in memory, answering each client event with OpenAI's server events
  * once the send returned, as a socket delivers them.
  */
-export function standInSideConnection(callId: string): ProviderWebSocket {
+function standInSideConnection(callId: string): ProviderWebSocket {
   const listeners = {
     message: new Set<Listener>(),
     close: new Set<Listener>(),

@@ -36,17 +36,14 @@
 import { Arbitrary, Effect, Match, Schema } from "effect";
 import {
   isRuntimeEndReason,
-  isRuntimeTerminalOutcome,
+  runtimeTerminalOutcomes,
 } from "../../shared/runtimeControllerCallback.ts";
 import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
-import type {
-  RealtimeCommand,
-  RealtimeRaw,
-  ResponseStatus,
-} from "../executions/realtime/messages.ts";
+import type { ResponseStatus } from "../executions/realtime/fakeDrivers.testing.ts";
+import type { RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
 import type { DeliveryOutcome } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { TranscriptEntry } from "../record/record.ts";
@@ -67,7 +64,7 @@ import type { Simulation, SimulatedPass } from "./simulation.testing.ts";
 
 // Actions
 
-export type ToolName = "next_question" | "finish" | "unknown_tool";
+type ToolName = "next_question" | "finish" | "unknown_tool";
 
 export type Action =
   | Readonly<{ kind: "connect" }>
@@ -197,7 +194,7 @@ const endings = ["none", "stop", "restart", "failure"] as const;
  * How the history ends a Run the actions left active: nothing (the time limit and the closing
  * play out), Stop, a restart or a provider failure; at once, or once the Run is closing.
  */
-export type Ending = Readonly<{ act: (typeof endings)[number]; at: "now" | "closing" }>;
+type Ending = Readonly<{ act: (typeof endings)[number]; at: "now" | "closing" }>;
 
 export type History = Readonly<{
   /** How far the Run gets before the generated actions: most histories start live. */
@@ -211,7 +208,7 @@ export type History = Readonly<{
 const smallInt = (maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum })));
 
-export const histories: Arbitrary.Arbitrary<History> = Arbitrary.all({
+const histories: Arbitrary.Arbitrary<History> = Arbitrary.all({
   opening: Arbitrary.map(smallInt(5), (roll) =>
     roll < 4 ? "live" : roll === 4 ? "connected" : "none",
   ),
@@ -322,13 +319,13 @@ export function uncovered(
  * happened between the same two commands, its order. A command at index `i` was sent after every
  * moment with `sentBefore <= i`.
  */
-export type Moment = Readonly<{ sentBefore: number; order: number }>;
+type Moment = Readonly<{ sentBefore: number; order: number }>;
 
 /** A tool call the provider made, when, and the phase it found. */
-export type ToolCallSeen = Moment & Readonly<{ callId: string; phase: Phase }>;
+type ToolCallSeen = Moment & Readonly<{ callId: string; phase: Phase }>;
 
 /** Realtime only: what X4 needs to know about tool calls and replies. */
-export type ToolCallWatch<Command> = Readonly<{
+type ToolCallWatch<Command> = Readonly<{
   calls: readonly ToolCallSeen[];
   /** When OpenAI created each reply it started on its own. */
   automaticReplies: readonly Moment[];
@@ -379,7 +376,7 @@ type Host<Command> = Pick<
   "now" | "stored" | "passes" | "commands" | "deliveries" | "send" | "advance" | "presence"
 >;
 
-export interface World<Command> {
+interface World<Command> {
   host: Host<Command>;
   /** The time of the next clock item, stored or in memory, or null. */
   nextDue(): number | null;
@@ -670,7 +667,7 @@ function realtimeWorld<State, Input, Timer>(
   };
 }
 
-export type ExecutionName = "Realtime";
+type ExecutionName = "Realtime";
 
 export type Pairing = Readonly<{
   execution: ExecutionName;
@@ -725,7 +722,7 @@ export const pairings: readonly Pairing[] = [
 
 // Running a history and keeping its trace
 
-export type PassRecord = Readonly<{
+type PassRecord = Readonly<{
   /** The stored state the pass started from: the last pass's, or the store after a restart. */
   before: Stored;
   pass: SimulatedPass<unknown>;
@@ -736,7 +733,7 @@ export type PassRecord = Readonly<{
 }>;
 
 /** Realtime only: the tool calls, where replies started, and where each call was answered. */
-export type ToolCallLog = Readonly<{
+type ToolCallLog = Readonly<{
   calls: readonly ToolCallSeen[];
   /** When each reply started, in order. */
   replies: readonly Moment[];
@@ -751,14 +748,14 @@ function after(later: Moment, earlier: Moment): boolean {
   );
 }
 
-export type RestartRecord = Readonly<{
+type RestartRecord = Readonly<{
   /** The number of passes before the restart. */
   passIndex: number;
   /** What the restarted Runtime reads: the last write. */
   stored: Stored;
 }>;
 
-export type Trace = Readonly<{
+type Trace = Readonly<{
   passes: readonly PassRecord[];
   restarts: readonly RestartRecord[];
   deliveries: readonly DeliveredResult[];
@@ -1067,7 +1064,7 @@ export const invariants: readonly Invariant[] = [
         if (!isRuntimeEndReason(end.reason))
           return `${where}: ${String(end.reason)} is not one of the delivered end reasons`;
 
-        if (!isRuntimeTerminalOutcome(end.outcome))
+        if (!runtimeTerminalOutcomes.some((outcome) => outcome === end.outcome))
           return `${where}: ${String(end.outcome)} is not one of the delivered outcomes`;
         const first = before.lifecycle.end;
 

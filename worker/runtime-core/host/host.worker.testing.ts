@@ -36,7 +36,7 @@ import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { gateLayer } from "./gate.ts";
 import { hostLayer } from "./hostLayer.ts";
-import { hostedRealtime } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./realtimeHost.ts";
 import { HostDelivery, HostGate, type HostEnvironment } from "./services.ts";
 import { RunStore } from "./store.ts";
 
@@ -46,7 +46,7 @@ type HostTestEnvironment = TestRuntimeEnvironment &
   Readonly<{ TEST_CLOCK_START: number }>;
 
 /** Provider-led on Realtime, which the host serves here. */
-const onRealtime = declareRuntime({ "provider-led": [hostedRealtime] });
+const onRealtime = declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] });
 
 /** The test's time, which every host reads once the first object opened. */
 let clockAt: number | null = null;

@@ -17,7 +17,7 @@ const turnDetection = Schema.Struct({
 });
 
 /** The settings an OpenAI session event reports, without the instructions. */
-export const observedSession = Schema.Struct({
+const observedSession = Schema.Struct({
   model: text,
   voice: text,
   reasoningEffort: text,
@@ -71,7 +71,7 @@ const providerEventObserved = Schema.Struct({
 });
 
 /** One OpenAI server event's record, as the Realtime host records it. */
-export type ProviderEventPayload = typeof providerEventObserved.Type;
+type ProviderEventPayload = typeof providerEventObserved.Type;
 
 /** The fields of a provider event's record that the event itself gives. */
 export type ProviderEventFields = Omit<ProviderEventPayload, "firstFragmentAt" | "fragmentCount">;

@@ -10,7 +10,7 @@ export type RuntimeTranscriptTurn =
   | RuntimeParticipantTurn
   | RuntimeInterviewerTurn;
 
-export type RuntimeParticipantTurn = Readonly<{
+type RuntimeParticipantTurn = Readonly<{
   role: "participant";
   text: string;
   step: string;
@@ -18,7 +18,7 @@ export type RuntimeParticipantTurn = Readonly<{
   ignored: boolean;
 }>;
 
-export type RuntimeInterviewerTurn = Readonly<{
+type RuntimeInterviewerTurn = Readonly<{
   role: "conversationAgent";
   text: string;
   step: string;

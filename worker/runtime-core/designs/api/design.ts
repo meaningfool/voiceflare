@@ -29,18 +29,10 @@ export { Schema };
  */
 export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 
-export {
-  propose,
-  proposalProblems,
-  requestClose,
-  requestFail,
-  type DesignTimer,
-  type Farewell,
-  type Request,
-} from "./proposal.ts";
+export { propose, proposalProblems, requestClose, type Farewell } from "./proposal.ts";
 
 /** A tool the view offers the model: its name, and its description from the design's input. */
-export type ToolOffer = Readonly<{ name: string; description: string }>;
+type ToolOffer = Readonly<{ name: string; description: string }>;
 
 /** What the model should have now: the step label, the instructions and the tools (D7). */
 export type View = Readonly<{
@@ -49,9 +41,9 @@ export type View = Readonly<{
   tools: readonly ToolOffer[];
 }>;
 
-export type Move<Timer = never> = MoveOf<Timer>;
+type Move<Timer = never> = MoveOf<Timer>;
 
-export type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
+type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
 
 /** The events a Design may hear (R5); lifecycle events are not among them. */
 export type DesignEvent<Timer = never> =
@@ -97,7 +89,7 @@ export type Frozen<Value> = Value extends readonly (infer Item)[]
  * The input contract: its versioned name, as the application sends it and the catalog finds
  * the design by, and the strict schema the Run applies at creation (D11).
  */
-export type InputContract<Input> = Readonly<{
+type InputContract<Input> = Readonly<{
   version: string;
   schema: Schema.Decoder<Frozen<Input>>;
 }>;
@@ -112,12 +104,12 @@ export type DesignDeclarations<Input, Timer> = Readonly<{
   closingAllowanceMs: (input: Frozen<Input>) => number;
 }>;
 
-export type DesignStart<State, Timer> = Readonly<{
+type DesignStart<State, Timer> = Readonly<{
   state: State;
   opening: readonly Move<Timer>[];
 }>;
 
-export type DesignStep<State, Timer> = Readonly<{ state: State; proposal: Proposal<Timer> }>;
+type DesignStep<State, Timer> = Readonly<{ state: State; proposal: Proposal<Timer> }>;
 
 export interface Design<State, Input, Timer = never> {
   readonly name: string;

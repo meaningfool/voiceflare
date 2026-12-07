@@ -41,7 +41,7 @@ export type Directive =
       outputId: string | null;
     }>;
 
-export type AttemptStatus = "sent" | "done" | "failed";
+type AttemptStatus = "sent" | "done" | "failed";
 
 /** One of Ending's operations: recorded as sent in the same write that precedes sending it. */
 export type AttemptRecord = Readonly<{
@@ -175,7 +175,7 @@ export function chooseEndingOperations(
   return operations.map(({ operation, outputId }) => sentAttempt(operation, outputId));
 }
 
-export function sentAttempt(operation: EndingOperation, outputId: string | null): AttemptRecord {
+function sentAttempt(operation: EndingOperation, outputId: string | null): AttemptRecord {
   return { operation, outputId, status: "sent", attempts: 1 };
 }
 

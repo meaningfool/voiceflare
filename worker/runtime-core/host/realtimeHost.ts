@@ -58,7 +58,7 @@ import type { RealtimeCommand, RealtimeRaw } from "../executions/realtime/messag
 import type { Interruption } from "../executions/contract/interruption.ts";
 import { realtimeExecution } from "../executions/realtime/performer.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
-import type { UnclosedFragments } from "./diagnosticCatalog.ts";
+import type { UnclosedFragments } from "./hostDiagnostics.ts";
 import { withDeclaredUsage } from "./declaredUsage.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "./errors.ts";
 import type { Phase } from "../lifecycle/phases.ts";
@@ -80,7 +80,7 @@ import {
 } from "./services.ts";
 import { RunStore, type RunStoreService } from "./store.ts";
 
-export type RealtimeHostServices = Readonly<{
+type RealtimeHostServices = Readonly<{
   ctx: HostPlatform["Service"]["ctx"];
   store: RunStoreService;
   credentials: HostCredentials["Service"];
@@ -208,7 +208,7 @@ function closes(open: OpenMessage, event: ProviderEventFields): boolean {
   );
 }
 
-export function realtimeHost(
+function realtimeHost(
   services: RealtimeHostServices,
 ): ExecutionHosting<RealtimeRaw, RealtimeCommand> {
   const { ctx, store, credentials } = services;
@@ -666,6 +666,3 @@ export function hostedRealtimeOn(options: Readonly<{ standIn: boolean }>): Hoste
     }),
   };
 }
-
-/** Realtime on OpenAI, as a Runtime's entry plugs it into the host. */
-export const hostedRealtime: HostedExecution = hostedRealtimeOn({ standIn: false });

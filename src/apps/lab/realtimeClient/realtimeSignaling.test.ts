@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { createProviderLedInput } from "../data/conversationPresets";
+import { providerLedInputBuilder } from "../data/conversationPresets";
 import { createFetchRecorder } from "../testing/fetchRecorder";
 import { sentRequest } from "../testing/sentRequest";
 
@@ -16,6 +16,22 @@ import {
   sendRuntimeMediaReady,
   signalRealtimeCall,
 } from "./realtimeSignaling";
+
+/** The input the Lab page builds from its form (`providerLedInputBuilder`). */
+const labInput = (
+  instructions: string,
+  finishToolDescription?: string,
+  maxDurationMs = 300_000,
+  maximumClosingDurationMs?: number,
+  farewell?: string,
+) =>
+  providerLedInputBuilder.build({
+    instructions,
+    finishToolDescription,
+    maxDurationMs,
+    maximumClosingDurationMs,
+    farewell,
+  });
 
 /** The connection exchange the page sent with its start. */
 const sentExchange = async (request: Request) =>
@@ -60,7 +76,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
-        agentInput: createProviderLedInput("  Ask why  "),
+        agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "https://lab.test",
         offerSdp: "v=0",
         attemptId: "2e949a49-15d5-49c3-8d82-5e7fc0f71fb5",
@@ -110,7 +126,7 @@ describe("Realtime signaling helpers", () => {
     const start = signalRealtimeCall({
       endpointBaseUrl: "http://127.0.0.1:8795",
       offerSdp: "v=0",
-      agentInput: createProviderLedInput("  Ask why  ", undefined, 60_000),
+      agentInput: labInput("  Ask why  ", undefined, 60_000),
       reasoningEffort: "high",
       executionSettings: settings,
       fetchImpl: lab.fetchImpl,
@@ -180,7 +196,7 @@ describe("Realtime signaling helpers", () => {
 
       await expect(
         signalRealtimeCall({
-          agentInput: createProviderLedInput("  Ask why  "),
+          agentInput: labInput("  Ask why  "),
           endpointBaseUrl: "http://127.0.0.1:8795",
           offerSdp: "v=0",
           fetchImpl: lab.fetchImpl,
@@ -207,7 +223,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
-        agentInput: createProviderLedInput("  Ask why  "),
+        agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "v=0",
         fetchImpl: lab.fetchImpl,
@@ -222,7 +238,7 @@ describe("Realtime signaling helpers", () => {
     const lab = createFetchRecorder();
     await expect(
       signalRealtimeCall({
-        agentInput: createProviderLedInput("  Ask why  "),
+        agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "",
         offerSdp: "v=0",
         fetchImpl: lab.fetchImpl,
@@ -254,7 +270,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
-        agentInput: createProviderLedInput("  Ask why  "),
+        agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "offer-sdp",
         fetchImpl: lab.fetchImpl,

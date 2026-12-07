@@ -8,12 +8,7 @@ import { LabRefused, type LabMethods } from "../../shared/contracts/lab.ts";
 import type { RpcClient } from "../../shared/contracts/runtime.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
-import {
-  decodeCallbackReceipt,
-  decodeTransportFailure,
-  deliverResult,
-  type DeliveryPlan,
-} from "./delivery.ts";
+import { deliverResult, type DeliveryPlan } from "./delivery.ts";
 
 const runId = "run-1";
 const target = { integration: "lab", context: { runId } };
@@ -231,25 +226,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
 });
 
 describe("D27 · the receipts and failures delivery reads", () => {
-  it("D27 · a receipt is the receiver's answer: a plain acknowledgement or a version 2 receipt", () => {
-    expect(decodeCallbackReceipt({ ok: true })).toEqual({ ok: true, status: null });
-    expect(
-      decodeCallbackReceipt({
-        version: 2,
-        status: "stored",
-        requestedMatches: true,
-        storedSnapshot: null,
-      }),
-    ).toEqual({
-      ok: true,
-      version: 2,
-      status: "stored",
-      requestedMatches: true,
-      storedSnapshot: null,
-    });
-  });
-
-  it.each([
+  it.effect.each([
     ["text alone", "stored"],
     ["a refusal", '{"ok":false}'],
     ["a receipt without its status", '{"version":2,"requestedMatches":true,"storedSnapshot":null}'],
@@ -274,27 +251,60 @@ describe("D27 · the receipts and failures delivery reads", () => {
       "a snapshot with a field of its own",
       '{"version":2,"status":"stored","requestedMatches":true,"storedSnapshot":{"revision":1,"digest":"d","turnCount":1,"turns":[]}}',
     ],
-  ])("D27 · a receipt is refused when it is %s", (_case, text) => {
-    expect(() => decodeCallbackReceipt(text === "stored" ? text : JSON.parse(text))).toThrow();
-  });
+  ] satisfies ReadonlyArray<readonly [string, string]>)(
+    "D27 · a receipt is refused for good when it is %s",
+    ([, text]) =>
+      Effect.gen(function* () {
+        const answer: unknown = text === "stored" ? text : JSON.parse(text);
+        const { delivery } = transport(() => Effect.succeed(answer));
 
-  it("D27 · a transport failure keeps its message and is final only when Cloudflare says it is not retryable", () => {
-    expect(
-      [
-        new Error("receiver failed"),
-        Object.assign(new Error("busy"), { overloaded: true, retryable: false }),
-        Object.assign(new Error("gone"), { retryable: false }),
-        Object.assign(new Error(""), { retryable: true }),
-      ].map((failure) => decodeTransportFailure(failure)),
-    ).toEqual([
-      { message: "receiver failed", permanent: false },
-      { message: "busy", permanent: false },
-      { message: "gone", permanent: true },
-      { message: "callback_failed", permanent: false },
-    ]);
-    expect(() => decodeTransportFailure("receiver failed")).toThrow();
-    expect(() =>
-      decodeTransportFailure(Object.assign(new Error("x"), { retryable: "no" })),
-    ).toThrow();
-  });
+        expect(yield* deliverResult(delivery, plan(completed, false), 4_000)).toEqual({
+          outcome: "permanent_refusal",
+          error: "callback_invalid_ack",
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      failure: "a receiver's exception",
+      cause: new Error("receiver failed"),
+      outcome: { outcome: "temporary_failure", error: "receiver failed" },
+    },
+    {
+      failure: "an overloaded receiver Cloudflare marks not retryable",
+      cause: Object.assign(new Error("busy"), { overloaded: true, retryable: false }),
+      outcome: { outcome: "temporary_failure", error: "busy" },
+    },
+    {
+      failure: "a failure Cloudflare marks not retryable",
+      cause: Object.assign(new Error("gone"), { retryable: false }),
+      outcome: { outcome: "permanent_refusal", error: "gone" },
+    },
+    {
+      failure: "a retryable failure without a message",
+      cause: Object.assign(new Error(""), { retryable: true }),
+      outcome: { outcome: "temporary_failure", error: "callback_failed" },
+    },
+    {
+      failure: "a thrown value that is no object",
+      cause: "receiver failed",
+      outcome: { outcome: "temporary_failure", error: "callback_failed" },
+    },
+    {
+      failure: "a failure whose fields are not Cloudflare's types",
+      cause: Object.assign(new Error("x"), { retryable: "no" }),
+      outcome: { outcome: "temporary_failure", error: "callback_failed" },
+    },
+  ])(
+    "D27 · a transport failure keeps its message and is final only when Cloudflare says it is not retryable: $failure",
+    ({ cause, outcome }) =>
+      Effect.gen(function* () {
+        const { delivery } = transport(() =>
+          Effect.fail(new RpcCallError({ method: "completeRun", cause })),
+        );
+
+        expect(yield* deliverResult(delivery, plan(completed, false), 4_000)).toEqual(outcome);
+      }),
+  );
 });

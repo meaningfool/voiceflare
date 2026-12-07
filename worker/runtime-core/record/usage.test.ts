@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import {
-  addUsage,
-  emptyUsage,
-  sealUsage,
-  type RuntimeUsageObservation,
-  type UsageEvidence,
-} from "./usage.ts";
+import type { RuntimeUsageObservation } from "../../shared/contracts/runtimeTerminalResult.ts";
+import { addUsage, emptyUsage, sealUsage, type UsageEvidence } from "./usage.ts";
 
 function entry(
   measure: string,

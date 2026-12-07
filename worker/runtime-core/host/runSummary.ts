@@ -23,7 +23,7 @@ type Logged = Readonly<{ rowsWritten: number; failedWrites: number; droppedRecor
 const listedGaps = 32;
 
 /** The gap between two consecutive commands of one procedure, and the saves made in between. */
-export type ProcedureGap = Readonly<{ procedure: string; gapMs: number; saves: number }>;
+type ProcedureGap = Readonly<{ procedure: string; gapMs: number; saves: number }>;
 
 /** One provider message whose fragments arrived and which never closed, as its execution counts it. */
 type Unclosed = Readonly<{
@@ -35,7 +35,7 @@ type Unclosed = Readonly<{
 }>;
 
 /** The summary's payload, as the catalog declares `run.summary` (`diagnosticCatalog.ts`). */
-export type RunSummaryPayload = Readonly<{
+type RunSummaryPayload = Readonly<{
   passes: number;
   /** Driver messages the passes took into the inbox. */
   driverMessages: number;

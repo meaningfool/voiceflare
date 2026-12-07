@@ -9,13 +9,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildLabPage, startStack } from "../../scripts/dev/lab.ts";
-import {
-  bin,
-  freePort,
-  OwnedProcesses,
-  runOwning,
-  waitForWorker,
-} from "../../scripts/dev/processes.ts";
+import { bin, OwnedProcesses, runOwning, waitForWorker } from "../../scripts/dev/processes.ts";
+import { freePort } from "../freePort.ts";
 import { readDevVars, savedKeys } from "../../scripts/dev/providerKeys.ts";
 import { runtimeSecretNames } from "../../stack/environment.ts";
 import { formatReport, readResults, redact, redactFiles } from "./report.ts";

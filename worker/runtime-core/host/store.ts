@@ -65,10 +65,10 @@ export type Loaded =
   | Readonly<{ kind: "failed"; failure: StoredFailure; start: StoredStart | null }>;
 
 /** What the store saved for the Run so far: its writes, their bytes and the largest. */
-export type SaveTally = Readonly<{ saves: number; bytes: number; largest: number }>;
+type SaveTally = Readonly<{ saves: number; bytes: number; largest: number }>;
 
 /** One pass's write: the Lifecycle when it changed, the Record change when it changed. */
-export type PassWrite = Readonly<{
+type PassWrite = Readonly<{
   lifecycle: LifecycleState | null;
   recordChange: RecordInput | null;
 }>;
