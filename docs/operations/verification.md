@@ -1,7 +1,8 @@
 # Verification
 
 What checks voiceflare has, what each one covers, and when it runs. Setting up and running the
-stack on your machine is in [local development](local-dev.md).
+stack on your machine is in [local development](local-dev.md), and what to do when a test rule, a
+ratchet or the property-based oracle fires is in the [testing policy](testing-policy.md).
 
 | Check            | Command               | Provider key     | Cost | On GitHub                             |
 | ---------------- | --------------------- | ---------------- | ---- | ------------------------------------- |

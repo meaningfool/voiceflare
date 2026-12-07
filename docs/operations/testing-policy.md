@@ -1,0 +1,111 @@
+# Testing policy
+
+How agents and maintainers respond when a test rule, a ratchet or an oracle fires, and which
+check is responsible for what. What each check covers is in [verification](verification.md); the
+rules every Run keeps are the [runtime invariants](../invariants.md).
+
+## The core rule: diagnose the production code first
+
+When a test rule or a ratchet fires, or a review finds one of the smells below, treat it first as a
+finding about the production code's design and testability, not as a test to patch or a rule to
+get around. The smells:
+
+- mocks and test doubles, stubbed globals and patched prototypes
+  (`landmines/no-test-doubles`), and casts to a platform binding
+  (`test-policy/no-platform-binding-cast`);
+- fixed sleeps and polling (`landmines/no-fixed-sleep`, `landmines/no-unsignaled-poll`), and
+  retries or raised timeouts (`landmines/no-flake-masking`, `test-policy/no-test-retries`);
+- state shared between tests: module-level singletons, globals overwritten and not restored;
+- exports that only tests use, or that nothing uses (`pnpm knip:check`);
+- hidden UI mirrors: markup that exists only so that a test can read or drive it. Tests drive the
+  controls a participant uses, as the Playwright tests do, never a copy of them;
+- assertions that pass whatever happens (`test-policy/no-weak-negative-assertion`).
+
+Each of these usually means the code under test has no seam a test can use: it reads a clock or a
+global, owns its I/O, keeps module state, or hides what it decided. Before you change the test:
+
+1. Name the production module and the missing seam: what the test needs to provide, observe or
+   control, and why it cannot.
+2. Prefer changing the production code so the seam exists: inject the dependency, return the
+   decision as data, take the clock from Effect's `Clock`, give the module a teardown. The runtime
+   core already works this way (invariant 2): its tests drive it through the simulated host with
+   no mock.
+3. Only when the seam is right and the test is still wrong, fix the test.
+
+Never silence a finding instead: no `oxlint-disable`, no `@ts-expect-error` outside a
+`*.typecheck.ts` contract, no JSDoc tag that hides an export from Knip, no new override, no
+raised ceiling, no retry and no longer timeout. If the fix is out of scope, leave the finding
+failing and say so in the pull request, or record it for the next checkpoint; do not freeze it
+yourself.
+
+## Real seams over mocks and shims
+
+- Drive code through the interface it really has: Runtime through its typed RPC methods, the
+  runtime core through the simulated host (`worker/runtime-core/run/simulation.testing.ts`), the
+  Workers through workerd in the platform tests and through Alchemy in the stack tests.
+- A fake stands in for the outside world at its edge only, as the fake OpenAI
+  (`worker/runtime-core/run/realtime.testing.ts`) and the Realtime stand-in do. It answers as the
+  provider would, and the code above it runs as in a real Run.
+- Do not add a module that translates a retired interface into the current one for tests. The
+  existing ones, Runtime's former HTTP routes and their bindings, are quarantined until their
+  triage.
+- Assert with Vitest's `expect`. `node:assert` is quarantined.
+
+## Ratchets only shrink
+
+Debt that existed when a rule became an error is frozen, file by file, at its exact count:
+`tooling/knip-baseline.json` for Knip, landmines' `allow` counts and the per-file overrides that
+`scripts/lint-freezes.test.ts` holds to their counts ([verification](verification.md) lists them).
+Each ratchet fails when its file breaks the rule more often, and also when it breaks it less often.
+
+- When your change removes a frozen finding, lower its count, or remove the entry at 0, in the same
+  change. That is the only edit a change may make to a ratchet on its own.
+- A ratchet never grows, and no new file is frozen, without the maintainer's review in the pull
+  request. New code meets the rules.
+- Burning frozen debt down follows the triage of
+  [Checkpoint #1](https://github.com/meaningfool/voiceflare/issues/38): production seams first,
+  then the tests, until each ratchet reaches 0.
+
+## The property-based oracle
+
+`worker/runtime-core/run/histories.test.ts` checks the runtime invariants over histories that
+`effect/Arbitrary` generates (`histories.testing.ts`), seeded so that a failure reproduces.
+
+- The expected values come from the plan and the invariants, and from what the fake OpenAI says
+  happened, never from the core under test.
+- Every message type the Realtime drivers deliver (`RealtimeRaw`) has an entry in its coverage
+  table, which the compiler holds to the type, saying which action or answer feeds it, or why no
+  history does. A test fails when the seeded runs feed none of a variant the table expects. A
+  provider event added in M2 therefore fails `tsc` until the histories feed it, and the test until
+  they actually do.
+- When a stronger oracle finds a new bug in the runtime core, do not weaken the oracle and do not
+  bundle a hurried fix into the change that found it. Record the seed and the shrunk
+  counterexample, stop checking only the condition that fails, with a comment that names the
+  issue, and file the issue for a dedicated fix. A failure the oracle or its fake caused is fixed
+  there instead.
+
+## Three layers
+
+1. **Deterministic and keyless: `pnpm check`.** Format, lint (with the test rules above), types,
+   Knip, the Effect checks, the unit, platform and stack tests, and the property-based oracle. It
+   needs no key and no network beyond installing, gives the same answer on every run, and runs on
+   every pull request. A rule that cannot be deterministic does not belong here.
+2. **Semantic linting, outside `pnpm check`.** Judgments a syntax rule cannot make, such as a test
+   that mirrors its implementation or restates a constant. None is adopted yet:
+   [#36](https://github.com/meaningfool/voiceflare/issues/36) benchmarks one, and Checkpoint #1
+   decides. If adopted, it runs on changed files only, as its own command, and never in
+   `pnpm check` or the commit hook.
+3. **Empirical, end to end.** `pnpm test:lab-smoke` boots the Lab in Chromium without a key and
+   runs on every pull request. `pnpm test:voice` runs real interviews on OpenAI Realtime: it is
+   paid, and runs only on a reviewed commit with the maintainer's approval
+   ([the Voice workflow](verification.md#the-voice-workflow)).
+
+A defect belongs to the cheapest layer that can catch it. When a lower layer could have caught a
+defect that a higher one found, add the check there.
+
+## Review cadence
+
+[Checkpoint #2](https://github.com/meaningfool/voiceflare/issues/39) reviews this policy and its
+rules after 3 to 5 Milestone 2 pull requests have merged under them: which defects escaped, which
+rules caused friction or workarounds, whether this policy was followed, and which tools to add or
+drop.
