@@ -3,13 +3,69 @@ import { Option, Schema } from "effect";
 /** The interruption the Run's Start set: `interruption` in the Runtime Start contract. */
 export type BrowserInterruption = "allowed" | "not_allowed";
 
-export type BrowserEndingStrategy = "hard_stop" | "graceful_agent_completion";
+/** A microphone track: the session switches it on and off, and stops it. */
+type MicrophoneTrack = {
+  enabled: boolean;
+  readonly readyState: MediaStreamTrackState;
+  stop(): void;
+};
 
-export type ConversationMedia = Readonly<{
-  peer: RTCPeerConnection;
-  stream: MediaStream;
+/** The microphone's stream, as `getUserMedia` gives it. */
+type MicrophoneStream = Readonly<{
+  getAudioTracks(): readonly MicrophoneTrack[];
+  getTracks(): readonly MicrophoneTrack[];
+}>;
+
+/** The call's `oai-events` data channel, on which OpenAI sends its own events. */
+type ConversationDataChannel = {
+  readonly readyState: RTCDataChannelState;
+  addEventListener(
+    type: "open" | "message" | "closing" | "close",
+    listener: (event: Event) => void,
+    options: AddEventListenerOptions,
+  ): void;
+};
+
+/** The WebRTC connection that carries the call's audio and its data channel. */
+type ConversationPeer = {
+  addEventListener(
+    type: "track",
+    listener: (event: Readonly<{ streams: readonly MediaStream[] }>) => void,
+    options: AddEventListenerOptions,
+  ): void;
+  createDataChannel(label: string): ConversationDataChannel;
+  addTrack(track: MicrophoneTrack, stream: MicrophoneStream): unknown;
+  createOffer(): Promise<RTCSessionDescriptionInit>;
+  setLocalDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  close(): void;
+};
+
+/**
+ * The browser's microphone and WebRTC, which a session asks for its call: the page's own unless
+ * its caller gives others, as a test does.
+ */
+export type BrowserMediaPorts = Readonly<{
+  getUserMedia: (constraints: MediaStreamConstraints) => Promise<MicrophoneStream>;
+  createPeerConnection: () => ConversationPeer;
+}>;
+
+/** The page's own microphone and WebRTC. */
+const browserMediaPorts: BrowserMediaPorts = {
+  async getUserMedia(constraints) {
+    if (navigator.mediaDevices?.getUserMedia === undefined)
+      throw new Error("microphone_unavailable");
+
+    return await navigator.mediaDevices.getUserMedia(constraints);
+  },
+  createPeerConnection: () => new RTCPeerConnection(),
+};
+
+type ConversationMedia = Readonly<{
+  peer: ConversationPeer;
+  stream: MicrophoneStream;
   remoteAudio: HTMLAudioElement;
-  dataChannel: RTCDataChannel;
+  dataChannel: ConversationDataChannel;
   offerSdp: string;
 }>;
 
@@ -64,19 +120,21 @@ type SessionOptions = Readonly<{
    * Runtime ignores speech that still reaches the provider.
    */
   interruption?: BrowserInterruption;
+  /** The microphone and WebRTC the call uses: the page's own when none is given. */
+  devices?: BrowserMediaPorts | undefined;
   onStage?: (stage: string) => void;
   onReady?: () => void;
-  onPlaybackSettled?: () => void;
   onDisposed?: () => void;
 }>;
 
 /** Owns one native audio connection. Application transport and recovery outlive it. */
 export class BrowserConversationSession {
   private media: ConversationMedia | null = null;
-  private stream: MediaStream | null = null;
-  private peer: RTCPeerConnection | null = null;
+  private stream: MicrophoneStream | null = null;
+  private peer: ConversationPeer | null = null;
   private remoteAudio: HTMLAudioElement | null = null;
   private readonly options: SessionOptions;
+  private readonly devices: BrowserMediaPorts;
   private readonly lifetime = new AbortController();
   private readonly readiness = new AbortController();
   private setup: Promise<ConversationMedia> | null = null;
@@ -89,11 +147,12 @@ export class BrowserConversationSession {
   private readinessStarted = false;
   private startupPermitted = false;
   private liveNotified = false;
-  private ending: BrowserEndingStrategy | null = null;
+  private ending = false;
   private playbackContained = false;
   private microphoneStopped = false;
   private outputBufferActive = false;
-  private gracefulSettlementObserved = false;
+  /** Whether the relayed events showed the interviewer's output finish playing, at least once. */
+  private playbackSettled = false;
   /** Whether the relayed events last showed interviewer output, which keeps the microphone off. */
   private relayedOutputActive = false;
   /**
@@ -104,6 +163,7 @@ export class BrowserConversationSession {
 
   constructor(options: SessionOptions = {}) {
     this.options = options;
+    this.devices = options.devices ?? browserMediaPorts;
   }
 
   get disposed(): boolean {
@@ -125,16 +185,12 @@ export class BrowserConversationSession {
   }
 
   get liveReady(): boolean {
-    return this.nativeReady && this.startupPermitted && this.ending === null;
+    return this.nativeReady && this.startupPermitted && !this.ending;
   }
 
   /** Whether the participant may speak over the interviewer: the microphone stays on. */
   private get interruptible(): boolean {
     return this.options.interruption === "allowed";
-  }
-
-  get playbackSettled(): boolean {
-    return this.gracefulSettlementObserved;
   }
 
   get mediaPresent(): boolean {
@@ -157,10 +213,7 @@ export class BrowserConversationSession {
   private async prepareMedia(): Promise<ConversationMedia> {
     this.assertActive();
 
-    if (navigator.mediaDevices?.getUserMedia === undefined)
-      throw new Error("microphone_unavailable");
-
-    const stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await this.devices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
 
@@ -176,7 +229,7 @@ export class BrowserConversationSession {
       this.assertActive();
 
       for (const track of stream.getAudioTracks()) track.enabled = false;
-      const peer = new RTCPeerConnection();
+      const peer = this.devices.createPeerConnection();
       this.peer = peer;
       const remoteAudio = document.createElement("audio");
       this.remoteAudio = remoteAudio;
@@ -205,7 +258,7 @@ export class BrowserConversationSession {
         { signal: this.lifetime.signal },
       );
 
-      for (const name of ["closing", "close"]) {
+      for (const name of ["closing", "close"] as const) {
         dataChannel.addEventListener(name, () => this.cancelReadiness(), {
           signal: this.lifetime.signal,
         });
@@ -254,7 +307,7 @@ export class BrowserConversationSession {
   }
 
   private coordinateReadiness(): void {
-    if (!this.nativeReady || this.ending !== null) return;
+    if (!this.nativeReady || this.ending) return;
 
     if (this.liveReady && !this.liveNotified) {
       this.liveNotified = true;
@@ -263,9 +316,7 @@ export class BrowserConversationSession {
       // unless the participant may interrupt the interviewer.
       this.setMicrophoneEnabled(
         this.interruptible ||
-          (this.gracefulSettlementObserved &&
-            !this.outputBufferActive &&
-            this.directReply === null),
+          (this.playbackSettled && !this.outputBufferActive && this.directReply === null),
       );
       this.options.onReady?.();
     }
@@ -346,11 +397,10 @@ export class BrowserConversationSession {
     audio.remove();
   }
 
-  beginEnding(_strategy: BrowserEndingStrategy): void {
-    if (this.disposed) return;
-
-    if (this.ending === "hard_stop") return;
-    this.ending = "hard_stop";
+  /** Runtime's Ending, or the participant's Stop: capture and playback stop at once. */
+  beginEnding(): void {
+    if (this.disposed || this.ending) return;
+    this.ending = true;
     this.cancelReadiness();
     this.stopMicrophone();
     this.stopPlayback();
@@ -436,16 +486,14 @@ export class BrowserConversationSession {
     if (this.directReply === null) return;
     this.directReply = null;
 
-    if (this.gracefulSettlementObserved && !this.relayedOutputActive)
+    if (this.playbackSettled && !this.relayedOutputActive)
       this.setMicrophoneEnabled(this.liveReady);
   }
 
   private settlePlayback(): void {
-    this.gracefulSettlementObserved = true;
+    this.playbackSettled = true;
     this.relayedOutputActive = false;
     this.setMicrophoneEnabled(this.liveReady && this.directReply === null);
-
-    if (this.ending === "graceful_agent_completion") this.options.onPlaybackSettled?.();
   }
 
   dispose(): void {

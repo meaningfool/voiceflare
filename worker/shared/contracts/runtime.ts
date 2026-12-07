@@ -44,7 +44,6 @@ export type RunStopRequest = Readonly<{
   endReason: RuntimeEndReason;
   source: "browser_request" | "browser_close";
   microphoneStoppedAt?: number;
-  finalTurnFlush?: Readonly<Record<string, unknown>>;
 }>;
 
 export { runStopStatus, type RunStopAnswer } from "./runStop.ts";

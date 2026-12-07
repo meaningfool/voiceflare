@@ -1,5 +1,8 @@
-/** Lab's answer to one request: a response, or a function that makes it when the request comes. */
-type LabReply = Response | (() => Promise<Response>);
+/**
+ * Lab's answer to one request: a response, or a function that makes it from the request when the
+ * request comes.
+ */
+type LabReply = Response | ((request: Request) => Promise<Response>);
 
 /**
  * A `fetch` for a page store under test, standing in for Lab's Worker at the network edge: it
@@ -16,7 +19,7 @@ export function createFetchRecorder(...replies: readonly LabReply[]) {
 
     if (reply === undefined) throw new Error("Lab received a request the test did not expect.");
 
-    return reply instanceof Response ? reply : await reply();
+    return reply instanceof Response ? reply : await reply(new Request(...call));
   };
 
   return { fetchImpl, calls };

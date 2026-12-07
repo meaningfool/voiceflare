@@ -2,19 +2,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createOpenAiLabRealtimeClient,
-  decodeLabConversationState,
-  decodeLabEndingEvent,
-  decodeLabPlaybackEvent,
-  readLabStartup,
-  type LabStartupVerdict,
   type OpenAiLabRealtimeClientOptions,
 } from "./openAiLabRealtimeClient";
 import type { LabRunDetail } from "../data/labRunStore";
-import type { LabRealtimeClientConfig } from "./labRealtimeClient";
+import type { LabInterviewSession } from "../interviewClient";
+import type { LabRealtimeClientStartRequest } from "./labRealtimeClient";
 import { RealtimeCallError, signalRealtimeCall } from "./realtimeSignaling";
 import { defaultFinishToolDescription } from "../content/presets";
+import { createFetchRecorder } from "../testing/fetchRecorder";
+import { sentRequest } from "../testing/sentRequest";
+import {
+  deferred,
+  FakeBrowserMedia,
+  type FakeMicrophone,
+} from "../../../browser/testing/fakeBrowserMedia";
 
-const defaultRuntimeConfig: LabRealtimeClientConfig = {
+type RuntimeConfig = LabRealtimeClientStartRequest["runtimeConfig"];
+
+const defaultRuntimeConfig: RuntimeConfig = {
   instructions: "Selected Lab prompt",
   maxDurationMs: 5 * 60 * 1000,
   reasoningEffort: "low",
@@ -30,7 +35,7 @@ const providerLedSelection = {
 };
 
 /** A run whose closing speaks a farewell. */
-const farewellConfig: LabRealtimeClientConfig = {
+const farewellConfig: RuntimeConfig = {
   ...defaultRuntimeConfig,
   instructions: "  Selected Lab prompt  ",
   finishToolDescription: "  Finish description.  ",
@@ -38,51 +43,94 @@ const farewellConfig: LabRealtimeClientConfig = {
   selection: providerLedSelection,
 };
 
-class Track {
-  enabled = true;
-  readyState = "live";
-  stop(): void {
-    this.readyState = "ended";
-  }
+type Seam<Key extends keyof OpenAiLabRealtimeClientOptions> = NonNullable<
+  OpenAiLabRealtimeClientOptions[Key]
+>;
+
+type StartInput = Parameters<Seam<"signalRealtimeCall">>[0];
+
+type StartAnswer = Awaited<ReturnType<Seam<"signalRealtimeCall">>>;
+
+type StartupVerdict = Awaited<ReturnType<Seam<"readLabStartup">>>;
+
+/** Lab's answer to the page's start: the Run it allocated and OpenAI's answer to its offer. */
+const started: StartAnswer = {
+  runIdentity: identity,
+  answerSdp: "answer-sdp",
+  sessionId: "rtc_provider_call",
+  sessionLocation: null,
+  upstreamRequestId: null,
+};
+
+/** Lab's verdict that the Run started. */
+const startupSucceeded: StartupVerdict = {
+  runId: identity.runId,
+  disposition: "succeeded",
+  decidedAt: identity.startedAt + 1,
+  reason: "readiness_confirmed",
+  stopRequired: false,
+};
+
+/**
+ * Lab's Worker as the page's calls reach it: it keeps every request, and answers each as Lab
+ * would. A test changes an answer to play the Lab it needs; Lab keeps no Run outcome until a test
+ * gives it one.
+ */
+class FakeLab {
+  readonly starts: StartInput[] = [];
+  readonly stops: Parameters<Seam<"requestRuntimeClose">>[0][] = [];
+  readonly presences: Parameters<Seam<"sendRuntimePresence">>[0][] = [];
+  readonly mediaReadies: Parameters<Seam<"sendRuntimeMediaReady">>[0][] = [];
+  readonly outcomeReads: Parameters<Seam<"readLabOutcome">>[0][] = [];
+  /** Lab's answer to the page's start. */
+  answerStart: (input: StartInput) => Promise<StartAnswer> = async () => started;
+  /** Lab's verdict on the Run's start. */
+  answerStartup: () => Promise<StartupVerdict> = async () => startupSucceeded;
+  /** The Run Lab stores, once it has one. */
+  outcome: LabRunDetail | null = null;
+
+  readonly options = {
+    signalRealtimeCall: async (input) => {
+      this.starts.push(input);
+
+      return await this.answerStart(input);
+    },
+    readLabStartup: async () => await this.answerStartup(),
+    readLabOutcome: async (request) => {
+      this.outcomeReads.push(request);
+
+      return this.outcome;
+    },
+    requestRuntimeClose: async (request) => {
+      this.stops.push(request);
+
+      return { ok: true, status: 200, debugText: "" };
+    },
+    sendRuntimePresence: async (request) => {
+      this.presences.push(request);
+
+      return { ok: true, status: 200 };
+    },
+    sendRuntimeMediaReady: async (request) => {
+      this.mediaReadies.push(request);
+
+      return true;
+    },
+  } satisfies Partial<OpenAiLabRealtimeClientOptions>;
 }
 
-class Stream {
-  readonly track = new Track();
-  getAudioTracks(): Track[] {
-    return [this.track];
-  }
-  getTracks(): Track[] {
-    return [this.track];
-  }
-}
-
-class Channel extends EventTarget {
-  readyState = "connecting";
-}
-
-class Peer extends EventTarget {
-  readonly channel = new Channel();
-  readonly addTrack = vi.fn();
-  readonly close = vi.fn();
-  readonly createOffer = vi.fn(async () => ({ type: "offer", sdp: "offer-sdp" }));
-  readonly setLocalDescription = vi.fn(async () => undefined);
-  readonly setRemoteDescription = vi.fn(async () => undefined);
-  createDataChannel(): Channel {
-    return this.channel;
-  }
-  ready(): void {
-    const event = new Event("track");
-    Object.defineProperty(event, "streams", { value: [new MediaStream()] });
-    this.dispatchEvent(event);
-    this.channel.readyState = "open";
-    this.channel.dispatchEvent(new Event("open"));
-  }
-}
-
+/** Runtime's events for the Run, as Lab's event stream delivers them to the page. */
 class Source extends EventTarget {
-  readonly close = vi.fn();
+  closeCount = 0;
+  close(): void {
+    this.closeCount += 1;
+  }
   emit<Payload>(type: string, data?: Payload): void {
-    this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data ?? {}) }));
+    this.emitText(type, JSON.stringify(data ?? {}));
+  }
+  /** An event whose text is sent as it is, read or not. */
+  emitText(type: string, data: string): void {
+    this.dispatchEvent(new MessageEvent(type, { data }));
   }
 }
 
@@ -127,99 +175,53 @@ function detail(
   };
 }
 
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {
-    throw new Error("Deferred Promise was not initialized.");
-  };
-
-  const promise = new Promise<T>((complete) => {
-    resolve = complete;
-  });
-
-  return { promise, resolve };
-}
-
 function harness() {
   vi.useFakeTimers();
-  const stream = new Stream();
-  const peer = new Peer();
+  const media = new FakeBrowserMedia();
+  const lab = new FakeLab();
   const source = new Source();
-  const getUserMedia = vi.fn(async () => stream);
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
-  vi.stubGlobal(
-    "RTCPeerConnection",
-    vi.fn(function () {
-      return peer;
-    }),
-  );
-
-  const signal = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["signalRealtimeCall"]>>()
-    .mockResolvedValue({
-      runIdentity: identity,
-      answerSdp: "answer-sdp",
-      sessionId: "rtc_provider_call",
-      sessionLocation: null,
-      upstreamRequestId: null,
-    });
-
-  const startup = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["readLabStartup"]>>()
-    .mockResolvedValue({
-      runId: identity.runId,
-      disposition: "succeeded",
-      decidedAt: identity.startedAt + 1,
-      reason: "readiness_confirmed",
-      stopRequired: false,
-    });
-
-  const outcome = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["readLabOutcome"]>>()
-    .mockResolvedValue(null);
-
-  const close = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["requestRuntimeClose"]>>()
-    .mockResolvedValue({ ok: true, status: 200, debugText: "" });
-
-  const presence = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["sendRuntimePresence"]>>()
-    .mockResolvedValue({ ok: true, status: 200 });
-
-  const mediaReady = vi
-    .fn<NonNullable<OpenAiLabRealtimeClientOptions["sendRuntimeMediaReady"]>>()
-    .mockResolvedValue(true);
 
   const options: OpenAiLabRealtimeClientOptions = {
     labWorkerUrl: "https://lab.test",
-    signalRealtimeCall: signal,
-    readLabStartup: startup,
-    readLabOutcome: outcome,
-    requestRuntimeClose: close,
-    sendRuntimePresence: presence,
-    sendRuntimeMediaReady: mediaReady,
+    devices: media.devices,
+    ...lab.options,
     sidebandEventsFactory: () => source,
   };
 
   return {
-    stream,
-    peer,
+    media,
+    stream: media.microphone,
+    peer: media.peer,
+    lab,
     source,
-    getUserMedia,
-    signal,
-    startup,
-    outcome,
-    close,
-    presence,
-    mediaReady,
     options,
     client: createOpenAiLabRealtimeClient(options),
+  };
+}
+
+/** A session that is Live: its call is ready and Lab confirmed its start. */
+async function live(config: RuntimeConfig = defaultRuntimeConfig) {
+  const h = harness();
+  const session = await h.client.start({ runtimeConfig: config });
+  h.peer.ready();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.getStatus().phase).toBe("live");
+
+  return { ...h, session };
+}
+
+/** Where participation stands: its status, and whether the microphone is still capturing. */
+function standing(h: ReturnType<typeof harness>, session: LabInterviewSession) {
+  return {
+    status: session.getStatus(),
+    microphone: h.stream.track.readyState,
+    audio: document.querySelector("audio") !== null,
   };
 }
 
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
-  vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -235,8 +237,8 @@ describe("Lab application conversation adapter", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(session.getStatus().phase).toBe("live");
     expect(h.stream.track.readyState).toBe("live");
-    expect(h.peer.close).not.toHaveBeenCalled();
-    expect(h.close).not.toHaveBeenCalled();
+    expect(h.peer.closeCount).toBe(0);
+    expect(h.lab.stops).toEqual([]);
     h.source.emit("runtime.conversation_state", {
       phase: "live",
       step: "conversation",
@@ -252,23 +254,23 @@ describe("Lab application conversation adapter", () => {
     expect(session.getStatus()).toMatchObject({ phase: "live", label: "closing" });
     expect(h.stream.track.readyState).toBe("ended");
     expect(session.getStatus().phase).toBe("live");
-    expect(h.peer.close).not.toHaveBeenCalled();
-    expect(h.close).not.toHaveBeenCalled();
+    expect(h.peer.closeCount).toBe(0);
+    expect(h.lab.stops).toEqual([]);
     h.source.emit("session.provider_event", { type: "output_audio_buffer.stopped" });
     expect(h.stream.track.enabled).toBe(false);
     expect(h.stream.track.readyState).toBe("ended");
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(h.presence.mock.lastCall?.[0].mediaPresent).toBe(true);
+    expect(h.lab.presences.at(-1)?.mediaPresent).toBe(true);
     h.peer.channel.readyState = "closed";
     await vi.advanceTimersByTimeAsync(5000);
-    expect(h.presence.mock.lastCall?.[0].mediaPresent).toBe(false);
+    expect(h.lab.presences.at(-1)?.mediaPresent).toBe(false);
     const ending = session.complete("participant_stopped");
     expect(h.stream.track.readyState).toBe("ended");
-    expect(h.close.mock.calls[0]?.[0]).toMatchObject({
+    expect(h.lab.stops[0]).toMatchObject({
       runId: identity.runId,
       endReason: "participant_stopped",
     });
-    h.outcome.mockResolvedValue(detail());
+    h.lab.outcome = detail();
     await vi.advanceTimersByTimeAsync(500);
     await ending;
   });
@@ -285,8 +287,8 @@ describe("Lab application conversation adapter", () => {
         },
       }),
     ).rejects.toThrow("conversation_selection_unavailable");
-    expect(h.getUserMedia).not.toHaveBeenCalled();
-    expect(h.signal).not.toHaveBeenCalled();
+    expect(h.media.microphoneRequests).toBe(0);
+    expect(h.lab.starts).toEqual([]);
   });
   it.each([
     ["blank instructions", { instructions: " " }, "blank_raw_instructions"],
@@ -296,8 +298,8 @@ describe("Lab application conversation adapter", () => {
     await expect(
       h.client.start({ runtimeConfig: { ...defaultRuntimeConfig, ...change } }),
     ).rejects.toThrow(code);
-    expect(h.getUserMedia).not.toHaveBeenCalled();
-    expect(h.signal).not.toHaveBeenCalled();
+    expect(h.media.microphoneRequests).toBe(0);
+    expect(h.lab.starts).toEqual([]);
   });
 
   it.each([
@@ -337,26 +339,22 @@ describe("Lab application conversation adapter", () => {
     ],
   ])("starts %s with the provider-led input", async (_, config, agentInput) => {
     const h = harness();
-    const bodies: unknown[] = [];
 
-    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
-      bodies.push(await new Request(url, init).json());
-
-      return Response.json({ error: "invalid_run_start_request" }, { status: 400 });
-    });
+    const lab = createFetchRecorder(
+      Response.json({ error: "invalid_run_start_request" }, { status: 400 }),
+    );
 
     const client = createOpenAiLabRealtimeClient({
       ...h.options,
-      signalRealtimeCall: (input) => signalRealtimeCall({ ...input, fetchImpl }),
+      signalRealtimeCall: (input) => signalRealtimeCall({ ...input, fetchImpl: lab.fetchImpl }),
     });
 
     await expect(client.start({ runtimeConfig: config })).rejects.toThrow(RealtimeCallError);
-    expect(bodies).toEqual([
-      expect.objectContaining({
-        selection: config.selection ?? providerLedSelection,
-        agentInput,
-      }),
-    ]);
+    expect(lab.calls).toHaveLength(1);
+    expect((await sentRequest(lab.calls[0])).body).toMatchObject({
+      selection: config.selection ?? providerLedSelection,
+      agentInput,
+    });
   });
   // Runtime's event stream outlasts the conversation, then its closing: the closing's maximum
   // duration, 45 s when the run sets none.
@@ -401,119 +399,141 @@ describe("Lab application conversation adapter", () => {
     h.peer.ready();
     h.source.emit("sideband.unknown_event");
     expect(h.stream.track.readyState).toBe("live");
-    expect(h.peer.close).not.toHaveBeenCalled();
+    expect(h.peer.closeCount).toBe(0);
     await session.cancel();
   });
-  it("owns ending strategy and provider event names while rejecting malformed or inherited facts", () => {
-    expect(
-      decodeLabEndingEvent(
-        JSON.stringify({
-          endReason: "agent_requested_end",
-          strategy: "graceful_agent_completion",
-          extra: true,
-        }),
-      ),
-    ).toEqual({ endReason: "agent_requested_end", strategy: "graceful_agent_completion" });
+  it.each([
+    ["no end reason", JSON.stringify({})],
+    ["an end reason that is not text", JSON.stringify({ endReason: 42 })],
+    ["an end reason Runtime does not have", JSON.stringify({ endReason: "played_forever" })],
+    ["text that is not JSON", "not json"],
+  ])("keeps participation Live through a Runtime Ending with %s", async (_, text) => {
+    const h = await live();
+    const before = standing(h, h.session);
 
-    for (const value of [
-      {},
-      { endReason: 42 },
-      { endReason: "agent_requested_end", strategy: "play_forever" },
-    ])
-      expect(() => decodeLabEndingEvent(JSON.stringify(value))).toThrow();
-    expect(() => decodeLabEndingEvent("not json")).toThrow();
-    expect(
-      decodeLabPlaybackEvent(JSON.stringify({ type: "response.done", extra: { provider: true } })),
-    ).toEqual({
-      ok: true,
-      value: "response.done",
-    });
-
-    for (const value of [JSON.stringify({ type: 42 }), JSON.stringify({}), "not json"])
-      expect(decodeLabPlaybackEvent(value)).toEqual({
-        ok: false,
-        error: { code: "unrecognized_playback_event" },
-      });
+    for (const type of ["runtime.ending", "runtime.controller_close_requested"])
+      h.source.emitText(type, text);
+    expect(standing(h, h.session)).toEqual(before);
+    expect(before).toMatchObject({ status: { phase: "live" }, microphone: "live", audio: true });
+    await h.session.cancel();
   });
-  it("owns only the app verdict fields and rejects invalid consumer facts", async () => {
-    const verdict = {
-      runId: "lab_run",
-      disposition: "pending",
-      decidedAt: null,
-      reason: null,
-      stopRequired: false,
-    } as const;
-
-    // Lab's verdict, as the page reads it from Lab's answer.
-    const read = (answer: unknown) =>
-      readLabStartup({
-        endpointBaseUrl: "https://lab.test",
-        runId: "lab_run",
-        signal: new AbortController().signal,
-        fetchImpl: () => Promise.resolve(Response.json(answer)),
+  it.each(["runtime.ending", "runtime.controller_close_requested"])(
+    "ends participation on a %s event that names its end reason, whatever else it carries",
+    async (type) => {
+      const h = await live();
+      h.source.emit(type, { endReason: "agent_requested_end", source: "agent_completion" });
+      expect(standing(h, h.session)).toMatchObject({
+        status: { phase: "ending", label: "Thank you" },
+        microphone: "ended",
+        audio: false,
       });
+      expect(h.lab.stops).toEqual([]);
+    },
+  );
+  it("follows the provider events it can read, by their native name, and ignores the rest", async () => {
+    const h = await live();
+    // The opening is playing: the microphone stays off until its playback stops.
+    expect(h.stream.track.enabled).toBe(false);
 
-    await expect(read(verdict)).resolves.toEqual(verdict);
-
-    const missingEach = Object.keys(verdict).map((key) =>
-      Object.fromEntries(Object.entries(verdict).filter(([field]) => field !== key)),
-    );
-
-    for (const invalid of [
-      { ...verdict, runId: 42 },
-      { ...verdict, disposition: "live" },
-      { ...verdict, decidedAt: "later" },
-      { ...verdict, reason: 42 },
-      { ...verdict, stopRequired: "yes" },
-      { ...verdict, extra: true },
-      ...missingEach,
-    ])
-      await expect(read(invalid)).rejects.toThrow("invalid response");
+    for (const text of [JSON.stringify({ type: 42 }), JSON.stringify({}), "not json"])
+      h.source.emitText("session.provider_event", text);
+    expect(h.stream.track.enabled).toBe(false);
+    h.source.emit("session.provider_event", {
+      type: "output_audio_buffer.stopped",
+      extra: { provider: true },
+    });
+    expect(h.stream.track.enabled).toBe(true);
+    await h.session.cancel();
+  });
+  it.each([
+    [
+      "a live step",
+      { phase: "live", step: "question-2", deadlineAt: 42, providerExtra: true },
+      { phase: "live", step: "question-2", deadlineAt: 42 },
+      "question-2",
+      "live",
+    ],
+    [
+      "a closing",
+      { phase: "closing", farewell: true, deadlineAt: null, step: "closing" },
+      { phase: "closing", farewell: true, deadlineAt: null },
+      "closing",
+      "ended",
+    ],
+  ])(
+    "shows Runtime's accepted Conversation state for %s, without fields it does not own",
+    async (_, state, conversation, label, microphone) => {
+      const h = await live();
+      h.source.emit("runtime.conversation_state", state);
+      expect(standing(h, h.session)).toMatchObject({
+        status: { phase: "live", label, conversation },
+        microphone,
+      });
+      expect(h.session.getStatus().conversation).toEqual(conversation);
+      await h.session.cancel();
+    },
+  );
+  it.each([
+    null,
+    {},
+    { phase: "live", step: "conversation" },
+    { phase: "live", deadlineAt: 42 },
+    { phase: "closing", deadlineAt: 42 },
+    { phase: "ending", step: "question-2", deadlineAt: 42 },
+    { phase: "live", step: 42, deadlineAt: 42 },
+    { phase: "live", step: "", deadlineAt: 42 },
+    { phase: "closing", farewell: "true", deadlineAt: null },
+    { phase: "live", step: "question-2", deadlineAt: "42" },
+    { phase: "live", step: "question-2", deadlineAt: -1 },
+    { phase: "live", step: "question-2", deadlineAt: 1.5 },
+    { phase: "live", step: "question-2", deadlineAt: Number.MAX_SAFE_INTEGER + 1 },
+  ])("ignores a Conversation state Runtime does not send: %j", async (state) => {
+    const h = await live();
+    const before = standing(h, h.session);
+    h.source.emitText("runtime.conversation_state", JSON.stringify(state));
+    expect(standing(h, h.session)).toEqual(before);
+    expect(before).toMatchObject({ status: { label: "Live" }, microphone: "live" });
+    expect(before.status.conversation).toBeUndefined();
+    await h.session.cancel();
   });
   it("keeps setup through native readiness and control-sent until the authoritative same-run verdict", async () => {
     const h = harness();
-    const verdict = deferred<LabStartupVerdict>();
-    h.startup.mockReturnValue(verdict.promise);
+    const verdict = deferred<StartupVerdict>();
+    h.lab.answerStartup = () => verdict.promise;
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
     h.peer.ready();
     h.source.emit("session.control_sent");
     expect(session.getStatus().phase).toBe("setup");
     expect(h.stream.track.enabled).toBe(false);
-    verdict.resolve({
-      runId: identity.runId,
-      disposition: "succeeded",
-      decidedAt: identity.startedAt + 1,
-      reason: "readiness_confirmed",
-      stopRequired: false,
-    });
+    verdict.resolve(startupSucceeded);
     await vi.advanceTimersByTimeAsync(0);
     expect(session.getStatus().phase).toBe("live");
     expect(h.stream.track.enabled).toBe(false);
     h.source.emit("session.provider_event", { type: "output_audio_buffer.stopped" });
     expect(h.stream.track.enabled).toBe(true);
-    expect(h.mediaReady.mock.calls[0]?.[0]).toMatchObject({
+    expect(h.lab.mediaReadies[0]).toMatchObject({
       endpointBaseUrl: "https://lab.test",
       runId: identity.runId,
     });
-    expect(h.presence.mock.calls[0]?.[0]).toMatchObject({
+    expect(h.lab.presences[0]).toMatchObject({
       endpointBaseUrl: "https://lab.test",
       runId: identity.runId,
       mediaPresent: true,
     });
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(h.presence).toHaveBeenCalledTimes(2);
+    expect(h.lab.presences).toHaveLength(2);
     await session.cancel();
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(h.presence).toHaveBeenCalledTimes(2);
+    expect(h.lab.presences).toHaveLength(2);
   });
   it("rejects an invalid duration before microphone acquisition or Start transport", async () => {
     const h = harness();
     await expect(
       h.client.start({ runtimeConfig: { ...defaultRuntimeConfig, maxDurationMs: 0 } }),
     ).rejects.toThrow("invalid_lab_duration");
-    expect(h.getUserMedia).not.toHaveBeenCalled();
-    expect(h.signal).not.toHaveBeenCalled();
-    expect(h.outcome).not.toHaveBeenCalled();
+    expect(h.media.microphoneRequests).toBe(0);
+    expect(h.lab.starts).toEqual([]);
+    expect(h.lab.outcomeReads).toEqual([]);
   });
 
   it("projects incomplete canonical evidence as a transcript warning while retaining terminal identity", async () => {
@@ -523,14 +543,14 @@ describe("Lab application conversation adapter", () => {
 
     if (terminalDetail.terminalResult?.outcome !== "completed")
       throw new Error("Expected completed fixture");
-    h.outcome.mockResolvedValue({
+    h.lab.outcome = {
       ...terminalDetail,
       terminalResult: {
         ...terminalDetail.terminalResult,
         transcriptCompleteness: "incomplete",
         transcriptIncompleteReasons: [{ kind: "conversation_evidence_gap" }],
       },
-    });
+    };
     await vi.advanceTimersByTimeAsync(500);
     const result = await session.complete("participant_stopped");
     expect(result).toMatchObject({
@@ -547,16 +567,24 @@ describe("Lab application conversation adapter", () => {
     const h = harness();
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
     await vi.advanceTimersByTimeAsync(35_000);
-    expect(h.peer.close).toHaveBeenCalledOnce();
+    expect(h.peer.closeCount).toBe(1);
     expect(session.getStatus().phase).toBe("ending");
-    expect(h.outcome.mock.calls.at(-1)?.[0].runId).toBe(identity.runId);
+    expect(h.lab.outcomeReads.at(-1)?.runId).toBe(identity.runId);
     h.peer.ready();
     expect(h.stream.track.readyState).toBe("ended");
     expect(session.getStatus().phase).toBe("ending");
   });
   it("preserves input, offer, exchange and deadline through an eligible retry", async () => {
     const h = harness();
-    h.signal.mockRejectedValueOnce(new TypeError("network interrupted"));
+    const failures = [new TypeError("network interrupted")];
+
+    h.lab.answerStart = async () => {
+      const failure = failures.shift();
+
+      if (failure !== undefined) throw failure;
+
+      return started;
+    };
 
     const start = h.client.start({
       runtimeConfig: {
@@ -579,8 +607,9 @@ describe("Lab application conversation adapter", () => {
 
     await vi.advanceTimersByTimeAsync(500);
     const session = await start;
-    expect(h.signal.mock.calls[0]?.[0]).toEqual(h.signal.mock.calls[1]?.[0]);
-    expect(h.signal.mock.calls[1]?.[0]).toMatchObject({
+    expect(h.lab.starts).toHaveLength(2);
+    expect(h.lab.starts[0]).toEqual(h.lab.starts[1]);
+    expect(h.lab.starts[1]).toMatchObject({
       offerSdp: "offer-sdp",
       agentInput: {
         contract: "provider-led-input/v1",
@@ -600,13 +629,13 @@ describe("Lab application conversation adapter", () => {
         truncation: "disabled",
       },
     });
-    expect(h.peer.createOffer).toHaveBeenCalledOnce();
+    expect(h.peer.offerCount).toBe(1);
     expect(session.handle).toEqual(identity);
   });
   it("releases pending microphone setup immediately and rejects a late allocation-free setup", async () => {
     const h = harness();
-    const microphone = deferred<Stream>();
-    h.getUserMedia.mockReturnValue(microphone.promise);
+    const microphone = deferred<FakeMicrophone>();
+    h.media.grantMicrophone = () => microphone.promise;
     const controller = new AbortController();
 
     const start = h.client.start({
@@ -618,22 +647,19 @@ describe("Lab application conversation adapter", () => {
     microphone.resolve(h.stream);
     await expect(start).rejects.toMatchObject({ name: "AbortError" });
     expect(h.stream.track.readyState).toBe("ended");
-    expect(h.signal).not.toHaveBeenCalled();
+    expect(h.lab.starts).toEqual([]);
     expect(document.querySelector("audio")).toBeNull();
   });
   it("does not apply a late answer after disposal and recovers the same experiment independently", async () => {
     const h = harness();
+    const reply = deferred<StartAnswer>();
 
-    const reply =
-      deferred<
-        Awaited<ReturnType<NonNullable<OpenAiLabRealtimeClientOptions["signalRealtimeCall"]>>>
-      >();
-
-    h.signal.mockImplementation((options) => {
+    h.lab.answerStart = (options) => {
       options.onRunAllocated?.(identity);
 
       return reply.promise;
-    });
+    };
+
     const controller = new AbortController();
 
     const start = h.client.start({
@@ -643,17 +669,11 @@ describe("Lab application conversation adapter", () => {
 
     await vi.advanceTimersByTimeAsync(0);
     controller.abort();
-    reply.resolve({
-      runIdentity: identity,
-      answerSdp: "answer-sdp",
-      sessionId: "rtc_provider_call",
-      sessionLocation: null,
-      upstreamRequestId: null,
-    });
+    reply.resolve(started);
     const session = await start;
-    expect(h.peer.setRemoteDescription).not.toHaveBeenCalled();
+    expect(h.peer.remoteDescriptions).toEqual([]);
     expect(h.stream.track.readyState).toBe("ended");
-    h.outcome.mockResolvedValue(detail("failed_to_start"));
+    h.lab.outcome = detail("failed_to_start");
     await vi.advanceTimersByTimeAsync(500);
     expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "setup" });
     expect((await session.complete("participant_stopped")).terminalResult).toMatchObject({
@@ -661,51 +681,42 @@ describe("Lab application conversation adapter", () => {
       outcome: "failed_to_start",
       endedAt: identity.startedAt + 30_000,
     });
-    expect(h.signal).toHaveBeenCalledOnce();
+    expect(h.lab.starts).toHaveLength(1);
   });
   it.each(["failed_to_start", "interrupted"] as const)(
     "exposes %s from stored facts after application startup fails",
     async (outcome) => {
       const h = harness();
-      h.startup.mockResolvedValue({
+
+      h.lab.answerStartup = async () => ({
         runId: identity.runId,
         disposition: "failed",
         decidedAt: identity.startedAt + 1,
         reason: "runtime_failed",
         stopRequired: true,
       });
+
       const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
       await vi.advanceTimersByTimeAsync(0);
       expect(h.stream.track.readyState).toBe("ended");
       expect(session.getStatus().phase).toBe("ending");
-      h.outcome.mockResolvedValue(detail(outcome));
+      const stored = detail(outcome);
+      h.lab.outcome = stored;
       await vi.advanceTimersByTimeAsync(500);
       const result = await session.complete("participant_stopped");
-      expect(result.terminalResult).toMatchObject({
-        outcome,
-        runId: identity.runId,
-        endedAt: identity.startedAt + 30_000,
-      });
-
-      if (outcome === "interrupted")
-        expect(result.terminalResult).toHaveProperty("liveAt", identity.startedAt + 1000);
+      expect(result.terminalResult).toEqual(stored.terminalResult);
     },
   );
-  it("contains participant media during graceful ending without claiming local cleanup is a result", async () => {
-    const h = harness();
-    const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
-    h.peer.ready();
-    await vi.advanceTimersByTimeAsync(0);
-    h.source.emit("runtime.ending", {
-      endReason: "agent_requested_end",
-      strategy: "graceful_agent_completion",
-    });
+  it("contains participant media during Runtime's Ending without claiming local cleanup is a result", async () => {
+    const h = await live();
+    const { session } = h;
+    h.source.emit("runtime.ending", { endReason: "agent_requested_end" });
     expect(h.stream.track.readyState).toBe("ended");
     expect(document.querySelector("audio")).toBeNull();
     const end = session.complete("participant_stopped");
     const repeated = session.complete("participant_stopped");
     expect(document.querySelector("audio")).toBeNull();
-    expect(h.close).not.toHaveBeenCalled();
+    expect(h.lab.stops).toEqual([]);
     let settled = false;
     void end.then(() => {
       settled = true;
@@ -713,23 +724,21 @@ describe("Lab application conversation adapter", () => {
     await vi.advanceTimersByTimeAsync(25_000);
     expect(settled).toBe(false);
     expect(session.getStatus().phase).toBe("ending");
-    expect(h.peer.close).toHaveBeenCalledOnce();
-    h.outcome.mockResolvedValue(detail());
+    expect(h.peer.closeCount).toBe(1);
+    h.lab.outcome = detail();
     await vi.advanceTimersByTimeAsync(500);
     expect(await repeated).toEqual(await end);
     expect((await end).endedAt).toBe(identity.startedAt + 30_000);
     expect(session.getStatus().phase).toBe("ended");
   });
   it("cancel releases participation while same-attempt terminal recovery survives", async () => {
-    const h = harness();
-    const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
-    h.peer.ready();
-    await vi.advanceTimersByTimeAsync(0);
+    const h = await live();
+    const { session } = h;
     expect(await session.cancel()).toBeUndefined();
-    expect(h.source.close).toHaveBeenCalledOnce();
+    expect(h.source.closeCount).toBe(1);
     expect(h.stream.track.readyState).toBe("ended");
     expect(session.getStatus().phase).toBe("ending");
-    h.outcome.mockResolvedValue(detail("interrupted"));
+    h.lab.outcome = detail("interrupted");
     await vi.advanceTimersByTimeAsync(500);
     expect((await session.complete("participant_stopped")).terminalResult?.outcome).toBe(
       "interrupted",
@@ -737,14 +746,8 @@ describe("Lab application conversation adapter", () => {
   });
   it("keeps wrong-run verdicts and outcomes from authorizing live or completion, and bounds recovery", async () => {
     const h = harness();
-    h.startup.mockResolvedValue({
-      runId: "another-run",
-      disposition: "succeeded",
-      decidedAt: identity.startedAt + 1,
-      reason: "readiness_confirmed",
-      stopRequired: false,
-    });
-    h.outcome.mockResolvedValue({ ...detail(), runId: "another-run" });
+    h.lab.answerStartup = async () => ({ ...startupSucceeded, runId: "another-run" });
+    h.lab.outcome = { ...detail(), runId: "another-run" };
 
     const session = await h.client.start({
       runtimeConfig: { ...defaultRuntimeConfig, maxDurationMs: 1000 },
@@ -762,38 +765,39 @@ describe("Lab application conversation adapter", () => {
   });
   it("retains allocation on signaling errors and reads the durable failed start", async () => {
     const h = harness();
-    h.signal.mockRejectedValue(
-      new RealtimeCallError("Realtime call creation failed.", { runIdentity: identity }),
-    );
+
+    h.lab.answerStart = () =>
+      Promise.reject(
+        new RealtimeCallError("Realtime call creation failed.", { runIdentity: identity }),
+      );
+
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
     expect(session.handle).toEqual(identity);
     expect(h.stream.track.readyState).toBe("ended");
-    h.outcome.mockResolvedValue(detail("failed_to_start"));
+    h.lab.outcome = detail("failed_to_start");
     await vi.advanceTimersByTimeAsync(500);
     expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "setup" });
   });
   it("does not invent a pending experiment after a definitive pre-allocation refusal", async () => {
     const h = harness();
-    h.signal.mockRejectedValue(
-      new RealtimeCallError("invalid request", { code: "invalid_run_start_request" }),
-    );
+
+    h.lab.answerStart = () =>
+      Promise.reject(
+        new RealtimeCallError("invalid request", { code: "invalid_run_start_request" }),
+      );
+
     await expect(h.client.start({ runtimeConfig: defaultRuntimeConfig })).rejects.toThrow(
       "invalid request",
     );
-    expect(h.outcome).not.toHaveBeenCalled();
-    expect(h.close).not.toHaveBeenCalled();
+    expect(h.lab.outcomeReads).toEqual([]);
+    expect(h.lab.stops).toEqual([]);
     expect(h.stream.track.readyState).toBe("ended");
   });
   it("keeps participation finished while terminal evidence settles independently", async () => {
-    const h = harness();
-    const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
-    h.peer.ready();
-    await vi.advanceTimersByTimeAsync(0);
-    h.source.emit("runtime.ending", {
-      endReason: "agent_requested_end",
-      strategy: "graceful_agent_completion",
-    });
-    h.outcome.mockResolvedValue(detail());
+    const h = await live();
+    const { session } = h;
+    h.source.emit("runtime.ending", { endReason: "agent_requested_end" });
+    h.lab.outcome = detail();
     await vi.advanceTimersByTimeAsync(500);
     expect(session.getStatus().phase).toBe("ended");
     expect(document.querySelector("audio")).toBeNull();
@@ -803,15 +807,15 @@ describe("Lab application conversation adapter", () => {
     expect((await session.complete("participant_stopped")).endedAt).toBe(
       identity.startedAt + 30_000,
     );
-    expect(h.close).not.toHaveBeenCalled();
+    expect(h.lab.stops).toEqual([]);
   });
   // Starting the next Run aborts the previous participation and cancels it.
   it.each([
-    { seen: "live", stops: ["participant_disconnected"] },
-    { seen: "ended", stops: [] },
+    { seen: "live", stored: null, stops: ["participant_disconnected"] },
+    { seen: "ended", stored: detail(), stops: [] },
   ])(
     "sends Stop only for a Run it has not seen end when the page leaves it ($seen)",
-    async ({ seen, stops }) => {
+    async ({ seen, stored, stops }) => {
       const h = harness();
       const page = new AbortController();
 
@@ -822,52 +826,57 @@ describe("Lab application conversation adapter", () => {
 
       h.peer.ready();
       await vi.advanceTimersByTimeAsync(0);
-
-      if (seen === "ended") h.outcome.mockResolvedValue(detail());
+      h.lab.outcome = stored;
       await vi.advanceTimersByTimeAsync(500);
       expect(session.getStatus().phase).toBe(seen);
       page.abort();
       await session.cancel("Lab view replaced.");
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.close.mock.calls.map(([request]) => request.endReason)).toEqual(stops);
+      expect(h.lab.stops.map((request) => request.endReason)).toEqual(stops);
     },
   );
-  it.each(["participant Stop", "Runtime Ending"] as const)(
+  it.each([
+    [
+      "participant Stop",
+      (session: LabInterviewSession) => void session.complete("participant_stopped"),
+    ],
+    [
+      "Runtime Ending",
+      (_session: LabInterviewSession, source: Source) =>
+        source.emit("runtime.ending", { endReason: "agent_requested_end" }),
+    ],
+  ] as const)(
     "keeps the provider call and Runtime events open through Ending after %s until the terminal result",
-    async (entry) => {
-      const h = harness();
-      const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
-      h.peer.ready();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.getStatus().phase).toBe("live");
-
-      if (entry === "participant Stop") void session.complete("participant_stopped");
-      else h.source.emit("runtime.ending", { endReason: "agent_requested_end" });
+    async (_, enter) => {
+      const h = await live();
+      const { session } = h;
+      enter(session, h.source);
       expect(session.getStatus().phase).toBe("ending");
       expect(h.stream.track.readyState).toBe("ended");
       expect(document.querySelector("audio")).toBeNull();
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(h.peer.close).not.toHaveBeenCalled();
-      expect(h.source.close).not.toHaveBeenCalled();
+      expect(h.peer.closeCount).toBe(0);
+      expect(h.source.closeCount).toBe(0);
       h.source.emit("runtime.controller_completed");
-      h.outcome.mockResolvedValue(detail());
+      h.lab.outcome = detail();
       await vi.advanceTimersByTimeAsync(500);
       expect(session.getStatus().phase).toBe("ended");
-      expect(h.peer.close).toHaveBeenCalledOnce();
-      expect(h.source.close).toHaveBeenCalledOnce();
+      expect(h.peer.closeCount).toBe(1);
+      expect(h.source.closeCount).toBe(1);
     },
   );
-  it.each(["delivers the Run's completion event", "ends", "stays silent for 2 s"] as const)(
+  it.each([
+    [
+      "delivers the Run's completion event",
+      (source: Source) => source.emit("runtime.controller_completed"),
+    ],
+    ["ends", (source: Source) => source.dispatchEvent(new Event("error"))],
+    ["stays silent for 2 s", () => vi.advanceTimersByTimeAsync(2_000)],
+  ] as const)(
     "keeps queued Runtime events flowing after a polled terminal result until the stream %s",
-    async (release) => {
-      const h = harness();
-
-      const session = await h.client.start({
-        runtimeConfig: farewellConfig,
-      });
-
-      h.peer.ready();
-      await vi.advanceTimersByTimeAsync(0);
+    async (_, release) => {
+      const h = await live(farewellConfig);
+      const { session } = h;
       h.source.emit("runtime.conversation_state", {
         phase: "closing",
         farewell: true,
@@ -876,14 +885,14 @@ describe("Lab application conversation adapter", () => {
       h.source.emit("session.provider_event", { type: "output_audio_buffer.started" });
       // Runtime has finished, but the stream still holds the farewell's stop and Ending behind a
       // backlog.
-      h.outcome.mockResolvedValue(detail());
+      h.lab.outcome = detail();
       await vi.advanceTimersByTimeAsync(500);
       expect(session.getStatus()).toMatchObject({ phase: "ended", label: "Thank you" });
       const finishedStatus = session.getStatus();
-      expect(h.peer.close).toHaveBeenCalledOnce();
+      expect(h.peer.closeCount).toBe(1);
       expect(h.stream.track.readyState).toBe("ended");
       expect(document.querySelector("audio")).toBeNull();
-      expect(h.source.close).not.toHaveBeenCalled();
+      expect(h.source.closeCount).toBe(0);
       h.source.emit("session.provider_event", { type: "output_audio_buffer.stopped" });
       h.source.emit("runtime.ending", { endReason: "timebox_reached" });
       h.source.emit("runtime.conversation_state", {
@@ -893,41 +902,12 @@ describe("Lab application conversation adapter", () => {
       });
       expect(session.getStatus()).toBe(finishedStatus);
       expect(document.querySelector("audio")).toBeNull();
-      expect(h.source.close).not.toHaveBeenCalled();
-
-      if (release === "delivers the Run's completion event")
-        h.source.emit("runtime.controller_completed");
-      else if (release === "ends") h.source.dispatchEvent(new Event("error"));
-      else await vi.advanceTimersByTimeAsync(2_000);
-      expect(h.source.close).toHaveBeenCalledOnce();
+      expect(h.source.closeCount).toBe(0);
+      await release(h.source);
+      expect(h.source.closeCount).toBe(1);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(h.source.close).toHaveBeenCalledOnce();
+      expect(h.source.closeCount).toBe(1);
       expect(session.getStatus()).toBe(finishedStatus);
     },
   );
-});
-
-it("owns concrete accepted Conversation state and optional countdown at the Runtime ingress", async () => {
-  const accepted = { phase: "live", step: "question-2", deadlineAt: 42 };
-  const closing = { phase: "closing", farewell: true, deadlineAt: null };
-  const decode = <Value>(value: Value) => decodeLabConversationState(JSON.stringify(value));
-  expect(decode({ ...accepted, providerExtra: true })).toEqual(accepted);
-  expect(decode({ ...closing, step: "closing" })).toEqual(closing);
-
-  for (const malformed of [
-    null,
-    {},
-    { phase: "live", step: "conversation" },
-    { phase: "live", deadlineAt: 42 },
-    { phase: "closing", deadlineAt: 42 },
-    { ...accepted, phase: "ending" },
-    { ...accepted, step: 42 },
-    { ...accepted, step: "" },
-    { ...closing, farewell: "true" },
-    { ...accepted, deadlineAt: "42" },
-    { ...accepted, deadlineAt: -1 },
-    { ...accepted, deadlineAt: 1.5 },
-    { ...accepted, deadlineAt: Number.MAX_SAFE_INTEGER + 1 },
-  ])
-    expect(() => decode(malformed)).toThrow();
 });

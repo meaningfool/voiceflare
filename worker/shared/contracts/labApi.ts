@@ -229,12 +229,11 @@ export const LabStartupDisposition = Schema.Struct({
 /**
  * The page's request to stop its Run, with how its local media ended. Lab reads each field once it
  * found the Run: it refuses an end reason Runtime does not know, and passes on a microphone time
- * that is a whole, non-negative number and a flush that is an object, which Runtime reads.
+ * that is a whole, non-negative number, which Runtime reads.
  */
 export const LabRunStop = Schema.Struct({
   endReason: Schema.optionalKey(Schema.Unknown),
   microphoneStoppedAt: Schema.optionalKey(Schema.Unknown),
-  finalTurnFlush: Schema.optionalKey(Schema.Unknown),
 });
 
 /**
