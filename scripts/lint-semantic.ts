@@ -13,7 +13,7 @@
 // key, a timeout or an API error fails the run.
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -48,7 +48,7 @@ function filesToLint(args: readonly string[]): readonly string[] {
       throw new Error(`${file} is not a file: lint:semantic lints files, never a directory`);
     }
   }
-  return given;
+  return given.map((file) => resolve(file));
 }
 
 const files = filesToLint(process.argv.slice(2));
@@ -61,7 +61,7 @@ if (files.length === 0) {
 } else {
   const run = spawnSync(join(root, "node_modules/.bin/oxlint"), ["-c", configuration, ...files], {
     cwd: root,
-    env: { ...process.env, CI: process.env.CI ?? "1" },
+    env: { ...process.env, CI: process.env.CI || "1" },
     stdio: "inherit",
   });
   process.exitCode = run.status ?? 1;

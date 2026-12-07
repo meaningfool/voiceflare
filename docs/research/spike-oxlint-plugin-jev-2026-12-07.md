@@ -53,17 +53,18 @@ named.
 - **Method.** A harness outside the repository ran each file in its own oxlint process, in the
   order of #36's list, timed the process, and kept oxlint's JSON output and the Jev response the
   plugin cached for the file. Both runs ran with `CI=1`, one after the other at 16:21 UTC, on a
-  4-CPU container with no other suite running (they held the machine's shared lock). Before each
+  4-CPU container shared with other work, holding its lock for heavy test suites. Before each
   run it deleted `node_modules/.cache/oxlint-plugin-jev`, so Run 2 asked Jev again: its scores
   differ from Run 1's by up to 0.08.
 
   To read every score and not only those above the cutoff, the harness linted with a copy of the
   configuration whose cutoffs were 0. A cutoff is not part of the request Jev receives, nor of
-  the cache key. Each response's cache key matched the request captured for its file with the real
-  configuration, so Jev was asked exactly what `.oxlintrc.semantic.json` asks. The verdicts below
-  apply the configured cutoff (0.7) to the scores. Replaying the 13 files through
-  `pnpm lint:semantic` from Run 2's cache, with an invalid key so that no request could go out,
-  printed the same 7 findings.
+  the cache key. Each response's cache key matched the request captured for its file in a free run
+  against a local stand-in, which ties every score to its question and function. Replaying the 13
+  files through `pnpm lint:semantic`, with the real configuration, from Run 2's cache and with an
+  invalid key, found every answer in the cache (a request would have failed) and printed the same
+  7 findings: Jev was asked exactly what `.oxlintrc.semantic.json` asks. The verdicts below apply
+  the configured cutoff (0.7) to the scores.
 
 ## Known-bad defects and what Layer 1 catches
 
