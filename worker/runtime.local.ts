@@ -2,7 +2,7 @@
  * The full Runtime's combination: provider-led on Realtime, with what a local build configures
  * (`runtimeLocalConfiguration.ts`). The stack runs it through `worker/runtime.ts`; the tests and
  * the test compositions host it from here, with no Alchemy module
- * (`worker/runtime/testing/localRuntimeEntrypoint.ts`).
+ * (`worker/runtime/testing/runtimeEntrypoint.ts`).
  */
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { gateLayer } from "./runtime-core/host/gate.ts";

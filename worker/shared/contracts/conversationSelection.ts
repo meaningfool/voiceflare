@@ -90,11 +90,6 @@ export const conversationCatalogSchema = Schema.Struct({
 
 export type ConversationCatalog = typeof conversationCatalogSchema.Type;
 
-export const decodeConversationCatalog = Schema.decodeUnknownSync(
-  serialized(conversationCatalogSchema),
-  strict,
-);
-
 /**
  * The refusal of a combination that cannot start because Runtime lacks credentials its providers
  * need: `missing_credentials:` followed by their names, comma-separated, such as
@@ -114,12 +109,11 @@ export const isMissingCredentialsRefusal: (code: string) => boolean = Schema.is(
 
 /**
  * Runtime's catalog check of a selection's interview input, and of the execution settings the
- * Start will carry, asked before any Run starts. Runtime answers 204 when the selected
- * Conversation accepts the input, its execution can prepare the settings and the combination can
- * start, or 400 with one of `conversationInputRefusals` or a `missingCredentialsRefusal`.
+ * Start will carry, asked before any Run starts (`checkConversationInput`). Runtime answers when
+ * the selected Conversation accepts the input, its execution can prepare the settings and the
+ * combination can start, or refuses with one of `conversationInputRefusals` or a
+ * `missingCredentialsRefusal`.
  */
-export const conversationInputCheckPath = "/_runtime/conversation-inputs/validate";
-
 const conversationInputCheckSchema = Schema.Struct({
   selection: conversationSelectionSchema,
   agentInput: Schema.MutableJson,

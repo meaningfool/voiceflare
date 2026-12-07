@@ -28,11 +28,6 @@ export const decodeRuntimeConnectionExchange = Schema.decodeUnknownSync(
   strict,
 );
 
-export const decodeRuntimeConnectionResult = Schema.decodeUnknownSync(
-  serialized(resultSchema),
-  strict,
-);
-
 export type RuntimeConnectionExchange = typeof runtimeConnectionExchangeSchema.Type;
 
 /** The Realtime browser connection profile: an SDP offer and its answer. */

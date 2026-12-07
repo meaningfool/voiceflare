@@ -48,7 +48,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { labRuntimeBinding } from "./runtime/testing/labRuntimeBinding.ts";', [imports]],
       ['import { binding } from "./runtime/testing/runtimeWorkerBinding.ts";', [imports]],
       ['import { sample } from "./runtime/testing/providerLedSamples.ts";', []],
-      ['import { localRuntimeEntrypoint } from "./runtime/testing/localRuntimeEntrypoint.ts";', []],
+      ['import { testRuntimeEntrypoint } from "./runtime/testing/runtimeEntrypoint.ts";', []],
       ['vi.mock("./lab/labRuns.ts");', [doubles]],
       ['describe("sample", () => {', []],
       ['  it.only("is focused", () => expect(sample).toBeDefined());', [focused]],
@@ -73,7 +73,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
         '  it("is weak on a chain", () => { const run: { phase?: string } | undefined = undefined; expect(run?.phase).not.toBe("live"); });',
         [weak],
       ],
-      ['  it("is exact", () => expect([localRuntimeEntrypoint]).toHaveLength(1));', []],
+      ['  it("is exact", () => expect([testRuntimeEntrypoint]).toHaveLength(1));', []],
       [
         '  it("is unawaited", () => { expect(Promise.resolve(1)).resolves.toBe(1); });',
         [unawaited],
@@ -222,11 +222,12 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // A module frozen for the retired routes keeps them, but not node:assert.
+    // A module once frozen for the retired routes keeps neither them nor node:assert: no module
+    // is frozen for them any more.
     "worker/localStageSecrets.test.ts",
     [
       ['import assert from "node:assert/strict";', [imports]],
-      ['import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";', []],
+      ['import { localRuntimeHarness } from "./runtime/testing/localRuntime.ts";', [imports]],
       ['import { expect, it } from "vitest";', []],
       ['it("asserts", () => { assert.ok(localRuntimeHarness); expect(1).toBe(1); });', []],
     ],

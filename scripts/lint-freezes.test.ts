@@ -38,7 +38,7 @@ const frozen: readonly Freeze[] = [
   },
   { rule: "landmines/no-test-doubles", file: "src/browser/conversationSession.test.ts", hits: 9 },
   { rule: "landmines/no-test-doubles", file: "worker/lab/persistence/labD1.test.ts", hits: 1 },
-  { rule: "landmines/no-test-doubles", file: "worker/labRealtime.test.ts", hits: 10 },
+  { rule: "landmines/no-test-doubles", file: "worker/labRealtime.test.ts", hits: 1 },
   {
     rule: "landmines/no-test-doubles",
     file: "worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts",
@@ -70,27 +70,6 @@ const frozen: readonly Freeze[] = [
     hits: 2,
   },
   { rule: "vitest/valid-expect", file: "src/browser/conversationSession.test.ts", hits: 2 },
-  // Code bundled from esbuild's `stdin.contents`, which no checker reads (tools/oxlint/test-policy/).
-  {
-    rule: "test-policy/no-inline-bundle-source",
-    file: "worker/providers/openaiRealtime/openaiRealtimeDriver.platform.test.ts",
-    hits: 2,
-  },
-  {
-    rule: "test-policy/no-inline-bundle-source",
-    file: "worker/runtime-core/host/host.platform.test.ts",
-    hits: 1,
-  },
-  {
-    rule: "test-policy/no-inline-bundle-source",
-    file: "worker/runtime-core/host/receivers.platform.test.ts",
-    hits: 1,
-  },
-  {
-    rule: "test-policy/no-inline-bundle-source",
-    file: "worker/runtime/applicationCallbacks.platform.test.ts",
-    hits: 1,
-  },
   // Hand-made objects cast to a Durable Object's state or a D1 binding.
   {
     rule: "test-policy/no-platform-binding-cast",
@@ -127,10 +106,11 @@ const frozen: readonly Freeze[] = [
 
 /**
  * The quarantined imports of test code: `node:assert` (`paths`), and Runtime's former routes with
- * the test bindings that speak them (`patterns`), both banned by one `no-restricted-imports`
+ * the test bindings that spoke them (`patterns`), both banned by one `no-restricted-imports`
  * override of test code. The modules that imported them when the bans came keep them: one override
  * lifts each ban for its frozen modules and keeps the other. Each lists how many of its imports
- * the ban it is frozen for reaches.
+ * the ban it is frozen for reaches. No module keeps the routes since they were retired (#50), and
+ * their ban stays.
  */
 const quarantined: Readonly<Record<"paths" | "patterns", readonly Freeze[]>> = {
   paths: [
@@ -154,25 +134,7 @@ const quarantined: Readonly<Record<"paths" | "patterns", readonly Freeze[]>> = {
     "worker/runtime-core/run/realtimeScenarios.test.ts",
     "worker/runtime-core/run/restart.test.ts",
   ].map((file) => ({ rule: "no-restricted-imports", file, hits: 1 })),
-  patterns: [
-    { rule: "no-restricted-imports", file: "worker/lab/persistence/labStartup.test.ts", hits: 1 },
-    { rule: "no-restricted-imports", file: "worker/lab/testing/labWorker.ts", hits: 1 },
-    { rule: "no-restricted-imports", file: "worker/labRealtime.test.ts", hits: 1 },
-    { rule: "no-restricted-imports", file: "worker/localStageSecrets.test.ts", hits: 1 },
-    { rule: "no-restricted-imports", file: "worker/runtime/testing/labRuntimeBinding.ts", hits: 1 },
-    { rule: "no-restricted-imports", file: "worker/runtime/testing/localRuntime.ts", hits: 1 },
-    {
-      rule: "no-restricted-imports",
-      file: "worker/runtime/testing/localRuntimeEntrypoint.ts",
-      hits: 2,
-    },
-    {
-      rule: "no-restricted-imports",
-      file: "worker/runtime/testing/runtimeWorkerBinding.ts",
-      hits: 1,
-    },
-    { rule: "no-restricted-imports", file: "worker/runtimeSelections.test.ts", hits: 1 },
-  ],
+  patterns: [],
 };
 
 const lintConfiguration = Schema.Struct({
@@ -310,12 +272,14 @@ beforeAll(async () => {
       setting: enablingSetting(rule),
       files: frozen.filter((entry) => entry.rule === rule).map(({ file }) => file),
     })),
-    ...(["paths", "patterns"] as const).map((ban) => ({
-      key: ban,
-      rule: "no-restricted-imports",
-      setting: ["error", { [ban]: quarantine?.[ban] ?? [] }],
-      files: quarantined[ban].map(({ file }) => file),
-    })),
+    ...(["paths", "patterns"] as const)
+      .filter((ban) => quarantined[ban].length > 0)
+      .map((ban) => ({
+        key: ban,
+        rule: "no-restricted-imports",
+        setting: ["error", { [ban]: quarantine?.[ban] ?? [] }],
+        files: quarantined[ban].map(({ file }) => file),
+      })),
   ];
 
   counted = new Map(
@@ -381,13 +345,6 @@ describe("the quarantined imports of test code", () => {
     "$file still imports node:assert exactly $hits time(s)",
     ({ file, hits }) => {
       expect(counted.get("paths")?.get(file)).toBe(hits);
-    },
-  );
-
-  it.each(quarantined.patterns)(
-    "$file still imports Runtime's former routes or their bindings exactly $hits time(s)",
-    ({ file, hits }) => {
-      expect(counted.get("patterns")?.get(file)).toBe(hits);
     },
   );
 });

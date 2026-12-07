@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
 import { createProviderLedInput } from "../src/apps/lab/data/conversationPresets.ts";
@@ -7,7 +7,7 @@ import { getLabStartupState } from "./lab/persistence/labStartup.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
-import { runtimeBindingWithCatalogCheck } from "./runtime/testing/runtimeWorkerBinding.ts";
+import { fakeRuntime } from "./runtime/testing/fakeRuntime.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
 import { loose } from "./shared/testing/schemaReads.ts";
 import {
@@ -15,6 +15,7 @@ import {
   summarizePreparedModelSession,
 } from "./providers/openaiRealtime/preparedModelSession.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
+import type { RuntimeStartRequest } from "./shared/contracts/runtimeStart.ts";
 
 type LabStartFixture = {
   profile: string;
@@ -57,10 +58,16 @@ function captureLabLogs() {
   };
 }
 
+/**
+ * A call over a binding whose Worker is not running locally: the binding fails it naming that
+ * Worker, and Runtime never answers.
+ */
+const notRunning = () => Effect.die(new Error('Worker "voiceflare-runtime" not found'));
+
 /** Lab's answer to a Start whose body is `text`, at its real route, and whether Runtime or D1 was touched. */
 async function startAtRoute(text: string, contentType = "application/json") {
   const database = createTestLabD1Database();
-  const runtimeFetch = vi.fn();
+  const runtime = fakeRuntime();
 
   try {
     const response = await labWorker.fetch(
@@ -72,14 +79,14 @@ async function startAtRoute(text: string, contentType = "application/json") {
       {
         LAB_STARTUP_DEADLINE: startupDeadline,
         LAB_DB: database.d1,
-        RUNTIME_WORKER: { fetch: runtimeFetch },
+        RUNTIME_WORKER: runtime.binding,
       },
     );
 
     return {
       status: response.status,
       body: await response.text(),
-      asked: runtimeFetch.mock.calls.length,
+      asked: runtime.calls.length,
       runs: (await runLab(database.d1, listLabRuns())).length,
     };
   } finally {
@@ -199,16 +206,18 @@ describe("Lab Worker routes", () => {
         {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(async (request) => {
-            dispatched.push(await request.json());
+          RUNTIME_WORKER: fakeRuntime({
+            startLabRun: (start) => {
+              dispatched.push(start);
 
-            return Response.json({
-              runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
-              exchangeId: "farewell-start",
-              acceptance: "accepted",
-              reply: { sdp: "controlled-answer" },
-            });
-          }),
+              return Effect.succeed({
+                runId: "lab_93e17b77-97aa-4ae3-a0b3-c6fa19ae7a1c",
+                exchangeId: "farewell-start",
+                acceptance: "accepted",
+                reply: { sdp: "controlled-answer" },
+              });
+            },
+          }).binding,
         },
       );
 
@@ -266,15 +275,16 @@ describe("Lab Worker routes", () => {
     const database = createTestLabD1Database();
     const runtimeStarts: unknown[] = [];
 
-    const runtime = runtimeBindingWithCatalogCheck(async (request) => {
-      const start: unknown = await request.json();
-      runtimeStarts.push(start);
+    const runtime = fakeRuntime({
+      startLabRun: (start) => {
+        runtimeStarts.push(start);
 
-      return Response.json({
-        runId: "lab_2e949a49-15d5-49c3-8d82-5e7fc0f71fb5",
-        exchangeId: "retained",
-        acceptance: "accepted",
-      });
+        return Effect.succeed({
+          runId: "lab_2e949a49-15d5-49c3-8d82-5e7fc0f71fb5",
+          exchangeId: "retained",
+          acceptance: "accepted",
+        });
+      },
     });
 
     const input = {
@@ -292,7 +302,11 @@ describe("Lab Worker routes", () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }),
-        { LAB_DB: database.d1, LAB_STARTUP_DEADLINE: startupDeadline, RUNTIME_WORKER: runtime },
+        {
+          LAB_DB: database.d1,
+          LAB_STARTUP_DEADLINE: startupDeadline,
+          RUNTIME_WORKER: runtime.binding,
+        },
       );
 
     try {
@@ -329,7 +343,7 @@ describe("Lab Worker routes", () => {
 
   it("retains an explicit failed experiment when deadline arming fails before Runtime dispatch", async () => {
     const database = createTestLabD1Database();
-    const runtime = { fetch: vi.fn(async (_request: Request) => new Response("answer")) };
+    const runtime = fakeRuntime();
 
     try {
       const response = await labWorker.fetch(
@@ -345,7 +359,7 @@ describe("Lab Worker routes", () => {
         }),
         {
           LAB_DB: database.d1,
-          RUNTIME_WORKER: runtime,
+          RUNTIME_WORKER: runtime.binding,
           LAB_STARTUP_DEADLINE: {
             getByName: (_name: string) => ({
               arm: async (_runId: string, _expiresAt: number) => {
@@ -367,7 +381,7 @@ describe("Lab Worker routes", () => {
         stopRequired: false,
         dispatchIntentAt: null,
       });
-      expect(runtime.fetch).not.toHaveBeenCalled();
+      expect(runtime.calls).toEqual([]);
       await expect(runLab(database.d1, getLabRun(runId ?? "missing"))).resolves.toMatchObject({
         terminalResult: {
           outcome: "failed_to_start",
@@ -406,12 +420,15 @@ describe("Lab Worker routes", () => {
       {
         LAB_DB: database.d1,
         LAB_STARTUP_DEADLINE: startupDeadline,
-        RUNTIME_WORKER: runtimeBindingWithCatalogCheck(async (request) => {
-          observe();
-          received.push(new URL(request.url).pathname);
+        RUNTIME_WORKER: fakeRuntime({
+          // Runtime's reply is lost: the Start never answers.
+          startLabRun: (start) => {
+            observe();
+            received.push(start.runId);
 
-          return new Promise<Response>(() => {});
-        }),
+            return Effect.never;
+          },
+        }).binding,
       },
     );
 
@@ -421,7 +438,7 @@ describe("Lab Worker routes", () => {
       const response = await pending;
       expect(response.status).toBe(503);
       const runId = requireResponseHeader(response, "X-Lab-Run-Id");
-      expect(received).toEqual([`/_runtime/controllers/${runId}/connection`]);
+      expect(received).toEqual([runId]);
       expect(await runLab(database.d1, getLabRun(runId))).toMatchObject({
         runId,
         startedAt: receivedAt,
@@ -436,28 +453,18 @@ describe("Lab Worker routes", () => {
     const database = createTestLabD1Database();
     const received: unknown[] = [];
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const payload = Schema.decodeUnknownSync(
-        Schema.Struct({
-          runId: Schema.String,
-          profile: Schema.String,
-          connection: Schema.Json,
-          execution: Schema.Json,
-        }),
-      )(await request.json());
+    const runtime = fakeRuntime({
+      startLabRun: (start) => {
+        received.push(start);
 
-      received.push(payload);
-      expect(new URL(request.url).pathname).toBe(
-        `/_runtime/controllers/${payload.runId}/connection`,
-      );
-
-      return Response.json({
-        runId: payload.runId,
-        exchangeId: "exchange_1",
-        acceptance: "accepted",
-        reply: { token: "browser-only" },
-        diagnostics: { native: [1, 2] },
-      });
+        return Effect.succeed({
+          runId: start.runId,
+          exchangeId: "exchange_1",
+          acceptance: "accepted",
+          reply: { token: "browser-only" },
+          diagnostics: { native: [1, 2] },
+        });
+      },
     });
 
     try {
@@ -483,7 +490,7 @@ describe("Lab Worker routes", () => {
           {
             LAB_STARTUP_DEADLINE: startupDeadline,
             LAB_DB: database.d1,
-            RUNTIME_WORKER: runtimeBindingWithCatalogCheck(runtimeFetch),
+            RUNTIME_WORKER: runtime.binding,
           },
         );
 
@@ -535,21 +542,19 @@ describe("Lab Worker routes", () => {
     const database = createTestLabD1Database();
     const created = await runLab(database.d1, createLabRun());
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      expect(new URL(request.url).pathname).toBe(
-        `/_runtime/controllers/${created.runId}/connection`,
-      );
-      expect(await request.json()).toEqual({
-        runId: created.runId,
-        connection: { exchangeId: "next", input: ["opaque", 2] },
-      });
+    const exchanges: unknown[] = [];
 
-      return Response.json({
-        runId: created.runId,
-        exchangeId: "next",
-        acceptance: "accepted",
-        reply: { next: true },
-      });
+    const runtime = fakeRuntime({
+      continueConnection: (runId, connection) => {
+        exchanges.push({ runId, connection });
+
+        return Effect.succeed({
+          runId: created.runId,
+          exchangeId: "next",
+          acceptance: "accepted",
+          reply: { next: true },
+        });
+      },
     });
 
     try {
@@ -563,7 +568,7 @@ describe("Lab Worker routes", () => {
           {
             LAB_STARTUP_DEADLINE: startupDeadline,
             LAB_DB: database.d1,
-            RUNTIME_WORKER: { fetch: runtimeFetch },
+            RUNTIME_WORKER: runtime.binding,
           },
         );
 
@@ -578,7 +583,9 @@ describe("Lab Worker routes", () => {
           });
       }
 
-      expect(runtimeFetch).toHaveBeenCalledTimes(1);
+      expect(exchanges).toEqual([
+        { runId: created.runId, connection: { exchangeId: "next", input: ["opaque", 2] } },
+      ]);
       expect(await runLab(database.d1, listLabRuns())).toHaveLength(1);
     } finally {
       database.close();
@@ -598,7 +605,7 @@ describe("Lab Worker routes", () => {
         health({
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: { fetch: () => new Response(null, { status: 204 }) },
+          RUNTIME_WORKER: fakeRuntime().binding,
         }),
       ).resolves.toEqual({
         status: 200,
@@ -753,7 +760,7 @@ describe("Lab Worker routes", () => {
   it("answers an unknown route not_found without calling Runtime", async () => {
     const database = createTestLabD1Database();
     const created = await runLab(database.d1, createLabRun());
-    const runtimeFetch = vi.fn();
+    const runtime = fakeRuntime();
 
     try {
       for (const path of ["/_api/unknown", `/_api/runtime/runs/${created.runId}/unknown`]) {
@@ -762,7 +769,7 @@ describe("Lab Worker routes", () => {
           {
             LAB_STARTUP_DEADLINE: startupDeadline,
             LAB_DB: database.d1,
-            RUNTIME_WORKER: { fetch: runtimeFetch },
+            RUNTIME_WORKER: runtime.binding,
           },
         );
 
@@ -770,28 +777,18 @@ describe("Lab Worker routes", () => {
         await expect(response.json()).resolves.toEqual({ error: "not_found" });
       }
 
-      expect(runtimeFetch).not.toHaveBeenCalled();
+      expect(runtime.calls).toEqual([]);
     } finally {
       database.close();
     }
   });
 
   it("proves Lab-to-Runtime wiring through a non-secret Runtime health check", async () => {
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
-
-      expect(url.pathname).toBe("/health");
-
-      return Response.json({
-        ok: true,
-        service: "runtime",
-      });
-    });
+    // Runtime's own health.
+    const runtime = fakeRuntime();
 
     const response = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {
-      RUNTIME_WORKER: {
-        fetch: runtimeFetch,
-      },
+      RUNTIME_WORKER: runtime.binding,
     });
 
     expect(response.status).toBe(200);
@@ -799,7 +796,7 @@ describe("Lab Worker routes", () => {
       ok: true,
       service: "runtime",
     });
-    expect(runtimeFetch).toHaveBeenCalledTimes(1);
+    expect(runtime.calls).toEqual(["checkHealth"]);
   });
 
   it("reports a disconnected or missing Runtime Worker binding through Runtime health", async () => {
@@ -811,11 +808,7 @@ describe("Lab Worker routes", () => {
         "Start the Runtime Worker first, restart the Lab Worker, then check /_api/runtime/health.",
     });
     const disconnected = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {
-      RUNTIME_WORKER: {
-        fetch() {
-          throw new Error('Worker "voiceflare-runtime" not found');
-        },
-      },
+      RUNTIME_WORKER: fakeRuntime({ checkHealth: notRunning }).binding,
     });
     const missing = await labWorker.fetch(new Request(`${labUrl}/_api/runtime/health`), {});
 
@@ -828,57 +821,55 @@ describe("Lab Worker routes", () => {
   it("delegates Realtime call creation to the Runtime Worker service binding", async () => {
     const database = createTestLabD1Database();
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
-      const body = await request.json();
+    const starts: RuntimeStartRequest[] = [];
 
-      const { runId, createdAt } = Schema.decodeUnknownSync(
-        Schema.Struct({ runId: Schema.String, createdAt: Schema.Number }),
-      )(body);
+    const settingsSummary = summarizePreparedModelSession(
+      prepareRealtimeSettings({ reasoningEffort: "high" }),
+    );
 
-      const settingsSummary = summarizePreparedModelSession(
-        prepareRealtimeSettings({ reasoningEffort: "high" }),
-      );
+    const requestedSessionWithCap = { ...settingsSummary, maxOutputTokens: 700 };
 
-      const requestedSessionWithCap = { ...settingsSummary, maxOutputTokens: 700 };
+    // Runtime's Start answer, whose diagnostics carry the settings its provider confirmed.
+    const runtime = fakeRuntime({
+      startLabRun: (start) => {
+        starts.push(start);
 
-      expect(url.pathname).toBe(`/_runtime/controllers/${runId}/connection`);
-      expect(runId).toMatch(/^lab_/);
-      expect(body).toEqual({
-        runId,
-        createdAt,
-        startupExpiresAt: createdAt + 30_000,
-        selection: providerLedRealtimeSelection,
-        profile: "realtime-v1",
-        connection: { exchangeId: "initial", input: { sdp: "v=0" } },
-        execution: rawExecution(),
-        executionSettings: {
-          model: "gpt-realtime-2.1",
-          voice: "marin",
-          speed: 1,
-          inputNoiseReduction: "far_field",
-          semanticVadEagerness: "low",
-          maxOutputTokens: 700,
-          truncation: "auto",
-        },
-        reasoningEffort: "high",
-        deliveryTarget: { integration: "lab", context: { runId } },
-        diagnosticsContext: {
-          surface: "lab",
-          environment: "local",
-          appResourceKind: "lab_run",
-          appResourceId: runId,
-        },
-      });
+        return Effect.succeed({
+          runId: start.runId,
+          exchangeId: "initial",
+          acceptance: "accepted",
+          reply: { sdp: "answer-sdp" },
+          diagnostics: { settingsSummary: requestedSessionWithCap },
+        });
+      },
+    });
 
-      // Runtime's Start answer, whose diagnostics carry the settings its provider confirmed.
-      return Response.json({
-        runId,
-        exchangeId: "initial",
-        acceptance: "accepted",
-        reply: { sdp: "answer-sdp" },
-        diagnostics: { settingsSummary: requestedSessionWithCap },
-      });
+    /** The Start Lab sent, with the run id and times it chose. */
+    const expectedStart = ({ runId, createdAt }: RuntimeStartRequest) => ({
+      runId,
+      createdAt,
+      startupExpiresAt: (createdAt ?? Number.NaN) + 30_000,
+      selection: providerLedRealtimeSelection,
+      profile: "realtime-v1",
+      connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+      execution: rawExecution(),
+      executionSettings: {
+        model: "gpt-realtime-2.1",
+        voice: "marin",
+        speed: 1,
+        inputNoiseReduction: "far_field",
+        semanticVadEagerness: "low",
+        maxOutputTokens: 700,
+        truncation: "auto",
+      },
+      reasoningEffort: "high",
+      deliveryTarget: { integration: "lab", context: { runId } },
+      diagnosticsContext: {
+        surface: "lab",
+        environment: "local",
+        appResourceKind: "lab_run",
+        appResourceId: runId,
+      },
     });
 
     try {
@@ -904,7 +895,7 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(runtimeFetch),
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
@@ -913,7 +904,8 @@ describe("Lab Worker routes", () => {
       expect(runId).toMatch(/^lab_/);
       expect(Number(response.headers.get("X-Lab-Run-Started-At"))).toEqual(expect.any(Number));
       await expect(response.json()).resolves.toMatchObject({ reply: { sdp: "answer-sdp" } });
-      expect(runtimeFetch).toHaveBeenCalledTimes(1);
+      expect(starts).toEqual(starts.map(expectedStart));
+      expect(starts.map(({ runId: started }) => started)).toEqual([runId]);
       await expect(runLab(database.d1, getLabRun(runId))).resolves.toMatchObject({
         executionModel: "gpt-realtime-2.1",
         maxOutputTokens: 700,
@@ -925,7 +917,7 @@ describe("Lab Worker routes", () => {
 
   it("rejects invalid Lab Realtime settings before starting a Runtime Run", async () => {
     const database = createTestLabD1Database();
-    const runtimeFetch = vi.fn();
+    const runtime = fakeRuntime();
 
     try {
       const response = await labWorker.fetch(
@@ -951,13 +943,13 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(runtimeFetch),
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: "invalid_execution_settings" });
-      expect(runtimeFetch).not.toHaveBeenCalled();
+      expect(runtime.calls).toEqual(["checkConversationInput"]);
     } finally {
       database.close();
     }
@@ -993,7 +985,7 @@ describe("Lab Worker routes", () => {
     "refuses $name with its previous response and no Runtime start",
     async ({ selection, agentInput, error }) => {
       const database = createTestLabD1Database();
-      const starts: string[] = [];
+      const runtime = fakeRuntime();
       const logs = captureLabLogs();
 
       try {
@@ -1011,17 +1003,13 @@ describe("Lab Worker routes", () => {
           {
             LAB_DB: database.d1,
             LAB_STARTUP_DEADLINE: startupDeadline,
-            RUNTIME_WORKER: runtimeBindingWithCatalogCheck((request) => {
-              starts.push(new URL(request.url).pathname);
-
-              return Response.json({ accepted: true });
-            }),
+            RUNTIME_WORKER: runtime.binding,
           },
         );
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toEqual({ error });
-        expect(starts).toEqual([]);
+        expect(runtime.calls).toEqual(["checkConversationInput"]);
         const [run] = await runLab(database.d1, listLabRuns());
 
         if (run === undefined) throw new Error("missing_lab_run");
@@ -1042,7 +1030,8 @@ describe("Lab Worker routes", () => {
   // Runtime's Start answers a combination it lacks credentials for 503; Lab answers the same.
   it("refuses a combination Runtime cannot start as unavailable, naming the missing credential, with no Runtime start", async () => {
     const database = createTestLabD1Database();
-    const starts: string[] = [];
+    // A Runtime that holds no key.
+    const runtime = fakeRuntime({}, { credentials: {} });
     const logs = captureLabLogs();
 
     try {
@@ -1060,11 +1049,7 @@ describe("Lab Worker routes", () => {
         {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck((request) => {
-            starts.push(new URL(request.url).pathname);
-
-            return Response.json({ accepted: true });
-          }, {}),
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
@@ -1076,7 +1061,7 @@ describe("Lab Worker routes", () => {
       await expect(response.json()).resolves.toEqual({
         error: "missing_credentials:OPENAI_API_KEY",
       });
-      expect(starts).toEqual([]);
+      expect(runtime.calls).toEqual(["checkConversationInput"]);
       expect(logs.setupFailures()).toEqual([
         expect.objectContaining({
           runId: run.runId,
@@ -1099,27 +1084,22 @@ describe("Lab Worker routes", () => {
       }),
     );
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
-      const body = await request.json();
+    const stops: unknown[] = [];
 
-      expect(request.method).toBe("POST");
-      expect(url.pathname).toBe(`/_runtime/controllers/${created.runId}/complete`);
-      expect(body).toEqual({
-        endReason: "participant_stopped",
-        source: "browser_close",
-        microphoneStoppedAt: 1_700_000_001_234,
-      });
+    const runtime = fakeRuntime({
+      stopRun: (runId, stop) => {
+        stops.push({ runId, stop });
 
-      // The Stop's answer as the Run controller writes it, for a Run that ended.
-      return Response.json({
-        accepted: false,
-        ending: false,
-        idempotent: true,
-        conflict: false,
-        state: { phase: "ended" },
-        completion: { endReason: "participant_stopped" },
-      });
+        // The Stop's answer as the Run controller writes it, for a Run that ended.
+        return Effect.succeed({
+          accepted: false,
+          ending: false,
+          idempotent: true,
+          conflict: false,
+          state: { phase: "ended" },
+          completion: { endReason: "participant_stopped" },
+        });
+      },
     });
 
     try {
@@ -1137,9 +1117,7 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: {
-            fetch: runtimeFetch,
-          },
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
@@ -1152,7 +1130,16 @@ describe("Lab Worker routes", () => {
         state: { phase: "ended" },
         completion: { endReason: "participant_stopped" },
       });
-      expect(runtimeFetch).toHaveBeenCalledTimes(1);
+      expect(stops).toEqual([
+        {
+          runId: created.runId,
+          stop: {
+            endReason: "participant_stopped",
+            source: "browser_close",
+            microphoneStoppedAt: 1_700_000_001_234,
+          },
+        },
+      ]);
     } finally {
       database.close();
     }
@@ -1161,7 +1148,7 @@ describe("Lab Worker routes", () => {
   it("rejects an unknown end reason at the Lab boundary", async () => {
     const database = createTestLabD1Database();
     const created = await runLab(database.d1, createLabRun());
-    const runtimeFetch = vi.fn();
+    const runtime = fakeRuntime();
 
     try {
       const response = await labWorker.fetch(
@@ -1173,13 +1160,13 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: { fetch: runtimeFetch },
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: "invalid_end_reason" });
-      expect(runtimeFetch).not.toHaveBeenCalled();
+      expect(runtime.calls).toEqual([]);
     } finally {
       database.close();
     }
@@ -1195,15 +1182,14 @@ describe("Lab Worker routes", () => {
       }),
     );
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
-      const body = await request.json();
+    const reports: unknown[] = [];
 
-      expect(request.method).toBe("POST");
-      expect(url.pathname).toBe(`/_runtime/controllers/${created.runId}/presence`);
-      expect(body).toEqual({ mediaPresent: false });
+    const runtime = fakeRuntime({
+      reportPresence: (runId, mediaPresent) => {
+        reports.push({ runId, mediaPresent });
 
-      return Response.json({ accepted: true, state: { phase: "live" } });
+        return Effect.succeed({ accepted: true, state: { phase: "live" } });
+      },
     });
 
     try {
@@ -1221,15 +1207,13 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: {
-            fetch: runtimeFetch,
-          },
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ accepted: true, state: { phase: "live" } });
-      expect(runtimeFetch).toHaveBeenCalledTimes(1);
+      expect(reports).toEqual([{ runId: created.runId, mediaPresent: false }]);
     } finally {
       database.close();
     }
@@ -1238,22 +1222,20 @@ describe("Lab Worker routes", () => {
   it("forwards media readiness for an existing Lab run and rejects invalid requests", async () => {
     const database = createTestLabD1Database();
     const created = await runLab(database.d1, createLabRun({ now: () => 1_700_000_000_000 }));
-    const forwarded: Array<{ path: string; method: string; body: unknown }> = [];
+    const forwarded: string[] = [];
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      forwarded.push({
-        path: new URL(request.url).pathname,
-        method: request.method,
-        body: await request.json(),
-      });
+    const runtime = fakeRuntime({
+      reportMediaReady: (runId) => {
+        forwarded.push(runId);
 
-      return Response.json({ ok: true });
+        return Effect.succeed({ ok: true });
+      },
     });
 
     const env = {
       LAB_STARTUP_DEADLINE: startupDeadline,
       LAB_DB: database.d1,
-      RUNTIME_WORKER: { fetch: runtimeFetch },
+      RUNTIME_WORKER: runtime.binding,
     };
 
     const path = `${labUrl}/_api/runtime/runs/${created.runId}/media-ready`;
@@ -1300,18 +1282,7 @@ describe("Lab Worker routes", () => {
 
       expect(absent.status).toBe(404);
       await expect(absent.json()).resolves.toEqual({ error: "lab_run_not_found" });
-      expect(forwarded).toEqual([
-        {
-          path: `/_runtime/controllers/${created.runId}/media-ready`,
-          method: "POST",
-          body: { runId: created.runId },
-        },
-        {
-          path: `/_runtime/controllers/${created.runId}/media-ready`,
-          method: "POST",
-          body: { runId: created.runId },
-        },
-      ]);
+      expect(forwarded).toEqual([created.runId, created.runId]);
     } finally {
       database.close();
     }
@@ -1327,7 +1298,7 @@ describe("Lab Worker routes", () => {
       }),
     );
 
-    const runtimeFetch = vi.fn();
+    const runtime = fakeRuntime();
 
     try {
       for (const body of [{}, { mediaPresent: null }, { mediaPresent: "false" }]) {
@@ -1342,9 +1313,7 @@ describe("Lab Worker routes", () => {
           {
             LAB_STARTUP_DEADLINE: startupDeadline,
             LAB_DB: database.d1,
-            RUNTIME_WORKER: {
-              fetch: runtimeFetch,
-            },
+            RUNTIME_WORKER: runtime.binding,
           },
         );
 
@@ -1354,7 +1323,7 @@ describe("Lab Worker routes", () => {
         });
       }
 
-      expect(runtimeFetch).not.toHaveBeenCalled();
+      expect(runtime.calls).toEqual([]);
     } finally {
       database.close();
     }
@@ -1381,16 +1350,10 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: {
-            fetch() {
-              return new Response('Worker "voiceflare-runtime" not found', {
-                status: 503,
-                headers: {
-                  "Content-Type": "text/plain; charset=utf-8",
-                },
-              });
-            },
-          },
+          RUNTIME_WORKER: fakeRuntime({
+            checkConversationInput: notRunning,
+            startLabRun: notRunning,
+          }).binding,
         },
       );
 
@@ -1432,9 +1395,10 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: runtimeBindingWithCatalogCheck(async () => {
-            throw new Error("ambiguous_service_binding_failure");
-          }),
+          RUNTIME_WORKER: fakeRuntime({
+            // The call fails, and whether Runtime started the Run is unknown.
+            startLabRun: () => Effect.die(new Error("ambiguous_service_binding_failure")),
+          }).binding,
         },
       );
 
@@ -1524,16 +1488,14 @@ describe("Lab Worker routes", () => {
       sse("session.closed", { runId: created.runId, reason: "test_complete" }),
     ].join("");
 
-    const runtimeFetch = vi.fn(async (request: Request) => {
-      const url = new URL(request.url);
+    const opened: unknown[] = [];
 
-      expect(url.pathname).toBe(`/_runtime/controllers/${created.runId}/events`);
-      expect(url.searchParams.get("sessionId")).toBe("rtc_provider_call");
-      expect(url.searchParams.get("durationMs")).toBe("480000");
+    const runtime = fakeRuntime({
+      openRunEvents: (runId, query) => {
+        opened.push({ runId, query });
 
-      return new Response(stream, {
-        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
-      });
+        return Effect.succeed(new Blob([stream]).stream());
+      },
     });
 
     try {
@@ -1546,14 +1508,15 @@ describe("Lab Worker routes", () => {
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
           LAB_DB: database.d1,
-          RUNTIME_WORKER: {
-            fetch: runtimeFetch,
-          },
+          RUNTIME_WORKER: runtime.binding,
         },
       );
 
       expect(response.status).toBe(200);
       await expect(response.text()).resolves.toBe(stream);
+      expect(opened).toEqual([
+        { runId: created.runId, query: { sessionId: "rtc_provider_call", durationMs: "480000" } },
+      ]);
       expect(statements).toEqual([]);
     } finally {
       database.close();
@@ -1580,9 +1543,10 @@ describe("Lab media attachment route", () => {
     const database = createTestLabD1Database();
     const forwarded: { path: string; upgrade: string | null }[] = [];
 
-    const env = {
-      LAB_DB: database.d1,
-      RUNTIME_WORKER: {
+    // Runtime's binding forwards the media upgrade to the Run's controller.
+    const runtime = fakeRuntime(
+      {},
+      {
         fetch: async (request: Request) => {
           forwarded.push({
             path: new URL(request.url).pathname,
@@ -1592,7 +1556,9 @@ describe("Lab media attachment route", () => {
           return new Response("attached", { status: 202 });
         },
       },
-    };
+    );
+
+    const env = { LAB_DB: database.d1, RUNTIME_WORKER: runtime.binding };
 
     try {
       const created = await runLab(database.d1, createLabRun());

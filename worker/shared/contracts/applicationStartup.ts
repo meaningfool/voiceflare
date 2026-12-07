@@ -29,19 +29,4 @@ export const decodeApplicationStartupDisposition = Schema.decodeUnknownSync(
   strict,
 );
 
-/**
- * Runtime accepts every required stop. `acceptance` says whether Runtime ever accepted the Run:
- * `not_accepted` means Runtime fenced a Run it never accepted, so no Runtime result will follow.
- */
-export const decodeRuntimeRequiredStopAcknowledgement = Schema.decodeUnknownSync(
-  serialized(
-    Schema.Struct({
-      runId,
-      accepted: Schema.Literal(true),
-      acceptance: Schema.Literals(["accepted", "not_accepted"]),
-    }),
-  ),
-  strict,
-);
-
 export type ApplicationStartupDisposition = ReturnType<typeof decodeApplicationStartupDisposition>;

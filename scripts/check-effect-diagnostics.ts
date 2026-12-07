@@ -165,13 +165,17 @@ export function collectEffectRuleCatalogViolations({
 const relativeTo = (root: string, file: string) =>
   path.relative(root, file).split(path.sep).join("/");
 
-/** Production Worker files: tests, type checks, declarations and test support are not. */
+/**
+ * Production Worker files: tests, type checks, declarations and test support (`*.testing.ts`
+ * helpers and `testing/` folders, as the lint policy's override excludes them) are not.
+ */
 function productionWorkerFiles(root: string): string[] {
   return readdirSync(path.join(root, "worker"), { recursive: true, encoding: "utf8" })
     .filter(
       (file) =>
         file.endsWith(".ts") &&
         !file.endsWith(".test.ts") &&
+        !file.endsWith(".testing.ts") &&
         !file.endsWith(".typecheck.ts") &&
         !file.endsWith(".d.ts") &&
         !file.split(path.sep).includes("testing"),
