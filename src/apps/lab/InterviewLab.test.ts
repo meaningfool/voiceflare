@@ -1232,6 +1232,8 @@ describe("Interview Lab editors and execution panels", () => {
       "outputCapMode",
       "truncation",
     ]);
+    // The settings are their Radix controls alone, with no hidden native copy beside them.
+    expect(page.root.querySelectorAll("select")).toHaveLength(0);
 
     await page.fill("#output-token-cap", "0");
     expect(page.startButton().disabled).toBe(true);
@@ -1586,6 +1588,37 @@ describe("Interview Lab runtime behavior contract", () => {
     await runInAct(() =>
       first.emitStatus({ phase: "ended", label: "Ended", detail: "Done.", endStatus: "ended" }),
     );
+    expect(root.childElementCount).toBe(0);
+  });
+
+  it("ignores the prompts and catalog that arrive after the page is unmounted", async () => {
+    const root = createPageRoot();
+    const replies = createGate();
+
+    const lab = await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore(),
+      labRealtimeClient: null,
+      labPromptStore: {
+        ...createFakeLabPromptStore(null),
+        async listLabPrompts() {
+          await replies.promise;
+
+          return createLabPromptOptions();
+        },
+      },
+      labConversationStore: {
+        async list() {
+          await replies.promise;
+
+          return labConversationStore.list();
+        },
+      },
+    });
+    await unmountLab(lab);
+    await runInAct(() => replies.open());
+    await flushPromises();
+
     expect(root.childElementCount).toBe(0);
   });
 
