@@ -64,17 +64,30 @@ export default defineConfig(() => {
 
 /**
  * The DOM tests: those whose first line asks for happy-dom (`// @vitest-environment happy-dom`).
+ * A test that names its environment anywhere else would run in the node project without the DOM
+ * setup, so it fails the configuration instead.
  */
 function domTestFiles(): string[] {
   const root = fileURLToPath(new URL(".", import.meta.url));
+  const domTests: string[] = [];
 
-  return globSync("{src,worker,scripts,tooling,tests,stack}/**/*.{test,spec}.{ts,tsx}", {
-    cwd: root,
-  })
-    .filter((file) =>
-      readFileSync(join(root, file), "utf8").startsWith("// @vitest-environment happy-dom\n"),
-    )
-    .toSorted();
+  for (const file of globSync(
+    "{src,worker,scripts,tooling,tests,stack}/**/*.{test,spec}.{ts,tsx}",
+    {
+      cwd: root,
+    },
+  ).toSorted()) {
+    const source = readFileSync(join(root, file), "utf8");
+
+    if (source.startsWith("// @vitest-environment happy-dom\n")) domTests.push(file);
+    else if (/^\s*(?:\/\/|\/?\*+)\s*@vitest-environment\b/mu.test(source))
+      throw new Error(
+        `${file} names its Vitest environment other than as its first line ` +
+          '"// @vitest-environment happy-dom", which alone puts a test in the dom project.',
+      );
+  }
+
+  return domTests;
 }
 
 /**

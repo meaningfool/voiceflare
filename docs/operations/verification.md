@@ -60,7 +60,8 @@ stops at the first failure:
    keyless self-tests of its judgments and report. They run as two Vitest projects
    (`vite.config.ts`): `dom`, the tests whose first line asks for happy-dom
    (`// @vitest-environment happy-dom`), with the DOM setup `src/test/domTestSetup.ts`, and
-   `node`, every other test, in Node and without it. Each test starts with the original of every
+   `node`, every other test, in Node and without it; a test that names its environment any
+   other way fails the configuration. Each test starts with the original of every
    method spied on with `vi.spyOn` and of every global stubbed with `vi.stubGlobal`
    (`restoreMocks`, `unstubGlobals`); neither undoes a global replaced in another way, such as
    with `Object.defineProperty`.
