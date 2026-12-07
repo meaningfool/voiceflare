@@ -3,6 +3,7 @@
 // (./audio) and whose meters report what the page sent and played.
 import { readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type {
   RecordingFinished,
   VoiceBrowserSession,
@@ -61,7 +62,7 @@ export async function loadClip(
 
   if (clip === undefined) throw new Error(`No clip ${id} in tests/voice/audio/manifest.json`);
 
-  return { ...clip, path: new URL(`./audio/${id}.wav`, import.meta.url).pathname };
+  return { ...clip, path: fileURLToPath(new URL(`./audio/${id}.wav`, import.meta.url)) };
 }
 
 /** How a test sets up Lab's page before Start. Anything not named keeps Lab's default. */

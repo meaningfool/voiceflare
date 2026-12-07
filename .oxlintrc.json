@@ -958,14 +958,7 @@
             }
           }
         ],
-        "landmines/no-flake-masking": [
-          "error",
-          {
-            "allow": {
-              "worker/runtime-core/run/histories.test.ts": 7
-            }
-          }
-        ]
+        "landmines/no-flake-masking": "error"
       }
     },
     {
@@ -1086,10 +1079,8 @@
     },
     {
       "files": ["src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts"],
-      "plugins": ["vitest"],
       "rules": {
-        "landmines/no-test-doubles": "off",
-        "vitest/valid-expect": "off"
+        "landmines/no-test-doubles": "off"
       }
     },
     {
@@ -1100,40 +1091,14 @@
     },
     {
       "files": ["src/browser/conversationSession.test.ts"],
-      "plugins": ["vitest"],
       "rules": {
-        "landmines/no-test-doubles": "off",
-        "vitest/valid-expect": "off"
-      }
-    },
-    {
-      "files": ["stack/lab.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
+        "landmines/no-test-doubles": "off"
       }
     },
     {
       "files": ["stack/system.harness.test.ts"],
       "rules": {
         "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
-      "files": ["stack/vitest.config.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
-      }
-    },
-    {
-      "files": ["tests/voice/checks.test.ts"],
-      "rules": {
-        "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
-      "files": ["tests/voice/lab.ts"],
-      "rules": {
-        "test-policy/no-url-pathname-path": "off"
       }
     },
     {
@@ -1157,8 +1122,7 @@
     {
       "files": ["worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts"],
       "rules": {
-        "landmines/no-test-doubles": "off",
-        "test-policy/no-weak-negative-assertion": "off"
+        "landmines/no-test-doubles": "off"
       }
     },
     {

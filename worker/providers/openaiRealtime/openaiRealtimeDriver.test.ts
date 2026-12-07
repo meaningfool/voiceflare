@@ -429,7 +429,13 @@ describe("OpenAI Realtime provider driver", () => {
         ({ event }) => event === "sideband.connect_attempt_rejected",
       );
 
-      expect(rejectedEvent?.data).not.toHaveProperty("body");
+      // The rejection is reported without OpenAI's response body.
+      expect(rejectedEvent?.data).toEqual({
+        url: "https://api.openai.com/v1/realtime?call_id=rtc_redacted",
+        attemptNumber: 1,
+        status: 404,
+        upstreamRequestId: "req_sideband",
+      });
       expect(result.ok ? [] : Object.keys(result.failure)).toEqual([
         "kind",
         "stage",

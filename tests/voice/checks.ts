@@ -313,28 +313,39 @@ export function judgeStop(
           finding: `microphone off ${cutoff.atUnixMs - click.startedAt} ms after the click on End (which took ${click.doneAt - click.startedAt} ms), ${seconds(cutoff.seconds * 1000)} into the answer`,
         };
 
-  const silent = !playback.connected && (playback.lastAudioAt ?? 0) <= click.doneAt;
+  // Stop silences playback in the same moment it cuts the microphone (invariant 8): the last
+  // audio comes no later than the click's return, nor 250 ms after the click cut the microphone.
+  const stoppedAt =
+    cutoff.atUnixMs !== null && cutoff.atUnixMs >= click.startedAt ? cutoff.atUnixMs : click.doneAt;
 
-  const playbackCheck: Check = {
-    ok: silent,
-    finding: silent
-      ? "interviewer playback removed, no audio after Stop"
+  const silentBy = Math.min(click.doneAt, stoppedAt + 250);
+
+  const playbackCheck: Check =
+    playback.lastAudioAt === null
+      ? { ok: false, finding: "the page measured no interviewer audio at all" }
       : playback.connected
-        ? "interviewer playback still in the page after the Run ended"
-        : "interviewer audio played after Stop",
-  };
+        ? { ok: false, finding: "interviewer playback still in the page after the Run ended" }
+        : playback.lastAudioAt > silentBy
+          ? {
+              ok: false,
+              finding: `interviewer audio played ${playback.lastAudioAt - click.startedAt} ms after the click on End`,
+            }
+          : { ok: true, finding: "interviewer playback removed, no audio after Stop" };
 
-  const expected = transcriptCharacters(spokenPrefix(observed.clip, cutoff.seconds ?? 0)).length;
+  // What the participant said before the microphone went off: all of it when it never went off.
+  const spoken = spokenPrefix(observed.clip, cutoff.seconds ?? observed.clip.durationSeconds);
+  const expected = transcriptCharacters(spoken).length;
 
-  const heard = transcriptCharacters(
-    counted(settled.turns)
-      .map((turn) => turn.text)
-      .join(" "),
-  ).length;
+  const heardText = counted(settled.turns)
+    .map((turn) => turn.text)
+    .join(" ");
+
+  const heard = transcriptCharacters(heardText).length;
+  const recall = wordRecall(spoken, heardText);
 
   const kept: Check = {
-    ok: expected > 0 && Math.abs(heard - expected) <= expected * 0.05,
-    finding: `transcript kept ${heard} characters of the ${expected} spoken before Stop (5% allowed)`,
+    ok: expected > 0 && Math.abs(heard - expected) <= expected * 0.05 && recall >= 0.75,
+    finding: `transcript kept ${heard} characters of the ${expected} spoken before Stop (5% allowed), with ${Math.round(recall * 100)}% of its words (75% needed)`,
   };
 
   return [settledCleanly(settled, "participant_stopped"), microphone, playbackCheck, kept];
@@ -351,7 +362,11 @@ export function judgeTimeLimit(
     closingAt: number | null;
     announced: readonly string[];
     activity: Activity;
+    /** When the page's playback was last read. */
+    observedUntil: number;
     limitMs: number;
+    /** The closing's maximum duration that the run sets. */
+    maximumClosingMs: number;
   }>,
 ): Check[] {
   const { settled, liveAt, closingAt, activity } = observed;
@@ -364,24 +379,41 @@ export function judgeTimeLimit(
 
   const closedAfterMs = liveAt === null || closingAt === null ? null : closingAt - liveAt;
 
+  // Runtime's result times the Run from live to the end of its closing, which the closing's cap
+  // bounds. The page shows the closing at the limit, give or take the time it takes to reach it.
   const limit: Check = {
     ok:
       ranMs !== null &&
       ranMs >= observed.limitMs &&
+      ranMs <= observed.limitMs + observed.maximumClosingMs + 1_000 &&
       closedAfterMs !== null &&
-      closedAfterMs >= observed.limitMs - 1_000,
+      closedAfterMs >= observed.limitMs - 1_000 &&
+      closedAfterMs <= observed.limitMs + 5_000,
     finding:
       closedAfterMs === null
         ? "the page never showed the closing"
-        : `closing began ${seconds(closedAfterMs)} after live, Run lasted ${ranMs === null ? "an unknown time" : seconds(ranMs)}`,
+        : `closing began ${seconds(closedAfterMs)} after live, Run lasted ${ranMs === null ? "an unknown time" : seconds(ranMs)}, for a ${seconds(observed.limitMs)} limit and a closing of at most ${seconds(observed.maximumClosingMs)}`,
   };
 
-  const first = interviewer(settled.turns)[0];
+  // The reply in flight when the closing began: the last interviewer turn before the closing's.
+  const inFlightTurn = interviewer(settled.turns)
+    .filter((turn) => turn.step !== "closing")
+    .at(-1);
 
   const speaking = closingAt !== null && playedDuring(activity, closingAt - 1_500, closingAt);
 
-  const continued = closingAt !== null && playedDuring(activity, closingAt + 2_000);
-  const ok = speaking && continued && first !== undefined && !first.cut;
+  // It plays on, without stopping, until 2 s after the closing began: the farewell's audio, which
+  // can only follow it, never stands in for it.
+  const continued =
+    closingAt !== null &&
+    silenceStarting(activity, {
+      from: closingAt - 1_500,
+      to: closingAt + 2_000,
+      minimumMs: 1_200,
+      observedUntil: observed.observedUntil,
+    }) === null;
+
+  const ok = speaking && continued && inFlightTurn !== undefined && !inFlightTurn.cut;
 
   const inFlight: Check = {
     ok,
@@ -389,7 +421,7 @@ export function judgeTimeLimit(
       ? "interviewer speaking when the closing began, still speaking 2 s later, its reply not cut"
       : !speaking
         ? "the interviewer was not speaking when the closing began"
-        : first === undefined || first.cut
+        : inFlightTurn === undefined || inFlightTurn.cut
           ? "the reply in flight was cut"
           : "the interviewer stopped speaking as the closing began",
   };
@@ -454,6 +486,49 @@ function cutsActiveReply(command: RuntimeCommand, targetResponseId: string | nul
   const responseId = commandResponseId(command.id);
 
   return responseId === null || responseId === targetResponseId;
+}
+
+/**
+ * The reply the answer spoke over: the first interviewer turn's, or else the last OpenAI started
+ * by the answer's start; null when neither names one.
+ */
+function activeReplyId(
+  first: Turn | undefined,
+  providerEvents: readonly ProviderEvent[],
+  answerStartedAt: number,
+): string | null {
+  const started = providerEvents
+    .filter(
+      (event) =>
+        (event.type === "output_audio_buffer.started" || event.type === "response.created") &&
+        event.atUnixMs <= answerStartedAt &&
+        event.responseId !== undefined &&
+        event.responseId !== null,
+    )
+    .at(-1)?.responseId;
+
+  return first?.replyId ?? started ?? null;
+}
+
+/** Under `not_allowed`, Runtime never cancels or clears the active reply before End. */
+function runtimeCutNothing(
+  commands: readonly RuntimeCommand[],
+  endAt: number,
+  targetResponseId: string | null,
+): Check {
+  const runtimeCut = commands.filter(
+    (command) => command.atUnixMs < endAt && cutsActiveReply(command, targetResponseId),
+  );
+
+  const formatCommand = (command: RuntimeCommand) =>
+    command.id === null ? command.command : `${command.command} (${command.id})`;
+
+  return runtimeCut.length === 0
+    ? { ok: true, finding: "Runtime issued no cancel or clear for the active reply" }
+    : {
+        ok: false,
+        finding: `Runtime cut the interviewer's active reply under not_allowed: ${runtimeCut.map(formatCommand).join(", ")}`,
+      };
 }
 
 /** OpenAI's `.cleared` and `.truncated` events attributed to the active reply, not a follow-up. */
@@ -560,7 +635,7 @@ export function judgeInterruption(
     /** OpenAI's server events Runtime observed. */
     providerEvents: readonly ProviderEvent[];
     /** Driver commands Runtime issued in `run.pass` diagnostics. */
-    runtimeCommands?: readonly RuntimeCommand[];
+    runtimeCommands: readonly RuntimeCommand[];
     /** When the participant pressed End: what follows belongs to the Run's ending. */
     endAt: number;
   }>,
@@ -619,24 +694,10 @@ export function judgeInterruption(
     (event) => event.atUnixMs >= clip.startedAt && event.atUnixMs < observed.endAt,
   );
 
-  const startedTarget = observed.providerEvents
-    .filter(
-      (event) =>
-        (event.type === "output_audio_buffer.started" || event.type === "response.created") &&
-        event.atUnixMs <= clip.startedAt &&
-        event.responseId !== undefined &&
-        event.responseId !== null,
-    )
-    .at(-1)?.responseId;
+  const targetResponseId = activeReplyId(first, observed.providerEvents, clip.startedAt);
 
-  const targetResponseId = first?.replyId ?? startedTarget ?? null;
-
-  const beforeEndCommands = (observed.runtimeCommands ?? []).filter(
+  const beforeEndCommands = observed.runtimeCommands.filter(
     (command) => command.atUnixMs < observed.endAt,
-  );
-
-  const runtimeCut = beforeEndCommands.filter((command) =>
-    cutsActiveReply(command, targetResponseId),
   );
 
   const otherClearCommands = beforeEndCommands.filter(
@@ -663,16 +724,11 @@ export function judgeInterruption(
         : "OpenAI heard no participant speech: the leak never reached the call",
   };
 
-  const formatCommand = (command: RuntimeCommand) =>
-    command.id === null ? command.command : `${command.command} (${command.id})`;
-
-  const noRuntimeCut: Check = {
-    ok: runtimeCut.length === 0,
-    finding:
-      runtimeCut.length === 0
-        ? "Runtime issued no cancel or clear for the active reply"
-        : `Runtime cut the interviewer's active reply under not_allowed: ${runtimeCut.map(formatCommand).join(", ")}`,
-  };
+  const noRuntimeCut = runtimeCutNothing(
+    observed.runtimeCommands,
+    observed.endAt,
+    targetResponseId,
+  );
 
   const truthful: Check =
     cut.length > 0
@@ -746,13 +802,14 @@ export function microphoneOnDuring(
 
 /**
  * 4. With interruption not allowed, the participant answers while the interviewer speaks: the page
- * keeps its microphone off, so the answer never reaches the call, and the interviewer's reply
- * plays in full.
+ * keeps its microphone off, so the answer never reaches the call, Runtime cuts nothing, and the
+ * interviewer's reply plays in full.
  */
 export function judgeMicrophoneOff(
   observed: Readonly<{
     settled: Settlement;
-    clip: Readonly<{ startedAt: number; endedAt: number }>;
+    /** The answer played into the page's microphone, and whether it played to its end. */
+    clip: Readonly<{ startedAt: number; endedAt: number; completed: boolean }>;
     /** The page's microphone tracks, and the first and last audio the page sent from them. */
     microphone: Readonly<{
       transitions: readonly TrackTransition[];
@@ -760,6 +817,8 @@ export function judgeMicrophoneOff(
       lastSentAt: number | null;
     }>;
     providerEvents: readonly ProviderEvent[];
+    /** Driver commands Runtime issued in `run.pass` diagnostics. */
+    runtimeCommands: readonly RuntimeCommand[];
     /** When the participant pressed End: what follows belongs to the Run's ending. */
     endAt: number;
     activity: Activity;
@@ -768,14 +827,19 @@ export function judgeMicrophoneOff(
 ): Check[] {
   const { settled, clip, microphone, activity } = observed;
   const speaking = playedDuring(activity, clip.startedAt - 1_000, clip.startedAt);
+  const driven = clip.completed && clip.endedAt > clip.startedAt;
 
   const precondition: Check = {
-    ok: speaking,
-    finding: speaking
-      ? "the answer began while the interviewer spoke"
-      : "the interviewer was not speaking when the answer began",
+    ok: speaking && driven,
+    finding: !speaking
+      ? "the interviewer was not speaking when the answer began"
+      : !driven
+        ? "the answer never played to its end into the page's microphone"
+        : "the answer began while the interviewer spoke, and played to its end into the microphone",
   };
 
+  // Without a measured track the page's microphone cannot be shown off: that passes nothing.
+  const measured = microphone.transitions.length > 0;
   const switchedOn = microphoneOnDuring(microphone.transitions, clip.startedAt, clip.endedAt);
 
   const sent =
@@ -784,9 +848,10 @@ export function judgeMicrophoneOff(
     (microphone.lastSentAt ?? microphone.firstSentAt) >= clip.startedAt;
 
   const off: Check = {
-    ok: !switchedOn && !sent,
-    finding:
-      !switchedOn && !sent
+    ok: measured && !switchedOn && !sent,
+    finding: !measured
+      ? "the page measured no microphone track"
+      : !switchedOn && !sent
         ? "microphone off from the answer's start to its end, no audio sent"
         : switchedOn
           ? `the page's microphone was on during the answer${sent ? ", and sent it" : ""}`
@@ -819,6 +884,12 @@ export function judgeMicrophoneOff(
   const first = interviewer(settled.turns)[0];
   const full = continued && cut.length === 0 && first !== undefined && !first.cut;
 
+  const noRuntimeCut = runtimeCutNothing(
+    observed.runtimeCommands,
+    observed.endAt,
+    activeReplyId(first, observed.providerEvents, clip.startedAt),
+  );
+
   const played: Check = {
     ok: full,
     finding: full
@@ -830,5 +901,12 @@ export function judgeMicrophoneOff(
           : "the interviewer's reply is marked cut",
   };
 
-  return [settledCleanly(settled, "participant_stopped"), precondition, off, reached, played];
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    precondition,
+    off,
+    reached,
+    noRuntimeCut,
+    played,
+  ];
 }

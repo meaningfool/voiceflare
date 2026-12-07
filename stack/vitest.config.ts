@@ -1,5 +1,6 @@
 // The harness tests of the Alchemy stack (`pnpm test:stack`), apart from the unit and platform
 // suites of `vite.config.ts`: each test file runs the stack's Workers locally.
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { isTextModule, textModuleSource } from "./textModules.ts";
 
@@ -11,7 +12,7 @@ export default defineConfig({
     },
   ],
   test: {
-    root: new URL("..", import.meta.url).pathname,
+    root: fileURLToPath(new URL("..", import.meta.url)),
     include: ["stack/**/*.harness.test.ts"],
     setupFiles: ["stack/harness.setup.ts"],
     // One file at a time: each file's sidecar takes the free local ports from 1337 up, so a file

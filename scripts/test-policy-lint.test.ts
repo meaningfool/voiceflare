@@ -193,14 +193,22 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // A ratchet's count is exact: one more raised timeout than its 7 fails, on each of them.
+    // A ratchet's count is exact: one more conditional assertion than its 5 fails, on each of them.
+    "worker/providers/openaiRealtime/sidebandAcquisition.test.ts",
+    [
+      ['import { expect, it } from "vitest";', []],
+      ...Array.from({ length: 6 }, (_, index): FixtureLine => [
+        `it("case ${index}", () => { expect(1).toBe(1); if (Math.random() > ${index}) expect(${index}).toBe(${index}); });`,
+        [conditional],
+      ]),
+    ],
+  ],
+  [
+    // A ratchet burned to 0 has no allowance left: a raised timeout in its former file fails.
     "worker/runtime-core/run/histories.test.ts",
     [
       ['import { expect, it } from "vitest";', []],
-      ...Array.from({ length: 8 }, (_, index): FixtureLine => [
-        `it("case ${index}", { timeout: 60_000 }, () => expect(${index}).toBe(${index}));`,
-        [masking],
-      ]),
+      ['it("waits longer", { timeout: 60_000 }, () => expect(1).toBe(1));', [masking]],
     ],
   ],
   [

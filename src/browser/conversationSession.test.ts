@@ -121,10 +121,9 @@ describe("browser participation resource ownership", () => {
     harness.getUserMedia.mockReturnValue(microphone.promise);
     const session = new BrowserConversationSession();
     const setup = session.prepare();
-    const rejected = expect(setup).rejects.toMatchObject({ name: "AbortError" });
     session.dispose();
     microphone.resolve(harness.stream);
-    await rejected;
+    await expect(setup).rejects.toMatchObject({ name: "AbortError" });
     expect(harness.stream.track.readyState).toBe("ended");
     expect(harness.createPeer).not.toHaveBeenCalled();
     expect(document.querySelector("audio")).toBeNull();
@@ -136,11 +135,10 @@ describe("browser participation resource ownership", () => {
     harness.peer.createOffer.mockReturnValue(offer.promise);
     const session = new BrowserConversationSession();
     const setup = session.prepare();
-    const rejected = expect(setup).rejects.toMatchObject({ name: "AbortError" });
     await vi.waitFor(() => expect(harness.peer.createOffer).toHaveBeenCalledOnce());
     session.dispose();
     offer.resolve({ type: "offer", sdp: "original-offer" });
-    await rejected;
+    await expect(setup).rejects.toMatchObject({ name: "AbortError" });
     expect(harness.peer.setLocalDescription).not.toHaveBeenCalled();
     expect(harness.peer.close).toHaveBeenCalledOnce();
     expect(harness.stream.track.readyState).toBe("ended");

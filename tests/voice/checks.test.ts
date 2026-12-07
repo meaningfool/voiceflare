@@ -15,7 +15,8 @@ import {
 
 // The live suite's verdicts come from these judgments, which no keyless run reaches otherwise:
 // a judgment that passes a broken Run would hide the regression the paid suite exists to catch.
-// Each scenario's known-good Run passes, and each failure it is meant to catch fails it.
+// Each scenario's known-good Run passes, and each failure it is meant to catch fails it on the
+// check that names that failure, alone.
 
 const failures = (checks: readonly Check[]) =>
   checks.filter((check) => !check.ok).map((check) => check.finding);
@@ -87,15 +88,24 @@ describe("a normal finish", () => {
     [
       "the farewell was cut",
       farewell,
-      [interviewer("That's all for today.", { step: "closing", cut: true })],
+      [interviewer(farewell, { step: "closing", cut: true })],
+      [`interviewer cut at "${farewell}"`, `farewell cut at "${farewell}"`],
     ],
-    ["a run with a farewell closed without it", farewell, []],
+    [
+      "a run with a farewell closed without it",
+      farewell,
+      [],
+      [`no closing output says "${farewell}"; closing said nothing`],
+    ],
     [
       "a run without a farewell played a closing output",
       null,
       [interviewer("That's all for today. Thank you, and goodbye.", { step: "closing" })],
+      [
+        `a farewell played though the run sets none: "That's all for today. Thank you, and goodbye."`,
+      ],
     ],
-  ] as const)("fails when %s", (_case, expected, closing) => {
+  ] as const)("fails when %s", (_case, expected, closing, finding) => {
     const turns = [question, participant(answer), ...closing];
     const checks = judgeFinish({
       settled: settlement("agent_requested_end", turns),
@@ -104,11 +114,52 @@ describe("a normal finish", () => {
       announced: expected === null ? [] : ["true"],
     });
 
-    expect(failures(checks)).not.toEqual([]);
+    expect(failures(checks)).toEqual(finding);
   });
 
+  it("fails, on that alone, when the page never announced the farewell", () => {
+    const turns = [question, participant(answer), interviewer(farewell, { step: "closing" })];
+
+    expect(
+      failures(
+        judgeFinish({
+          settled: settlement("agent_requested_end", turns),
+          answer,
+          farewell,
+          announced: ["false"],
+        }),
+      ),
+    ).toEqual(["the page never announced the farewell"]);
+  });
+
+  it("fails, on that alone, when an interviewer turn before the closing was cut", () => {
+    const turns = [question, participant(answer), interviewer("Thank you", { cut: true })];
+
+    expect(
+      failures(
+        judgeFinish({
+          settled: settlement("agent_requested_end", turns),
+          answer,
+          farewell: null,
+          announced: [],
+        }),
+      ),
+    ).toEqual([`interviewer cut at "Thank you"`]);
+  });
+
+  const result = settlement("agent_requested_end", []).result;
+
   it.each([
-    ["a result warning", { warnings: ["agent_output_not_fully_delivered"] }],
+    [
+      "a result warning",
+      { warnings: ["agent_output_not_fully_delivered"] },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result completed/agent_requested_end, transcript complete, warnings agent_output_not_fully_delivered",
+    ],
+    [
+      "no word of Runtime's warnings",
+      { warnings: null },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result completed/agent_requested_end, transcript complete, warnings unknown",
+    ],
     [
       "an incomplete transcript",
       {
@@ -121,9 +172,34 @@ describe("a normal finish", () => {
           endedAt: 90_000,
         },
       },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result completed/agent_requested_end, transcript incomplete (final_input_unresolved), warnings none",
     ],
-    ["another end reason", { labEndReason: "participant_stopped" }],
-  ])("fails a Run that did not settle cleanly: %s", (_case, more) => {
+    [
+      "another end reason in Lab",
+      { labEndReason: "participant_stopped" },
+      "expected agent_requested_end, settled as Lab ended/participant_stopped, result completed/agent_requested_end, transcript complete, warnings none",
+    ],
+    [
+      "another outcome in Lab",
+      { labOutcome: "failed" },
+      "expected agent_requested_end, settled as Lab failed/agent_requested_end, result completed/agent_requested_end, transcript complete, warnings none",
+    ],
+    [
+      "an interrupted result",
+      { result: result === null ? null : { ...result, outcome: "interrupted" } },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result interrupted/agent_requested_end, transcript complete, warnings none",
+    ],
+    [
+      "another end reason in Runtime's result",
+      { result: result === null ? null : { ...result, reason: "timebox_reached" } },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result completed/timebox_reached, transcript complete, warnings none",
+    ],
+    [
+      "no result from Runtime",
+      { result: null },
+      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result none/none, transcript unknown, warnings none",
+    ],
+  ])("fails a Run that did not settle cleanly, on that alone: %s", (_case, more, finding) => {
     const turns = [question, participant(answer), interviewer("Thank you. Goodbye.")];
     const checks = judgeFinish({
       settled: settlement("agent_requested_end", turns, more),
@@ -132,7 +208,31 @@ describe("a normal finish", () => {
       announced: ["false"],
     });
 
-    expect(failures(checks)).not.toEqual([]);
+    expect(failures(checks)).toEqual([finding]);
+  });
+
+  // Fewer than three words in four of the answer is not the answer, even when each is in it.
+  it.each([
+    ["the answer is missing", []],
+    ["only one of its words was heard", [participant("Quiet.")]],
+    ["only part of it was heard", [participant("The talks were clear.")]],
+    ["it was heard but ignored", [participant(answer, { ignored: true })]],
+  ])("fails, on that alone, when %s", (_case, heard) => {
+    const turns = [question, ...heard, interviewer("Thank you. Goodbye.")];
+    const counted = heard.filter((turn) => !turn.ignored);
+
+    expect(
+      failures(
+        judgeFinish({
+          settled: settlement("agent_requested_end", turns),
+          answer,
+          farewell: null,
+          announced: [],
+        }),
+      ),
+    ).toEqual([
+      `no participant turn holds the answer; heard ${counted.map((turn) => `"${turn.text}"`).join(", ") || "nothing"}`,
+    ]);
   });
 });
 
@@ -146,30 +246,100 @@ describe("a Stop mid-speech", () => {
       { text: "echo foxtrot golf hotel.", startSeconds: 2, endSeconds: 4 },
     ],
   };
-  const click = { startedAt: 10_000, doneAt: 10_080 };
-  const playback = { connected: false, lastAudioAt: 5_000 };
+  const kept = "Alpha, bravo, charlie, delta. Echo";
 
-  const judge = (heard: string, cutoffAt = 10_050) =>
+  type Stop = Parameters<typeof judgeStop>[0];
+
+  const judge = (heard: string, more: Partial<Omit<Stop, "settled" | "clip">> = {}) =>
     failures(
       judgeStop({
         settled: settlement("participant_stopped", [interviewer("Welcome."), participant(heard)]),
         clip,
-        cutoff: { atUnixMs: cutoffAt, seconds: 3 },
-        click,
-        playback,
+        cutoff: { atUnixMs: 10_050, seconds: 3 },
+        click: { startedAt: 10_000, doneAt: 10_080 },
+        playback: { connected: false, lastAudioAt: 5_000 },
+        ...more,
       }),
     );
 
   it("passes when the microphone went off with the click and what was said before is kept", () => {
-    expect(judge("Alpha, bravo, charlie, delta. Echo")).toEqual([]);
+    expect(judge(kept)).toEqual([]);
   });
 
-  it("fails when the transcript keeps words spoken after End", () => {
-    expect(judge("Alpha bravo charlie delta. Echo foxtrot golf hotel.")).not.toEqual([]);
+  it("passes when the interviewer was speaking at the click, and the click silenced it", () => {
+    expect(judge(kept, { playback: { connected: false, lastAudioAt: 10_060 } })).toEqual([]);
   });
 
-  it("fails when the microphone went off well after the click returned", () => {
-    expect(judge("Alpha bravo charlie delta. Echo", 10_400)).not.toEqual([]);
+  it.each([
+    [
+      "the transcript keeps words spoken after End",
+      "Alpha bravo charlie delta. Echo foxtrot golf hotel.",
+      {},
+      "transcript kept 49 characters of the 30 spoken before Stop (5% allowed), with 100% of its words (75% needed)",
+    ],
+    [
+      "the transcript keeps other words of the same length",
+      "Omega gamma juliett kappa iota.",
+      {},
+      "transcript kept 30 characters of the 30 spoken before Stop (5% allowed), with 0% of its words (75% needed)",
+    ],
+    [
+      "the microphone went off well after the click returned",
+      kept,
+      { cutoff: { atUnixMs: 10_400, seconds: 3 } },
+      "microphone off 400 ms after the click on End (which took 80 ms), 3.0 s into the answer",
+    ],
+    [
+      "the microphone went off before the click",
+      kept,
+      { cutoff: { atUnixMs: 9_900, seconds: 3 } },
+      "microphone off -100 ms after the click on End (which took 80 ms), 3.0 s into the answer",
+    ],
+    [
+      // Audio before the click is no audio after Stop, whenever the microphone went off.
+      "the microphone went off well before the click, while the interviewer spoke",
+      kept,
+      {
+        cutoff: { atUnixMs: 9_000, seconds: 3 },
+        playback: { connected: false, lastAudioAt: 9_500 },
+      },
+      "microphone off -1000 ms after the click on End (which took 80 ms), 3.0 s into the answer",
+    ],
+    [
+      "Stop never cut the microphone",
+      "Alpha bravo charlie delta. Echo foxtrot golf hotel.",
+      { cutoff: { atUnixMs: null, seconds: null } },
+      "the answer reached the microphone to its end: Stop never cut it",
+    ],
+    [
+      "the page measured no interviewer audio",
+      kept,
+      { playback: { connected: false, lastAudioAt: null } },
+      "the page measured no interviewer audio at all",
+    ],
+    [
+      "the interviewer's playback stayed in the page",
+      kept,
+      { playback: { connected: true, lastAudioAt: 5_000 } },
+      "interviewer playback still in the page after the Run ended",
+    ],
+    [
+      "interviewer audio played after the click returned",
+      kept,
+      { playback: { connected: false, lastAudioAt: 10_200 } },
+      "interviewer audio played 200 ms after the click on End",
+    ],
+    [
+      "interviewer audio played on during a slow click, after the microphone went off",
+      kept,
+      {
+        click: { startedAt: 10_000, doneAt: 11_000 },
+        playback: { connected: false, lastAudioAt: 10_600 },
+      },
+      "interviewer audio played 600 ms after the click on End",
+    ],
+  ] as const)("fails, on that alone, when %s", (_case, heard, more, finding) => {
+    expect(judge(heard, more)).toEqual([finding]);
   });
 });
 
@@ -177,8 +347,19 @@ describe("a time limit reached while the interviewer speaks", () => {
   const liveAt = 100_000;
   const closingAt = 160_500;
   const passage = interviewer("The conference took place in a bright hall near the river.");
+  const farewellTurn = interviewer(farewell, { step: "closing" });
 
-  const judge = (activity: Parameters<typeof activityOf>[0], turns: readonly Turn[]) =>
+  type TimeLimit = Parameters<typeof judgeTimeLimit>[0];
+
+  const judge = (
+    activity: Parameters<typeof activityOf>[0],
+    turns: readonly Turn[],
+    // How long Runtime's result says the Run lasted, from live to the end of its closing.
+    {
+      ranMs = 85_000,
+      ...more
+    }: Partial<Omit<TimeLimit, "settled" | "activity">> & Readonly<{ ranMs?: number }> = {},
+  ) =>
     failures(
       judgeTimeLimit({
         settled: settlement("timebox_reached", turns, {
@@ -188,7 +369,7 @@ describe("a time limit reached while the interviewer speaks", () => {
             transcriptCompleteness: "complete",
             incompleteReasons: [],
             liveAt,
-            endedAt: liveAt + 85_000,
+            endedAt: liveAt + ranMs,
           },
         }),
         farewell: null,
@@ -196,44 +377,130 @@ describe("a time limit reached while the interviewer speaks", () => {
         closingAt,
         announced: ["false"],
         activity: activityOf(activity),
+        observedUntil: 200_000,
         limitMs: 60_000,
+        maximumClosingMs: 90_000,
+        ...more,
       }),
     );
 
+  // The passage plays from 101 s to 175 s, with sentence pauses under a second.
+  const passageAudio = [
+    { active: true, atUnixMs: 101_000 },
+    { active: false, atUnixMs: 160_000 },
+    { active: true, atUnixMs: 160_700 },
+    { active: false, atUnixMs: 175_000 },
+  ];
+
   it("passes when the passage plays on into the closing and is not cut", () => {
+    expect(judge(passageAudio, [passage])).toEqual([]);
+  });
+
+  it("passes with a farewell when the passage plays on and the farewell follows it in full", () => {
     expect(
       judge(
         [
-          { active: true, atUnixMs: 101_000 },
-          { active: false, atUnixMs: 175_000 },
+          ...passageAudio,
+          { active: true, atUnixMs: 176_000 },
+          { active: false, atUnixMs: 179_000 },
         ],
-        [passage],
+        [passage, farewellTurn],
+        { farewell, announced: ["true"] },
       ),
     ).toEqual([]);
   });
 
-  it("fails when the interviewer had stopped speaking before the closing", () => {
-    expect(
-      judge(
-        [
-          { active: true, atUnixMs: 101_000 },
-          { active: false, atUnixMs: 150_000 },
-        ],
-        [passage],
-      ),
-    ).not.toEqual([]);
+  it.each([
+    [
+      "the interviewer had stopped speaking before the closing",
+      [
+        { active: true, atUnixMs: 101_000 },
+        { active: false, atUnixMs: 150_000 },
+      ],
+      [passage],
+      {},
+      "the interviewer was not speaking when the closing began",
+    ],
+    [
+      "the closing cut the passage",
+      passageAudio,
+      [{ ...passage, cut: true }],
+      {},
+      "the reply in flight was cut",
+    ],
+    [
+      "the closing cut the reply in flight, the interviewer's second",
+      passageAudio,
+      [interviewer("Welcome."), { ...passage, cut: true }],
+      {},
+      "the reply in flight was cut",
+    ],
+    [
+      // The audio stops half a second into the closing; the farewell's must not stand in for it.
+      "the passage stopped as the closing began, though the farewell played after it",
+      [
+        { active: true, atUnixMs: 101_000 },
+        { active: false, atUnixMs: 161_000 },
+        { active: true, atUnixMs: 163_000 },
+        { active: false, atUnixMs: 166_000 },
+      ],
+      [passage, farewellTurn],
+      { farewell, announced: ["true"] },
+      "the interviewer stopped speaking as the closing began",
+    ],
+    [
+      "the passage stopped a second and a half into the closing",
+      [
+        { active: true, atUnixMs: 101_000 },
+        { active: false, atUnixMs: 162_000 },
+      ],
+      [passage],
+      {},
+      "the interviewer stopped speaking as the closing began",
+    ],
+    [
+      "the page showed the closing well after the limit",
+      [
+        { active: true, atUnixMs: 101_000 },
+        { active: false, atUnixMs: 180_000 },
+      ],
+      [passage],
+      { closingAt: liveAt + 66_000 },
+      "closing began 66.0 s after live, Run lasted 85.0 s, for a 60.0 s limit and a closing of at most 90.0 s",
+    ],
+    [
+      "the page showed the closing before the limit",
+      [
+        { active: true, atUnixMs: 101_000 },
+        { active: false, atUnixMs: 180_000 },
+      ],
+      [passage],
+      { closingAt: liveAt + 58_000 },
+      "closing began 58.0 s after live, Run lasted 85.0 s, for a 60.0 s limit and a closing of at most 90.0 s",
+    ],
+    [
+      "the Run ended before the limit",
+      passageAudio,
+      [passage],
+      { ranMs: 59_000 },
+      "closing began 60.5 s after live, Run lasted 59.0 s, for a 60.0 s limit and a closing of at most 90.0 s",
+    ],
+    [
+      "the Run outlasted the limit and the closing's cap",
+      passageAudio,
+      [passage],
+      { ranMs: 152_000 },
+      "closing began 60.5 s after live, Run lasted 152.0 s, for a 60.0 s limit and a closing of at most 90.0 s",
+    ],
+  ] as const)("fails, on that alone, when %s", (_case, activity, turns, more, finding) => {
+    expect(judge(activity, turns, more)).toEqual([finding]);
   });
 
-  it("fails when the closing cut the passage", () => {
-    expect(
-      judge(
-        [
-          { active: true, atUnixMs: 101_000 },
-          { active: false, atUnixMs: 175_000 },
-        ],
-        [{ ...passage, cut: true }],
-      ),
-    ).not.toEqual([]);
+  it("fails when the page never showed the closing, and so cannot show the interviewer spoke into it", () => {
+    expect(judge(passageAudio, [passage], { closingAt: null })).toEqual([
+      "the page never showed the closing",
+      "the interviewer was not speaking when the closing began",
+    ]);
   });
 });
 
@@ -272,13 +539,14 @@ describe("an answer over the interviewer", () => {
     turns: readonly Turn[],
     providerEvents: readonly ProviderEvent[] = heard,
     runtimeCommands: readonly RuntimeCommand[] = [],
+    answered: Parameters<typeof judgeInterruption>[0]["clip"] = clip,
   ) =>
     failures(
       judgeInterruption({
         interruption,
         settled: settlement("participant_stopped", turns),
         answer,
-        clip,
+        clip: answered,
         activity: activityOf(transitions),
         observedUntil: 60_000,
         providerEvents,
@@ -312,10 +580,27 @@ describe("an answer over the interviewer", () => {
     ).toEqual([]);
   });
 
-  it("fails allowed when the interviewer kept speaking", () => {
-    expect(
-      judge("allowed", spoken, [interviewer(passage, { cut: true }), participant(answer)]),
-    ).not.toEqual([]);
+  it.each([
+    [
+      "the interviewer kept speaking",
+      spoken,
+      [interviewer(passage, { cut: true }), participant(answer)],
+      "the interviewer's audio did not stop within 3 s of the answer",
+    ],
+    [
+      "the interviewer's audio stopped, but the Record does not mark its reply cut",
+      cutAt(20_900),
+      [interviewer(passage), participant(answer)],
+      "interviewer audio stopped 0.9 s after the answer began, its reply not marked cut",
+    ],
+    [
+      "the answer did not count",
+      cutAt(20_900),
+      [interviewer(passage, { cut: true }), participant(answer, { ignored: true })],
+      `no participant turn holds the answer; heard nothing`,
+    ],
+  ])("fails allowed, on that alone, when %s", (_case, transitions, turns, finding) => {
+    expect(judge("allowed", transitions, turns)).toEqual([finding]);
   });
 
   // #10: not allowed, the answer leaks past the page's switch-off and reaches the call.
@@ -366,6 +651,13 @@ describe("an answer over the interviewer", () => {
       `the leaked answer counted as a turn: "${answer}"`,
     ],
     [
+      "the leaked answer was kept as ignored, and also counted as a turn",
+      clearedAt,
+      [interviewer(passage, { cut: true }), ignoredAnswer, participant(answer)],
+      clearedOnSpeech,
+      `the leaked answer counted as a turn: "${answer}"`,
+    ],
+    [
       "the Record lost the leaked answer's words",
       clearedAt,
       [interviewer(passage, { cut: true }), participant("", { ignored: true })],
@@ -393,8 +685,40 @@ describe("an answer over the interviewer", () => {
       [event("output_audio_buffer.started", 16_000)],
       "OpenAI heard no participant speech: the leak never reached the call",
     ],
+    [
+      "OpenAI sent events during the answer, but none for speech",
+      spoken,
+      [interviewer(passage), ignoredAnswer],
+      [
+        event("output_audio_buffer.started", 16_000, { responseId: "resp-1" }),
+        event("response.output_audio_transcript.delta", 20_400, { responseId: "resp-1" }),
+      ],
+      "OpenAI heard no participant speech: the leak never reached the call",
+    ],
+    [
+      // OpenAI's own clear before the target stopped is the target's, even unnamed.
+      "OpenAI cleared the audio, unnamed, before the reply stopped, and the Record does not mark it cut",
+      spoken,
+      [interviewer(passage, { replyId: "resp-1" }), ignoredAnswer],
+      [
+        ...heard,
+        event("response.output_audio_transcript.delta", 25_000, { responseId: "resp-1" }),
+        event("output_audio_buffer.cleared", 30_000),
+        event("output_audio_buffer.stopped", 45_000, { responseId: "resp-1" }),
+      ],
+      "OpenAI cut the interviewer's audio (output_audio_buffer.cleared), but the Record does not mark its reply cut",
+    ],
   ])("fails not allowed, on that alone, when %s", (_case, transitions, turns, events, finding) => {
     expect(judge("not_allowed", transitions, turns, events)).toEqual([finding]);
+  });
+
+  it("fails not allowed, on that alone, when the page cut the microphone during the answer", () => {
+    expect(
+      judge("not_allowed", spoken, [interviewer(passage), ignoredAnswer], heard, [], {
+        ...clip,
+        cutoffSeconds: 0.5,
+      }),
+    ).toEqual(["the page cut the microphone 0.5 s into the answer"]);
   });
 
   it("judges only what OpenAI did from the answer's start until End", () => {
@@ -410,21 +734,66 @@ describe("an answer over the interviewer", () => {
     );
   });
 
-  it("fails not allowed, on that alone, when Runtime sends response.cancel or output_audio_buffer.clear for the active reply", () => {
+  it("does not attribute OpenAI's clear or truncation after the reply stopped to it", () => {
+    // The reply played to its end at 45 s; what OpenAI clears or truncates after belongs to none.
+    const afterStopped = [
+      ...heard,
+      event("output_audio_buffer.stopped", 45_000, { responseId: "resp-1" }),
+      event("output_audio_buffer.cleared", 46_000),
+      event("conversation.item.truncated", 46_005),
+    ];
+
+    expect(
+      judge(
+        "not_allowed",
+        spoken,
+        [interviewer(passage, { replyId: "resp-1" }), ignoredAnswer],
+        afterStopped,
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "response.cancel and output_audio_buffer.clear for the active reply",
+      [
+        command("response.cancel", "cut.resp-1", 20_100),
+        command("output_audio_buffer.clear", "clear.resp-1", 20_100),
+      ],
+      "Runtime cut the interviewer's active reply under not_allowed: response.cancel (cut.resp-1), output_audio_buffer.clear (clear.resp-1)",
+    ],
+    [
+      "response.cancel for the active reply as if it were an unexpected one",
+      [command("response.cancel", "unexpected.resp-1", 20_100)],
+      "Runtime cut the interviewer's active reply under not_allowed: response.cancel (unexpected.resp-1)",
+    ],
+    [
+      "response.cancel with no id",
+      [command("response.cancel", null, 20_100)],
+      "Runtime cut the interviewer's active reply under not_allowed: response.cancel",
+    ],
+  ])("fails not allowed, on that alone, when Runtime sends %s", (_case, commands, finding) => {
     expect(
       judge(
         "not_allowed",
         clearedAt,
         [interviewer("The conference took place", { cut: true, replyId: "resp-1" }), ignoredAnswer],
         clearedOnSpeech,
-        [
-          command("response.cancel", "cut.resp-1", 20_100),
-          command("output_audio_buffer.clear", "clear.resp-1", 20_100),
-        ],
+        commands,
       ),
-    ).toEqual([
-      "Runtime cut the interviewer's active reply under not_allowed: response.cancel (cut.resp-1), output_audio_buffer.clear (clear.resp-1)",
-    ]);
+    ).toEqual([finding]);
+  });
+
+  it("does not count Runtime's commands after End, nor ones that cut nothing, as cutting the reply", () => {
+    expect(
+      judge(
+        "not_allowed",
+        spoken,
+        [interviewer(passage, { replyId: "resp-1" }), ignoredAnswer],
+        heard,
+        [command("session.update", null, 20_100), command("response.cancel", "cut.resp-1", 50_000)],
+      ),
+    ).toEqual([]);
   });
 
   it("attributes provider clear and truncation to the target reply rather than an unrelated follow-up reply", () => {
@@ -483,7 +852,7 @@ describe("an answer over the interviewer", () => {
 
 describe("an answer while the interviewer speaks, interruption not allowed", () => {
   const passage = interviewer("The conference took place in a bright hall near the river.");
-  const clip = { startedAt: 20_000, endedAt: 22_000 };
+  const clip = { startedAt: 20_000, endedAt: 22_000, completed: true };
   const track = (atUnixMs: number, enabled: boolean, readyState = "live") => ({
     id: "microphone",
     enabled,
@@ -506,6 +875,7 @@ describe("an answer while the interviewer speaks, interruption not allowed", () 
       event("output_audio_buffer.started", 16_000),
       event("output_audio_buffer.stopped", 45_000),
     ],
+    runtimeCommands: [],
     endAt: 50_000,
     activity: activityOf([
       { active: true, atUnixMs: 16_000 },
@@ -557,6 +927,33 @@ describe("an answer while the interviewer speaks, interruption not allowed", () 
           lastSentAt: null,
         },
       },
+      "the page's microphone was on during the answer",
+    ],
+    [
+      "the page sent microphone audio during the answer",
+      { microphone: { ...protectedRun.microphone, firstSentAt: 20_500, lastSentAt: 21_500 } },
+      "the page sent microphone audio during the answer",
+    ],
+    [
+      "the page measured no microphone track",
+      { microphone: { transitions: [], firstSentAt: null, lastSentAt: null } },
+      "the page measured no microphone track",
+    ],
+    [
+      "the answer never played to its end into the microphone",
+      { clip: { ...clip, completed: false } },
+      "the answer never played to its end into the page's microphone",
+    ],
+    [
+      "OpenAI heard the participant, though the Record holds no participant speech",
+      {
+        providerEvents: [
+          event("output_audio_buffer.started", 16_000),
+          event("input_audio_buffer.speech_started", 20_300),
+          event("output_audio_buffer.stopped", 45_000),
+        ],
+      },
+      "OpenAI heard the participant: input_audio_buffer.speech_started",
     ],
     [
       "OpenAI cleared the interviewer's audio, though the page played on",
@@ -567,16 +964,24 @@ describe("an answer while the interviewer speaks, interruption not allowed", () 
           event("conversation.item.truncated", 30_004),
         ],
       },
+      "OpenAI cut the interviewer's audio: output_audio_buffer.cleared, conversation.item.truncated",
+    ],
+    [
+      "Runtime cancelled the interviewer's reply",
+      { runtimeCommands: [{ command: "response.cancel", id: "cut.resp-1", atUnixMs: 20_500 }] },
+      "Runtime cut the interviewer's active reply under not_allowed: response.cancel (cut.resp-1)",
     ],
     [
       "the Record marks the reply cut",
       { settled: settlement("participant_stopped", [{ ...passage, cut: true }]) },
+      "the interviewer's reply is marked cut",
     ],
     [
       "the Record holds participant speech",
       { settled: settlement("participant_stopped", [passage, participant(answer)]) },
+      `the Record holds participant speech: "${answer}"`,
     ],
-  ])("fails when %s", (_case, fault) => {
-    expect(failures(judgeMicrophoneOff({ ...protectedRun, ...fault }))).not.toEqual([]);
+  ])("fails, on that alone, when %s", (_case, fault, finding) => {
+    expect(failures(judgeMicrophoneOff({ ...protectedRun, ...fault }))).toEqual([finding]);
   });
 });

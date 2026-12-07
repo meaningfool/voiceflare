@@ -63,13 +63,6 @@ const frozen: readonly Freeze[] = [
     hits: 1,
   },
   { rule: "vitest/expect-expect", file: "worker/runtimeTranscriptIdentity.test.ts", hits: 1 },
-  // Async assertions that are not awaited (Vitest).
-  {
-    rule: "vitest/valid-expect",
-    file: "src/apps/lab/realtimeClient/openAiLabRealtimeClient.test.ts",
-    hits: 2,
-  },
-  { rule: "vitest/valid-expect", file: "src/browser/conversationSession.test.ts", hits: 2 },
   // Hand-made objects cast to a Durable Object's state or a D1 binding.
   {
     rule: "test-policy/no-platform-binding-cast",
@@ -92,16 +85,6 @@ const frozen: readonly Freeze[] = [
     file: "stack/system.harness.test.ts",
     hits: 1,
   },
-  { rule: "test-policy/no-weak-negative-assertion", file: "tests/voice/checks.test.ts", hits: 8 },
-  {
-    rule: "test-policy/no-weak-negative-assertion",
-    file: "worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts",
-    hits: 1,
-  },
-  // A module-relative file URL's `pathname` used as a file path.
-  { rule: "test-policy/no-url-pathname-path", file: "stack/lab.ts", hits: 1 },
-  { rule: "test-policy/no-url-pathname-path", file: "stack/vitest.config.ts", hits: 1 },
-  { rule: "test-policy/no-url-pathname-path", file: "tests/voice/lab.ts", hits: 1 },
 ];
 
 /**

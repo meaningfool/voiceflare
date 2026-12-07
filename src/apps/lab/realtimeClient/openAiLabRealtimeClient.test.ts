@@ -614,10 +614,9 @@ describe("Lab application conversation adapter", () => {
       signal: controller.signal,
     });
 
-    const rejection = expect(start).rejects.toMatchObject({ name: "AbortError" });
     controller.abort();
     microphone.resolve(h.stream);
-    await rejection;
+    await expect(start).rejects.toMatchObject({ name: "AbortError" });
     expect(h.stream.track.readyState).toBe("ended");
     expect(h.signal).not.toHaveBeenCalled();
     expect(document.querySelector("audio")).toBeNull();
@@ -754,11 +753,11 @@ describe("Lab application conversation adapter", () => {
     h.peer.ready();
     await vi.advanceTimersByTimeAsync(0);
     expect(session.getStatus().phase).toBe("setup");
-    const end = session.complete("participant_stopped");
-    const rejection = expect(end).rejects.toThrow("lab_outcome_unresolved");
     // The outcome is awaited for the conversation, 60 s and the closing's maximum, 45 s by default.
-    await vi.advanceTimersByTimeAsync(1_000 + 60_000 + 45_000);
-    await rejection;
+    await Promise.all([
+      expect(session.complete("participant_stopped")).rejects.toThrow("lab_outcome_unresolved"),
+      vi.advanceTimersByTimeAsync(1_000 + 60_000 + 45_000),
+    ]);
     expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "runtime" });
   });
   it("retains allocation on signaling errors and reads the durable failed start", async () => {
