@@ -7,13 +7,14 @@
  *
  * Waking with a Run in storage is a restart, which the Run handles before any entry runs (D14,
  * D21). The host keeps its own clock and the object's one native alarm (D26, R11), and registers
- * no Alchemy callback.
+ * no Alchemy callback. Its clock is the one it was opened on: Effect's own in production, and the
+ * clock a test opens it on (`worker/runtime/testing/platformHost.ts`).
  *
  * Piece: host
  * Implements: D14, D21
  * I/O: the Durable Object's RPC methods, its media upgrade and its alarm.
  */
-import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { Clock, Context, Effect, Exit, Layer, Scope } from "effect";
 import {
   openAiRealtimeDriver,
   type RealtimeDriverLayer,
@@ -119,6 +120,9 @@ export type OpenHost = Readonly<{
  *
  * The restart runs synchronously, as the plain class's constructor ran it: the work it forks, such
  * as an Ending's writes, goes as far as it can before the object takes its first call.
+ *
+ * The host keeps the clock it was opened on: its services, its restart, every operation, the
+ * upgrade and the alarm read the time from it, and so does the work each forks, whoever calls them.
  */
 export const openHost = (layer: Layer.Layer<HostRun>): Effect.Effect<OpenHost> =>
   Effect.gen(function* () {
@@ -128,13 +132,30 @@ export const openHost = (layer: Layer.Layer<HostRun>): Effect.Effect<OpenHost> =
       const context = yield* Layer.buildWithScope(layer, scope);
       const run = Context.get(context, HostRun);
       const services = yield* Effect.context<never>();
+      const clock = yield* Effect.clockWith(Effect.succeed);
+      const onClock = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.provideService(effect, Clock.Clock, clock);
 
       yield* Effect.sync(() => Effect.runSyncWith(services)(run.restore));
+      const methods = hostOperations(run, Context.getOption(context, RunDiagnosticReader));
 
       return {
-        methods: hostOperations(run, Context.getOption(context, RunDiagnosticReader)),
-        attach: (request) => attachment(run, request),
-        wake: run.wake,
+        methods: {
+          startRun: (start) => onClock(methods.startRun(start)),
+          continueConnection: (runId, connection) =>
+            onClock(methods.continueConnection(runId, connection)),
+          stopRun: (runId, stop) => onClock(methods.stopRun(runId, stop)),
+          reportPresence: (runId, mediaPresent) =>
+            onClock(methods.reportPresence(runId, mediaPresent)),
+          reportMediaReady: (runId) => onClock(methods.reportMediaReady(runId)),
+          stopFailedStart: (runId) => onClock(methods.stopFailedStart(runId)),
+          resolveStartAcceptance: (runId) => onClock(methods.resolveStartAcceptance(runId)),
+          openRunEvents: (runId, query) => onClock(methods.openRunEvents(runId, query)),
+          readState: (runId) => onClock(methods.readState(runId)),
+          readDiagnostics: (runId, cursor) => onClock(methods.readDiagnostics(runId, cursor)),
+        },
+        attach: (request) => onClock(attachment(run, request)),
+        wake: onClock(run.wake),
       } satisfies OpenHost;
     }).pipe(
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
