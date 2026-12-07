@@ -48,6 +48,9 @@
   ],
   "playwright": false,
   "vitest": { "config": ["vite.config.ts", "stack/vitest.config.ts"] },
+  // The lint policy, and the opt-in semantic lint of `pnpm lint:semantic`, which loads
+  // oxlint-plugin-jev.
+  "oxlint": { "config": [".oxlintrc.json", ".oxlintrc.semantic.json"] },
   // Run by other tools, not imported: oxlint and its type-aware backend through `effect-tsgo
   // oxlint`, and wrangler by its path (scripts/worker-runtime-types.ts).
   "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "wrangler"],

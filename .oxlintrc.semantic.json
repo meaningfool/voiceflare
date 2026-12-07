@@ -1,0 +1,105 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [],
+  "categories": {
+    "correctness": "off"
+  },
+  "jsPlugins": ["oxlint-plugin-jev"],
+  "overrides": [
+    {
+      "files": ["src/**/*.ts", "worker/**/*.ts"],
+      "rules": {
+        "jev/ask": [
+          "warn",
+          {
+            "ci": "fail",
+            "model": "jev-latest",
+            "timeoutMs": 55000,
+            "maxMatchesPerFile": 100,
+            "maxSnippetChars": 24000,
+            "rules": [
+              {
+                "id": "no-dead-code-escape-hatch",
+                "target": "file",
+                "question": "Does this production module add an unjustified `@internal` tag, or a hook, export or branch that only tests use, solely to keep code that production does not use alive for tests?",
+                "cutoff": 0.7
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/**/*.tsx"],
+      "rules": {
+        "jev/ask": [
+          "warn",
+          {
+            "ci": "fail",
+            "model": "jev-latest",
+            "timeoutMs": 55000,
+            "maxMatchesPerFile": 100,
+            "maxSnippetChars": 24000,
+            "rules": [
+              {
+                "id": "no-hidden-test-dom-mirror",
+                "target": "file",
+                "question": "Does this production UI module render a hidden or `aria-hidden` DOM element solely to make tests easier to write, such as a native element that mirrors a custom control so that tests can query or change it, rather than for users, assistive technology or layout?",
+                "cutoff": 0.7
+              },
+              {
+                "id": "no-dead-code-escape-hatch",
+                "target": "file",
+                "question": "Does this production module add an unjustified `@internal` tag, or a hook, export or branch that only tests use, solely to keep code that production does not use alive for tests?",
+                "cutoff": 0.7
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.testing.ts",
+        "**/testing/**",
+        "src/test/**",
+        "tests/**",
+        "stack/harness*.ts"
+      ],
+      "rules": {
+        "jev/ask": [
+          "warn",
+          {
+            "ci": "fail",
+            "model": "jev-latest",
+            "timeoutMs": 55000,
+            "maxMatchesPerFile": 100,
+            "maxSnippetChars": 24000,
+            "rules": [
+              {
+                "id": "no-tautological-or-broken-test-setup",
+                "target": "function",
+                "question": "Is this a test, or test setup, that strips or neutralizes the very condition it claims to test before the code under test sees it (for example `JSON.stringify` or `Response.json` dropping properties inherited through `__proto__` or `Object.create`), or whose assertions would still pass if the code under test crashed or returned an empty result?",
+                "cutoff": 0.7
+              },
+              {
+                "id": "no-implementation-mirroring-test",
+                "target": "function",
+                "question": "Does this test mirror the production implementation's logic, or restate hardcoded constants or internal labels from the production code, rather than verify the code's observable behavior?",
+                "cutoff": 0.7
+              },
+              {
+                "id": "no-internal-collaborator-mocking",
+                "target": "file",
+                "question": "Does this test file mock the project's own internal collaborators, or replace a real platform boundary (such as a Durable Object's state, a D1 database, `fetch`, a WebSocket or the browser's media devices) with an ad-hoc, hand-rolled fake, instead of testing through real seams?",
+                "cutoff": 0.7
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

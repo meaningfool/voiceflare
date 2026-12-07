@@ -27,6 +27,7 @@ const KnipConfiguration = Schema.Struct({
   project: Schema.Array(Schema.String),
   playwright: Schema.optional(Schema.Boolean),
   vitest: Schema.optional(Schema.Struct({ config: Schema.Array(Schema.String) })),
+  oxlint: Schema.optional(Schema.Struct({ config: Schema.Array(Schema.String) })),
   ignoreDependencies: Schema.optional(Schema.Array(Schema.String)),
 });
 
