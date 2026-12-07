@@ -33,6 +33,7 @@
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",
+    "tooling/check-knip.ts",
     "tooling/check-typescript-foundation.ts",
     "tooling/typecheck-sentinel.ts",
     "tooling/typecheck-contracts/node.typecheck.ts"
