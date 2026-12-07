@@ -180,9 +180,9 @@ each run. Rule 1 and 5 are asked only of production UI, rules 2–4 only of test
    score (0.64) is above T5's (0.56).
 4. **`no-internal-collaborator-mocking`** scores any fake high. It flagged T4's hand-written fake
    and the `vi.fn` stand-ins Layer 1 already catches (C1, C3), but also the known-good
-   runtime-core tests that drive the core through the shared `realtime.testing.ts` simulation
-   (`closing.test.ts`, `precedence.test.ts`; `ending.test.ts` and `faults.test.ts` up to 0.66), and
-   `realtimeScenarios.test.ts` for the same simulation.
+   runtime-core tests that drive the core through its shared simulations, `run/realtime.testing.ts`
+   and `run/scenario.testing.ts` (`closing.test.ts`, `precedence.test.ts`; `ending.test.ts` and
+   `faults.test.ts` up to 0.66), and `realtimeScenarios.test.ts` for the same simulations.
 5. **`no-dead-code-escape-hatch`** scored LabSelectField 0.04. No corpus file has an `@internal`
    tag (Knip's check forbids them), so the corpus only tests whether it sees the test-only mirror,
    and it does not.
