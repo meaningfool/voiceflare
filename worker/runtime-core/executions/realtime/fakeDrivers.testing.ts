@@ -193,6 +193,14 @@ export function sideLost(): readonly RealtimeRaw[] {
   return [{ type: "call.lost" }];
 }
 
+/**
+ * The side connection raised an error event without closing: it still carries OpenAI's events,
+ * and only its close ends it.
+ */
+export function sideError(): readonly RealtimeRaw[] {
+  return [{ type: "side.error" }];
+}
+
 /** The side driver could not send the command with this event id: no side connection is open. */
 export function sideUnavailable(eventId: string): readonly RealtimeRaw[] {
   return [{ type: "side.unavailable", event_id: eventId }];
