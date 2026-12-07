@@ -223,6 +223,17 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
+    // And for a weak negative assertion: its last freeze burned, one in its former file fails.
+    "stack/system.harness.test.ts",
+    [
+      ['import { expect, it } from "vitest";', []],
+      [
+        'it("is not live", () => { const run: { phase?: string } | undefined = undefined; expect(run?.phase).not.toBe("live"); });',
+        [weak],
+      ],
+    ],
+  ],
+  [
     // A module frozen for node:assert keeps it, but not the retired routes.
     "worker/runtime-core/run/pass.test.ts",
     [

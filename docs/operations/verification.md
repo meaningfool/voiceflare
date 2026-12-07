@@ -182,7 +182,9 @@ that the debt can only shrink:
   frozen file alone. `scripts/lint-freezes.test.ts` lists each frozen file with its count, and
   counts its hits with the rule set as the policy sets it everywhere else. It fails when a file
   breaks the rule more or less often than its count, when a frozen file has no override of its
-  own, and when the rule is set any other way than as an error outside the frozen files;
+  own, and when the rule is set any other way than as an error outside the frozen files. Only
+  `no-unused-vars` keeps a frozen file: the last of `no-weak-negative-assertion` burned to 0 in
+  [#52](https://github.com/meaningfool/voiceflare/issues/52);
 - the `node:assert` ban is lifted for the modules that already imported it, in one override, and
   `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
   same way. No override lifts the ban of Runtime's former routes.
