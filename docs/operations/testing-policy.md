@@ -54,8 +54,10 @@ yourself.
 ## Ratchets only shrink
 
 Debt that existed when a rule became an error is frozen, file by file, at its exact count:
-`tooling/knip-baseline.json` for Knip, landmines' `allow` counts and the per-file overrides that
-`scripts/lint-freezes.test.ts` holds to their counts ([verification](verification.md) lists them).
+`tooling/knip-baseline.json` for Knip, landmines' `allow` counts, the per-file overrides that
+`scripts/lint-freezes.test.ts` holds to their counts, and the Effect check's `effectFreezes`
+(`scripts/check-effect-diagnostics.ts`), by declaration ([verification](verification.md) lists
+them).
 Each ratchet fails when its file breaks the rule more often, and also when it breaks it less often.
 
 - When your change removes a frozen finding, lower its count, or remove the entry at 0, in the same
