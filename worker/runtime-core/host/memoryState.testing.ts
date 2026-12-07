@@ -10,18 +10,16 @@
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
 import type { HostState } from "./services.ts";
 
-/** A value of Node's SQLite as workerd's SQL storage gives it; the host stores no blob here. */
+/** A value of Node's SQLite as workerd's SQL storage gives it, a blob as an `ArrayBuffer`. */
 function sqlValue(value: SQLOutputValue): SqlStorageValue {
-  if (value instanceof Uint8Array) throw new Error("The host stores no blob");
+  if (value instanceof Uint8Array) return value.slice().buffer;
 
   return typeof value === "bigint" ? Number(value) : value;
 }
 
-/** A SQL value as Node's SQLite takes it: the host binds no blob here. */
+/** A SQL value as Node's SQLite takes it, a blob as bytes. */
 function sqlInput(value: SqlStorageValue): SQLInputValue {
-  if (value instanceof ArrayBuffer) throw new Error("The host binds no blob");
-
-  return value;
+  return value instanceof ArrayBuffer ? new Uint8Array(value) : value;
 }
 
 /** A Durable Object's state in memory, empty, as a new object finds it. */
