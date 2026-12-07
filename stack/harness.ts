@@ -71,13 +71,27 @@ const RunState = Schema.Struct({
   completion: Schema.optional(Schema.Struct({ endReason: Schema.String })),
 });
 
-/** The Run's state as Runtime's controller reports it, while it reports one. */
+const RuntimeRefusal = Schema.Struct({ error: Schema.String });
+
+/**
+ * The Run's state as Runtime's controller reports it, or `undefined` while Runtime has no such Run
+ * (`runtime_controller_not_started`). Any other answer, or a body that does not decode, fails the
+ * test, so that a failed read never passes for an absent Run.
+ */
 export const runState = (runtime: string, runId: string) =>
-  request(`${runtime}/_runtime/controllers/${runId}`).pipe(
-    Effect.flatMap((answer) => jsonBody(RunState)(answer.body)),
-    Effect.option,
-    Effect.map(Option.getOrUndefined),
-  );
+  Effect.gen(function* () {
+    const answer = yield* request(`${runtime}/_runtime/controllers/${runId}`);
+
+    if (answer.status === 200) return yield* jsonBody(RunState)(answer.body);
+    const refused = yield* jsonBody(RuntimeRefusal)(answer.body);
+
+    if (answer.status === 404 && refused.error === "runtime_controller_not_started")
+      return undefined;
+
+    return yield* Effect.die(
+      new Error(`Runtime answered ${answer.status} ${refused.error} to Run ${runId}'s state`),
+    );
+  }).pipe(Effect.orDie);
 
 const LabRun = Schema.Struct({
   endReason: Schema.NullOr(Schema.String),

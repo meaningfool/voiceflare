@@ -78,7 +78,9 @@ stops at the first failure:
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
    Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
    recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
-   and a restart's recovery as `runtime_failed`, delivered to Lab.
+   and a restart's recovery as `runtime_failed`, delivered to Lab. They read a Run's state
+   strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
+   reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
