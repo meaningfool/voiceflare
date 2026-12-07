@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test as base } from "@playwright/test";
 
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
 // `alchemy dev` on a local stage, with no stand-in and no provider key (./run.ts). The page boots
@@ -8,6 +8,23 @@ import { expect, test } from "@playwright/test";
 // a Realtime Run end to end, on the stand-in at OpenAI's edge (stack/).
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
+
+// Every test fails on an uncaught exception in the page or an error it logs to the console, even
+// when the controls it checks still render.
+const test = base.extend<{ pageErrors: void }>({
+  pageErrors: [
+    async ({ page }, provide) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(`Uncaught exception: ${error.message}`));
+      page.on("console", (message) => {
+        if (message.type() === "error") errors.push(`Console error: ${message.text()}`);
+      });
+      await provide();
+      expect(errors, "The page threw no exception and logged no console error.").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
 
 test("Lab boots without provider keys, lists Provider-led · Realtime as unavailable, shows its setup form, and blocks Start", async ({
   page,
@@ -27,9 +44,13 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as unavail
 
   await page.keyboard.press("Escape");
 
-  // The one setup form: instructions, the `finish` tool's description, an optional farewell that
-  // starts blank (no farewell), the duration and the closing's maximum duration.
-  await expect(page.locator("#live-prompt-editor")).toBeVisible();
+  // The one setup form: instructions, loaded from Lab's prompt library and editable, the `finish`
+  // tool's description, an optional farewell that starts blank (no farewell), the duration and the
+  // closing's maximum duration.
+  const instructions = page.locator("#live-prompt-editor");
+  await expect(instructions).toBeVisible();
+  await expect(instructions).toBeEnabled();
+  await expect(instructions).toHaveValue(/\S/u);
   await expect(page.locator("#live-finish-description")).not.toHaveValue("");
   await expect(page.getByLabel("Farewell (optional)")).toHaveValue("");
   await expect(page.locator('[data-lab-run-setting="maxDurationMs"]')).toBeVisible();
