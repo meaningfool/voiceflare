@@ -132,8 +132,8 @@ describe("Effect rule catalog", () => {
   });
 });
 
-describe("Runtime clock reads that lint does not see", () => {
-  it("reports each in Runtime code and leaves the reads lint reports to it", async () => {
+describe("Runtime and Lab Worker clock reads that lint does not see", () => {
+  it("reports each in Runtime and Lab Worker code and leaves the reads lint reports to it", async () => {
     const root = await temporaryRoot();
 
     const source = [
@@ -151,30 +151,38 @@ describe("Runtime clock reads that lint does not see", () => {
       "export const later = (now = Date.now) => now();",
     ].join("\n");
 
-    await write(root, "worker/providers/openaiRealtime/probe.ts", source);
-    await write(root, "worker/runtime-core/host/probe.ts", source);
-    await write(root, "worker/lab/probe.ts", source);
-    await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
-    await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
-
-    const reported = (file: string) => [
-      `${file}:2 (reads) calls Date(); Runtime code reads the time from Effect's Clock.`,
-      `${file}:3 (reads) calls Date(); Runtime code reads the time from Effect's Clock.`,
-      `${file}:4 (reads) calls performance.now(); Runtime code reads the time from Effect's Clock.`,
-      `${file}:5 (reads) calls performance.now(); Runtime code reads the time from Effect's Clock.`,
-      `${file}:6 (reads) passes Date.now as a value; Runtime code reads the time from Effect's Clock.`,
-      `${file}:7 (reads) passes performance.now as a value; Runtime code reads the time from Effect's Clock.`,
-      `${file}:12 (later) passes Date.now as a value; Runtime code reads the time from Effect's Clock.`,
+    const owners = [
+      "worker/providers/openaiRealtime/probe.ts",
+      "worker/runtime-core/host/probe.ts",
+      "worker/runtime/probe.ts",
+      "worker/runtimeProbe.ts",
+      "worker/lab/persistence/probe.ts",
+      "worker/labProbe.ts",
     ];
 
-    expect(collectRuntimeClockViolations({ root }).toSorted()).toEqual(
-      [
-        ...reported("worker/runtime-core/host/probe.ts"),
-        ...reported("worker/providers/openaiRealtime/probe.ts"),
-      ].toSorted(),
+    for (const file of owners) await write(root, file, source);
+    await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
+    await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
+    await write(root, "worker/lab/testing/probe.ts", source);
+    await write(root, "worker/shared/probe.ts", source);
+
+    const reported = (file: string) => [
+      `${file}:2 (reads) calls Date(); ${clockRule}`,
+      `${file}:3 (reads) calls Date(); ${clockRule}`,
+      `${file}:4 (reads) calls performance.now(); ${clockRule}`,
+      `${file}:5 (reads) calls performance.now(); ${clockRule}`,
+      `${file}:6 (reads) passes Date.now as a value; ${clockRule}`,
+      `${file}:7 (reads) passes performance.now as a value; ${clockRule}`,
+      `${file}:12 (later) passes Date.now as a value; ${clockRule}`,
+    ];
+
+    expect(collectRuntimeClockViolations({ root, freezes: [] }).toSorted()).toEqual(
+      owners.flatMap(reported).toSorted(),
     );
   });
 });
+
+const clockRule = "Runtime and Lab Worker code reads the time from Effect's Clock.";
 
 /** One form of each crossing, as the report names it. */
 const crossingForms = [
@@ -221,33 +229,46 @@ function crossingProbe(crossing: string) {
 }
 
 const crossingReport = (file: string, line: number, within: string, text: string) =>
-  `${file}:${line} (${within}) ${text}; Runtime and provider code crosses between promises and ` +
-  "Effect only at a listed edge (effectEdges).";
+  `${file}:${line} (${within}) ${text}; Runtime and Lab Worker code crosses between promises ` +
+  "and Effect only at a listed edge (effectEdges).";
 
-describe("Runtime and provider Effect edge", () => {
-  it("reports each crossing in every style of Effect code and outside it, in Runtime code only", async () => {
+describe("Runtime and Lab Worker Effect edge", () => {
+  it("reports each crossing in every style of Effect code and outside it, in Runtime and Lab Worker code only", async () => {
+    const owners = ["worker/runtime/probe.ts", "worker/lab/probe.ts", "worker/lab.ts"];
+
     for (const { code, text } of crossingForms) {
       const root = await temporaryRoot();
-      await write(root, "worker/runtime/probe.ts", crossingProbe(code));
-      await write(root, "worker/lab/probe.ts", crossingProbe(code));
 
-      expect(collectEffectEdgeViolations({ root, edges: [] }), code).toEqual([
+      for (const file of owners) await write(root, file, crossingProbe(code));
+      await write(root, "worker/shared/probe.ts", crossingProbe(code));
+      await write(root, "worker/lab/testing/probe.ts", crossingProbe(code));
+
+      const expected = (file: string) => [
         ...styles.flatMap(({ style }, index) => [
           // The promise styles are crossings themselves, reported before the one inside them.
           ...(style === "Effect.promise" || style === "Effect.tryPromise"
             ? [
                 crossingReport(
-                  "worker/runtime/probe.ts",
+                  file,
                   styleLine(index),
                   "probes",
                   `turns a promise into Effect with ${style}`,
                 ),
               ]
             : []),
-          crossingReport("worker/runtime/probe.ts", styleLine(index), "probes", text),
+          crossingReport(file, styleLine(index), "probes", text),
         ]),
-        crossingReport("worker/runtime/probe.ts", outsideLine, "outside", text),
-      ]);
+        crossingReport(file, outsideLine, "outside", text),
+      ];
+
+      const violations = collectEffectEdgeViolations({ root, edges: [], freezes: [] });
+
+      for (const file of owners)
+        expect(
+          violations.filter((violation) => violation.startsWith(`${file}:`)),
+          `${code} in ${file}`,
+        ).toEqual(expected(file));
+      expect(violations, code).toHaveLength(owners.length * expected(owners[0] ?? "").length);
     }
   });
 
@@ -271,7 +292,7 @@ describe("Runtime and provider Effect edge", () => {
       ].join("\n"),
     );
 
-    expect(collectEffectEdgeViolations({ root, edges: [] })).toEqual([
+    expect(collectEffectEdgeViolations({ root, edges: [], freezes: [] })).toEqual([
       crossingReport(file, 3, "(module)", "launches Effect with Effect.runPromise"),
       crossingReport(file, 4, "(module)", "uses the escape hatch Deferred.makeUnsafe"),
       crossingReport(file, 5, "aliased", "turns a promise into Effect with Effect.promise"),
@@ -300,6 +321,7 @@ describe("Runtime and provider Effect edge", () => {
       collectEffectEdgeViolations({
         root,
         edges: [{ ...edge, crossings: ["promise", "launch", "escape"] }],
+        freezes: [],
       }),
     ).toEqual([]);
     expect(
@@ -309,11 +331,16 @@ describe("Runtime and provider Effect edge", () => {
           { ...edge, within: "adapter", crossings: ["promise"] },
           { ...edge, within: "launch", crossings: ["launch"] },
         ],
+        freezes: [],
       }),
     ).toEqual([crossingReport(file, 4, "settle", "uses the escape hatch Deferred.makeUnsafe")]);
     // An edge accepts only the kinds of crossing it lists.
     expect(
-      collectEffectEdgeViolations({ root, edges: [{ ...edge, crossings: ["promise", "escape"] }] }),
+      collectEffectEdgeViolations({
+        root,
+        edges: [{ ...edge, crossings: ["promise", "escape"] }],
+        freezes: [],
+      }),
     ).toEqual([crossingReport(file, 3, "launch", "launches Effect with Effect.runPromise")]);
   });
 
@@ -338,11 +365,110 @@ describe("Runtime and provider Effect edge", () => {
             reason: "Gone too.",
           },
         ],
+        freezes: [],
       }),
     ).toEqual([
       "worker/runtime/edge.ts is listed for launch crossings but makes none; remove it from the list.",
       "worker/runtime/removed.ts is listed for escape crossings but makes none; remove it from the list.",
       "worker/runtime/edge.ts (write) is listed for promise crossings but makes none; remove it from the list.",
+    ]);
+  });
+});
+
+describe("findings frozen until their triage", () => {
+  const file = "worker/lab/probe.ts";
+
+  async function frozenRoot() {
+    const root = await temporaryRoot();
+    await write(
+      root,
+      file,
+      [
+        'import { Effect } from "effect";',
+        "export const start = (now = Date.now) => [",
+        "  Effect.promise(async () => now()),",
+        "  Effect.tryPromise(async () => 1),",
+        "  Effect.runPromise(Effect.void),",
+        "];",
+        "export const other = () => Effect.promise(async () => 1);",
+      ].join("\n"),
+    );
+
+    return root;
+  }
+
+  const freezes = [
+    { file, within: "start", finding: "clock", count: 1 },
+    { file, within: "start", finding: "promise", count: 2 },
+    { file, within: "start", finding: "launch", count: 1 },
+  ] as const;
+
+  it("accept exactly the frozen findings of a declaration, and nothing elsewhere", async () => {
+    const root = await frozenRoot();
+
+    expect(collectRuntimeClockViolations({ root, freezes })).toEqual([]);
+    expect(collectEffectEdgeViolations({ root, edges: [], freezes })).toEqual([
+      crossingReport(file, 7, "other", "turns a promise into Effect with Effect.promise"),
+    ]);
+  });
+
+  it("fail when a declaration makes more findings than its count", async () => {
+    const root = await frozenRoot();
+    const fewer = [
+      { file, within: "start", finding: "clock", count: 0 },
+      { file, within: "start", finding: "promise", count: 1 },
+    ] as const;
+
+    expect(collectRuntimeClockViolations({ root, freezes: fewer })).toEqual([
+      `${file}:2 (start) passes Date.now as a value; ${clockRule}`,
+      `${file} (start) is frozen at 0 clock finding(s) but makes 1; the debt can only shrink.`,
+    ]);
+    expect(collectEffectEdgeViolations({ root, edges: [], freezes: fewer })).toEqual([
+      crossingReport(file, 5, "start", "launches Effect with Effect.runPromise"),
+      crossingReport(file, 7, "other", "turns a promise into Effect with Effect.promise"),
+      crossingReport(file, 3, "start", "turns a promise into Effect with Effect.promise"),
+      crossingReport(file, 4, "start", "turns a promise into Effect with Effect.tryPromise"),
+      `${file} (start) is frozen at 1 promise finding(s) but makes 2; the debt can only shrink.`,
+    ]);
+  });
+
+  it("fail when a declaration makes fewer findings than its count, or none", async () => {
+    const root = await frozenRoot();
+    const more = [
+      { file, within: "start", finding: "clock", count: 2 },
+      { file, within: "start", finding: "promise", count: 3 },
+      { file, within: "start", finding: "launch", count: 1 },
+      { file, within: "start", finding: "escape", count: 1 },
+      { file: "worker/lab/removed.ts", within: "gone", finding: "launch", count: 1 },
+    ] as const;
+
+    expect(collectRuntimeClockViolations({ root, freezes: more })).toEqual([
+      `${file} (start) is frozen at 2 clock finding(s) but makes 1; lower its count in ` +
+        "effectFreezes, or remove it at 0.",
+    ]);
+    expect(collectEffectEdgeViolations({ root, edges: [], freezes: more })).toEqual([
+      crossingReport(file, 7, "other", "turns a promise into Effect with Effect.promise"),
+      `${file} (start) is frozen at 3 promise finding(s) but makes 2; lower its count in ` +
+        "effectFreezes, or remove it at 0.",
+      `${file} (start) is frozen at 1 escape finding(s) but makes 0; lower its count in ` +
+        "effectFreezes, or remove it at 0.",
+      "worker/lab/removed.ts (gone) is frozen at 1 launch finding(s) but makes 0; lower its " +
+        "count in effectFreezes, or remove it at 0.",
+    ]);
+  });
+
+  it("let a listed edge take precedence, so a freeze of what an edge allows is stale", async () => {
+    const root = await frozenRoot();
+
+    expect(
+      collectEffectEdgeViolations({
+        root,
+        edges: [{ file, crossings: ["promise", "launch"], reason: "An edge." }],
+        freezes: [{ file, within: "start", finding: "launch", count: 1 }],
+      }),
+    ).toEqual([
+      `${file} (start) is frozen at 1 launch finding(s) but makes 0; lower its count in ` +
+        "effectFreezes, or remove it at 0.",
     ]);
   });
 });

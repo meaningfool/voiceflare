@@ -1,10 +1,20 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, relative, resolve } from "node:path";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
-import { effectEdges } from "../scripts/check-effect-diagnostics.ts";
+import { effectEdges, effectFreezes } from "../scripts/check-effect-diagnostics.ts";
 import { describeStack } from "../stack/description.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -87,8 +97,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
 /**
  * Every path a TypeScript project names without a wildcard (`include`, `exclude`, `files`,
- * `references`), and every file the checks list (`expectErrorContractPaths`, `effectEdges`),
- * exists: a stale entry names a file that moved or was deleted.
+ * `references`), and every file the checks list (`expectErrorContractPaths`, `effectEdges`,
+ * `effectFreezes`), exists: a stale entry names a file that moved or was deleted.
  */
 async function checkConfiguredPathsExist(maintainedRoots: readonly string[]): Promise<void> {
   const missing: string[] = [];
@@ -110,6 +120,12 @@ async function checkConfiguredPathsExist(maintainedRoots: readonly string[]): Pr
   for (const { file } of effectEdges) {
     if (!existsSync(resolve(repositoryRoot, file))) {
       missing.push(`scripts/check-effect-diagnostics.ts effectEdges: ${file}`);
+    }
+  }
+
+  for (const { file } of effectFreezes) {
+    if (!existsSync(resolve(repositoryRoot, file))) {
+      missing.push(`scripts/check-effect-diagnostics.ts effectFreezes: ${file}`);
     }
   }
 
@@ -600,30 +616,59 @@ type LintProcessResult = {
   output: string;
 };
 
+/**
+ * Lints the fixtures alone with the repository's lint policy, in a directory of their own under
+ * the system's temporary directory: a copy of `.oxlintrc.json`, links to `node_modules` and the
+ * local plugins in `tools/`, and a TypeScript project for the type-aware rules.
+ */
 async function runOxlintForFixtures(fixturePaths: readonly string[]): Promise<LintProcessResult> {
-  const temporaryFixtureDirectory = await mkdtemp(
-    resolve(repositoryRoot, "type-policy-lint-fixtures-"),
-  );
+  const temporaryFixtureDirectory = await mkdtemp(join(tmpdir(), "type-policy-lint-fixtures-"));
+  const fixtureDirectory = join(temporaryFixtureDirectory, "fixtures");
 
   // Stock oxlint cannot read the policy's effecttsgo plugin; effect-tsgo runs the installed oxlint.
   const effectTsgoCli = resolve(repositoryRoot, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs");
 
   try {
+    await copyFile(
+      resolve(repositoryRoot, ".oxlintrc.json"),
+      join(temporaryFixtureDirectory, ".oxlintrc.json"),
+    );
+    await symlink(
+      resolve(repositoryRoot, "node_modules"),
+      join(temporaryFixtureDirectory, "node_modules"),
+      "dir",
+    );
+    await symlink(
+      resolve(repositoryRoot, "tools"),
+      join(temporaryFixtureDirectory, "tools"),
+      "dir",
+    );
+    await writeFile(
+      join(temporaryFixtureDirectory, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: "ESNext",
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          noEmit: true,
+        },
+        include: ["fixtures/*.ts"],
+      }),
+    );
+    await mkdir(fixtureDirectory);
     await Promise.all(
       fixturePaths.map(async (fixturePath) => {
-        await writeFile(
-          resolve(temporaryFixtureDirectory, basename(fixturePath)),
-          await readFile(fixturePath),
-        );
+        await writeFile(join(fixtureDirectory, basename(fixturePath)), await readFile(fixturePath));
       }),
     );
 
     return await new Promise<LintProcessResult>((resolveProcess, rejectProcess) => {
       const child = spawn(
         process.execPath,
-        [effectTsgoCli, "oxlint", "--quiet", "--format=unix", "."],
+        [effectTsgoCli, "oxlint", "--quiet", "--format=unix", "fixtures"],
         {
-          cwd: repositoryRoot,
+          cwd: temporaryFixtureDirectory,
         },
       );
 
@@ -642,7 +687,7 @@ async function runOxlintForFixtures(fixturePaths: readonly string[]): Promise<Li
       });
     });
   } finally {
-    await rm(temporaryFixtureDirectory, { recursive: true });
+    await rm(temporaryFixtureDirectory, { recursive: true, force: true });
   }
 }
 

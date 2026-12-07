@@ -7,7 +7,7 @@ import effectRuleSchema from "../node_modules/@effect/tsgo/oxlint-schema.json" w
 
 // What the Effect-TS lint rules in the lint policy cannot express: that the policy names every
 // rule `@effect/tsgo` ships, the clock reads tsgo's `global-date` does not see, and the places
-// where Runtime code crosses between promises and Effect.
+// where Runtime and Lab Worker code crosses between promises and Effect.
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -179,12 +179,13 @@ function productionWorkerFiles(root: string): string[] {
     .map((file) => path.join(root, "worker", file));
 }
 
-// Runtime code: the runtime core, Runtime's own modules and the providers.
-// Browser code is not part of it.
+// Runtime and Lab Worker code, as the lint policy's override for their Effect rules names it: the
+// runtime core, Runtime's own modules and entries, the providers, and the Lab Worker's modules and
+// entries (`worker/runtime-core/**`, `worker/runtime/**`, `worker/runtime*.ts`,
+// `worker/providers/**`, `worker/lab/**`, `worker/lab*.ts`). Shared contracts and browser code
+// are not part of it.
 const runtimeOwner = (relative: string): boolean =>
-  ["worker/runtime/", "worker/runtime-core/", "worker/providers/"].some((prefix) =>
-    relative.startsWith(prefix),
-  );
+  /^worker\/(?:(?:runtime-core|runtime|providers|lab)\/|(?:runtime|lab)[^/]*\.ts$)/u.test(relative);
 
 /**
  * The declaration a node sits in: `Class.member` inside a class, otherwise the outermost
@@ -288,27 +289,37 @@ function unseenClockRead(node: ts.Node): string | null {
     : null;
 }
 
-// Runtime code reads the time only from Effect's Clock. Lint's `global-date` rules refuse
-// `Date.now()` and `new Date()` there; this refuses the reads they do not see.
+// Runtime and Lab Worker code reads the time only from Effect's Clock. Lint's `global-date` rules
+// refuse `Date.now()` and `new Date()` there; this refuses the reads they do not see.
 export function collectRuntimeClockViolations({
   root = repositoryRoot,
-}: { root?: string } = {}): string[] {
-  return productionWorkerFiles(root).flatMap((file) => {
+  freezes = effectFreezes,
+}: { root?: string; freezes?: readonly EffectFreeze[] } = {}): string[] {
+  const reads = productionWorkerFiles(root).flatMap((file) => {
     const relative = relativeTo(root, file);
 
     return runtimeOwner(relative)
-      ? findings(file, unseenClockRead).map(
-          (read) =>
-            `${relative}:${read.line} (${read.within}) ${read.match}; Runtime code reads the ` +
-            "time from Effect's Clock.",
-        )
+      ? findings(file, unseenClockRead).map((read) => ({
+          ...read,
+          file: relative,
+          finding: "clock" as const,
+        }))
       : [];
   });
+
+  return ratchet(
+    reads,
+    ["clock"],
+    freezes,
+    (read) =>
+      `${read.file}:${read.line} (${read.within}) ${read.match}; Runtime and Lab Worker code ` +
+      "reads the time from Effect's Clock.",
+  );
 }
 
 /**
- * The three kinds of crossing between Effect and the code around it that Runtime and provider code
- * keeps to its edge:
+ * The three kinds of crossing between Effect and the code around it that Runtime and Lab Worker
+ * code keeps to its edge:
  *
  * - `promise`: a promise becomes Effect (`Effect.promise`, `Effect.tryPromise`);
  * - `launch`: Effect is launched (`runPromise`, `runSync`, `runFork`, `runCallback` and their
@@ -331,9 +342,10 @@ export type EffectEdge = Readonly<{
 }>;
 
 /**
- * The places in Runtime code where a promise may become Effect, Effect may be launched and an
- * escape hatch may be used. Code anywhere else in Runtime goes through one of them; a new
- * crossing elsewhere is rewritten rather than listed.
+ * The places in Runtime and Lab Worker code where a promise may become Effect, Effect may be
+ * launched and an escape hatch may be used. Code anywhere else goes through one of them, or is
+ * frozen in effectFreezes until its triage; a new crossing elsewhere is rewritten rather than
+ * listed.
  */
 export const effectEdges: readonly EffectEdge[] = [
   {
@@ -371,6 +383,114 @@ export const effectEdges: readonly EffectEdge[] = [
     reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",
   },
 ];
+
+/** What a finding of these checks is: an unseen clock read, or one kind of crossing. */
+export type EffectFinding = "clock" | EffectCrossing;
+
+/**
+ * A finding frozen untouched until its triage (#38): code that broke these checks when their
+ * scope grew to the Lab Worker's code. Each freeze names a declaration (`Class.member`, or the
+ * outermost function or variable around the finding), the kind of finding and exactly how many
+ * the declaration makes. A declaration that makes more fails, and so does one that makes fewer:
+ * lower the count, and remove the freeze at 0.
+ */
+export type EffectFreeze = Readonly<{
+  file: string;
+  within: string;
+  finding: EffectFinding;
+  count: number;
+}>;
+
+/** The frozen findings, all in the Lab Worker's code. */
+export const effectFreezes: readonly EffectFreeze[] = [
+  { file: "worker/lab.ts", within: "run", finding: "launch", count: 1 },
+  { file: "worker/lab/labApi.ts", within: "otherwise", finding: "promise", count: 1 },
+  { file: "worker/lab/labDeliveries.ts", within: "labDeliveries", finding: "promise", count: 1 },
+  {
+    file: "worker/lab/labRuntimeClient.ts",
+    within: "callLabRuntime",
+    finding: "launch",
+    count: 1,
+  },
+  {
+    file: "worker/lab/labRuntimeClient.ts",
+    within: "requestLabRequiredStop",
+    finding: "promise",
+    count: 1,
+  },
+  { file: "worker/lab/persistence/labD1.ts", within: "createLabRun", finding: "clock", count: 1 },
+  { file: "worker/lab/persistence/labD1.ts", within: "createLabRun", finding: "promise", count: 1 },
+  {
+    file: "worker/lab/persistence/labD1.ts",
+    within: "persistLabRunTranscriptSnapshot",
+    finding: "promise",
+    count: 1,
+  },
+  { file: "worker/lab/routes/labRuntime.ts", within: "askRuntime", finding: "promise", count: 1 },
+  {
+    file: "worker/lab/routes/labRuntime.ts",
+    within: "readLabRunStartup",
+    finding: "promise",
+    count: 1,
+  },
+  { file: "worker/lab/routes/labRuntime.ts", within: "startLabRun", finding: "promise", count: 2 },
+  {
+    file: "worker/lab/routes/labRuntime.ts",
+    within: "attachLabRunMedia",
+    finding: "promise",
+    count: 1,
+  },
+  {
+    file: "worker/lab/routes/labRuntime.ts",
+    within: "requestLabStartupWake",
+    finding: "promise",
+    count: 1,
+  },
+];
+
+type Located = Readonly<{ file: string; line: number; within: string; finding: EffectFinding }>;
+
+/**
+ * The findings no freeze of their kinds covers, reported by `report`, and each freeze of those
+ * kinds whose count no longer matches what its declaration makes.
+ */
+function ratchet<Found extends Located>(
+  found: readonly Found[],
+  kinds: readonly EffectFinding[],
+  freezes: readonly EffectFreeze[],
+  report: (found: Found) => string,
+): string[] {
+  const relevant = freezes.filter((freeze) => kinds.includes(freeze.finding));
+
+  const frozenBy = (found: Found) =>
+    relevant.find(
+      (freeze) =>
+        freeze.file === found.file &&
+        freeze.within === found.within &&
+        freeze.finding === found.finding,
+    );
+
+  const violations = found.filter((item) => frozenBy(item) === undefined).map(report);
+
+  for (const freeze of relevant) {
+    const made = found.filter((item) => frozenBy(item) === freeze);
+
+    if (made.length > freeze.count)
+      violations.push(
+        ...made.map(report),
+        `${freeze.file} (${freeze.within}) is frozen at ${String(freeze.count)} ` +
+          `${freeze.finding} finding(s) but makes ${String(made.length)}; the debt can only shrink.`,
+      );
+    else if (made.length < freeze.count)
+      violations.push(
+        `${freeze.file} (${freeze.within}) is frozen at ${String(freeze.count)} ` +
+          `${freeze.finding} finding(s) but makes ${String(made.length)}; lower its count in ` +
+          "effectFreezes, or remove it at 0.",
+      );
+  }
+
+  return violations;
+}
 
 const launchName = /^run(?:Promise|Sync|Fork|Callback)(?:Exit)?(?:With)?$/u;
 
@@ -494,14 +614,19 @@ function effectCrossing(
 }
 
 /**
- * Runtime and provider code turns promises into Effect, launches Effect and uses `…Unsafe` escape
- * hatches only at its listed edges. Each other crossing fails, as does an edge that no longer
- * makes a crossing it lists.
+ * Runtime and Lab Worker code turns promises into Effect, launches Effect and uses `…Unsafe`
+ * escape hatches only at its listed edges. Each other crossing fails unless it is frozen, as does
+ * an edge that no longer makes a crossing it lists and a freeze whose count no longer matches.
  */
 export function collectEffectEdgeViolations({
   root = repositoryRoot,
   edges = effectEdges,
-}: { root?: string; edges?: readonly EffectEdge[] } = {}): string[] {
+  freezes = effectFreezes,
+}: {
+  root?: string;
+  edges?: readonly EffectEdge[];
+  freezes?: readonly EffectFreeze[];
+} = {}): string[] {
   const crossings = productionWorkerFiles(root).flatMap((file) => {
     const relative = relativeTo(root, file);
 
@@ -526,14 +651,21 @@ export function collectEffectEdgeViolations({
             `${crossing} crossings but makes none; remove it from the list.`,
         );
 
-  for (const found of crossings)
-    if (!edges.some((edge) => allows(edge, found)))
-      violations.push(
-        `${found.file}:${found.line} (${found.within}) ${found.match.text}; Runtime and provider ` +
-          "code crosses between promises and Effect only at a listed edge (effectEdges).",
-      );
+  const unlisted = crossings
+    .filter((found) => !edges.some((edge) => allows(edge, found)))
+    .map((found) => ({ ...found, finding: found.match.crossing }));
 
-  return violations;
+  return [
+    ...violations,
+    ...ratchet(
+      unlisted,
+      ["promise", "launch", "escape"],
+      freezes,
+      (found) =>
+        `${found.file}:${found.line} (${found.within}) ${found.match.text}; Runtime and Lab ` +
+        "Worker code crosses between promises and Effect only at a listed edge (effectEdges).",
+    ),
+  ];
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -549,7 +681,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
   console.log(
     `Effect checks passed: the lint policy names all ${shippedEffectRules.length} ` +
-      "@effect/tsgo rules; Runtime code reads no unseen clock and crosses into Effect only at " +
-      "its listed edges.",
+      "@effect/tsgo rules; Runtime and Lab Worker code reads no unseen clock and crosses into " +
+      "Effect only at its listed edges, apart from its frozen findings.",
   );
 }
