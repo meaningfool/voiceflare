@@ -113,7 +113,6 @@ const frozen: readonly Freeze[] = [
     file: "stack/system.harness.test.ts",
     hits: 1,
   },
-  { rule: "test-policy/no-weak-negative-assertion", file: "tests/voice/checks.test.ts", hits: 8 },
   {
     rule: "test-policy/no-weak-negative-assertion",
     file: "worker/providers/openaiRealtime/openaiRealtimeDriver.test.ts",

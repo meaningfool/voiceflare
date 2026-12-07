@@ -219,13 +219,14 @@ scenario("stop-mid-speech", async (context) => {
 const timeLimit = (closing: Closing) => async (context: Context) => {
   const { session } = context;
   const limitMs = 60_000;
+  const maximumClosingSeconds = 90;
 
   const plan: RunPlan = {
     conversation,
     instructions: passagePrompt(longPassage),
     maxDurationMs: limitMs,
     unlimitedOutput: true,
-    maximumClosingSeconds: 90,
+    maximumClosingSeconds,
     ...closingPlan(closing),
   };
 
@@ -242,7 +243,9 @@ const timeLimit = (closing: Closing) => async (context: Context) => {
     closingAt: moments.closingAt,
     announced: moments.announced,
     activity: activityOf(run.browser.incoming.transitions),
+    observedUntil: run.observedUntil,
     limitMs,
+    maximumClosingMs: maximumClosingSeconds * 1000,
   });
 };
 
@@ -288,6 +291,7 @@ async function answerOverPassage(
     startedAt: playing.startedAtUnixMs,
     endedAt: played.endedAtUnixMs ?? run.observedUntil,
     cutoffSeconds: played.microphoneCutoffSeconds,
+    completed: played.state === "completed",
   };
 
   return { answer, clip, click, run, activity: activityOf(run.browser.incoming.transitions) };
@@ -326,6 +330,7 @@ scenario("interruption-not-allowed", async (context) => {
       lastSentAt: run.browser.microphone.lastNonzeroAtUnixMs,
     },
     providerEvents: providerEventsOf(run.diagnostics),
+    runtimeCommands: runtimeCommandsOf(run.diagnostics),
     endAt: click.startedAt,
     activity,
     observedUntil: run.observedUntil,

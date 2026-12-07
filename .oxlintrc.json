@@ -1170,12 +1170,6 @@
       }
     },
     {
-      "files": ["tests/voice/checks.test.ts"],
-      "rules": {
-        "test-policy/no-weak-negative-assertion": "off"
-      }
-    },
-    {
       "files": ["tests/voice/lab.ts"],
       "rules": {
         "test-policy/no-url-pathname-path": "off"

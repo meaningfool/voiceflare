@@ -234,12 +234,13 @@ tests cover four scenarios, each on Provider-led · Realtime:
 4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
    interviewer and counts. With `not_allowed`, the page switches its microphone off while the
    interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the
-   transcript holds none), and the interviewer's reply plays in full, its audio uninterrupted and
-   its turn not cut. Still with `not_allowed`, the test then makes the microphone leak past the
-   switch-off: the answer reaches the call (OpenAI hears it) and counts as no turn, the transcript
-   keeping its words marked ignored. If OpenAI cleared or truncated the interviewer's audio on
-   hearing it, as Realtime WebRTC does even with `interrupt_response` off, the transcript marks
-   the interviewer's reply cut; if it did not, the reply plays through, not cut
+   transcript holds none), Runtime cancels and clears none of the interviewer's reply, and the
+   reply plays in full, its audio uninterrupted and its turn not cut. Still with `not_allowed`,
+   the test then makes the microphone leak past the switch-off: the answer reaches the call
+   (OpenAI hears it) and counts as no turn, the transcript keeping its words marked ignored. If
+   OpenAI cleared or truncated the interviewer's audio on hearing it, as Realtime WebRTC does
+   even with `interrupt_response` off, the transcript marks the interviewer's reply cut; if it
+   did not, the reply plays through, not cut
    ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
