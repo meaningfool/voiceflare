@@ -58,6 +58,49 @@ describe("Transcript review helpers", () => {
     expect(timing.statusLabel).toBe("Ended");
   });
 
+  it("keeps each turn's step and flags in order", () => {
+    const turns = getOrderedTranscriptTurns(
+      {
+        turns: [
+          { role: "conversationAgent", text: "Tell me", step: "conversation", cut: true },
+          { role: "participant", text: "Leaked", step: "conversation", ignored: true },
+        ],
+      },
+      { participant: "Speaker", conversationAgent: "Agent" },
+    );
+
+    expect(turns).toEqual([
+      {
+        role: "conversationAgent",
+        text: "Tell me",
+        step: "conversation",
+        cut: true,
+        turnNumber: 1,
+        roleLabel: "Agent",
+      },
+      {
+        role: "participant",
+        text: "Leaked",
+        step: "conversation",
+        ignored: true,
+        turnNumber: 2,
+        roleLabel: "Speaker",
+      },
+    ]);
+  });
+
+  it("labels a Run its participant left as disconnected, and a failed one as failed", () => {
+    const ended = { startedAt: 1_700_000_000_000, endedAt: 1_700_000_030_000 };
+
+    expect(
+      getInterviewTiming({ ...ended, outcome: "ended", endReason: "participant_disconnected" })
+        .statusLabel,
+    ).toBe("Disconnected");
+    expect(
+      getInterviewTiming({ ...ended, outcome: "failed", endReason: "runtime_failed" }).statusLabel,
+    ).toBe("Failed");
+  });
+
   it("labels in-progress Transcripts without requiring an end timestamp", () => {
     const interview = {
       startedAt: 1_700_000_000_000,

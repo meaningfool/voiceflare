@@ -163,15 +163,26 @@ const liveResultChecks = Schema.makeFilter((result: LiveResultChecked) => {
   return issues;
 });
 
-const completedReason = Schema.Literals([
-  "participant_stopped",
-  "timebox_reached",
-  "agent_requested_end",
+const completedReasons = ["participant_stopped", "timebox_reached", "agent_requested_end"] as const;
+
+const completedReason = Schema.Literals(completedReasons);
+
+/**
+ * The end reason of an interrupted Run, as Runtime's completion names it: a participant who left
+ * (`participant_disconnected`), a failure (`runtime_failed`), or the reason a closing kept when a
+ * provider failure ended it. A Runtime released before it names none, and results stored before
+ * it hold none.
+ */
+const interruptedReason = Schema.Literals([
+  ...completedReasons,
+  "participant_disconnected",
+  "runtime_failed",
 ]);
 
 const interruptedResultSchema = Schema.Struct({
   ...currentLiveTerminalResultFields,
   outcome: Schema.Literal("interrupted"),
+  reason: Schema.optionalKey(interruptedReason),
 }).check(liveResultChecks);
 
 const completedResultSchema = Schema.Struct({
