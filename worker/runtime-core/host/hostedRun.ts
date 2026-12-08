@@ -14,7 +14,10 @@
  * A Durable Object that wakes with a Run in storage has lost the Run's memory: it handles a
  * restart first (D14, D21), which a fresh Performer answers from the stored execution handle
  * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
- * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30).
+ * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30). Its
+ * stored call is hung up, and when its Start still decodes, its result goes to the Start's
+ * delivery target (`failedResult`). The stored failure seals the object for good: it answers as
+ * the ended Run, even when its Start no longer decodes, takes no Start and stores no fence.
  *
  * A Stop carries the end reason of the request that asked for it (D12): `/complete` names it,
  * and an application's required stop gives `runtime_failed`; `runtime.ending` names each cause's
@@ -46,6 +49,7 @@ import { decodeApplicationStartupDisposition } from "../../shared/contracts/appl
 import { decodeRetainedDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import type { StartupObservation } from "../../shared/contracts/startupDiagnostics.ts";
 import type {
   ConversationPosition,
@@ -60,6 +64,7 @@ import {
   closingOutputId,
   deliveryAttemptMs,
   deliveryLimitMs,
+  retryWait,
   type LifecycleState,
 } from "../lifecycle/lifecycle.ts";
 import { beforeEnded, type Phase } from "../lifecycle/phases.ts";
@@ -357,6 +362,27 @@ function toolOutcome(
 }
 
 /**
+ * The result of a Run ended because its stored state no longer decodes, as its Start alone tells
+ * it (D30): ended when its failure was stored, with the Start's Runtime version, and its usage
+ * incomplete, since its Record is not read. Its Lifecycle or its Record did not decode, so it can
+ * vouch neither for its going live nor for a transcript: its result is the one that carries
+ * neither, which a receiver files as `runtime_failed` (Lab's `persistLabTerminalResult`). The same
+ * failure always makes the same result, so a receiver that stored it finds a repeat unchanged.
+ */
+function failedResult(kept: StoredStart, failure: StoredFailure): RuntimeTerminalResult {
+  return {
+    runId: kept.runId,
+    outcome: "failed_to_start",
+    endedAt: failure.at,
+    runtimeUsage: { completeness: "incomplete", observations: [] },
+    runtimeVersion: kept.workerVersion,
+  };
+}
+
+/** The refusal of a request a failed Run cannot take, such as a Start: it was accepted, and ended. */
+const runFailed = () => new RequestConflict({ code: "runtime_controller_run_failed" });
+
+/**
  * Makes each Run the host holds, on the execution its Start or its stored Start chose: a Start
  * refused before its Run was created leaves room for another in the same object.
  */
@@ -428,6 +454,13 @@ function runOn<Raw, Command>(
     let lastDeliveryError: string | null = null;
     /** The delivery attempts in flight: the alarm waits for the ones it started. */
     const attempts = new Set<Fiber.Fiber<void>>();
+    /**
+     * The delivery of a failed Run's result (`failedResult`), which no Lifecycle schedules: `due`
+     * when an attempt should go out, `sending` while one does, `settled` once one delivered it,
+     * was refused for good or ran out of time, and `none` for a Run with nothing to deliver so.
+     */
+    let failedDelivery: "none" | "due" | "sending" | "settled" = "none";
+    let failedAttempts = 0;
     /** What the Run cost in saves, recorded once its result froze (D13). */
     const summary = createRunSummary();
 
@@ -437,13 +470,14 @@ function runOn<Raw, Command>(
     const owner = (): RecordOwner | null => (start === null ? refused : { runId: start.runId });
 
     // The Run's durable log keeps the payload as the catalog declares it, written with the Run's
-    // next state write. Nothing else sees it: the event stream carries live events only.
+    // next state write. Nothing else sees it: the event stream carries live events only. A failed
+    // Run whose Start no longer decodes still owns its records, its failure's first.
     const record = <Kind extends DiagnosticKind>(
       kind: Kind,
       observedAt: number,
       payload: DiagnosticPayload<Kind>,
     ) => {
-      if (owner() === null) return;
+      if (owner() === null && failed === null) return;
       diagnosticLog.record({ at: observedAt, kind, payload: keptPayloadJson(payload) });
     };
 
@@ -517,8 +551,13 @@ function runOn<Raw, Command>(
 
     const stepLabel = () => run?.memory.design?.view.stepLabel ?? null;
 
-    const stateOf = (): ControllerState | null => {
-      if (start === null) return null;
+    /**
+     * The Run's state. A failed Run whose Start no longer decodes is the Run `asked` names: each
+     * object holds the one Run of its run id, which ended when its failure was stored.
+     */
+    const stateOf = (asked: string | null): ControllerState | null => {
+      if (start === null)
+        return failed === null || asked === null ? null : failedControllerState(asked, failed.at);
 
       if (run === null) return failedControllerState(start.runId, start.createdAt);
 
@@ -545,15 +584,20 @@ function runOn<Raw, Command>(
       return run.stored.lifecycle.liveAt === null ? "liveAt" : "connectionReplyReceived";
     };
 
+    /**
+     * The Run a request names: this object's, which a failed Run whose Start no longer decodes
+     * is, whatever its run id, since only its own run id reaches the object.
+     */
     const requireRun = (runId: string) =>
       Effect.gen(function* () {
-        if (start === null)
+        if (start === null) {
+          if (failed !== null) return;
+
           return yield* new RunNotStarted({ code: "runtime_controller_not_started" });
+        }
 
         if (start.runId !== runId)
           return yield* new RequestConflict({ code: "runtime_controller_run_mismatch" });
-
-        return start;
       });
 
     const act = (done: Act<Command>) =>
@@ -977,6 +1021,72 @@ function runOn<Raw, Command>(
 
     // Restart, and stored state that no longer decodes.
 
+    /**
+     * One attempt of a failed Run's result (`failedResult`), on D27's schedule without a
+     * Lifecycle: bounded as the Run's attempts are, refused for good it is blocked, and failed for
+     * now it is due again when the alarm wakes D27's wait later, unless that falls 30 s or more
+     * after the failure (expired). Each outcome is recorded as the Run's deliveries' are.
+     */
+    const deliverFailed = (kept: StoredStart, failure: StoredFailure) =>
+      Effect.gen(function* () {
+        const cutoffAt = failure.at + deliveryLimitMs;
+        const at = yield* now;
+        let retryAt: number | null = null;
+
+        if (at < cutoffAt) {
+          failedAttempts += 1;
+
+          const outcome = yield* deliverResult(
+            delivery,
+            {
+              runId: kept.runId,
+              target: targetOf(kept),
+              snapshot: null,
+              result: failedResult(kept, failure),
+            },
+            Math.min(at + deliveryAttemptMs, cutoffAt),
+          );
+
+          lastDeliveryError = outcome.error;
+
+          if (outcome.outcome === "permanent_refusal")
+            record("runtime.publication_blocked", yield* now, {
+              disposition: "blocked_nonretryable_callback",
+              error: outcome.error,
+              source: "runtime_controller",
+            });
+
+          if (outcome.outcome === "temporary_failure")
+            retryAt = (yield* now) + retryWait(failedAttempts);
+        } else retryAt = at;
+
+        if (retryAt !== null && retryAt >= cutoffAt) {
+          record("runtime.publication_expired", yield* now, {
+            cutoffAt,
+            attemptCount: failedAttempts,
+            lastError: lastDeliveryError,
+            source: "runtime_controller",
+          });
+          retryAt = null;
+        }
+
+        failedDelivery = retryAt === null ? "settled" : "due";
+        diagnosticLog.write();
+        yield* alarm.arm(retryAt);
+      });
+
+    /** Sends a failed Run's result when an attempt is due; the alarm waits for it (`wake`). */
+    const sendFailed = Effect.gen(function* () {
+      const kept = start;
+      const failure = failed;
+
+      if (failedDelivery !== "due" || kept === null || failure === null) return;
+      failedDelivery = "sending";
+      const fiber = yield* Effect.forkDetach(deliverFailed(kept, failure));
+      attempts.add(fiber);
+      fiber.addObserver(() => attempts.delete(fiber));
+    });
+
     const endUndecodable = (
       undecodable: Undecodable,
       kept: StoredStart | null,
@@ -999,6 +1109,11 @@ function runOn<Raw, Command>(
         yield* alarm.arm(null);
 
         if (lateCall !== null) yield* execution.releaseLate(lateCall);
+
+        // A Run whose stored failure no longer decodes had already ended, and its result had gone
+        // out then.
+        if (kept !== null && undecodable.kind !== "failure") failedDelivery = "due";
+        yield* sendFailed;
       });
 
     const restore = (loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void> =>
@@ -1008,6 +1123,13 @@ function runOn<Raw, Command>(
             start = loaded.start;
             failed = loaded.failure;
             terminal = true;
+
+            // A delivery cut short with the object's last life goes again while its time allows:
+            // the same failure makes the same result.
+            if (start !== null && (yield* now) < loaded.failure.at + deliveryLimitMs) {
+              failedDelivery = "due";
+              yield* sendFailed;
+            }
 
             return;
           case "undecodable":
@@ -1044,11 +1166,13 @@ function runOn<Raw, Command>(
     /**
      * Whether this Run was accepted, as an application's acceptance query asks. With
      * no Run here, the answer is final: the fence is stored at once, in the same synchronous step,
-     * so no later Start for this run id is accepted (`applicationStartup.ts`).
+     * so no later Start for this run id is accepted (`applicationStartup.ts`). A failed Run whose
+     * Start no longer decodes was accepted: its object stores no fence.
      */
     const resolveAcceptance = (runId: string) =>
       Effect.gen(function* () {
         if (start === null) {
+          if (failed !== null) return "accepted" as const;
           store.keepFence({ runId });
 
           return "not_accepted" as const;
@@ -1064,6 +1188,13 @@ function runOn<Raw, Command>(
 
     const refuse = (failure: RequestFailure) =>
       Effect.fail<StartFailure>({ failure, acceptance: "not_accepted" });
+
+    /**
+     * A failed Run whose Start no longer decodes takes no Start nor exchange: its run id was
+     * accepted here, and its Run ended. Nothing is written over its failure.
+     */
+    const sealed = () =>
+      Effect.fail<StartFailure>({ failure: runFailed(), acceptance: "accepted" });
 
     const replay = (
       kept: StoredStart,
@@ -1090,6 +1221,8 @@ function runOn<Raw, Command>(
     ): Effect.Effect<RuntimeConnectionResult, StartFailure> =>
       Effect.gen(function* () {
         if (start !== null) return yield* replay(start, request.connection.exchangeId);
+
+        if (failed !== null) return yield* sealed();
         const prepared = yield* execution.prepare(request);
         const target = request.deliveryTarget ?? null;
 
@@ -1231,6 +1364,8 @@ function runOn<Raw, Command>(
       start: startRun,
       exchange: (runId, exchangeId) =>
         Effect.gen(function* () {
+          if (start === null && failed !== null) return yield* sealed();
+
           if (start === null || start.runId !== runId)
             return yield* Effect.fail<StartFailure>({
               failure: new RunNotStarted({ code: "runtime_controller_not_started" }),
@@ -1252,7 +1387,7 @@ function runOn<Raw, Command>(
               ending: false,
               idempotent: false,
               conflict: false,
-              state: stateOf(),
+              state: stateOf(runId),
             };
           // An outside request to end as the agent is ignored before the interviewer side
           // has closed; once closing, the closing's own reason is kept whatever the Stop names.
@@ -1277,7 +1412,7 @@ function runOn<Raw, Command>(
             ending: lifecycle?.phase === "ending",
             idempotent: !accepted && current === endReason,
             conflict: current !== null && current !== endReason,
-            state: stateOf(),
+            state: stateOf(runId),
           };
 
           return result === null || start === null
@@ -1289,7 +1424,8 @@ function runOn<Raw, Command>(
           yield* requireRun(runId);
           const phase = run?.stored.lifecycle.phase;
 
-          if (phase !== "live" && phase !== "closing") return { accepted: false, state: stateOf() };
+          if (phase !== "live" && phase !== "closing")
+            return { accepted: false, state: stateOf(runId) };
           yield* send({ source: "browser", kind: "browser_presence_report", mediaPresent });
 
           if (!presenceSeen) {
@@ -1297,7 +1433,7 @@ function runOn<Raw, Command>(
             yield* startup({ stage: "firstPresence", at: yield* now });
           }
 
-          return { accepted: true, state: stateOf() };
+          return { accepted: true, state: stateOf(runId) };
         }),
       mediaReady: (runId) =>
         Effect.gen(function* () {
@@ -1327,17 +1463,25 @@ function runOn<Raw, Command>(
       acceptance: resolveAcceptance,
       wake: Effect.gen(function* () {
         yield* drain;
+        yield* sendFailed;
         // The alarm waits for the attempts it started: each failure is caught and answered.
         yield* Fiber.awaitAll([...attempts]);
       }),
       state: (runId) =>
         Effect.gen(function* () {
-          if (start === null) return null;
+          if (start === null) {
+            if (failed === null) return null;
+
+            // A failed Run whose Start no longer decodes is named only by the run id asked for.
+            if (runId === null) return yield* runFailed();
+
+            return stateOf(runId);
+          }
 
           if (runId !== null && start.runId !== runId)
             return yield* new RequestConflict({ code: "runtime_controller_run_mismatch" });
 
-          return stateOf();
+          return stateOf(runId);
         }),
       events: (runId, sessionId, durationMs) =>
         Effect.gen(function* () {

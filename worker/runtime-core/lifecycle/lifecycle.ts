@@ -841,7 +841,7 @@ function finalize<M>(
 }
 
 /** The wait before the attempt after this one: 2 s, doubling up to 8 s (D27). */
-function retryWait(attempts: number): number {
+export function retryWait(attempts: number): number {
   return Math.min(deliveryRetryMaxMs, deliveryRetryFirstMs * 2 ** (attempts - 1));
 }
 

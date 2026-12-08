@@ -10,7 +10,9 @@
  *
  * Every row is read through its versioned codec (`storedState.ts`). A row that does not decode
  * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
- * host ends that Run as `runtime_failed` (D14, D21).
+ * host ends that Run as `runtime_failed` (D14, D21). The Start and the call each decode on their
+ * own: a row that does not decode costs neither of them, so the Run's call is still hung up and
+ * its delivery target still told of its end.
  *
  * Piece: host
  * Implements: R2, R12, D13, D15, D30
@@ -44,6 +46,11 @@ import {
 
 /** A stored row that does not decode: its shape, the version it claims and why. */
 export type Undecodable = Readonly<{ kind: StoredKind; version: string; reason: string }>;
+
+/** What a read of stored rows came to: what they hold, or the first row that does not decode. */
+type Read<Owned> =
+  | Readonly<{ value: Owned; undecodable: null }>
+  | Readonly<{ value: null; undecodable: Undecodable }>;
 
 /** What a Durable Object finds in its storage when it wakes. */
 export type Loaded =
@@ -185,41 +192,77 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         const startRow = single("interview_start");
 
         if (failureRow === null && startRow === null) return { kind: "empty" };
-        let start: StoredStart | null = null;
-        let call: StoredCall | null = null;
+        // Each decodes on its own, so a row that does not decode costs neither of them.
+        const start = read(() =>
+          startRow === null ? null : decoded("start", startRow, decodeStoredStart),
+        );
 
-        try {
-          if (failureRow !== null) {
-            const failure = decoded("failure", failureRow, decodeStoredFailure);
-            const keptStart = startRow === null ? null : decodeOrNull(startRow, decodeStoredStart);
+        const call = read(() => optional("call", "interview_call", decodeStoredCall));
 
-            return { kind: "failed", failure, start: keptStart };
-          }
+        if (failureRow !== null) {
+          const failure = read(() => decoded("failure", failureRow, decodeStoredFailure));
 
-          start = startRow === null ? null : decoded("start", startRow, decodeStoredStart);
-          call = optional("call", "interview_call", decodeStoredCall);
+          return failure.undecodable === null
+            ? { kind: "failed", failure: failure.value, start: start.value }
+            : {
+                kind: "undecodable",
+                undecodable: failure.undecodable,
+                start: start.value,
+                call: call.value,
+              };
+        }
+
+        if (start.undecodable !== null)
+          return {
+            kind: "undecodable",
+            undecodable: start.undecodable,
+            start: null,
+            call: call.value,
+          };
+
+        const kept = start.value;
+
+        if (kept === null)
+          return {
+            kind: "undecodable",
+            undecodable: { kind: "start", version: "unknown", reason: "missing" },
+            start: null,
+            call: call.value,
+          };
+
+        if (call.undecodable !== null)
+          return { kind: "undecodable", undecodable: call.undecodable, start: kept, call: null };
+
+        const stored = read(() => {
           const lifecycleRow = single("interview_lifecycle");
 
-          if (start === null || lifecycleRow === null)
-            throw new RowUndecodable({
-              kind: start === null ? "start" : "lifecycle",
-              version: "unknown",
-              reason: "missing",
-            });
+          if (lifecycleRow === null)
+            throw new RowUndecodable({ kind: "lifecycle", version: "unknown", reason: "missing" });
           const lifecycle = decoded("lifecycle", lifecycleRow, decodeStoredLifecycle);
 
           const changes = rows("interview_record").map((row) =>
             decoded("record_change", row, decodeStoredRecordChange),
           );
 
-          const record = changes.reduce(recordStep, createRecord());
+          return { lifecycle, record: changes.reduce(recordStep, createRecord()), changes };
+        });
 
-          return { kind: "run", start, stored: { lifecycle, record }, changes, call };
-        } catch (error) {
-          if (!(error instanceof RowUndecodable)) throw error;
+        if (stored.undecodable !== null)
+          return {
+            kind: "undecodable",
+            undecodable: stored.undecodable,
+            start: kept,
+            call: call.value,
+          };
+        const { lifecycle, record, changes } = stored.value;
 
-          return { kind: "undecodable", undecodable: error.undecodable, start, call };
-        }
+        return {
+          kind: "run",
+          start: kept,
+          stored: { lifecycle, record },
+          changes,
+          call: call.value,
+        };
       },
       create(start, stored, recordChange) {
         const rowsWritten = [encodeStart(start), encodeLifecycle(stored.lifecycle)];
@@ -273,11 +316,14 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
   static readonly layer = Layer.effect(RunStore, RunStore.make);
 }
 
-function decodeOrNull<Owned>(row: string, decode: (raw: unknown) => Owned): Owned | null {
+/** Reads stored rows: what they hold, or the first that does not decode. */
+function read<Owned>(rowsRead: () => Owned): Read<Owned> {
   try {
-    return decode(row);
-  } catch {
-    return null;
+    return { value: rowsRead(), undecodable: null };
+  } catch (error) {
+    if (!(error instanceof RowUndecodable)) throw error;
+
+    return { value: null, undecodable: error.undecodable };
   }
 }
 
