@@ -2,9 +2,10 @@
  * The Run's store reads its rows as the store wrote them, text, over an in-memory storage
  * (`memoryState.testing.ts`); a row it could not have written is undecodable like any other, so the
  * Run ends as `runtime_failed` (invariant 5). The Start and the call each decode on their own, so a
- * row that does not decode costs neither of them (invariant 4). An object created before #76 holds
- * the tables under their former names: the store renames them in place when it opens, all or none,
- * and reads every row as it was stored.
+ * row that does not decode costs neither of them (invariant 4), and whether a call row is stored at
+ * all is read apart from its decoding. An object created before #76 holds the tables under their
+ * former names: the store renames them in place when it opens, all or none, and reads every row as
+ * it was stored.
  */
 import { describe, expect, it } from "vitest";
 import { Effect } from "effect";
@@ -87,6 +88,7 @@ describe("D30 · the Run's store", () => {
       undecodable: { kind: "start", version: "8" },
       start: null,
       call: { callId: "rtc_run_1" },
+      callStored: true,
     });
     expect(reasonOf(loaded)).toContain("version");
   });
@@ -101,6 +103,7 @@ describe("D30 · the Run's store", () => {
       undecodable: { kind: "call", version: "unknown" },
       start,
       call: null,
+      callStored: true,
     });
   });
 
@@ -109,7 +112,7 @@ describe("D30 · the Run's store", () => {
     const failure = { kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 };
     store.keepFailure(failure);
 
-    expect(store.load()).toEqual({ kind: "failed", failure, start });
+    expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: true });
 
     sql.exec(`UPDATE run_failure SET row = replace(row, '"version":9', '"version":8')`);
 
@@ -120,8 +123,29 @@ describe("D30 · the Run's store", () => {
       undecodable: { kind: "failure", version: "8" },
       start,
       call: { callId: "rtc_run_1" },
+      callStored: true,
     });
     expect(reasonOf(loaded)).toContain("version");
+  });
+
+  it("D30 · a Run that never got its call has none stored, undecodable or failed", () => {
+    const { store, sql } = openStore();
+    const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
+    store.create(start, { lifecycle, record: createRecord() }, null);
+    sql.exec(`UPDATE run_lifecycle SET row = '{'`);
+
+    expect(store.load()).toMatchObject({
+      kind: "undecodable",
+      undecodable: { kind: "lifecycle" },
+      start,
+      call: null,
+      callStored: false,
+    });
+
+    const failure = { kind: "lifecycle", version: "unknown", reason: "<reason>", at: 2_000 };
+    store.keepFailure(failure);
+
+    expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: false });
   });
 });
 

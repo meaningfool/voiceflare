@@ -135,7 +135,7 @@ class Source extends EventTarget {
 }
 
 function detail(
-  outcome: "completed" | "failed_to_start" | "interrupted" = "completed",
+  outcome: "completed" | "failed_to_start" | "lost" | "interrupted" = "completed",
 ): LabRunDetail {
   const base = {
     ...identity,
@@ -145,7 +145,7 @@ function detail(
 
   const usage = { completeness: "complete", observations: [] } as const;
 
-  if (outcome === "failed_to_start")
+  if (outcome === "failed_to_start" || outcome === "lost")
     return {
       ...base,
       terminalResult: {
@@ -562,6 +562,29 @@ describe("Lab application conversation adapter", () => {
     expect(session.getStatus()).toMatchObject({ phase: "ended", endStatus: "endedWithWarning" });
   });
 
+  it("reports a Run whose state Runtime lost as a Runtime failure, its transcript possibly incomplete", async () => {
+    const h = harness();
+    const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
+
+    const lost = {
+      runId: identity.runId,
+      outcome: "lost",
+      endedAt: identity.startedAt + 30_000,
+      runtimeUsage: { completeness: "incomplete", observations: [] },
+    } as const;
+
+    h.lab.outcome = { ...detail(), terminalResult: lost };
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "runtime" });
+    expect(await session.complete("participant_stopped")).toMatchObject({
+      runId: identity.runId,
+      endedAt: identity.startedAt + 30_000,
+      endStatus: "endedWithWarning",
+      terminalResult: lost,
+      transcriptEvidence: { warning: { reviewStatus: "warning" } },
+    });
+  });
+
   it("retains the original startup deadline when application success precedes native readiness", async () => {
     const h = harness();
     const session = await h.client.start({ runtimeConfig: defaultRuntimeConfig });
@@ -682,7 +705,7 @@ describe("Lab application conversation adapter", () => {
     });
     expect(h.lab.starts).toHaveLength(1);
   });
-  it.each(["failed_to_start", "interrupted"] as const)(
+  it.each(["failed_to_start", "lost", "interrupted"] as const)(
     "exposes %s from stored facts after application startup fails",
     async (outcome) => {
       const h = harness();

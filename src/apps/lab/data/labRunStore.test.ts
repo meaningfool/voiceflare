@@ -228,6 +228,20 @@ describe("Lab canonical outcome reads", () => {
       method: "GET",
     });
   });
+
+  it("retains a Run whose state Runtime lost without inventing live evidence", async () => {
+    const lost = { ...failed, outcome: "lost" };
+    const lab = createFetchRecorder(Response.json({ ...detail, terminalResult: lost }));
+
+    await expect(
+      readLabOutcome({
+        endpointBaseUrl: "https://lab.test",
+        runId: "lab_retained",
+        timeoutMs: 2000,
+        fetchImpl: lab.fetchImpl,
+      }),
+    ).resolves.toMatchObject({ terminalResult: lost });
+  });
   it("interrupts a stalled result transport when the read's signal aborts", async () => {
     let markSent = () => {};
 

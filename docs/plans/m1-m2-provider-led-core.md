@@ -125,6 +125,11 @@ chosen slices, and refinement decisions.
 9. **One-time port back to EventPulse.**
    - Port M1's clean provider-led Realtime core into EventPulse and verify EventPulse's Realtime
      voice gate passes.
+   - EventPulse's receiver of terminal results must accept the `lost` outcome
+     ([#75](https://github.com/meaningfool/voiceflare/issues/75)): Runtime sends it for a Run whose
+     stored state no longer decodes once the Run got its provider call, so that whether it went
+     live is unknown. It carries a failed start's fields and no transcript, and is filed as a
+     failure. A receiver from before it refuses the result.
 
 **M1 exit gate:** `pnpm check` passes, keyless Lab smoke test passes, and the four-scenario live
 voice suite passes on OpenAI Realtime (locally or via `voice.yml`), with #10's test back in the

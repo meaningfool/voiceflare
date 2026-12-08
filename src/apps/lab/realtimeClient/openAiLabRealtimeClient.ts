@@ -448,8 +448,10 @@ class LabParticipation implements LabInterviewSession {
     };
     const failed = terminal.outcome !== "completed";
 
+    // A Run whose state Runtime lost after its call: the transcript Lab holds may be partial.
     const warning =
-      terminal.outcome !== "failed_to_start" && terminal.transcriptCompleteness !== "complete";
+      terminal.outcome === "lost" ||
+      (terminal.outcome !== "failed_to_start" && terminal.transcriptCompleteness !== "complete");
 
     const endStatus = warning ? "endedWithWarning" : "ended";
 

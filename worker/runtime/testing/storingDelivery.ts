@@ -30,7 +30,7 @@ const storedAnswers = {
   }),
   recordTranscript: ({ snapshot }) => stored("stored", snapshot),
   completeRun: (result) =>
-    result.outcome === "failed_to_start"
+    result.outcome === "failed_to_start" || result.outcome === "lost"
       ? { ok: true }
       : stored("completed", result.transcriptSnapshot),
 } satisfies {

@@ -44,7 +44,7 @@ function completenessOf(sim: Readonly<{ stored(): Stored }>): Completeness {
     null,
   );
 
-  if (result === null || result.outcome === "failed_to_start")
+  if (result === null || result.outcome === "failed_to_start" || result.outcome === "lost")
     throw new Error("the Run did not end live");
 
   return {
@@ -491,7 +491,7 @@ function productEnd(sim: Readonly<{ stored(): Stored }>): readonly unknown[] {
     null,
   );
 
-  if (result === null || result.outcome === "failed_to_start")
+  if (result === null || result.outcome === "failed_to_start" || result.outcome === "lost")
     throw new Error("the Run did not end live");
 
   return [

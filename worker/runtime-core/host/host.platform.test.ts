@@ -900,13 +900,13 @@ function completions(delivered: (typeof evidenceSchema)["Type"]) {
 }
 
 /**
- * The result of a Run ended because its stored state no longer decodes: the failed-start result,
- * ended when its failure was stored, its usage unknown.
+ * The result of a Run ended because its stored state no longer decodes, ended when its failure was
+ * stored, its usage unknown: lost once the Run got its call, and failed to start before.
  */
-function failedResultOf(runId: string, endedAt: number) {
+function failedResultOf(runId: string, endedAt: number, outcome: "failed_to_start" | "lost") {
   return {
     runId,
-    outcome: "failed_to_start",
+    outcome,
     endedAt,
     runtimeUsage: { completeness: "incomplete", observations: [] },
     runtimeVersion: "runtime-version-test",
@@ -1305,10 +1305,10 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_version"]);
 
     // Its Lifecycle does not decode, so the result vouches for neither its going live nor a
-    // transcript: the failed-start result, which the receiver files as runtime_failed.
+    // transcript. Its call is stored, so it may have gone live: Runtime lost it.
     await expect
       .poll(async () => completions(await evidence(runId)))
-      .toEqual([failedResultOf(runId, await storedFailureAt(runId))]);
+      .toEqual([failedResultOf(runId, await storedFailureAt(runId), "lost")]);
   }, 15_000);
 
   it("D30 · E6 · Realtime · a Run whose Start and Lifecycle are of an older version, as after a deploy that moved the stored shapes' version, still hangs up its exact call", async () => {
@@ -1384,7 +1384,7 @@ describe("E6 · Realtime · restarts and storage", () => {
 
     expect(await state(runId)).toMatchObject({ phase: "ended" });
     const failedAt = await storedFailureAt(runId);
-    const result = failedResultOf(runId, failedAt);
+    const result = failedResultOf(runId, failedAt, "lost");
     await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 2_000);
 
@@ -1394,6 +1394,93 @@ describe("E6 · Realtime · restarts and storage", () => {
     // Delivered, it is not sent again: the alarm is left to the log's expiry.
     expect(completions(await evidence(runId))).toEqual([result, result]);
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 30 * day);
+  }, 15_000);
+
+  it("D30 · D27 · Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
+    const runId = "host-undecodable-refused-call";
+    await setClock(runId, now);
+
+    const refused = await answer(
+      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+    );
+
+    expect(refused).toMatchObject({ refused: { acceptance: "accepted" } });
+    expect({
+      lifecycle: (await rows(runId, "run_lifecycle")).length,
+      calls: await rows(runId, "run_call"),
+    }).toEqual({ lifecycle: 1, calls: [] });
+    const before = completions(await evidence(runId)).length;
+
+    await setClock(runId, now + 5_000);
+    await rewriteRows(runId, "run_lifecycle", () => "{");
+    await probe(runId, "evict");
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    const failedAt = await storedFailureAt(runId);
+    await expect
+      .poll(async () => completions(await evidence(runId)).slice(before))
+      .toEqual([failedResultOf(runId, failedAt, "failed_to_start")]);
+  }, 15_000);
+
+  it("D30 · D27 · Realtime · a Run whose call row no longer decodes delivers a lost result, and a later life of its object sends the same one", async () => {
+    const runId = "host-undecodable-call";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(runId, "run_call", () => "{");
+    await probe(runId, "evict");
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    expect(
+      (await diagnostics(runId)).find(({ type }) => type === "run.stored_state_undecodable")
+        ?.payload,
+    ).toMatchObject({ kind: "call" });
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+
+    // Its stored failure decodes in the object's next life, and its stored call still says it got
+    // its call, while the delivery's time allows.
+    await setClock(runId, now + 1_000);
+    await probe(runId, "evict");
+    expect(await state(runId)).toMatchObject({ phase: "ended" });
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result, result]);
+  }, 15_000);
+
+  it("D30 · D27 · Realtime · a lost result for a Run whose result was already delivered is refused as a conflict and recorded as blocked, with no retry", async () => {
+    const runId = "host-lost-after-delivery";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await settleEnding(runId, openai);
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    const [completed] = completions(await evidence(runId));
+    expect(completed).toMatchObject({ outcome: "completed" });
+
+    // The receiver holds the completed result, so it refuses any other as a conflict, as Lab does.
+    await probe(runId, "receiver?answers=refuses");
+    await setClock(runId, now + 5_000);
+    await rewriteRows(runId, "run_lifecycle", () => "{");
+    await probe(runId, "evict");
+
+    expect(await state(runId)).toMatchObject({ phase: "ended" });
+    const lost = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([completed, lost]);
+    await expect
+      .poll(
+        async () =>
+          (await diagnostics(runId)).find(({ type }) => type === "runtime.publication_blocked")
+            ?.payload,
+      )
+      .toMatchObject({ error: "callback_http_409" });
+
+    // No retry is due: an alarm past the whole retry window sends nothing more.
+    await advance(runId, 60_000);
+    expect(completions(await evidence(runId))).toEqual([completed, lost]);
   }, 15_000);
 
   it("D13 · Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {

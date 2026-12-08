@@ -208,6 +208,45 @@ describe("Runtime Transcript callback routes", () => {
     });
   });
 
+  it("acknowledges a lost result plainly and stores it as a failure, and refuses it as a conflict once a completed result is stored", async () => {
+    const lostRun = await createCallbackHarness();
+    const said = await snapshot(1, { turns: [{ role: "participant", text: "Before the loss." }] });
+    await expect(readReceipt(lostRun.transcript(said))).resolves.toMatchObject({ by: "answered" });
+
+    const lost = {
+      runId: lostRun.runId,
+      outcome: "lost",
+      endedAt: 1_700_000_030_000,
+      runtimeUsage: { completeness: "incomplete", observations: [] },
+      runtimeVersion: "runtime-version-test",
+    };
+
+    // Each delivery of the same result is acknowledged the same way.
+    for (const _delivery of ["first", "repeat"])
+      await expect(lostRun.rawCompletion(lost)).resolves.toEqual({ answered: { ok: true } });
+    await expect(lostRun.state()).resolves.toMatchObject({
+      outcome: "failed",
+      endReason: "runtime_failed",
+      endedAt: 1_700_000_030_000,
+      transcriptTurnCount: 1,
+      terminalResult: lost,
+    });
+
+    const deliveredRun = await createCallbackHarness();
+    await expect(readReceipt(deliveredRun.transcript(said))).resolves.toMatchObject({
+      by: "answered",
+    });
+    const completed = makeCompletion(deliveredRun.runId, said, 1_700_000_030_000);
+    await expect(readReceipt(deliveredRun.completion(completed))).resolves.toMatchObject({
+      by: "answered",
+      status: "completed",
+    });
+    await expect(
+      deliveredRun.rawCompletion({ ...lost, runId: deliveredRun.runId }),
+    ).resolves.toEqual({ refused: { status: 409, error: "terminal_result_conflict" } });
+    await expect(deliveredRun.state()).resolves.toMatchObject({ terminalResult: completed });
+  });
+
   it("rejects current Lab callbacks for pre-current rows with nullable snapshot identity", async () => {
     const harness = await createCallbackHarness();
 

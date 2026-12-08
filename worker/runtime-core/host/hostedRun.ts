@@ -16,7 +16,8 @@
  * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
  * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30). Its
  * stored call is hung up, and when its Start still decodes, its result goes to the Start's
- * delivery target (`failedResult`). The stored failure seals the object for good: it answers as
+ * delivery target (`failedResult`): `lost` once the Run got its call, which it may have gone live
+ * on, and `failed_to_start` before. The stored failure seals the object for good: it answers as
  * the ended Run, even when its Start no longer decodes, takes no Start and stores no fence.
  *
  * A Stop carries the end reason of the request that asked for it (D12): `/complete` names it,
@@ -365,17 +366,25 @@ function toolOutcome(
 }
 
 /**
- * The result of a Run ended because its stored state no longer decodes, as its Start alone tells
- * it (D30): ended when its failure was stored, with the Start's Runtime version, and its usage
- * incomplete, since its Record is not read. Its Lifecycle or its Record did not decode, so it can
- * vouch neither for its going live nor for a transcript: its result is the one that carries
- * neither, which a receiver files as `runtime_failed` (Lab's `persistLabTerminalResult`). The same
- * failure always makes the same result, so a receiver that stored it finds a repeat unchanged.
+ * The result of a Run ended because its stored state no longer decodes, as its Start and its
+ * stored call tell it (D30): ended when its failure was stored, with the Start's Runtime version,
+ * and its usage incomplete, since its Record is not read. Its Lifecycle or its Record did not
+ * decode, so it can vouch neither for its going live nor for a transcript: its result carries
+ * neither. A Run with no call stored never got its provider call, so it never went live: it failed
+ * to start. One whose call is stored, even a call row that does not decode, may have gone live:
+ * Runtime lost it, and whether it went live and what was said are unknown. A receiver files both
+ * as `runtime_failed` (Lab's `persistLabTerminalResult`). The stored call is never removed, so the
+ * same failure always makes the same result, and a receiver that stored it finds a repeat
+ * unchanged.
  */
-function failedResult(kept: StoredStart, failure: StoredFailure): RuntimeTerminalResult {
+function failedResult(
+  kept: StoredStart,
+  failure: StoredFailure,
+  callStored: boolean,
+): RuntimeTerminalResult {
   return {
     runId: kept.runId,
-    outcome: "failed_to_start",
+    outcome: callStored ? "lost" : "failed_to_start",
     endedAt: failure.at,
     runtimeUsage: { completeness: "incomplete", observations: [] },
     runtimeVersion: kept.workerVersion,
@@ -428,6 +437,8 @@ function runOn<Raw, Command>(
     let start: StoredStart | null = null;
     let run: Run<Raw, Command> | null = null;
     let failed: StoredFailure | null = null;
+    /** Whether the failed Run's call is stored: its result is then `lost` (`failedResult`). */
+    let failedCallStored = false;
     /** A Start that failed before its Run was created, whose failure is recorded under it. */
     let refused: RecordOwner | null = null;
     let latched = false;
@@ -1027,7 +1038,7 @@ function runOn<Raw, Command>(
      * now it is due again when the alarm wakes D27's wait later, unless that falls 30 s or more
      * after the failure (expired). Each outcome is recorded as the Run's deliveries' are.
      */
-    const deliverFailed = (kept: StoredStart, failure: StoredFailure) =>
+    const deliverFailed = (kept: StoredStart, failure: StoredFailure, callStored: boolean) =>
       Effect.gen(function* () {
         const cutoffAt = failure.at + deliveryLimitMs;
         const at = yield* now;
@@ -1042,7 +1053,7 @@ function runOn<Raw, Command>(
               runId: kept.runId,
               target: targetOf(kept),
               snapshot: null,
-              result: failedResult(kept, failure),
+              result: failedResult(kept, failure, callStored),
             },
             Math.min(at + deliveryAttemptMs, cutoffAt),
           );
@@ -1082,19 +1093,21 @@ function runOn<Raw, Command>(
 
       if (failedDelivery !== "due" || kept === null || failure === null) return;
       failedDelivery = "sending";
-      yield* background.awaited(deliverFailed(kept, failure));
+      yield* background.awaited(deliverFailed(kept, failure, failedCallStored));
     });
 
     const endUndecodable = (
       undecodable: Undecodable,
       kept: StoredStart | null,
       lateCall: Extract<Loaded, { kind: "undecodable" }>["call"],
+      callStored: boolean,
     ) =>
       Effect.gen(function* () {
         const at = yield* now;
         const failure: StoredFailure = { ...undecodable, at };
         store.keepFailure(failure);
         failed = failure;
+        failedCallStored = callStored;
         start = kept;
         record("run.stored_state_undecodable", at, undecodable);
         diagnosticLog.retainFrom(at);
@@ -1120,6 +1133,7 @@ function runOn<Raw, Command>(
           case "failed":
             start = loaded.start;
             failed = loaded.failure;
+            failedCallStored = loaded.callStored;
             terminal = true;
 
             // A delivery cut short with the object's last life goes again while its time allows:
@@ -1131,7 +1145,12 @@ function runOn<Raw, Command>(
 
             return;
           case "undecodable":
-            return yield* endUndecodable(loaded.undecodable, loaded.start, loaded.call);
+            return yield* endUndecodable(
+              loaded.undecodable,
+              loaded.start,
+              loaded.call,
+              loaded.callStored,
+            );
           case "run": {
             start = loaded.start;
             const handle = loaded.stored.lifecycle.executionHandle;
