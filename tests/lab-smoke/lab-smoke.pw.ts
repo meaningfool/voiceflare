@@ -1,4 +1,5 @@
 import { expect, test as base } from "@playwright/test";
+import { watchPageErrors } from "../pageErrors.ts";
 
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
 // `alchemy dev` on a local stage, with no stand-in and no provider key (./run.ts). The page boots
@@ -9,18 +10,14 @@ import { expect, test as base } from "@playwright/test";
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
 
-// Every test fails on an uncaught exception in the page or an error it logs to the console, even
-// when the controls it checks still render.
+// Every test fails on an uncaught exception in the page, an error it logs to the console, a
+// response with an error status or a failed request, even when the controls it checks still render.
 const test = base.extend<{ pageErrors: void }>({
   pageErrors: [
     async ({ page }, provide) => {
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(`Uncaught exception: ${error.message}`));
-      page.on("console", (message) => {
-        if (message.type() === "error") errors.push(`Console error: ${message.text()}`);
-      });
+      const { errors } = watchPageErrors(page);
       await provide();
-      expect(errors, "The page threw no exception and logged no console error.").toEqual([]);
+      expect(errors, "The page reported no error.").toEqual([]);
     },
     { auto: true },
   ],

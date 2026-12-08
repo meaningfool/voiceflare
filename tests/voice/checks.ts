@@ -410,13 +410,17 @@ export function judgeStopWhileSpeaking(
   ];
 }
 
-/** The page threw no uncaught exception and logged no console error during the scenario. */
+/**
+ * The page reported no error during the scenario: no uncaught exception, console error, response
+ * with an error status or failed request (../pageErrors.ts). Each error is quoted whole, so that
+ * the finding keeps where it came from.
+ */
 export function pageErrorsCheck(errors: readonly string[]): Check {
   return errors.length === 0
-    ? { ok: true, finding: "the page threw no exception and logged no console error" }
+    ? { ok: true, finding: "the page reported no error" }
     : {
         ok: false,
-        finding: `the page reported ${errors.length === 1 ? "an error" : `${errors.length} errors`}: ${errors.map(quoted).join(", ")}`,
+        finding: `the page reported ${errors.length === 1 ? "an error" : `${errors.length} errors`}: ${errors.map((error) => `"${error}"`).join(", ")}`,
       };
 }
 

@@ -43,6 +43,7 @@ import {
   shortPassage,
   suiteFarewell,
 } from "./prompts.ts";
+import { watchPageErrors } from "../pageErrors.ts";
 import { scenarios, scenarioTags, type Scenario, type ScenarioId } from "./scenarios.ts";
 
 // The live voice suite: the four scenarios of #5 (./scenarios.ts), each test a real conversation on
@@ -57,9 +58,10 @@ test.use({ voiceBrowserOptions: { origin: origins().lab, captureInput: "micropho
 type Context = Readonly<{ session: VoiceBrowserSession; evidence: Evidence; scenario: Scenario }>;
 
 /**
- * Declares the scenario's test: its checks' finding is annotated, then every check must pass. The
- * page must throw no uncaught exception and log no console error, as in the Lab smoke test, even
- * when the Run still ends.
+ * Declares the scenario's test: its checks' finding is annotated, then every check must pass. As in
+ * the Lab smoke test, the page must report no error, even when the Run still ends: no uncaught
+ * exception, no console error, no response with an error status and no failed request, each named
+ * with its source in the finding and the evidence (../pageErrors.ts).
  */
 function scenario(id: ScenarioId, run: (context: Context) => Promise<Check[]>): void {
   const declared = scenarios.find((candidate) => candidate.id === id);
@@ -67,19 +69,17 @@ function scenario(id: ScenarioId, run: (context: Context) => Promise<Check[]>): 
   if (declared === undefined) throw new Error(`No scenario ${id}`);
 
   test(declared.title, { tag: scenarioTags(declared) }, async ({ voiceBrowser }, testInfo) => {
-    const pageErrors: string[] = [];
-    const evidence: Evidence = { scenario: id, pageErrors };
-    voiceBrowser.page.on("pageerror", (error) =>
-      pageErrors.push(`Uncaught exception: ${error.message}`),
-    );
-    voiceBrowser.page.on("console", (message) => {
-      if (message.type() === "error") pageErrors.push(`Console error: ${message.text()}`);
-    });
+    const page = watchPageErrors(voiceBrowser.page);
+    const evidence: Evidence = {
+      scenario: id,
+      pageErrors: page.errors,
+      cancelledRequests: page.cancelled,
+    };
 
     try {
       const checks = [
         ...(await run({ session: voiceBrowser, evidence, scenario: declared })),
-        pageErrorsCheck(pageErrors),
+        pageErrorsCheck(page.errors),
       ];
       evidence.checks = checks;
       testInfo.annotations.push({ type: "finding", description: findingOf(checks) });

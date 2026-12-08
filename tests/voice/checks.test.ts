@@ -453,9 +453,13 @@ describe("a Stop while the agent speaks", () => {
 });
 
 describe("the page's errors", () => {
-  it("passes a scenario whose page threw nothing and logged no console error", () => {
+  it("passes a scenario whose page reported no error", () => {
     expect(failures([pageErrorsCheck([])])).toEqual([]);
   });
+
+  // Voice run 48057582342: every scenario's page logged a 404 that its finding could not place.
+  const favicon =
+    "Console error: Failed to load resource: the server responded with a status of 404 (Not Found) (at http://localhost:8795/favicon.ico:0:0)";
 
   it.each([
     [
@@ -464,9 +468,9 @@ describe("the page's errors", () => {
       'the page reported an error: "Uncaught exception: boom"',
     ],
     [
-      "console errors",
-      ["Console error: first", "Console error: second"],
-      'the page reported 2 errors: "Console error: first", "Console error: second"',
+      "a console error and the response behind it, each whole with its source",
+      [favicon, "GET http://localhost:8795/_api/runs/run-1 answered 404 Not Found"],
+      `the page reported 2 errors: "${favicon}", "GET http://localhost:8795/_api/runs/run-1 answered 404 Not Found"`,
     ],
   ])("fails a scenario whose page reported %s, naming each", (_case, errors, finding) => {
     expect(failures([pageErrorsCheck(errors)])).toEqual([finding]);

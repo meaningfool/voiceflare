@@ -485,8 +485,13 @@ export async function readSettlement(runId: string) {
 /** What a test keeps of its Run, filled as it goes, so that a failure still leaves what it saw. */
 export type Evidence = {
   scenario: string;
-  /** The page's uncaught exceptions and console errors, in order. */
+  /**
+   * What the page reported going wrong, in order, each with its source: uncaught exceptions,
+   * console errors, responses with an error status and failed requests (../pageErrors.ts).
+   */
   pageErrors: readonly string[];
+  /** The requests the page cancelled itself, which are no error, such as its closed event stream. */
+  cancelledRequests: readonly string[];
   plan?: RunPlan;
   runId?: string;
   /** The testkit's account of the page's microphone, playback and clips, or why it has none. */

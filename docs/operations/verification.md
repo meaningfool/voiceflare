@@ -204,7 +204,9 @@ staged files. Do not bypass it.
 
 ## Lab smoke test
 
-`pnpm test:lab-smoke` runs the Lab in Chromium with Playwright. It builds the Lab page, starts
+`pnpm test:lab-smoke` runs the Lab in Chromium with Playwright: the full browser, as the live voice
+suite's testkit runs it, rather than Playwright's headless shell, so that the page loads as in a
+browser, its favicon request included. It builds the Lab page, starts
 Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no stand-in and no
 provider key, and checks that:
 
@@ -214,7 +216,9 @@ provider key, and checks that:
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
 - the page blocks Start;
-- the page throws no uncaught exception and logs no console error.
+- the page reports no error: no uncaught exception, no console error, no response with an error
+  status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
+  an event stream it closes, is no error.
 
 It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
 voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
@@ -273,8 +277,9 @@ tests cover four scenarios, each on Provider-led · Realtime:
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. As in
-the Lab smoke test, the page must throw no uncaught exception and log no console error during a
-test, even when its Run still ends; the errors go into the test's finding and its evidence. The
+the Lab smoke test, the page must report no error during a test, even when its Run still ends;
+each error goes into the test's finding and its evidence with its source: the location of a
+console error, and the method, URL and status of a response or failed request. The
 agent's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
 (`tests/voice/audio/`) are synthetic speech.
 
