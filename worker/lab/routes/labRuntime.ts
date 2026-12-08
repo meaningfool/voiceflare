@@ -319,7 +319,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       // A combination Runtime cannot start is unavailable, as Runtime's Start answers it.
       if (isMissingCredentialsRefusal(code)) return yield* ranRefused(503, { error: code });
 
-      return yield* refused(400, { error: code });
+      return yield* ranRefused(400, { error: code });
     }
 
     const runtimeStartRequest = built.success;
@@ -376,7 +376,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     return yield* Effect.map(relayRuntimeAnswer(env, answer), withLabRun(labRun));
   });
 
-/** The page's Stop of its Run, with how its local media ended, which Runtime answers. */
+/** The page's Stop of its Run, with the end reason it asks for, which Runtime answers. */
 export const stopLabRun = (
   env: LabEnvironmentCapabilities,
   param: string,
@@ -389,10 +389,7 @@ export const stopLabRun = (
     const endReason = readCompletionEndReason(body.endReason);
 
     if (endReason === null) return yield* refused(400, { error: "invalid_end_reason" });
-    const stop: Mutable<RunStopRequest> = { endReason, source: "browser_close" };
-
-    if (isFiniteTimestamp(body.microphoneStoppedAt))
-      stop.microphoneStoppedAt = body.microphoneStoppedAt;
+    const stop: RunStopRequest = { endReason, source: "browser_close" };
 
     return yield* relayRuntimeAnswer(
       env,
@@ -701,10 +698,6 @@ function readCompletionEndReason<Value>(value: Value): RuntimeEndReason | null {
   if (value === undefined) return "participant_stopped";
 
   return isRuntimeEndReason(value) ? value : null;
-}
-
-function isFiniteTimestamp<Value>(value: Value): value is Value & number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** A Start Lab could not build for Runtime, named by the reason it failed. */

@@ -253,7 +253,6 @@ type RequestRuntimeCloseOptions = {
   runId: string;
   timeoutMs: number;
   endReason?: string | null;
-  microphoneStoppedAt?: number | null;
   fetchImpl?: typeof fetch;
 };
 
@@ -264,7 +263,6 @@ export async function requestRuntimeClose({
   runId,
   timeoutMs,
   endReason = null,
-  microphoneStoppedAt = null,
   fetchImpl,
 }: RequestRuntimeCloseOptions): Promise<RealtimeHangupResult> {
   if (endpointBaseUrl.length === 0) {
@@ -280,8 +278,6 @@ export async function requestRuntimeClose({
   const payload: Mutable<typeof LabRunStop.Type> = {};
 
   if (endReason !== null) payload.endReason = endReason;
-
-  if (microphoneStoppedAt !== null) payload.microphoneStoppedAt = microphoneStoppedAt;
 
   const close = callLab(endpointBaseUrl, (lab) =>
     lab.runtime.stopRun({

@@ -344,6 +344,30 @@ export function answerAwaited(state: RealtimeState): boolean {
   return awaitedSettlement(state) !== null;
 }
 
+/**
+ * The event id of the session update with which settling the last answer stops automatic turns:
+ * the operation's own id, marked, so that what answers the update names the operation it serves.
+ */
+export function turnsOffEventId(directiveId: string): string {
+  return `${directiveId}.turns`;
+}
+
+/**
+ * The Ending operation a client event served, by the event's id: the operation's own command, or
+ * the session update that stops automatic turns for settling the last answer.
+ */
+export function pendingOfEvent(
+  state: RealtimeState,
+  eventId: string,
+): PendingOperation | undefined {
+  return state.pending.find(
+    (pending) =>
+      pending.directiveId === eventId ||
+      (pending.operation === "settle_last_answer" &&
+        turnsOffEventId(pending.directiveId) === eventId),
+  );
+}
+
 /** The settlement of the last answer, while it still waits for the participant's words. */
 export function awaitedSettlement(state: RealtimeState): PendingOperation | null {
   const settle = state.pending.find((pending) => pending.operation === "settle_last_answer");

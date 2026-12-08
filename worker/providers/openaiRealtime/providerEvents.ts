@@ -102,7 +102,11 @@ export type NormalizedProviderEvent = Readonly<{
   error: ProviderEventError | null;
 }>;
 
-/** A side connection message as the event its readers share; binary messages carry only a size. */
+/**
+ * A side connection message as the event its readers share; binary messages carry only a size.
+ * Each message is decoded once, and its readers, the event normalization and the Realtime
+ * execution's own, read the value it gives.
+ */
 export function parseRealtimeEvent(data: unknown): ParsedProviderEvent {
   const ingress = providerIngress(decodeProviderIngress(data));
 
@@ -111,34 +115,17 @@ export function parseRealtimeEvent(data: unknown): ParsedProviderEvent {
     : decodeProviderText(ingress.value);
 }
 
-/**
- * One provider message reaches several decoders: the event normalization and the Realtime
- * execution's own readers. Its text is decoded once, and the parsed value is shared by those
- * decoders, which only read it.
- */
-let lastDecodedText: Readonly<{ text: string; event: ParsedProviderEvent }> | null = null;
-
 function decodeProviderText(text: string): ParsedProviderEvent {
-  if (lastDecodedText?.text === text) return lastDecodedText.event;
-
-  const event = Option.getOrElse(decodeProviderJson(text), (): ParsedProviderEvent => ({
+  return Option.getOrElse(decodeProviderJson(text), (): ParsedProviderEvent => ({
     type: "unparseable_text",
     preview: text.slice(0, 200),
   }));
-
-  lastDecodedText = { text, event };
-
-  return event;
 }
 
-export function normalizeProviderRealtimeEvent(data: unknown): NormalizedProviderEvent {
-  const ingress = providerIngress(decodeProviderIngress(data));
-
-  const event =
-    ingress.kind === "text"
-      ? decodeProviderText(ingress.value)
-      : ({ type: "binary_message", byteLength: ingress.byteLength } satisfies ParsedProviderEvent);
-
+/** A parsed side connection event (`parseRealtimeEvent`), as the host observes it. */
+export function normalizeProviderRealtimeEvent(
+  event: ParsedProviderEvent,
+): NormalizedProviderEvent {
   const value = asRecord(event);
   const type = asOptionalString(value?.type) ?? "unknown";
   const error = asRecord(value?.error);

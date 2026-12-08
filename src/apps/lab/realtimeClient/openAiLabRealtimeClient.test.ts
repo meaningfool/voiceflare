@@ -411,25 +411,24 @@ describe("Lab application conversation adapter", () => {
     const h = await live();
     const before = standing(h, h.session);
 
-    for (const type of ["runtime.ending", "runtime.controller_close_requested"])
-      h.source.emitText(type, text);
+    h.source.emitText("runtime.ending", text);
     expect(standing(h, h.session)).toEqual(before);
     expect(before).toMatchObject({ status: { phase: "live" }, microphone: "live", audio: true });
     await h.session.cancel();
   });
-  it.each(["runtime.ending", "runtime.controller_close_requested"])(
-    "ends participation on a %s event that names its end reason, whatever else it carries",
-    async (type) => {
-      const h = await live();
-      h.source.emit(type, { endReason: "agent_requested_end", source: "agent_completion" });
-      expect(standing(h, h.session)).toMatchObject({
-        status: { phase: "ending", label: "Thank you" },
-        microphone: "ended",
-        audio: false,
-      });
-      expect(h.lab.stops).toEqual([]);
-    },
-  );
+  it("ends participation on a runtime.ending event that names its end reason, whatever else it carries", async () => {
+    const h = await live();
+    h.source.emit("runtime.ending", {
+      endReason: "agent_requested_end",
+      source: "agent_completion",
+    });
+    expect(standing(h, h.session)).toMatchObject({
+      status: { phase: "ending", label: "Thank you" },
+      microphone: "ended",
+      audio: false,
+    });
+    expect(h.lab.stops).toEqual([]);
+  });
   it("follows the provider events it can read, by their native name, and ignores the rest", async () => {
     const h = await live();
     // The opening is playing: the microphone stays off until its playback stops.

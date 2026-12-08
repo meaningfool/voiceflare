@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
 import { providerLedInputBuilder } from "../src/apps/lab/data/conversationPresets.ts";
@@ -666,38 +666,33 @@ describe("Lab Worker routes", () => {
     expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Content-Type");
   });
 
-  it("persists Lab Runs and setup failures through Lab D1 routes", async () => {
+  // A Run is allocated only by its Start (`POST /_api/runtime/runs`): `/_api/runs` creates none.
+  it("allocates no Lab Run outside a Start", async () => {
     const database = createTestLabD1Database();
 
     try {
-      const createResponse = await labWorker.fetch(
+      const response = await labWorker.fetch(
         new Request(`${labUrl}/_api/runs`, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            promptProvenance: {
-              promptId: "sample-prompt",
-              promptFileName: "sample-prompt.md",
-              contentHash: "fnv1a64:1234",
-            },
-          }),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
         }),
-        {
-          LAB_STARTUP_DEADLINE: startupDeadline,
-          LAB_DB: database.d1,
-        },
+        { LAB_STARTUP_DEADLINE: startupDeadline, LAB_DB: database.d1 },
       );
 
-      const created = Schema.decodeUnknownSync(Schema.Struct({ runId: Schema.String }))(
-        await createResponse.json(),
-      );
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toEqual({ error: "not_found" });
+      await expect(runLab(database.d1, listLabRuns())).resolves.toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
 
-      const createdRunId = created.runId;
+  it("persists Lab Run setup failures through Lab D1 routes", async () => {
+    const database = createTestLabD1Database();
 
-      expect(createResponse.status).toBe(201);
-      expect(createdRunId).toMatch(/^lab_/);
+    try {
+      const { runId: createdRunId } = await runLab(database.d1, createLabRun());
 
       const invalidSetupFailureResponse = await labWorker.fetch(
         new Request(`${labUrl}/_api/runs/${createdRunId}/setup-failure`, {
@@ -968,6 +963,10 @@ describe("Lab Worker routes", () => {
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: "invalid_execution_settings" });
       expect(runtime.calls).toEqual(["checkConversationInput"]);
+      const [run] = await runLab(database.d1, listLabRuns());
+
+      if (run === undefined) throw new Error("missing_lab_run");
+      expect(response.headers.get("X-Lab-Run-Id")).toBe(run.runId);
     } finally {
       database.close();
     }
@@ -1032,6 +1031,9 @@ describe("Lab Worker routes", () => {
         const [run] = await runLab(database.d1, listLabRuns());
 
         if (run === undefined) throw new Error("missing_lab_run");
+        // The refusal names the Run its Start allocated, as every answer after the allocation does.
+        expect(response.headers.get("X-Lab-Run-Id")).toBe(run.runId);
+        expect(response.headers.get("X-Lab-Run-Started-At")).toBe(String(run.startedAt));
         expect(logs.setupFailures()).toEqual([
           expect.objectContaining({
             runId: run.runId,
@@ -1124,10 +1126,7 @@ describe("Lab Worker routes", () => {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            endReason: "participant_stopped",
-            microphoneStoppedAt: 1_700_000_001_234,
-          }),
+          body: JSON.stringify({ endReason: "participant_stopped" }),
         }),
         {
           LAB_STARTUP_DEADLINE: startupDeadline,
@@ -1148,11 +1147,7 @@ describe("Lab Worker routes", () => {
       expect(stops).toEqual([
         {
           runId: created.runId,
-          stop: {
-            endReason: "participant_stopped",
-            source: "browser_close",
-            microphoneStoppedAt: 1_700_000_001_234,
-          },
+          stop: { endReason: "participant_stopped", source: "browser_close" },
         },
       ]);
     } finally {

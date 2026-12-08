@@ -13,12 +13,10 @@ import {
   type LabStatementsRunner,
 } from "../labAnswers.ts";
 import {
-  createLabRun,
   getLabRun,
   getLabStartRequest,
   listLabRuns,
   recordLabRunSetupFailureEnd,
-  type PromptProvenance,
 } from "../persistence/labD1.ts";
 import {
   createLabPrompt,
@@ -100,24 +98,6 @@ const runs = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner) 
 export const listRuns = (env: LabEnvironmentCapabilities) =>
   Effect.flatMap(labStatements(env), (statements) => runs(env, statements));
 
-/** A new Run, with the prompt it came from when the page names one. */
-export const createRun = (
-  env: LabEnvironmentCapabilities,
-  { promptProvenance }: Readonly<{ promptProvenance?: unknown }>,
-) =>
-  Effect.gen(function* () {
-    const statements = yield* labStatements(env);
-
-    if (promptProvenance !== undefined && !isPromptProvenance(promptProvenance))
-      return yield* refused(400, { error: "invalid_prompt_provenance" });
-
-    const created = yield* Effect.orDie(
-      statements(createLabRun(promptProvenance === undefined ? {} : { promptProvenance })),
-    );
-
-    return yield* labJson(env, created, 201);
-  });
-
 const run = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner, param: string) =>
   Effect.gen(function* () {
     const runId = yield* storedRunId(param);
@@ -172,17 +152,3 @@ export const recordSetupFailure = (
       ? yield* labJson(env, { ok: true })
       : yield* refused(404, { error: "lab_run_not_found" });
   });
-
-/** A prompt's provenance as Lab keeps it: its prompt, its file's name if any, and its hash. */
-function isPromptProvenance<Value>(value: Value): value is Value & PromptProvenance {
-  return (
-    isRecord(value) &&
-    typeof value.promptId === "string" &&
-    (value.promptFileName === undefined || typeof value.promptFileName === "string") &&
-    typeof value.contentHash === "string"
-  );
-}
-
-function isRecord<Value>(value: Value): value is Value & Readonly<Record<string, unknown>> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}

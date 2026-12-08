@@ -123,11 +123,6 @@ const bodyReads = (env: LabEnvironmentCapabilities) =>
       updatePrompt: {
         unreadable: stored(env, "invalid_lab_prompt_request", namedRecord("promptId", false)),
       },
-      createRun: {
-        bodyless: (request: Request) =>
-          request.body === null || request.headers.get("Content-Length") === "0",
-        unreadable: stored(env, "invalid_lab_run_request"),
-      },
       recordSetupFailure: {
         unreadable: stored(
           env,
