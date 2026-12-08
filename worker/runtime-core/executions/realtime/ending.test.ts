@@ -689,7 +689,7 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
   );
 });
 
-test("D22 · R12 · D21 · Realtime · a restart after the answer was committed and before its transcript: the handle keeps that the answer awaited its transcript, the call is hung up at once and the answer is lost with the session, its warnings in the order they arose", () => {
+test("D22 · R12 · D21 · Realtime · a restart after the answer was committed and before its transcript: the handle keeps that the answer awaited its transcript, the call is hung up at once and the answer's settlement, which cannot be sent, is uncertain for that commit, its warnings in the order they arose", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -713,27 +713,29 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   });
   // No commit, every side operation answered unavailable, and the call hung up at once, since
   // no transcript can reach the fresh Performer. The release reports the gap as it starts; the
-  // hang-up's answer reports the session closed with the answer still awaited; the answer's loss
-  // with it follows, and with it the final input that may be incomplete, in the order they arose
-  // (D22).
+  // session update settling the answer sends cannot be sent, which settles it as uncertain,
+  // naming the commit it waited for, so the final input may be incomplete; the hang-up's answer
+  // then reports the session closed with the answer still awaited, in the order they arose (D22).
   expect(claims.commands()).toEqual([
     "update ending:settle_last_answer#1.turns: -, input closed",
     "clear input ending:discard_later_input#1",
     "hang up call-1",
   ]);
-  expect(claims.writes()).toEqual([
-    "restart",
-    ...repeated("ending_operation_outcome", 2),
-    "connection_lost",
-  ]);
+  expect(claims.writes()).toEqual(["restart", ...repeated("ending_operation_outcome", 3)]);
+  expect(sim.stored().record.finalInput).toEqual({
+    outcome: "uncertain",
+    settlement: null,
+    timedOut: false,
+    commitId: itemId,
+  });
   expect(claims.deliveries(summary)).toEqual([
     {
       outcome: "failed",
       endReason: "runtime_failed",
       warnings: [
         "provider_observation_gap",
-        "session_closed_with_pending_input",
         "final_input_may_be_incomplete",
+        "session_closed_with_pending_input",
       ],
     },
   ]);
@@ -776,4 +778,85 @@ test("D22 · Realtime · the side connection's possible gap is reported as the r
       ],
     },
   ]);
+});
+
+test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcribed, with no speech buffered, once the side connection is gone: the session update settling it would send cannot be sent, so its settlement is uncertain at once for that commit, and a hang-up that fails, stays unknown or times out ends the Run then, before Ending's cutoff and with no drain timeout; after a restart, and after the side connection's loss while live", () => {
+  const hangUps = ["failed", "uncertain", "timed_out"] as const;
+
+  const outcomes = (["restart", "side lost"] as const).flatMap((cause) =>
+    hangUps.map((hangUp) => {
+      const sim = stepped();
+      const claims = claim(sim, label);
+      const openai = fakeOpenAi(sim);
+      goLive(sim);
+      openai.settle();
+      openai.reply(openai.latest(), ["<question 1>"]);
+      const itemId = openai.startSpeaking("<last answer>");
+      openai.endTurn(itemId, null);
+      expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
+      expect(claims.writes()).toEqual(untranscribedWrites);
+      // From now on every side command comes back unavailable, and the hang-up does not hang up.
+      openai.loseSide();
+      openai.answerHangUps(hangUp);
+
+      if (cause === "restart") sim.restart();
+      else feed(sim, recorded.sideLost());
+      const endingAt = sim.now();
+      const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
+      openai.settle();
+
+      return {
+        commands: claims.commands(),
+        writes: claims.writes(),
+        endedAfterMs: sim.now() - endingAt,
+        cutoffStillAhead: cutoffAt !== null && sim.now() < cutoffAt,
+        finalInput: sim.stored().record.finalInput,
+        delivered: claims.deliveries(summary),
+      };
+    }),
+  );
+
+  // Settling the answer sends only the session update that stops automatic turns, as no speech
+  // is buffered to commit; the release hangs up at once, as no transcript can arrive.
+  const commands = [
+    "update ending:settle_last_answer#1.turns: -, input closed",
+    "clear input ending:discard_later_input#1",
+    "hang up call-1",
+  ];
+
+  const release = {
+    failed: ["session_release_failed"],
+    uncertain: ["session_release_uncertain"],
+    timed_out: ["session_release_uncertain", "session_release_timed_out"],
+  };
+
+  expect(outcomes).toEqual(
+    (["restart", "side lost"] as const).flatMap((cause) =>
+      hangUps.map((hangUp) => ({
+        // Lost while live, the side connection fails the Run, which first reports the usage it
+        // would have carried as unknown, and Ending also cancels the reply OpenAI started.
+        commands: cause === "restart" ? commands : ["cancel resp-2", ...commands],
+        writes:
+          cause === "restart"
+            ? ["restart", ...repeated("ending_operation_outcome", 3)]
+            : ["usage_reported", "connection_lost", ...repeated("ending_operation_outcome", 4)],
+        // No time passes: every operation has its answer at once.
+        endedAfterMs: 0,
+        cutoffStillAhead: true,
+        // The settlement names the commit it waited for, whose words can no longer arrive.
+        finalInput: { outcome: "uncertain", settlement: null, timedOut: false, commitId: "item-1" },
+        delivered: [
+          {
+            outcome: "failed",
+            endReason: "runtime_failed",
+            warnings: [
+              "provider_observation_gap",
+              "final_input_may_be_incomplete",
+              ...release[hangUp],
+            ],
+          },
+        ],
+      })),
+    ),
+  );
 });

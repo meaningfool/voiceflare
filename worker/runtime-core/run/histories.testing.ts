@@ -22,9 +22,11 @@
  * nothing from the lost session after a restart. OpenAI also acts on its own: it adds a reply's
  * audio item to its response, ends a reply without completing it, fails a transcription, raises
  * an error on the side connection without closing it, and, as its WebRTC call does even with
- * `interrupt_response` off, cuts the reply playing when it hears speech (#10). Every message type
- * the Realtime drivers deliver is in a coverage table the compiler holds to `RealtimeRaw`, with
- * what feeds it, and the histories must feed each of its variants at least once.
+ * `interrupt_response` off, cuts the reply playing when it hears speech (#10). Its call answers
+ * every hang-up of a history the same way: most hang up, others refuse, leave it unknown or time
+ * out, as the call driver reports them. Every message type the Realtime drivers deliver is in a
+ * coverage table the compiler holds to `RealtimeRaw`, with what feeds it, and the histories must
+ * feed each of its variants at least once.
  *
  * Every design runs with interruption not allowed, and one also with it allowed, so Invariant 8
  * is checked both ways. Inputs are the Runtime's own samples, whose wording no model receives,
@@ -57,6 +59,7 @@ import {
   feed as feedRealtime,
   onRealtime,
   recorded as realtimeRecorded,
+  type HangupAnswer,
   type ProviderCut,
   type RealtimeSimulation,
 } from "./realtime.testing.ts";
@@ -136,6 +139,9 @@ const unfinished = ["incomplete", "failed", "cancelled"] as const;
 const downtimes = [0, 20_000, 45_000] as const;
 const deliveryOutcomes = ["delivered", "temporary_failure", "permanent_refusal"] as const;
 
+/** How OpenAI's call answers a hang-up when it does not hang up: refused, unknown, timed out. */
+const unansweredHangUps: readonly HangupAnswer[] = ["failed", "uncertain", "timed_out"];
+
 function pick<Item>(items: readonly Item[], index: number): Item {
   const item = items[index % items.length];
 
@@ -203,6 +209,8 @@ export type History = Readonly<{
   ending: Ending;
   /** The outcomes of the delivery attempts while winding down, in turn; then temporary failures. */
   settle: readonly DeliveryOutcome[];
+  /** How OpenAI's call answers every hang-up: most hang up. */
+  hangUp: HangupAnswer;
 }>;
 
 const smallInt = (maximum: number) =>
@@ -218,6 +226,9 @@ const histories: Arbitrary.Arbitrary<History> = Arbitrary.all({
     at: roll < 4 ? ("closing" as const) : ("now" as const),
   })),
   settle: Arbitrary.array(Arbitrary.schema(Schema.Literals(deliveryOutcomes)), { maxLength: 3 }),
+  hangUp: Arbitrary.map(smallInt(5), (roll): HangupAnswer =>
+    roll < 3 ? "ok" : pick(unansweredHangUps, roll - 3),
+  ),
 });
 
 // What the histories feed of each message the Realtime drivers deliver
@@ -240,7 +251,10 @@ export type RealtimeCoverage = { readonly [Type in RealtimeRaw["type"]]: Coverag
 
 const realtimeCoverage: RealtimeCoverage = {
   "call.connected": { fedBy: "`connect`, and every opening but none" },
-  "call.hung_up": { fedBy: "the fake's answer to a hang-up" },
+  "call.hung_up": {
+    fedBy: "the fake's answer to a hang-up, as the history has it answer",
+    variants: ["ok", "failed", "uncertain", "uncertain, timed out"],
+  },
   "call.lost": { fedBy: "`failure`, and a history that ends with one" },
   "side.error": { fedBy: "`side_error`" },
   "side.unavailable": { fedBy: "the fake's answer to every side command after a restart" },
@@ -285,6 +299,9 @@ function variantOf(raw: RealtimeRaw): string {
 
   if (raw.type === "output_audio_buffer.cleared")
     return `${raw.type} · ${raw.response_id === null ? "unnamed" : "named"}`;
+
+  if (raw.type === "call.hung_up")
+    return `${raw.type} · ${raw.status}${raw.timedOut ? ", timed out" : ""}`;
 
   return raw.type;
 }
@@ -442,6 +459,7 @@ function realtimeWorld<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption,
+  hangUp: HangupAnswer,
 ): World<RealtimeCommand> {
   const simulated = onRealtime(design, input, interruption);
   const fed = new Set<string>();
@@ -456,6 +474,7 @@ function realtimeWorld<State, Input, Timer>(
   };
 
   const openai = fakeOpenAi(sim);
+  openai.answerHangUps(hangUp);
   let connected = false;
   let restarted = false;
   let speaking: string | null = null;
@@ -689,7 +708,8 @@ function pairingsOf<State, Input, Timer>(
     {
       execution: "Realtime",
       design: name,
-      run: (history) => record(realtimeWorld(design, input, interruption), history, closing),
+      run: (history) =>
+        record(realtimeWorld(design, input, interruption, history.hangUp), history, closing),
     },
   ];
 }
@@ -1437,6 +1457,7 @@ function failureOf(
         `actions: ${json(shrunk.actions.map((action) => describe(action)))}`,
         `ending: ${shrunk.ending.act} ${shrunk.ending.at === "now" ? "now" : "once closing"}`,
         `delivery outcomes while winding down: ${json(shrunk.settle)}`,
+        `hang-ups answered: ${shrunk.hangUp}`,
         `replay: ${falsified.replay}`,
       ].join("\n");
     },
