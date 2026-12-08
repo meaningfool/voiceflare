@@ -305,7 +305,6 @@ describe("Realtime signaling helpers", () => {
         runId: "abc123",
         timeoutMs: 4_000,
         endReason: "participant_stopped",
-        microphoneStoppedAt: 1_700_000_001_234,
         fetchImpl: lab.fetchImpl,
       }),
     ).resolves.toEqual({
@@ -318,10 +317,7 @@ describe("Realtime signaling helpers", () => {
       url: "http://127.0.0.1:8795/_api/runtime/runs/abc123/complete",
       method: "POST",
       contentType: "application/json",
-      body: {
-        endReason: "participant_stopped",
-        microphoneStoppedAt: 1_700_000_001_234,
-      },
+      body: { endReason: "participant_stopped" },
     });
   });
 

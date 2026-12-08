@@ -7,6 +7,10 @@ import {
   parseRuntimeTerminalResult,
   type RuntimeTerminalResult,
 } from "../../shared/contracts/runtimeTerminalResult.ts";
+import type {
+  RuntimeEndReason,
+  RuntimeTerminalOutcome,
+} from "../../shared/runtimeControllerCallback.ts";
 import { matchesTranscriptSnapshotIdentity } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { decideLabStartup } from "./labStartup.ts";
 import { LabDatabaseUnavailable, selectFirst, write, type LabStatements } from "./labDatabase.ts";
@@ -52,6 +56,27 @@ export const getLabTerminalResult = (runId: string): LabStatements<RuntimeTermin
 
     return result.runId === runId ? result : yield* invalidStoredResult();
   });
+
+/**
+ * How Lab's Run list shows a Run's end, from its terminal result, with the end reason Runtime
+ * names: a completed Run ended. An interrupted one ended when its participant left, and failed
+ * otherwise: it failed, or a provider failure ended its closing, whose reason it keeps. A Run that
+ * failed to start, or an interrupted one whose result names no reason, as a Runtime released
+ * before interrupted results named theirs sends, failed as `runtime_failed`.
+ */
+function labRunEnd(
+  result: RuntimeTerminalResult,
+): Readonly<{ outcome: RuntimeTerminalOutcome; reason: RuntimeEndReason }> {
+  if (result.outcome === "completed") return { outcome: "ended", reason: result.reason };
+
+  if (result.outcome === "failed_to_start" || result.reason === undefined)
+    return { outcome: "failed", reason: "runtime_failed" };
+
+  return {
+    outcome: result.reason === "participant_disconnected" ? "ended" : "failed",
+    reason: result.reason,
+  };
+}
 
 export type LabTerminalResultStatus =
   | "completed"
@@ -105,6 +130,7 @@ export const persistLabTerminalResult = (
       }
 
       const ref = result.outcome === "failed_to_start" ? null : result.transcriptSnapshot;
+      const end = labRunEnd(result);
 
       const written = yield* write(
         `UPDATE lab_runs SET terminal_result_json = ?, ended_at = ?, outcome = ?, end_reason = ?
@@ -114,8 +140,8 @@ export const persistLabTerminalResult = (
         [
           json,
           result.endedAt,
-          result.outcome === "completed" ? "ended" : "failed",
-          result.outcome === "completed" ? result.reason : "runtime_failed",
+          end.outcome,
+          end.reason,
           result.runId,
           ref?.revision ?? null,
           ref?.revision ?? null,

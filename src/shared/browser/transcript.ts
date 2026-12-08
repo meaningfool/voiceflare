@@ -1,9 +1,14 @@
 type TranscriptRole = "participant" | "conversationAgent";
 
-export type TranscriptTurn = {
-  role: TranscriptRole;
-  text: string;
-};
+/**
+ * A turn's words, and what a Runtime that delivers them tells of it: the step it was filed under,
+ * whether a participant's words were ignored (heard while they could not count as an answer), and
+ * whether an interviewer's reply was cut before it finished. Turns saved before Runtime delivered
+ * these hold role and text only.
+ */
+export type TranscriptTurn =
+  | { role: "participant"; text: string; step?: string; ignored?: boolean }
+  | { role: "conversationAgent"; text: string; step?: string; cut?: boolean };
 
 export type Transcript = {
   turns: TranscriptTurn[];

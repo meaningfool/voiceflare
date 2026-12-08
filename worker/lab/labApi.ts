@@ -32,7 +32,6 @@ import {
 } from "./routes/labRuntime.ts";
 import {
   createPrompt,
-  createRun,
   getRun,
   getStartRequest,
   listPrompts,
@@ -75,7 +74,6 @@ const StorageLive = HttpApiBuilder.group(LabApi, "storage", (handlers) =>
         updatePrompt(env, params.promptId, payload.content),
       )
       .handle("listRuns", () => listRuns(env))
-      .handle("createRun", ({ payload }) => createRun(env, payload))
       .handle("getRun", ({ params }) => getRun(env, params.runId))
       .handle("getStartRequest", ({ params }) => getStartRequest(env, params.runId))
       .handle("recordSetupFailure", ({ params, payload }) =>

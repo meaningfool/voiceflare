@@ -1,9 +1,10 @@
 # Provider-led core (M0, M1, M2)
 
 Status: M0 is done. M1's VoiceFlare scope (items 1–8 under
-[#13](https://github.com/meaningfool/voiceflare/issues/13)) landed in PRs #20–#25, with post-review
-follow-ups [#26](https://github.com/meaningfool/voiceflare/issues/26) and
-[#27](https://github.com/meaningfool/voiceflare/issues/27) open before the one-time port back to
+[#13](https://github.com/meaningfool/voiceflare/issues/13)) landed in PRs #20–#25, and its
+post-review follow-ups [#26](https://github.com/meaningfool/voiceflare/issues/26) and
+[#27](https://github.com/meaningfool/voiceflare/issues/27) are done. The M1 hardening under
+[#61](https://github.com/meaningfool/voiceflare/issues/61) comes before the one-time port back to
 EventPulse (item 9). M2 is not built yet.
 
 M0, M1 and M2 introduce **no runtime-led concepts**. They establish a clean, tested, provider-led

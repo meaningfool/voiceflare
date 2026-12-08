@@ -67,13 +67,19 @@ describe("Lab run store", () => {
     const store = createWorkerLabRunStore("http://127.0.0.1:8795", { fetchImpl: lab.fetchImpl });
 
     await expect(store.listLabRuns()).resolves.toEqual(list);
-    // The Lab keeps each turn's words and the output tokens it shows.
+    // The Lab keeps each turn's words, step and flags, and the output tokens it shows.
     await expect(store.getLabRun("run-1")).resolves.toEqual({
       ...detail,
       transcript: {
         turns: [
-          { role: "conversationAgent", text: "How did it go?", outputTokens: 81 },
-          { role: "participant", text: "It worked." },
+          {
+            role: "conversationAgent",
+            text: "How did it go?",
+            step: "conversation",
+            cut: false,
+            outputTokens: 81,
+          },
+          { role: "participant", text: "It worked.", step: "conversation", ignored: false },
           { role: "conversationAgent", text: "Thank you." },
         ],
       },

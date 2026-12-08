@@ -368,6 +368,94 @@ describe("Interview Lab status projection", () => {
     expect(summary.textContent).toContain("2 of 2 responses");
   });
 
+  it("marks ignored participant words and a cut reply beside their turns, and no other turn", async () => {
+    const root = createPageRoot();
+
+    const interview: LabRunDetail = {
+      ...createReadableTranscriptInterview(),
+      transcriptTurnCount: 5,
+      transcript: {
+        turns: [
+          { role: "conversationAgent", text: "Tell me", step: "conversation", cut: true },
+          { role: "participant", text: "Leaked words", step: "conversation", ignored: true },
+          { role: "participant", text: "My answer", step: "conversation", ignored: false },
+          { role: "conversationAgent", text: "Thanks", step: "conversation", cut: false },
+          // A turn saved before turns carried their flags.
+          { role: "participant", text: "Older answer" },
+        ],
+      },
+    };
+
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore({ runs: [interview] }),
+      labRealtimeClient: null,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await flushPromises();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+
+    const turns = [...root.querySelectorAll(".turn-list .turn")];
+
+    expect(turns.map((turn) => turn.querySelector(".turn-flag")?.textContent ?? null)).toEqual([
+      "Cut",
+      "Ignored",
+      null,
+      null,
+      null,
+    ]);
+    expect(turns.map((turn) => turn.querySelector(".turn-flag")?.getAttribute("title"))).toEqual([
+      "Cut before it finished: these are the words it produced by then.",
+      "Heard while it could not count as an answer: not counted as a turn.",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(turns.map((turn) => turn.querySelector(".turn-text")?.textContent)).toEqual([
+      "Tell me",
+      "Leaked words",
+      "My answer",
+      "Thanks",
+      "Older answer",
+    ]);
+    // The step a turn was filed under is named beside its label.
+    expect(turns.map((turn) => turn.querySelector(".turn-label")?.getAttribute("title"))).toEqual([
+      "1. Interview Agent · step conversation",
+      "2. Participant · step conversation",
+      "3. Participant · step conversation",
+      "4. Interview Agent · step conversation",
+      "5. Participant",
+    ]);
+  });
+
+  it("shows a Run its participant left as ended by a disconnect", async () => {
+    const root = createPageRoot();
+
+    const interview: LabRunDetail = {
+      ...createReadableTranscriptInterview(),
+      endReason: "participant_disconnected",
+    };
+
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore({ runs: [interview] }),
+      labRealtimeClient: null,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await flushPromises();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+
+    expect(root.textContent).toContain("Ended · Participant disconnected · 1 turns");
+    expect(root.textContent).toContain("Ending reasonParticipant disconnected");
+    expect(root.textContent).not.toContain("Runtime failed");
+  });
+
   it("shows Transcript load errors without leaving the React tab blank", async () => {
     const root = createPageRoot();
 

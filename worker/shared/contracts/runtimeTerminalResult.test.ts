@@ -72,6 +72,42 @@ describe("the Runtime's version on a result (#1273)", () => {
   });
 });
 
+describe("the reason an interrupted result names", () => {
+  const interrupted = {
+    runId: "response_1",
+    outcome: "interrupted",
+    liveAt: 100,
+    endedAt: 200,
+    transcriptSnapshot: { revision: 0, digest: `sha256:${"0".repeat(64)}`, turnCount: 0 },
+    transcriptCompleteness: "complete",
+    transcriptIncompleteReasons: [],
+    runtimeUsage: { completeness: "complete", observations: [] },
+  };
+
+  it("keeps the end reason it names, and reads a result from a Runtime that names none", () => {
+    for (const reason of ["participant_disconnected", "runtime_failed", "agent_requested_end"])
+      expect(parseRuntimeTerminalResult({ ...interrupted, reason })).toEqual({
+        ...interrupted,
+        reason,
+      });
+    expect(parseRuntimeTerminalResult(interrupted)).toEqual(interrupted);
+  });
+  it.each(["unknown", "", 42, null])("rejects a reason that is no end reason: %j", (reason) => {
+    expect(parseRuntimeTerminalResult({ ...interrupted, reason })).toBeNull();
+  });
+  it("rejects a reason on a failed start", () => {
+    expect(
+      parseRuntimeTerminalResult({
+        runId: "response_1",
+        outcome: "failed_to_start",
+        endedAt: 123,
+        runtimeUsage: { completeness: "complete", observations: [] },
+        reason: "runtime_failed",
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("Conversation evidence gap result ingress", () => {
   const result = {
     runId: "gap_run",

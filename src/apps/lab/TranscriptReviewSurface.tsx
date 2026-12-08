@@ -27,6 +27,7 @@ import {
   getInterviewTiming,
   getOrderedTranscriptTurns,
   type TranscriptRoleLabels,
+  type TranscriptTurn as TranscriptTurnWords,
 } from "../../shared/browser/transcript";
 
 const transcriptRoleLabels: TranscriptRoleLabels = {
@@ -338,8 +339,7 @@ function TranscriptDetail({
             <TranscriptTurn
               key={`${turn.turnNumber}-${turn.role}-${turn.text}`}
               label={`${turn.turnNumber}. ${turn.roleLabel}`}
-              role={turn.role}
-              text={turn.text}
+              turn={turn}
               outputTokens={turnOutputTokens.get(turn.turnNumber)}
               outputCap={selectedInterview.maxOutputTokens}
             />
@@ -361,31 +361,61 @@ function TimingItem({ label, value }: { label: string; value: string }) {
   );
 }
 
+/**
+ * What a turn's flag tells the reviewer: participant words heard while they could not count as an
+ * answer were ignored, and are no answer; an interviewer reply cut before it finished holds the
+ * words it produced by then.
+ */
+const turnFlags = {
+  ignored: {
+    label: "Ignored",
+    description: "Heard while it could not count as an answer: not counted as a turn.",
+  },
+  cut: {
+    label: "Cut",
+    description: "Cut before it finished: these are the words it produced by then.",
+  },
+} as const;
+
+function getTurnFlag(turn: TranscriptTurnWords): keyof typeof turnFlags | null {
+  if (turn.role === "participant") return turn.ignored === true ? "ignored" : null;
+
+  return turn.cut === true ? "cut" : null;
+}
+
 function TranscriptTurn({
   label,
-  role,
-  text,
+  turn,
   outputTokens,
   outputCap,
 }: {
   label: string;
-  role: "participant" | "conversationAgent";
-  text: string;
+  turn: TranscriptTurnWords;
   outputTokens: number | undefined;
   outputCap: number | "inf" | undefined;
 }) {
+  const { role, text, step } = turn;
   const isParticipant = role === "participant";
+  const flag = getTurnFlag(turn);
+  const labelTitle = step === undefined ? label : `${label} · step ${step}`;
 
   return (
-    <li className={cn("turn", `turn-${role}`)}>
+    <li className={cn("turn", `turn-${role}`, flag !== null && `turn-${flag}`)}>
       <div className={cn("turn-message", isParticipant && "turn-message-participant")}>
         <Avatar aria-hidden="true" size="default">
           <AvatarFallback>{isParticipant ? "PA" : "IA"}</AvatarFallback>
         </Avatar>
         <Message from={isParticipant ? "user" : "assistant"} className="turn-message-frame">
           <MessageContent className="turn-message-content" dir="auto">
-            <span className="turn-label" dir="auto" title={label}>
-              {label}
+            <span className="turn-heading">
+              <span className="turn-label" dir="auto" title={labelTitle}>
+                {label}
+              </span>
+              {flag === null ? null : (
+                <Badge className="turn-flag" title={turnFlags[flag].description} variant="outline">
+                  {turnFlags[flag].label}
+                </Badge>
+              )}
             </span>
             <p className="turn-text">{text}</p>
             {outputTokens === undefined ? null : (
