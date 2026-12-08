@@ -11,6 +11,15 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
+## WebSocket speech-to-speech providers (2026-12-08)
+
+- [gemini-4-live-ws-probe-2026-12-08.md](gemini-4-live-ws-probe-2026-12-08.md): wire probe of
+  Google's `gemini-4-live` `BidiGenerateContent` WebSocket from workerd and Node, for
+  [#86](https://github.com/meaningfool/voiceflare/issues/86) under
+  [#89](https://github.com/meaningfool/voiceflare/issues/89). Sanitized traces and go/no-go answers
+  on frame decoding, thinking level, the `finish` tool, verbatim farewells, interruption,
+  transcript order and the connection lifetime.
+
 ## Testing strategy (2026-12-07)
 
 - [testing-strategy-audit-2026-12-07.md](testing-strategy-audit-2026-12-07.md): baseline audit of
@@ -57,6 +66,9 @@ named under [Sources](#sources).
 
 ## Sources
 
+- `gemini-4-live-ws-probe-2026-12-08.md` was written in voiceflare for
+  [#86](https://github.com/meaningfool/voiceflare/issues/86) from a standalone probe run on
+  2026-12-08; it describes Google's service on that date, not voiceflare's code.
 - `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
   [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come
