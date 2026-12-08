@@ -456,6 +456,43 @@ describe("Interview Lab status projection", () => {
     expect(root.textContent).not.toContain("Runtime failed");
   });
 
+  it("shows a Run whose state Runtime lost as lost, its going live unknown, not as failed to start", async () => {
+    const root = createPageRoot();
+
+    const interview: LabRunDetail = {
+      ...createReadableTranscriptInterview(),
+      outcome: "failed",
+      endReason: "runtime_failed",
+      terminalResult: {
+        runId: "transcript-run",
+        outcome: "lost",
+        endedAt: 1_700_000_010_000,
+        runtimeUsage: { completeness: "incomplete", observations: [] },
+        runtimeVersion: null,
+      },
+    };
+
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore({ runs: [interview] }),
+      labRealtimeClient: null,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await flushPromises();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+
+    expect(root.textContent).toContain("Failed · Runtime failed · 1 turns");
+    expect(
+      requiredElement(root, '[data-testid="lab-terminal-outcome"]', HTMLElement).textContent,
+    ).toBe("Lost by Runtime");
+    expect(root.textContent).toContain("Runtime lost this Run's state");
+    expect(root.textContent).toContain("Whether it went live is unknown");
+    expect(root.textContent).not.toContain("Failed to start");
+  });
+
   it("shows Transcript load errors without leaving the React tab blank", async () => {
     const root = createPageRoot();
 

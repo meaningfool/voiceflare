@@ -32,7 +32,10 @@ export type LabReceipt = Readonly<{
   requestedMatches: boolean;
 }>;
 
-/** Lab's acknowledgement of a failed start's terminal result, which carries no transcript. */
+/**
+ * Lab's acknowledgement of a terminal result that carries no transcript: a failed start's, or a
+ * lost Run's.
+ */
 export type FailedStartAcknowledgement = Readonly<{ ok: true }>;
 
 /**
@@ -58,6 +61,6 @@ export type LabMethods = {
   reportReadiness: (callback: RuntimeReadinessCallback) => Answer<ApplicationStartupDisposition>;
   /** A transcript revision, as Runtime's version 2 snapshot callback. */
   recordTranscript: (callback: RuntimeTranscriptUpdatedCallback) => Answer<LabReceipt>;
-  /** The Run's terminal result, a failed start included. */
+  /** The Run's terminal result, a failed start and a lost Run included. */
   completeRun: (result: RuntimeTerminalResult) => Answer<LabReceipt | FailedStartAcknowledgement>;
 };

@@ -45,6 +45,13 @@ const failedToStart: RuntimeTerminalResult = {
   runtimeUsage: { completeness: "complete", observations: [] },
 };
 
+const lost: RuntimeTerminalResult = {
+  runId,
+  outcome: "lost",
+  endedAt: 5_000,
+  runtimeUsage: { completeness: "incomplete", observations: [] },
+};
+
 /** Which of Lab's methods Runtime called, and with what. */
 type Received = Readonly<{ method: string; body: unknown }>;
 
@@ -126,6 +133,25 @@ describe("D27 · one delivery attempt over the host's transport", () => {
         expect({ outcome, received }).toEqual({
           outcome: { outcome: "delivered", error: null },
           received: [{ method: "completeRun", body: failedToStart }],
+        });
+      }),
+  );
+
+  it.effect(
+    "D27 · D30 · a lost result goes alone as a failed start does: the plain acknowledgement delivers it, and a receipt is refused",
+    () =>
+      Effect.gen(function* () {
+        const acknowledged = transport(() => Effect.succeed({ ok: true }));
+        const receipted = transport(() => receipt("completed"));
+
+        expect({
+          acknowledged: yield* deliverResult(acknowledged.delivery, plan(lost, false), 4_000),
+          receipted: yield* deliverResult(receipted.delivery, plan(lost, false), 4_000),
+          received: acknowledged.received,
+        }).toEqual({
+          acknowledged: { outcome: "delivered", error: null },
+          receipted: { outcome: "permanent_refusal", error: "callback_completed" },
+          received: [{ method: "completeRun", body: lost }],
         });
       }),
   );

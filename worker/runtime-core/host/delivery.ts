@@ -4,10 +4,10 @@
  * the receipt rules of the delivery contract:
  *
  * - The transcript goes first, as the version 2 snapshot callback, then the result: the
- *   terminal result for a Run that went live, or the failed-start result, which carries no
- *   transcript. Both go to the Start's delivery target, to its `recordTranscript` and
- *   `completeRun` methods (`ApplicationCallbacks`, #1104): a Run with a target receives every
- *   delivery, and one without receives none. The attempt is bounded as a whole by one deadline,
+ *   terminal result for a Run that went live, or one that cannot vouch it did, failed-start or
+ *   lost, which carries no transcript. Both go to the Start's delivery target, to its
+ *   `recordTranscript` and `completeRun` methods (`ApplicationCallbacks`, #1104): a Run with a
+ *   target receives every delivery, and one without receives none. The attempt is bounded as a whole by one deadline,
  *   which bounds Runtime's wait: no deadline crosses an RPC call. The same frozen result always
  *   makes the same deliveries, so a receiver that already stored it answers that nothing changed.
  * - A receipt delivers when the receiver says it stored exactly that snapshot or result. A
@@ -78,8 +78,8 @@ const fromFields = (failure: typeof FailureFields.Type): TransportFailure => ({
 class CallbackTimedOut extends Data.TaggedError("CallbackTimedOut") {}
 
 /**
- * A receiver's acknowledgement: Lab's failed-start `{ ok: true }`, and nothing else, or a
- * version 2 receipt, whose snapshot holds nothing else either.
+ * A receiver's acknowledgement: Lab's `{ ok: true }` for a failed-start or lost result, and
+ * nothing else, or a version 2 receipt, whose snapshot holds nothing else either.
  */
 const decodeReceipt = Schema.decodeUnknownSync(
   Schema.Union([
@@ -113,7 +113,7 @@ function decodeCallbackReceipt(answer: unknown) {
 
 type Receipt = ReturnType<typeof decodeCallbackReceipt>;
 
-type CallbackKind = "transcript" | "result" | "failed_start";
+type CallbackKind = "transcript" | "result" | "not_live";
 
 export type CallbackOutcome =
   | Readonly<{ delivered: true }>
@@ -146,7 +146,9 @@ export function deliverResult(
       plan.target,
       "completeRun",
       plan.result,
-      plan.result.outcome === "failed_to_start" ? "failed_start" : "result",
+      plan.result.outcome === "failed_to_start" || plan.result.outcome === "lost"
+        ? "not_live"
+        : "result",
       "transcriptSnapshot" in plan.result ? plan.result.transcriptSnapshot : null,
       deadlineAt,
     );
@@ -254,7 +256,7 @@ function receiptOf(
 const storedStatuses = {
   transcript: ["stored", "idempotent"],
   result: ["completed", "idempotent"],
-  failed_start: [],
+  not_live: [],
 } as const satisfies Readonly<Record<CallbackKind, readonly string[]>>;
 
 function classify(
@@ -264,7 +266,7 @@ function classify(
 ): CallbackOutcome {
   if (!receipt.ok) return { delivered: false, error: "callback_invalid_ack", permanent: true };
 
-  if (kind === "failed_start")
+  if (kind === "not_live")
     return receipt.status === null
       ? { delivered: true }
       : { delivered: false, error: `callback_${receipt.status}`, permanent: true };

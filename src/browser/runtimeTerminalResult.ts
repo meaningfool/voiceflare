@@ -76,13 +76,28 @@ const runId = Schema.Trim.check(Schema.isNonEmpty());
 
 const terminalTimeSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const failedToStartResultSchema = Schema.Struct({
-  runId,
-  outcome: Schema.Literal("failed_to_start"),
-  endedAt: terminalTimeSchema,
-  runtimeUsage: runtimeUsageAggregateSchema,
-  runtimeVersion: runtimeVersionSchema,
-});
+/**
+ * A result that cannot vouch that the Run went live, under its outcome: it carries no live field.
+ * A decoded result keeps this order of fields.
+ */
+const notLiveResultSchema = <const Outcome extends string>(outcome: Outcome) =>
+  Schema.Struct({
+    runId,
+    outcome: Schema.Literal(outcome),
+    endedAt: terminalTimeSchema,
+    runtimeUsage: runtimeUsageAggregateSchema,
+    runtimeVersion: runtimeVersionSchema,
+  });
+
+/** A Run that never went live. */
+const failedToStartResultSchema = notLiveResultSchema("failed_to_start");
+
+/**
+ * A Run whose stored state Runtime lost after the Run got its provider call: whether it went live,
+ * and what was said, are unknown. It ended when Runtime stored the loss, and its usage is
+ * incomplete.
+ */
+const lostResultSchema = notLiveResultSchema("lost");
 
 const transcriptItemRole = Schema.Literals(["participant", "conversationAgent"]);
 
@@ -193,6 +208,7 @@ const completedResultSchema = Schema.Struct({
 
 export const runtimeTerminalResultSchema = Schema.Union([
   failedToStartResultSchema,
+  lostResultSchema,
   interruptedResultSchema,
   completedResultSchema,
 ]);

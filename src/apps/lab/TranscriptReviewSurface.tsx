@@ -23,12 +23,21 @@ import { Separator } from "@/apps/lab/components/ui/separator";
 import { cn } from "@/apps/lab/lib/utils";
 import { formatOutputUsage, getOutputUsageSummary, getTurnOutputTokens } from "./lib/outputUsage";
 import type { LabRunDetail, LabRunEndReason, LabRunListItem } from "./data/labRunStore";
+import type { RuntimeTerminalResult } from "../../browser/runtimeTerminalResult";
 import {
   getInterviewTiming,
   getOrderedTranscriptTurns,
   type TranscriptRoleLabels,
   type TranscriptTurn as TranscriptTurnWords,
 } from "../../shared/browser/transcript";
+
+/** How transcript review names each outcome a Runtime result can deliver. */
+const runtimeOutcomeLabels: Readonly<Record<RuntimeTerminalResult["outcome"], string>> = {
+  failed_to_start: "Failed to start",
+  lost: "Lost by Runtime",
+  interrupted: "Interrupted",
+  completed: "Completed",
+};
 
 const transcriptRoleLabels: TranscriptRoleLabels = {
   participant: "Participant",
@@ -281,11 +290,7 @@ function TranscriptDetail({
               data-testid="lab-terminal-outcome"
               data-runtime-outcome={selectedInterview.terminalResult.outcome}
             >
-              {selectedInterview.terminalResult.outcome === "failed_to_start"
-                ? "Failed to start"
-                : selectedInterview.terminalResult.outcome === "interrupted"
-                  ? "Interrupted"
-                  : "Completed"}
+              {runtimeOutcomeLabels[selectedInterview.terminalResult.outcome]}
             </dd>
           </div>
         )}
@@ -296,6 +301,18 @@ function TranscriptDetail({
           />
         ) : null}
       </dl>
+
+      {selectedInterview.terminalResult?.outcome === "lost" ? (
+        <Alert>
+          <CircleAlertIcon aria-hidden="true" />
+          <AlertTitle>Runtime lost this Run's state</AlertTitle>
+          <AlertDescription>
+            Runtime lost the Run's stored state after the Run got its call. Whether it went live is
+            unknown, and so is what was said: the transcript holds only the turns Lab received
+            before.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <section className="output-usage-summary" aria-label="Response output usage">
         <h4>Response output usage</h4>

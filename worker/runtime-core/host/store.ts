@@ -12,7 +12,8 @@
  * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
  * host ends that Run as `runtime_failed` (D14, D21). The Start and the call each decode on their
  * own: a row that does not decode costs neither of them, so the Run's call is still hung up and
- * its delivery target still told of its end.
+ * its delivery target still told of its end. Whether a call row is stored at all, decodable or
+ * not, tells whether the Run got its provider call, and so whether it may have gone live.
  *
  * Piece: host
  * Implements: R2, R12, D13, D15, D30
@@ -68,8 +69,16 @@ export type Loaded =
       undecodable: Undecodable;
       start: StoredStart | null;
       call: StoredCall | null;
+      /** Whether a call row is stored, decodable or not: the Run got its provider call. */
+      callStored: boolean;
     }>
-  | Readonly<{ kind: "failed"; failure: StoredFailure; start: StoredStart | null }>;
+  | Readonly<{
+      kind: "failed";
+      failure: StoredFailure;
+      start: StoredStart | null;
+      /** Whether a call row is stored, decodable or not: the Run got its provider call. */
+      callStored: boolean;
+    }>;
 
 /** What the store saved for the Run so far: its writes, their bytes and the largest. */
 type SaveTally = Readonly<{ saves: number; bytes: number; largest: number }>;
@@ -176,16 +185,6 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       }
     }
 
-    const optional = <Owned>(
-      kind: StoredKind,
-      table: string,
-      decode: (raw: unknown) => Owned,
-    ): Owned | null => {
-      const row = single(table);
-
-      return row === null ? null : decoded(kind, row, decode);
-    };
-
     return RunStore.of({
       load() {
         const failureRow = single("interview_failure");
@@ -197,18 +196,24 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           startRow === null ? null : decoded("start", startRow, decodeStoredStart),
         );
 
-        const call = read(() => optional("call", "interview_call", decodeStoredCall));
+        const callRow = single("interview_call");
+        const callStored = callRow !== null;
+
+        const call = read(() =>
+          callRow === null ? null : decoded("call", callRow, decodeStoredCall),
+        );
 
         if (failureRow !== null) {
           const failure = read(() => decoded("failure", failureRow, decodeStoredFailure));
 
           return failure.undecodable === null
-            ? { kind: "failed", failure: failure.value, start: start.value }
+            ? { kind: "failed", failure: failure.value, start: start.value, callStored }
             : {
                 kind: "undecodable",
                 undecodable: failure.undecodable,
                 start: start.value,
                 call: call.value,
+                callStored,
               };
         }
 
@@ -218,6 +223,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
             undecodable: start.undecodable,
             start: null,
             call: call.value,
+            callStored,
           };
 
         const kept = start.value;
@@ -228,10 +234,17 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
             undecodable: { kind: "start", version: "unknown", reason: "missing" },
             start: null,
             call: call.value,
+            callStored,
           };
 
         if (call.undecodable !== null)
-          return { kind: "undecodable", undecodable: call.undecodable, start: kept, call: null };
+          return {
+            kind: "undecodable",
+            undecodable: call.undecodable,
+            start: kept,
+            call: null,
+            callStored,
+          };
 
         const stored = read(() => {
           const lifecycleRow = single("interview_lifecycle");
@@ -253,6 +266,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
             undecodable: stored.undecodable,
             start: kept,
             call: call.value,
+            callStored,
           };
         const { lifecycle, record, changes } = stored.value;
 
