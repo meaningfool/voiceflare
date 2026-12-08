@@ -832,7 +832,7 @@ describe("E1 · Realtime · endings through the host", () => {
 
     // Besides the creation and each pass that wrote, Realtime keeps the call OpenAI named and the
     // answered Start, one save each.
-    const kept = [await row("interview_call"), await row("interview_start")];
+    const kept = [await row("run_call"), await row("run_start")];
 
     // The opening's reply is the first procedure, the closing the second.
     const closingCommands = (await evidence(runId)).commands.filter((command) =>
@@ -886,7 +886,7 @@ async function rewriteRows(runId: string, table: string, rewrite: (row: string) 
 
 /** When the Run's stored failure says it ended. */
 async function storedFailureAt(runId: string) {
-  const [row] = await rows(runId, "interview_failure");
+  const [row] = await rows(runId, "run_failure");
 
   return loose({ value: loose({ at: Schema.Number }) }).pipe(read)(JSON.parse(row ?? "null")).value
     .at;
@@ -1288,9 +1288,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_lifecycle", (row) =>
-      row.replace('"version":9', '"version":99'),
-    );
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":9', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1318,7 +1316,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    for (const table of ["interview_start", "interview_lifecycle"])
+    for (const table of ["run_start", "run_lifecycle"])
       await rewriteRows(runId, table, (row) => row.replace('"version":9', '"version":8'));
 
     await probe(runId, "evict");
@@ -1343,7 +1341,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-sealed";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_start", () => "{");
+    await rewriteRows(runId, "run_start", () => "{");
     await probe(runId, "evict");
 
     for (const life of ["first", "after a restart"]) {
@@ -1367,9 +1365,9 @@ describe("E6 · Realtime · restarts and storage", () => {
         },
       });
       expect({
-        fence: await rows(runId, "interview_fence"),
-        start: await rows(runId, "interview_start"),
-        failures: (await rows(runId, "interview_failure")).length,
+        fence: await rows(runId, "run_fence"),
+        start: await rows(runId, "run_start"),
+        failures: (await rows(runId, "run_failure")).length,
         calls: (await evidence(runId)).calls.length,
       }).toEqual({ fence: [], start: ["{"], failures: 1, calls: 1 });
       await probe(runId, "evict");
@@ -1380,7 +1378,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-failed-retry";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_lifecycle", () => "{");
+    await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "receiver?answers=unavailable");
     await probe(runId, "evict");
 
@@ -1432,6 +1430,158 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(passes.filter((pass) => pass.wrote === true).length).toBe(
       (await evidence(runId)).writes.length,
     );
+  }, 15_000);
+});
+
+/** The store's tables, by their names now. */
+const runTables = [
+  "run_call",
+  "run_failure",
+  "run_fence",
+  "run_lifecycle",
+  "run_record",
+  "run_start",
+];
+
+/** Every row of each of the store's tables the Run's object holds, by table, as stored. */
+async function storedTables(runId: string) {
+  return Schema.Record(Schema.String, Schema.Array(Schema.Struct({ row: Schema.String }))).pipe(
+    read,
+  )(await (await probe(runId, "tables")).json());
+}
+
+/**
+ * The Run's object holds its tables under their names before #76, and leaves memory: what the
+ * probe that renamed them answered.
+ */
+async function asBeforeTheRename(runId: string) {
+  const renamed: unknown = await (await probe(runId, "former-tables")).json();
+  await evict(runId);
+
+  return renamed;
+}
+
+/** The words of the last transcript delivered among `deliveries`. */
+function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"]) {
+  return deliveries
+    .filter(({ callback }) => callback === "recordTranscript")
+    .map(
+      ({ body }) =>
+        Schema.Struct({
+          snapshot: Schema.Struct({
+            transcript: Schema.Struct({
+              turns: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
+            }),
+          }),
+        }).pipe(read)(body).snapshot.transcript.turns,
+    )
+    .at(-1);
+}
+
+describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
+  it("#76 · E6 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
+    const runId = "host-former-tables";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    openai.reply(openai.latest(), "<opening>");
+    await openai.settle();
+    openai.turn("item-1", "<answer>");
+    await openai.settle();
+
+    const kept = await storedTables(runId);
+    const delivered = (await evidence(runId)).deliveries.length;
+
+    // Created fresh, the object holds the store's tables under their names now, and no other.
+    expect(Object.keys(kept).toSorted()).toEqual(runTables);
+    expect(await asBeforeTheRename(runId)).toEqual({ ok: true });
+    await setClock(runId, now + 1_000);
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_former_tables"]);
+
+    const woken = await storedTables(runId);
+
+    expect({
+      tables: Object.keys(woken).toSorted(),
+      start: woken.run_start,
+      call: woken.run_call,
+      record: woken.run_record?.slice(0, kept.run_record?.length),
+      failure: woken.run_failure,
+      fence: woken.run_fence,
+    }).toEqual({
+      tables: runTables,
+      start: kept.run_start,
+      call: kept.run_call,
+      record: kept.run_record,
+      failure: [],
+      fence: [],
+    });
+    // The Lifecycle read back live, so the wake is the restart's and nothing was undecodable.
+    expect(
+      (await diagnostics(runId)).flatMap(({ type, payload }) =>
+        ["run.restarted", "run.stored_state_undecodable"].includes(type)
+          ? [{ type, phase: payload.phase }]
+          : [],
+      ),
+    ).toEqual([{ type: "run.restarted", phase: "live" }]);
+    // The Record read back: the transcript delivered after the restart holds the words before it.
+    await expect
+      .poll(async () => lastTranscript((await evidence(runId)).deliveries.slice(delivered)))
+      .toEqual([
+        { role: "conversationAgent", text: "<opening>" },
+        { role: "participant", text: "<answer>" },
+      ]);
+  }, 15_000);
+
+  it("#76 · D30 · Realtime · an object created before the rename keeps its failure and its fence: the failed Run still answers as failed, and the fenced run id is still refused", async () => {
+    const sealed = "host-former-sealed";
+    await setClock(sealed, now);
+    await goLive(sealed, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(sealed, "run_start", () => "{");
+    await probe(sealed, "evict");
+    expect(await state(sealed)).toMatchObject({ completion: { outcome: "failed" } });
+
+    const fenced = "host-former-fenced";
+    await setClock(fenced, now);
+    expect(await answer(runtime.stopFailedStart(fenced))).toMatchObject({
+      value: { acceptance: "not_accepted" },
+    });
+
+    const kept = { sealed: await storedTables(sealed), fenced: await storedTables(fenced) };
+
+    expect([await asBeforeTheRename(sealed), await asBeforeTheRename(fenced)]).toEqual([
+      { ok: true },
+      { ok: true },
+    ]);
+
+    const restarted = {
+      sealed: await answer(
+        runtime.startLabRun(startBody(sealed, providerLedSelection, withoutFarewellInput())),
+      ),
+      fenced: await answer(
+        runtime.startLabRun(startBody(fenced, providerLedSelection, withoutFarewellInput())),
+      ),
+    };
+
+    expect({
+      sealed: { state: await state(sealed), start: restarted.sealed },
+      fenced: restarted.fenced,
+    }).toMatchObject({
+      sealed: {
+        state: { phase: "ended", completion: { outcome: "failed", endReason: "runtime_failed" } },
+        start: { refused: { acceptance: "accepted", error: "runtime_controller_run_failed" } },
+      },
+      fenced: { refused: { acceptance: "not_accepted", error: "runtime_start_not_accepted" } },
+    });
+    expect({ sealed: await storedTables(sealed), fenced: await storedTables(fenced) }).toEqual(
+      kept,
+    );
+    expect((await evidence(fenced)).calls).toEqual([]);
   }, 15_000);
 });
 
@@ -1755,7 +1905,7 @@ const storedLifecycleSchema = Schema.Struct({
 /** The Lifecycle as the host stored it. */
 async function storedLifecycle(runId: string) {
   const [row] = Schema.Array(Schema.Struct({ row: Schema.String })).pipe(read)(
-    await (await probe(runId, "row?table=interview_lifecycle")).json(),
+    await (await probe(runId, "row?table=run_lifecycle")).json(),
   );
 
   return storedLifecycleSchema.pipe(read)(JSON.parse(row?.row ?? "null")).value;
@@ -2926,7 +3076,7 @@ async function evict(runId: string) {
 
 /** The Run's state tables, row for row. */
 async function stateTables(runId: string) {
-  const tables = ["interview_start", "interview_lifecycle", "interview_record", "interview_call"];
+  const tables = ["run_start", "run_lifecycle", "run_record", "run_call"];
 
   return Promise.all(
     tables.map(async (table) => ({

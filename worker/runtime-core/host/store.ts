@@ -1,9 +1,13 @@
 /**
  * The Run's storage, in the Durable Object's SQLite: one row for the accepted Start, one small
  * row for the Lifecycle (its phase, its timers and the execution handle), and each Record change
- * a pass filed appended as its own row, so the cost of a pass does not grow with the interview
+ * a pass filed appended as its own row, so the cost of a pass does not grow with the conversation
  * (D13). A pass that changed stored state writes one transaction holding only what changed
  * (R2, D15). The Record is rebuilt after a restart by replaying its changes on an empty Record.
+ *
+ * The tables are named for the Run (`run_*`). An object created before #76 holds them under their
+ * former names, which the store renames in place when it opens, before it reads anything: the
+ * object keeps its Run, and never looks empty with a Run stored.
  *
  * The store counts what it saves for the Run: each transaction or statement that writes, and the
  * bytes of the rows it holds, so the Run's summary can report its cost (D13).
@@ -22,7 +26,7 @@ import { Context, Effect, Layer } from "effect";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import { createRecord, recordStep, type RecordInput } from "../record/record.ts";
 import type { Stored } from "../run/pass.ts";
-import { HostPlatform } from "./services.ts";
+import { HostPlatform, type HostState } from "./services.ts";
 import {
   claimedVersion,
   decodeStoredCall,
@@ -100,13 +104,50 @@ export type RunStoreService = Readonly<{
 }>;
 
 const schema = [
-  "CREATE TABLE IF NOT EXISTS interview_start (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS interview_lifecycle (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS interview_record (seq INTEGER PRIMARY KEY AUTOINCREMENT, row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS interview_call (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS interview_failure (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS interview_fence (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_start (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_lifecycle (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_record (seq INTEGER PRIMARY KEY AUTOINCREMENT, row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_call (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_failure (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS run_fence (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
 ];
+
+/**
+ * Each table by the name it had before #76, and its name now. An object created before then holds
+ * its Run under the former names, which the store renames when it opens (`openTables`).
+ */
+const formerNames = [
+  ["interview_start", "run_start"],
+  ["interview_lifecycle", "run_lifecycle"],
+  ["interview_record", "run_record"],
+  ["interview_call", "run_call"],
+  ["interview_failure", "run_failure"],
+  ["interview_fence", "run_fence"],
+] as const;
+
+/**
+ * Opens the Run's tables in one synchronous transaction, so an object never holds half of each
+ * layout. Each table the object holds under its former name, while it holds none under its name
+ * now, is renamed in place: its rows stay as they were stored, never rewritten, and are read
+ * through their codecs as any other (invariant 5). Then each table the object lacks is created,
+ * empty.
+ */
+function openTables(storage: HostState["storage"]) {
+  storage.transactionSync(() => {
+    const held = new Set(
+      storage.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .toArray()
+        .map(({ name }) => name),
+    );
+
+    for (const [former, table] of formerNames)
+      if (held.has(former) && !held.has(table))
+        storage.sql.exec(`ALTER TABLE ${former} RENAME TO ${table}`);
+
+    for (const statement of schema) storage.sql.exec(statement);
+  });
+}
 
 /**
  * A stored row's text. Each table keeps its rows as `row TEXT NOT NULL`, which the store writes as
@@ -133,11 +174,11 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     const { ctx } = yield* HostPlatform;
     const storage = ctx.storage;
 
-    for (const statement of schema) storage.sql.exec(statement);
+    openTables(storage);
 
     const rows = (table: string): readonly string[] =>
       storage.sql
-        .exec(`SELECT row FROM ${table} ORDER BY ${table === "interview_record" ? "seq" : "id"}`)
+        .exec(`SELECT row FROM ${table} ORDER BY ${table === "run_record" ? "seq" : "id"}`)
         .toArray()
         .map(({ row }) => storedText(row));
 
@@ -188,8 +229,8 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
 
     return RunStore.of({
       load() {
-        const failureRow = single("interview_failure");
-        const startRow = single("interview_start");
+        const failureRow = single("run_failure");
+        const startRow = single("run_start");
 
         if (failureRow === null && startRow === null) return { kind: "empty" };
         // Each decodes on its own, so a row that does not decode costs neither of them.
@@ -197,7 +238,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           startRow === null ? null : decoded("start", startRow, decodeStoredStart),
         );
 
-        const call = read(() => optional("call", "interview_call", decodeStoredCall));
+        const call = read(() => optional("call", "run_call", decodeStoredCall));
 
         if (failureRow !== null) {
           const failure = read(() => decoded("failure", failureRow, decodeStoredFailure));
@@ -234,13 +275,13 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           return { kind: "undecodable", undecodable: call.undecodable, start: kept, call: null };
 
         const stored = read(() => {
-          const lifecycleRow = single("interview_lifecycle");
+          const lifecycleRow = single("run_lifecycle");
 
           if (lifecycleRow === null)
             throw new RowUndecodable({ kind: "lifecycle", version: "unknown", reason: "missing" });
           const lifecycle = decoded("lifecycle", lifecycleRow, decodeStoredLifecycle);
 
-          const changes = rows("interview_record").map((row) =>
+          const changes = rows("run_record").map((row) =>
             decoded("record_change", row, decodeStoredRecordChange),
           );
 
@@ -268,11 +309,10 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         const rowsWritten = [encodeStart(start), encodeLifecycle(stored.lifecycle)];
         const change = recordChange === null ? null : encodeRecordChange(recordChange);
         storage.transactionSync(() => {
-          put("interview_start", rowsWritten[0] ?? "");
-          put("interview_lifecycle", rowsWritten[1] ?? "");
+          put("run_start", rowsWritten[0] ?? "");
+          put("run_lifecycle", rowsWritten[1] ?? "");
 
-          if (change !== null)
-            storage.sql.exec("INSERT INTO interview_record (row) VALUES (?)", change);
+          if (change !== null) storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
         });
 
         return counted(
@@ -283,31 +323,30 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         const lifecycle = write.lifecycle === null ? null : encodeLifecycle(write.lifecycle);
         const change = write.recordChange === null ? null : encodeRecordChange(write.recordChange);
         storage.transactionSync(() => {
-          if (lifecycle !== null) put("interview_lifecycle", lifecycle);
+          if (lifecycle !== null) put("run_lifecycle", lifecycle);
 
-          if (change !== null)
-            storage.sql.exec("INSERT INTO interview_record (row) VALUES (?)", change);
+          if (change !== null) storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
         });
 
         return counted((lifecycle?.length ?? 0) + (change?.length ?? 0));
       },
       keepStart(start) {
-        keep("interview_start", encodeStart(start));
+        keep("run_start", encodeStart(start));
       },
       keepCall(call) {
-        keep("interview_call", encodeCall(call));
+        keep("run_call", encodeCall(call));
       },
       keepFailure(failure) {
-        keep("interview_failure", encodeFailure(failure));
+        keep("run_failure", encodeFailure(failure));
       },
       keepFence(fence) {
         // The first fence stays: the first run id fenced is kept.
         const row = encodeFence(fence);
-        storage.sql.exec("INSERT OR IGNORE INTO interview_fence (id, row) VALUES (1, ?)", row);
+        storage.sql.exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row);
         counted(row.length);
       },
       fenced() {
-        return single("interview_fence") !== null;
+        return single("run_fence") !== null;
       },
       saved: () => tally,
     });

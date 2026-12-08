@@ -457,6 +457,32 @@ export class TestHost extends InterviewHost<HostTestEnvironment> {
 
         return Response.json(this.ctx.storage.sql.exec(`SELECT row FROM ${table}`).toArray());
       }
+      case "/probe/tables": {
+        // Every row of each of the store's tables the object holds, by table, as stored, under
+        // the tables' names now and their former ones.
+        const tables = this.ctx.storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'run_%' OR name LIKE 'interview_%')",
+          )
+          .toArray()
+          .flatMap(({ name }) => (typeof name === "string" ? [name] : []));
+
+        return Response.json(
+          Object.fromEntries(
+            tables.map((table) => [
+              table,
+              this.ctx.storage.sql.exec(`SELECT row FROM ${table} ORDER BY rowid`).toArray(),
+            ]),
+          ),
+        );
+      }
+      case "/probe/former-tables":
+        // The store's tables move back under the names they had before #76, as an object created
+        // then holds them. The test evicts the object next, before it writes again.
+        for (const table of ["start", "lifecycle", "record", "call", "failure", "fence"])
+          this.ctx.storage.sql.exec(`ALTER TABLE run_${table} RENAME TO interview_${table}`);
+
+        return Response.json({ ok: true });
       case "/probe/log": {
         // The diagnostic log, read as a person reads it through Cloudflare's query.
         const present =
