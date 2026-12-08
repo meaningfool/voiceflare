@@ -944,7 +944,7 @@ function attemptDelivery<M>(
  * (cancelling the reply, stopping output) is settled as uncertain, which leaves no warning, and
  * the rest (settling the last answer, discarding later input, releasing) goes
  * again as the next attempt, for the fresh Performer to answer from what the handle keeps (R12).
- * After the end, the frozen result is delivered again.
+ * After the end, the frozen result is delivered again when its retry timer falls due.
  */
 function restarted<M>(state: LifecycleState, context: LifecycleContext): LifecycleOutput<M> {
   switch (state.phase) {
@@ -976,10 +976,10 @@ function restarted<M>(state: LifecycleState, context: LifecycleContext): Lifecyc
     }
 
     case "ended":
-      // An attempt in flight was lost with the Runtime; a retry already set keeps its time.
-      return isArmed(state, "DeliveryRetry") || state.delivery === null
-        ? unchanged(state)
-        : attemptDelivery(state, state.delivery.attempts + 1, context);
+      // An attempt in flight was lost with the Runtime. A result still to deliver always has its
+      // `DeliveryRetry` timer armed, which sends it again at the time it set; one that settled has
+      // nothing left to send.
+      return unchanged(state);
     case "closing":
     case "delivered":
     case "live":
