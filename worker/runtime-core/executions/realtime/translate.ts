@@ -89,6 +89,7 @@ import {
   outputOf,
   outputOfItem,
   outputOfResponse,
+  pendingOfEvent,
   withOutput,
   type PendingOperation,
   type RealtimeOutput,
@@ -799,10 +800,12 @@ function sideLost(state: RealtimeState): Translated {
 
 /**
  * A command the side driver could not send: the Ending operation it carried is uncertain, and a
- * running procedure that cannot reach OpenAI has failed.
+ * running procedure that cannot reach OpenAI has failed. Settling the last answer with no speech
+ * buffered sends only its session update, which stops automatic turns: that update going unsent
+ * answers the settlement, whose awaited transcript only the side connection could carry.
  */
 function sideUnavailable(state: RealtimeState, eventId: string): Translated {
-  const operation = state.pending.find((pending) => pending.directiveId === eventId);
+  const operation = pendingOfEvent(state, eventId);
 
   if (operation !== undefined) return [state, [uncertainOutcome(state, operation)]];
 

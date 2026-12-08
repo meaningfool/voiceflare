@@ -2,8 +2,8 @@
  * What the host stores for a Run, as versioned Effect Schema codecs (D30): the accepted Start, the Lifecycle with its timers and the execution handle (R12,
  * D26), each Record change a pass filed (D13), and the identity of a call created before the
  * execution connected. Each stored shape carries its version; a decoder accepts only the current
- * one, and refuses a property the shape does not declare, since Effect Schema would otherwise
- * strip it. Storage is a trust boundary: every raw row is decoded through its codec, and a
+ * one, which for a call is its own (`callVersion`), and refuses a property the shape does not
+ * declare, since Effect Schema would otherwise strip it. Storage is a trust boundary: every raw row is decoded through its codec, and a
  * row that does not decode is reported with its shape, its version and the reason, never
  * repaired.
  *
@@ -26,7 +26,8 @@ import { LifecycleTimer } from "../lifecycle/timers.ts";
 import type { RecordInput } from "../record/record.ts";
 
 /**
- * The version every stored shape is written at; a decoder accepts only this one. Version 2 adds
+ * The version every stored shape but the call is written at; a decoder accepts only this one.
+ * Version 2 adds
  * the Lifecycle's live and ending times (D12) and the Start's delivery callbacks (D27); version 3
  * adds the Record's facts for an output's first words and for a restart; version 4 adds whether
  * the Lifecycle's end interrupts the interview (D12, #1154); version 5 adds the Start's
@@ -39,6 +40,14 @@ import type { RecordInput } from "../record/record.ts";
  * `interviewer_words` and `interviewer_text` to `agent_words` and `agent_text`.
  */
 const storedVersion = 9;
+
+/**
+ * The version a stored call is written at, its own rather than `storedVersion`: a deploy that
+ * moves the other shapes to a new version leaves the call decodable, so a Run whose other rows no
+ * longer decode still hangs up its call (invariant 4). It is 9, the version calls were written at
+ * when it became their own, and changes only when the call's own shape does.
+ */
+const callVersion = 9;
 
 const EndReason = Schema.Literals(runtimeEndReasons);
 const Outcome = Schema.Literals(runtimeTerminalOutcomes);
@@ -262,12 +271,16 @@ const Failure = Schema.Struct({
   at: Schema.Number,
 });
 
-/** Each stored kind: its name, its version and its content. */
-function versioned<const Name extends string, S extends Schema.Top>(name: Name, content: S) {
+/** Each stored kind: its name, its version, `storedVersion` unless it has its own, and its content. */
+function versioned<const Name extends string, S extends Schema.Top>(
+  name: Name,
+  content: S,
+  version = storedVersion,
+) {
   return Schema.fromJsonString(
     Schema.Struct({
       kind: Schema.Literal(name),
-      version: Schema.Literal(storedVersion),
+      version: Schema.Literal(version),
       value: content,
     }),
   );
@@ -276,7 +289,7 @@ function versioned<const Name extends string, S extends Schema.Top>(name: Name, 
 const StoredLifecycle = versioned("lifecycle", Lifecycle);
 const StoredRecordChange = versioned("record_change", RecordChange);
 const StoredStart = versioned("start", Start);
-const StoredCall = versioned("call", Call);
+const StoredCall = versioned("call", Call, callVersion);
 const StoredFailure = versioned("failure", Failure);
 const StoredFence = versioned("fence", Fence);
 
@@ -334,7 +347,7 @@ export const encodeStart = (value: StoredStart): string =>
   Schema.encodeSync(StoredStart)({ kind: "start", version: storedVersion, value });
 
 export const encodeCall = (value: StoredCall): string =>
-  Schema.encodeSync(StoredCall)({ kind: "call", version: storedVersion, value });
+  Schema.encodeSync(StoredCall)({ kind: "call", version: callVersion, value });
 
 export const encodeFailure = (value: StoredFailure): string =>
   Schema.encodeSync(StoredFailure)({ kind: "failure", version: storedVersion, value });

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { normalizeProviderRealtimeEvent, parseRealtimeEvent } from "./providerEvents.ts";
 
+/** A side connection's text message as the host observes it: decoded once, then normalized. */
+const observed = (text: string) => normalizeProviderRealtimeEvent(parseRealtimeEvent(text));
+
 describe("provider event ingress", () => {
   describe("wire ingress", () => {
     it("retains malformed, unsupported, and binary message behavior", () => {
-      expect(normalizeProviderRealtimeEvent("{not-json")).toMatchObject({
+      expect(observed("{not-json")).toMatchObject({
         type: "unparseable_text",
         toolInvocations: [],
         error: null,
@@ -45,7 +48,7 @@ describe("provider event ingress", () => {
         name: "finish",
       },
     ])("keeps malformed consumer fields out of normalized owned values (%o)", (event) => {
-      const normalized = normalizeProviderRealtimeEvent(JSON.stringify(event));
+      const normalized = observed(JSON.stringify(event));
       expect(normalized.type).toBe(typeof event.type === "string" ? event.type : "unknown");
       expect(normalized.toolInvocations).toEqual(
         typeof event.type === "string" && event.type === "response.function_call_arguments.done"
@@ -74,7 +77,7 @@ describe("provider event ingress", () => {
         ',"__proto__":{"item_id":"inherited"}}',
       );
 
-      const normalized = normalizeProviderRealtimeEvent(wire);
+      const normalized = observed(wire);
       expect(normalized.toolInvocations).toEqual([
         {
           type: "response.function_call_arguments.done",
@@ -87,21 +90,20 @@ describe("provider event ingress", () => {
       expect(normalized.runtimeEventPayload).toHaveProperty("itemId", undefined);
       // The event's own identity is kept.
       expect(
-        normalizeProviderRealtimeEvent(JSON.stringify({ ...event, item_id: "own" }))
-          .runtimeEventPayload,
+        observed(JSON.stringify({ ...event, item_id: "own" })).runtimeEventPayload,
       ).toHaveProperty("itemId", "own");
     });
   });
 
   it("omits absent optional provider error fields", () => {
-    expect(normalizeProviderRealtimeEvent(JSON.stringify({ type: "error" })).error).toEqual({
+    expect(observed(JSON.stringify({ type: "error" })).error).toEqual({
       message: "OpenAI sideband provider error observed.",
       reportAsDegradation: true,
     });
   });
 
   it("preserves serialized provider event field order", () => {
-    const { diagnosticSummary } = normalizeProviderRealtimeEvent(
+    const { diagnosticSummary } = observed(
       JSON.stringify({
         type: "response.function_call_arguments.done",
         response_id: "response_1",
@@ -118,8 +120,7 @@ describe("provider event ingress", () => {
 describe("provider tool calls and errors", () => {
   it("reads a finished response's function calls in order, with the ids it gives", () => {
     const toolInvocations = (response: string) =>
-      normalizeProviderRealtimeEvent(`{"type":"response.done","response":${response}}`)
-        .toolInvocations;
+      observed(`{"type":"response.done","response":${response}}`).toolInvocations;
 
     expect(
       toolInvocations(
@@ -148,12 +149,12 @@ describe("provider tool calls and errors", () => {
         error: { code, event_id: "command", message: "Nothing to do", unrelated: "private" },
       });
 
-      expect(normalizeProviderRealtimeEvent(data).error).toEqual({
+      expect(observed(data).error).toEqual({
         code,
         message: "Nothing to do",
         reportAsDegradation: false,
       });
-      expect(normalizeProviderRealtimeEvent(data).diagnosticSummary.error).toEqual({
+      expect(observed(data).diagnosticSummary.error).toEqual({
         code,
         message: "Nothing to do",
         event_id: "command",
@@ -166,7 +167,7 @@ describe("provider tool calls and errors", () => {
     (code) => {
       const data = JSON.stringify({ type: "error", error: { code, event_id: "command" } });
 
-      expect(normalizeProviderRealtimeEvent(data).error?.reportAsDegradation).toBe(true);
+      expect(observed(data).error?.reportAsDegradation).toBe(true);
     },
   );
 
@@ -177,8 +178,8 @@ describe("provider tool calls and errors", () => {
       error: { code: "input_audio_buffer_commit_empty", event_id: "command" },
     });
 
-    expect(normalizeProviderRealtimeEvent(data).error).toBeNull();
-    expect(normalizeProviderRealtimeEvent(data).diagnosticSummary.error).toEqual({
+    expect(observed(data).error).toBeNull();
+    expect(observed(data).diagnosticSummary.error).toEqual({
       code: "input_audio_buffer_commit_empty",
       event_id: "command",
     });

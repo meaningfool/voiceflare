@@ -9,7 +9,8 @@
  * given as unavailable; the call is still hung up. Replies record the instructions and tools they started
  * from. A test can also have it do what OpenAI does on its own: add a reply's audio item to its
  * response, end a reply without completing it, fail a transcription, and cut the reply playing
- * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10).
+ * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10), and
+ * answer hang-ups as refused, unknown or timed out.
  * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
@@ -179,6 +180,20 @@ type FakeReply = {
  */
 export type ProviderCut = "cleared_and_truncated" | "cleared_unnamed" | "truncated";
 
+/**
+ * How OpenAI's call answers a hang-up, as the call driver reports it (`hangUpCall`): hung up,
+ * refused, answered in a way that leaves it unknown, or not answered before the hang-up's
+ * timeout.
+ */
+export type HangupAnswer = "ok" | "failed" | "uncertain" | "timed_out";
+
+const hangupAnswers: Readonly<Record<HangupAnswer, readonly RealtimeRaw[]>> = {
+  ok: recorded.hungUp("ok", false),
+  failed: recorded.hungUp("failed", false),
+  uncertain: recorded.hungUp("uncertain", false),
+  timed_out: recorded.hungUp("uncertain", true),
+};
+
 export interface OpenAiFake {
   /** Answers each command sent since the last answer, in order: one round. */
   answer(): void;
@@ -191,6 +206,8 @@ export interface OpenAiFake {
   startSpeaking(words?: string | null): string;
   /** OpenAI refuses the next commit with this error code. */
   refuseCommit(code: string): void;
+  /** OpenAI's call answers every hang-up from now on this way; each hangs up by default. */
+  answerHangUps(answer: HangupAnswer): void;
   /**
    * Audio reaches the input buffer with no speech reported, as while turn detection is off: the
    * next commit with no speech buffered creates an item from it instead of being refused as empty,
@@ -268,6 +285,7 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
   let buffered: Readonly<{ itemId: string; words: string | null }> | null = null;
   let withoutSpeech: Readonly<{ itemId: string; words: null }> | null = null;
   let commitRefusal: string | null = null;
+  let hangupAnswer: HangupAnswer = "ok";
   const replies: FakeReply[] = [];
   const unanswered = new Set<string>();
   const deleted: string[] = [];
@@ -303,7 +321,7 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
         turnsOn = command.session.turnDetection !== null;
         automatic = command.session.turnDetection?.create_response ?? false;
         interrupting = command.session.turnDetection?.interrupt_response ?? false;
-      } else feed(sim, recorded.hungUp());
+      } else feed(sim, hangupAnswers[hangupAnswer]);
 
       return;
     }
@@ -420,6 +438,9 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
     },
     refuseCommit(code) {
       commitRefusal = code;
+    },
+    answerHangUps(answer) {
+      hangupAnswer = answer;
     },
     bufferWithoutSpeech() {
       items += 1;
