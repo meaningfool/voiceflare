@@ -9,6 +9,7 @@ import type { LabInterviewSession } from "../interviewClient";
 import type { LabRealtimeClientStartRequest } from "./labRealtimeClient";
 import { RealtimeCallError, signalRealtimeCall } from "./realtimeSignaling";
 import { defaultFinishToolDescription } from "../content/presets";
+import type { RuntimeEnding } from "../../../../worker/shared/contracts/runtimeEnding.ts";
 import { createFetchRecorder } from "../testing/fetchRecorder";
 import { sentRequest } from "../testing/sentRequest";
 import {
@@ -28,6 +29,32 @@ const defaultRuntimeConfig: RuntimeConfig = {
 };
 
 const identity = { runId: "interview-1", startedAt: 1_700_000_000_000 };
+
+/**
+ * Runtime's `runtime.ending` for the Run, as its stream carries it: the payload in the stream's
+ * envelope. A hard stop unless the test names another strategy.
+ */
+function ending(
+  endReason: RuntimeEnding["endReason"],
+  strategy: RuntimeEnding["strategy"] = "hard_stop",
+) {
+  const at = identity.startedAt + 60_000;
+  const payload: RuntimeEnding = {
+    endReason,
+    source: "agent_completion",
+    strategy,
+    finalizationCutoffAt: at + 10_000,
+    drainDeadline: at + 9_000,
+  };
+
+  return {
+    event: "runtime.ending",
+    observedAt: new Date(at).toISOString(),
+    runId: identity.runId,
+    sessionId: "rtc_provider_call",
+    ...payload,
+  };
+}
 
 const providerLedSelection = {
   conversation: { id: "provider-led", version: 1 },
@@ -403,9 +430,20 @@ describe("Lab application conversation adapter", () => {
     await session.cancel();
   });
   it.each([
-    ["no end reason", JSON.stringify({})],
-    ["an end reason that is not text", JSON.stringify({ endReason: 42 })],
-    ["an end reason Runtime does not have", JSON.stringify({ endReason: "played_forever" })],
+    ["no end reason", JSON.stringify({ ...ending("agent_requested_end"), endReason: undefined })],
+    [
+      "an end reason that is not text",
+      JSON.stringify({ ...ending("agent_requested_end"), endReason: 42 }),
+    ],
+    [
+      "an end reason Runtime does not have",
+      JSON.stringify({ ...ending("agent_requested_end"), endReason: "played_forever" }),
+    ],
+    ["no strategy", JSON.stringify({ ...ending("agent_requested_end"), strategy: undefined })],
+    [
+      "a strategy Runtime does not have",
+      JSON.stringify({ ...ending("agent_requested_end"), strategy: "play_forever" }),
+    ],
     ["text that is not JSON", "not json"],
   ])("keeps participation Live through a Runtime Ending with %s", async (_, text) => {
     const h = await live();
@@ -416,19 +454,21 @@ describe("Lab application conversation adapter", () => {
     expect(before).toMatchObject({ status: { phase: "live" }, microphone: "live", audio: true });
     await h.session.cancel();
   });
-  it("ends participation on a runtime.ending event that names its end reason, whatever else it carries", async () => {
-    const h = await live();
-    h.source.emit("runtime.ending", {
-      endReason: "agent_requested_end",
-      source: "agent_completion",
-    });
-    expect(standing(h, h.session)).toMatchObject({
-      status: { phase: "ending", label: "Thank you" },
-      microphone: "ended",
-      audio: false,
-    });
-    expect(h.lab.stops).toEqual([]);
-  });
+  // The Lab hard-stops its media whichever strategy Runtime names: a graceful completion's
+  // playback is not left to settle.
+  it.each(["hard_stop", "graceful_agent_completion"] as const)(
+    "ends participation at once on a runtime.ending event naming %s",
+    async (strategy) => {
+      const h = await live();
+      h.source.emit("runtime.ending", ending("agent_requested_end", strategy));
+      expect(standing(h, h.session)).toMatchObject({
+        status: { phase: "ending", label: "Thank you" },
+        microphone: "ended",
+        audio: false,
+      });
+      expect(h.lab.stops).toEqual([]);
+    },
+  );
   it("follows the provider events it can read, by their native name, and ignores the rest", async () => {
     const h = await live();
     // The opening is playing: the microphone stays off until its playback stops.
@@ -732,7 +772,7 @@ describe("Lab application conversation adapter", () => {
   it("contains participant media during Runtime's Ending without claiming local cleanup is a result", async () => {
     const h = await live();
     const { session } = h;
-    h.source.emit("runtime.ending", { endReason: "agent_requested_end" });
+    h.source.emit("runtime.ending", ending("agent_requested_end"));
     expect(h.stream.track.readyState).toBe("ended");
     expect(document.querySelector("audio")).toBeNull();
     const end = session.complete("participant_stopped");
@@ -818,7 +858,7 @@ describe("Lab application conversation adapter", () => {
   it("keeps participation finished while terminal evidence settles independently", async () => {
     const h = await live();
     const { session } = h;
-    h.source.emit("runtime.ending", { endReason: "agent_requested_end" });
+    h.source.emit("runtime.ending", ending("agent_requested_end"));
     h.lab.outcome = detail();
     await vi.advanceTimersByTimeAsync(500);
     expect(session.getStatus().phase).toBe("ended");
@@ -865,7 +905,7 @@ describe("Lab application conversation adapter", () => {
     [
       "Runtime Ending",
       (_session: LabInterviewSession, source: Source) =>
-        source.emit("runtime.ending", { endReason: "agent_requested_end" }),
+        source.emit("runtime.ending", ending("agent_requested_end")),
     ],
   ] as const)(
     "keeps the provider call and Runtime events open through Ending after %s until the terminal result",
@@ -916,7 +956,7 @@ describe("Lab application conversation adapter", () => {
       expect(document.querySelector("audio")).toBeNull();
       expect(h.source.closeCount).toBe(0);
       h.source.emit("session.provider_event", { type: "output_audio_buffer.stopped" });
-      h.source.emit("runtime.ending", { endReason: "timebox_reached" });
+      h.source.emit("runtime.ending", ending("timebox_reached"));
       h.source.emit("runtime.conversation_state", {
         phase: "closing",
         farewell: false,

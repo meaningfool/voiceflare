@@ -15,7 +15,8 @@
  * Implements: D23, D28
  */
 import type { ConversationPosition } from "../../shared/contracts/conversationRecords.ts";
-import type { RuntimeEndReason, EndCause } from "../lifecycle/endReasons.ts";
+import type { RuntimeEnding } from "../../shared/contracts/runtimeEnding.ts";
+import type { EndCause } from "../lifecycle/endReasons.ts";
 import { closingOutputId, timerAt, type LifecycleState } from "../lifecycle/lifecycle.ts";
 import type { DeliveredResult } from "../record/result.ts";
 
@@ -90,17 +91,14 @@ export function hasBegunEnding(lifecycle: LifecycleState): boolean {
   );
 }
 
-/** The `runtime.ending` payload. */
-export type EndingPayload = Readonly<{
-  endReason: RuntimeEndReason;
-  source: string;
-  finalizationCutoffAt: number;
-  drainDeadline: number;
-}>;
+/** The `runtime.ending` payload, as the public client contract types it (`RuntimeEnding`). */
+export type EndingPayload = RuntimeEnding;
 
 /**
  * The `runtime.ending` payload. Its source is the end cause's (`sourceOf`); a Stop's is the source
- * the request that asked for it named (`stopSource`).
+ * the request that asked for it named (`stopSource`). A Run whose closing's final output was heard
+ * ends as the agent's graceful completion, so a client may let that output's playback settle;
+ * every other end stops at once.
  */
 export function endingPayload(
   lifecycle: LifecycleState,
@@ -112,6 +110,7 @@ export function endingPayload(
   return {
     endReason: lifecycle.end?.reason ?? "runtime_failed",
     source: sourceOf(lifecycle.end?.cause ?? "restart", stopSource),
+    strategy: lifecycle.finalOutput?.played === true ? "graceful_agent_completion" : "hard_stop",
     finalizationCutoffAt: cutoffAt,
     drainDeadline: Math.max(now, cutoffAt - 1_000),
   };
@@ -122,6 +121,7 @@ export function failedEndingPayload(now: number): EndingPayload {
   return {
     endReason: "runtime_failed",
     source: "runtime_restart",
+    strategy: "hard_stop",
     finalizationCutoffAt: now,
     drainDeadline: now,
   };

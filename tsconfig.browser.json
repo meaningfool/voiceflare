@@ -15,6 +15,7 @@
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/providerLedInput.ts",
     "worker/shared/contracts/runtimeTerminalResult.ts",
+    "worker/shared/contracts/runtimeEnding.ts",
     "worker/shared/structs.ts",
     "src/**/*.ts",
     "src/**/*.tsx",

@@ -57,6 +57,21 @@ yourself.
   `vitest/expect-expect`. The runtime core's output claims (`claims.testing.ts`) return what they
   claim for that reason, and fail a test only for what it left unclaimed.
 
+## Public client contracts are not dead code
+
+voiceflare is an upstream library for application clients, EventPulse first, not only the code
+behind its own Lab page. Runtime's wire events (such as `runtime.ending` and its `strategy`), its
+RPC contracts and the browser session's hooks (such as `BrowserConversationSession`'s
+`onPlaybackSettled`) are public API, even where the Lab does not use them: never delete one
+solely because the Lab does not consume it. Removing or changing one is a contract change, which
+needs the maintainer's decision and the clients' upgrade.
+
+The public client contract module, `src/browser/clientContract.ts`, names them, one by one. Knip
+reads it as an entry of what ships, so a name it exports stays public API, while every other
+export of the same modules stays under Knip's check. Add a name there only for a contract an
+application client uses, and test the contract's behavior, as `conversationSession.test.ts` tests
+both ending strategies; never add one only to quiet Knip about an export no client uses.
+
 ## Ratchets only shrink
 
 Debt that existed when a rule became an error is frozen, file by file, at its exact count:

@@ -13,6 +13,9 @@
     "src/main.ts!",
     "scripts/dev/dev.ts!",
     "scripts/dev/keys.ts!",
+    // The public client contract, which ships as library API: what application clients other
+    // than the Lab page build on. It names each public export; Knip checks every other export.
+    "src/browser/clientContract.ts!",
     // Programs the checks start by path: the stack's description and bundle. The platform tests
     // name the typed Worker modules they bundle (`*.worker.testing.ts`) as module-relative URLs,
     // which Knip follows.

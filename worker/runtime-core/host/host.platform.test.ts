@@ -630,6 +630,7 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
           name,
           endReason: payload.endReason,
           source: payload.source,
+          strategy: payload.strategy,
         },
       ];
 
@@ -708,6 +709,7 @@ describe("E0 · Realtime · the host on workerd", () => {
         name: "runtime.ending",
         endReason: "participant_stopped",
         source: "browser_request",
+        strategy: "hard_stop",
       },
       { name: "session.closed" },
       {
@@ -1721,6 +1723,7 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
       name: "runtime.ending",
       endReason: "participant_disconnected",
       source: "browser_request",
+      strategy: "hard_stop",
     });
   });
 
@@ -2404,6 +2407,13 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
       { name: "runtime.conversation_state", phase: "live", step: "conversation" },
       { name: "runtime.conversation_state", phase: "closing", farewell: true },
     ]);
+    // The farewell played to its end, so the Run ends as the agent's graceful completion.
+    expect(runtimeEvents(stream).find(({ name }) => name === "runtime.ending")).toEqual({
+      name: "runtime.ending",
+      endReason: "agent_requested_end",
+      source: "agent_completion",
+      strategy: "graceful_agent_completion",
+    });
     // The Run recorded its diagnostics all the same; none of their kinds is a stream event.
     const kinds = new Set((await diagnosticRecords(runId)).map(({ type }) => type));
     expect(kinds.size).toBeGreaterThan(0);
