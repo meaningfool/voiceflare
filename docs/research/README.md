@@ -19,6 +19,13 @@ named under [Sources](#sources).
   [#89](https://github.com/meaningfool/voiceflare/issues/89). Sanitized traces and go/no-go answers
   on frame decoding, thinking level, the `finish` tool, verbatim farewells, interruption,
   transcript order and the connection lifetime.
+- [phonic-1-1-ws-probe-2026-12-08.md](phonic-1-1-ws-probe-2026-12-08.md): wire probe of Phonic's
+  `phonic-1.1` speech-to-speech WebSocket from workerd and Node, for
+  [#87](https://github.com/meaningfool/voiceflare/issues/87). Sanitized traces and go/no-go answers
+  on the agentless config, data retention, field names, verbatim `say`, silence gating,
+  cancellation, `interrupted_response` and operational limits.
+- [ws-s2s-probes-2026-12-08/](ws-s2s-probes-2026-12-08/): the standalone probe scripts behind both
+  notes. Not Runtime code, not part of the build.
 
 ## Testing strategy (2026-12-07)
 
@@ -66,9 +73,10 @@ named under [Sources](#sources).
 
 ## Sources
 
-- `gemini-4-live-ws-probe-2026-12-08.md` was written in voiceflare for
-  [#86](https://github.com/meaningfool/voiceflare/issues/86) from a standalone probe run on
-  2026-12-08; it describes Google's service on that date, not voiceflare's code.
+- `gemini-4-live-ws-probe-2026-12-08.md` and `phonic-1-1-ws-probe-2026-12-08.md` were written in
+  voiceflare for [#86](https://github.com/meaningfool/voiceflare/issues/86) and
+  [#87](https://github.com/meaningfool/voiceflare/issues/87) from standalone probes run on
+  2026-12-08; they describe Google's and Phonic's services on that date, not voiceflare's code.
 - `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
   [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come

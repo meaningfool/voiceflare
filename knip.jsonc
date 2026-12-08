@@ -32,6 +32,8 @@
   "project": [
     "**/*.{ts,tsx,mjs,css}!",
     "!tooling/type-policy-fixtures/**",
+    // Never part of the build: the standalone probe scripts kept with the research notes.
+    "!docs/**",
     // Not shipped: tests, their helpers and folders, compile contracts, the checks and their
     // tooling, the stack's harness, description and bundle, and the test configuration.
     "!**/*.test.*!",

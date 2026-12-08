@@ -8,16 +8,16 @@ specification and will not be kept up to date.
 
 ## Verdicts
 
-| Question | Verdict | In one line |
-| --- | --- | --- |
-| 1. Workers upgrade and frame decoding | **Go** | `fetch()` with `Upgrade: websocket` and the key in `x-goog-api-key` gets a 101 on workerd. Frames are binary JSON; set `binaryType = "arraybuffer"` or they arrive as `Blob`. |
-| 2. Setup, French and English, `finish` tool | **Go with `MINIMAL`** | `fr-FR` and `en-US` work. `BLOCKING` works under `MINIMAL` and is refused at setup under `LOW`. |
-| 2b. `LOW` thinking | **No-go for the first slice** | `turnComplete` fires on filler speech with `interactionStatus: "IN_PROGRESS"`, the `finish` call comes after it, and the model talks again after the tool response. |
-| 3. Verbatim farewell after removing tools | **Go** | 4 of 4 farewells (English and French) matched the requested sentence word for word, with no new `finish` call. The `contextUpdate` shape in the issue is wrong; see below. |
-| 4a. `NO_INTERRUPTION` and DO audio gating | **Go, gate optional** | Speech made while the agent talks is discarded by the server, not queued. A DO `drop` gate gives the same result. |
-| 4b. Cancel in flight (`X2` hand-off, Stop) | **Go** | `clientContent` with `turnComplete: true` cuts the reply in about 25 ms (`interrupted`, then `turnComplete`). Stop is closing the socket. |
-| 5. Transcript order and usage | **Go, with one rule** | Output transcript deltas ride on the audio frames, about 1.1 s ahead of playback. On a cut, the DO must trim by its own playback position. |
-| 6. 10-minute connection lifetime | **Go for resumption; `goAway` not seen** | No `goAway` and no cut at 10 minutes: a socket with steady input lived 15 minutes. With no input the server closes it after about 2 minutes. Resuming with the last handle on a new socket kept the conversation. |
+| Question                                    | Verdict                                  | In one line                                                                                                                                                                                                       |
+| ------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Workers upgrade and frame decoding       | **Go**                                   | `fetch()` with `Upgrade: websocket` and the key in `x-goog-api-key` gets a 101 on workerd. Frames are binary JSON; set `binaryType = "arraybuffer"` or they arrive as `Blob`.                                     |
+| 2. Setup, French and English, `finish` tool | **Go with `MINIMAL`**                    | `fr-FR` and `en-US` work. `BLOCKING` works under `MINIMAL` and is refused at setup under `LOW`.                                                                                                                   |
+| 2b. `LOW` thinking                          | **No-go for the first slice**            | `turnComplete` fires on filler speech with `interactionStatus: "IN_PROGRESS"`, the `finish` call comes after it, and the model talks again after the tool response.                                               |
+| 3. Verbatim farewell after removing tools   | **Go**                                   | 4 of 4 farewells (English and French) matched the requested sentence word for word, with no new `finish` call. The `contextUpdate` shape in the issue is wrong; see below.                                        |
+| 4a. `NO_INTERRUPTION` and DO audio gating   | **Go, gate optional**                    | Speech made while the agent talks is discarded by the server, not queued. A DO `drop` gate gives the same result.                                                                                                 |
+| 4b. Cancel in flight (`X2` hand-off, Stop)  | **Go**                                   | `clientContent` with `turnComplete: true` cuts the reply in about 25 ms (`interrupted`, then `turnComplete`). Stop is closing the socket.                                                                         |
+| 5. Transcript order and usage               | **Go, with one rule**                    | Output transcript deltas ride on the audio frames, about 1.1 s ahead of playback. On a cut, the DO must trim by its own playback position.                                                                        |
+| 6. 10-minute connection lifetime            | **Go for resumption; `goAway` not seen** | No `goAway` and no cut at 10 minutes: a socket with steady input lived 15 minutes. With no input the server closes it after about 2 minutes. Resuming with the last handle on a new socket kept the conversation. |
 
 ## Setup and method
 
@@ -45,16 +45,19 @@ specification and will not be kept up to date.
   traces show the first one only. Runs of `modelTurn` audio frames are folded into one line with
   their length and joined `outputTranscription` text. Empty `{}` frames are counted, not listed.
   Base64 audio and resumption handles are replaced by placeholders. `//` lines are the probe's own
-  notes. The probe code is not part of this note.
+  notes. The probe scripts are in [ws-s2s-probes-2026-12-08/](ws-s2s-probes-2026-12-08/).
 
 ## 1. Workers upgrade and frame decoding
 
 A Worker run in workerd did:
 
 ```ts
-const resp = await fetch("https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", {
-  headers: { Upgrade: "websocket", "x-goog-api-key": env.KEY },
-});
+const resp = await fetch(
+  "https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+  {
+    headers: { Upgrade: "websocket", "x-goog-api-key": env.KEY },
+  },
+);
 const ws = resp.webSocket; // status 101, webSocket present
 ws.accept();
 ```
@@ -101,17 +104,17 @@ kinds of frames received: {'Blob': 55}
 
 Setup-only checks (no audio sent; each opened a socket and sent one `setup`):
 
-| `setup` variant | Result |
-| --- | --- |
-| `thinkingLevel: "MINIMAL"`, `speechConfig.languageCode: "en-US"` | `setupComplete` |
-| `languageCode: "fr-FR"` | `setupComplete` |
-| `thinkingLevel: "minimal"` (lower case) | `setupComplete` |
-| `finish` with `behavior: "BLOCKING"` and `MINIMAL` / with no `thinkingConfig` | `setupComplete` |
-| `finish` with `behavior: "BLOCKING"` and `LOW` | close `1007 "BLOCKING function calls are not supported for this model."` |
-| `finish` with `behavior: "NON_BLOCKING"` and `LOW` | `setupComplete` |
-| `realtimeInputConfig.activityHandling: "NO_INTERRUPTION"` | `setupComplete` |
-| `sessionResumption: {}` | `setupComplete` |
-| `sessionResumption: { transparent: true }` | close `1007 "Invalid JSON payload received. Unknown name \"transparent\" at 'setup.session_resumption': Cannot find field."` |
+| `setup` variant                                                               | Result                                                                                                                       |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `thinkingLevel: "MINIMAL"`, `speechConfig.languageCode: "en-US"`              | `setupComplete`                                                                                                              |
+| `languageCode: "fr-FR"`                                                       | `setupComplete`                                                                                                              |
+| `thinkingLevel: "minimal"` (lower case)                                       | `setupComplete`                                                                                                              |
+| `finish` with `behavior: "BLOCKING"` and `MINIMAL` / with no `thinkingConfig` | `setupComplete`                                                                                                              |
+| `finish` with `behavior: "BLOCKING"` and `LOW`                                | close `1007 "BLOCKING function calls are not supported for this model."`                                                     |
+| `finish` with `behavior: "NON_BLOCKING"` and `LOW`                            | `setupComplete`                                                                                                              |
+| `realtimeInputConfig.activityHandling: "NO_INTERRUPTION"`                     | `setupComplete`                                                                                                              |
+| `sessionResumption: {}`                                                       | `setupComplete`                                                                                                              |
+| `sessionResumption: { transparent: true }`                                    | close `1007 "Invalid JSON payload received. Unknown name \"transparent\" at 'setup.session_resumption': Cannot find field."` |
 
 ```text
     59  open {}
@@ -124,11 +127,11 @@ participant says they have nothing to add, the agent calls `finish`. The probe t
 microphone audio (a DO `drop` gate), answers the call, removes the tools, and asks for an exact
 farewell (section 3).
 
-| Run | `finish` call | What the agent said around it |
-| --- | --- | --- |
-| English, `MINIMAL`, `BLOCKING` | `toolCall` at the end of the participant's turn, before any audio | Nothing. After the tool response, an empty turn (`generationComplete`, `turnComplete`, no audio) within 300 ms. |
-| French, `MINIMAL`, `NON_BLOCKING` | `toolCall`, then `generationComplete` and `turnComplete` in the same millisecond | Nothing, before or after the tool response (6 s watched). No `scheduling` was sent. |
-| English, `LOW`, `NON_BLOCKING` | `toolCall` 840 ms **after** a `turnComplete` | "Got it, thank you for your time." (`turnComplete` with `interactionStatus: "IN_PROGRESS"`), then after the tool response, unprompted: "Let me wrap this up properly for you." (`IN_PROGRESS` again) |
+| Run                               | `finish` call                                                                    | What the agent said around it                                                                                                                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| English, `MINIMAL`, `BLOCKING`    | `toolCall` at the end of the participant's turn, before any audio                | Nothing. After the tool response, an empty turn (`generationComplete`, `turnComplete`, no audio) within 300 ms.                                                                                      |
+| French, `MINIMAL`, `NON_BLOCKING` | `toolCall`, then `generationComplete` and `turnComplete` in the same millisecond | Nothing, before or after the tool response (6 s watched). No `scheduling` was sent.                                                                                                                  |
+| English, `LOW`, `NON_BLOCKING`    | `toolCall` 840 ms **after** a `turnComplete`                                     | "Got it, thank you for your time." (`turnComplete` with `interactionStatus: "IN_PROGRESS"`), then after the tool response, unprompted: "Let me wrap this up properly for you." (`IN_PROGRESS` again) |
 
 The agent answered in the language set by `languageCode` each time, and the input transcription
 was accurate in both languages.
@@ -266,12 +269,12 @@ The accepted shape wraps the list, as in Google's session-management page:
 `clientContent` with the instruction `Say exactly this sentence and nothing else: "<sentence>"`
 and `turnComplete: true`, every farewell matched:
 
-| Run | Requested | Output transcription |
-| --- | --- | --- |
-| English, `MINIMAL` | Thank you for your time today, this interview is now complete. Goodbye! | identical |
-| French, `MINIMAL` | Merci pour votre temps aujourd'hui, cet entretien est maintenant terminé. Au revoir ! | identical |
-| English, `LOW` | (English sentence) | identical |
-| English, `MINIMAL`, cut in mid-reply (section 4) | (English sentence) | identical |
+| Run                                              | Requested                                                                             | Output transcription |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- | -------------------- |
+| English, `MINIMAL`                               | Thank you for your time today, this interview is now complete. Goodbye!               | identical            |
+| French, `MINIMAL`                                | Merci pour votre temps aujourd'hui, cet entretien est maintenant terminé. Au revoir ! | identical            |
+| English, `LOW`                                   | (English sentence)                                                                    | identical            |
+| English, `MINIMAL`, cut in mid-reply (section 4) | (English sentence)                                                                    | identical            |
 
 No `toolCall` followed in the 2 s watched after any farewell. This compares the output
 transcription, not the audio; the reply recordings were handed to the maintainer to listen to. Four runs are a
@@ -425,11 +428,11 @@ Four runs. Each opened a session, had the model remember a code word through `cl
 then left the socket alone except as stated. The last three set
 `sessionResumption: {}` and `contextWindowCompression: { slidingWindow: {} }`.
 
-| Input after the first reply | What happened |
-| --- | --- |
-| None | Closed at 126 s: `1008 "Session closed due to client inactivity."` No `goAway`. |
-| None, then resume with the last handle | The new socket's `setup` with `sessionResumption.handle` got `setupComplete`; the model answered the code word. |
-| One 40 ms silent chunk every 30 s | Closed at 515 s: `1008 "Requested entity was not found."` No `goAway`. Resuming with the last handle then failed: `1008 "BidiGenerateContent session not found or expired"`. Seen once, not explained. |
+| Input after the first reply                        | What happened                                                                                                                                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| None                                               | Closed at 126 s: `1008 "Session closed due to client inactivity."` No `goAway`.                                                                                                                            |
+| None, then resume with the last handle             | The new socket's `setup` with `sessionResumption.handle` got `setupComplete`; the model answered the code word.                                                                                            |
+| One 40 ms silent chunk every 30 s                  | Closed at 515 s: `1008 "Requested entity was not found."` No `goAway`. Resuming with the last handle then failed: `1008 "BidiGenerateContent session not found or expired"`. Seen once, not explained.     |
 | One 40 ms silent chunk every 1 s, stopped at 900 s | Open for the full 15 minutes with no `goAway`. Closed 119 s after the input stopped: `1008 "Session closed due to client inactivity."` Resuming with the last handle worked: the model answered "PELICAN." |
 
 What this settles and what it does not:
