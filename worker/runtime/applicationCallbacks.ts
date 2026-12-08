@@ -48,7 +48,7 @@ export type ApplicationCallbacks = Readonly<{
   confirmRun(runId: string): Delivered<RunAdmission>;
   reportReadiness(callback: RuntimeReadinessCallback): Delivered<ApplicationStartupDisposition>;
   recordTranscript(callback: RuntimeTranscriptUpdatedCallback): Delivered<ApplicationReceipt>;
-  /** Every terminal result, a failed start included. */
+  /** Every terminal result, a failed start and a lost Run included. */
   completeRun(
     result: RuntimeTerminalResult,
   ): Delivered<ApplicationReceipt | FailedStartAcknowledgement>;

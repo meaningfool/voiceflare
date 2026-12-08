@@ -465,7 +465,8 @@ async function interview(variant: Variant, application: Application, attempt: st
 async function comparable(variant: Variant, application: Application, runId: string) {
   const result = await application.result(variant, runId);
 
-  if (result === null || result.outcome === "failed_to_start") return { result };
+  if (result === null || result.outcome === "failed_to_start" || result.outcome === "lost")
+    return { result };
   const { runId: _runId, liveAt, endedAt, ...rest } = result;
 
   return {

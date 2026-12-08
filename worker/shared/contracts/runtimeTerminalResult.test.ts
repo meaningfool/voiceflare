@@ -39,6 +39,38 @@ describe("failed-start result ingress", () => {
   });
 });
 
+describe("lost result ingress", () => {
+  const lost = {
+    runId: "response_1",
+    outcome: "lost",
+    endedAt: 123,
+    runtimeUsage: { completeness: "incomplete", observations: [] },
+    runtimeVersion: "0f6a2c1e-version",
+  };
+
+  it("keeps a lost result, with the fields a failed start carries", () => {
+    expect(parseRuntimeTerminalResult(lost)).toEqual(lost);
+
+    const { runtimeVersion: _version, ...unversioned } = lost;
+    expect(parseRuntimeTerminalResult(unversioned)).toEqual(unversioned);
+  });
+  it.each([
+    { liveAt: 100 },
+    { transcriptSnapshot: { revision: 0, digest: `sha256:${"0".repeat(64)}`, turnCount: 0 } },
+    { transcriptCompleteness: "incomplete" },
+    { transcriptIncompleteReasons: [] },
+    { reason: "runtime_failed" },
+  ])("rejects a lost result that carries a live field or a reason: %j", (extra) => {
+    expect(parseRuntimeTerminalResult({ ...lost, ...extra })).toBeNull();
+  });
+  it.each([{ runtimeUsage: undefined }, { endedAt: -1 }, { runId: " " }, { outcome: "Lost" }])(
+    "rejects a malformed lost result: %j",
+    (malformed) => {
+      expect(parseRuntimeTerminalResult({ ...lost, ...malformed })).toBeNull();
+    },
+  );
+});
+
 describe("the Runtime's version on a result (#1273)", () => {
   const failed = {
     runId: "response_1",

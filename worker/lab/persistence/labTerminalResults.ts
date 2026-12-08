@@ -61,15 +61,20 @@ export const getLabTerminalResult = (runId: string): LabStatements<RuntimeTermin
  * How Lab's Run list shows a Run's end, from its terminal result, with the end reason Runtime
  * names: a completed Run ended. An interrupted one ended when its participant left, and failed
  * otherwise: it failed, or a provider failure ended its closing, whose reason it keeps. A Run that
- * failed to start, or an interrupted one whose result names no reason, as a Runtime released
- * before interrupted results named theirs sends, failed as `runtime_failed`.
+ * failed to start, a Run whose stored state Runtime lost, or an interrupted one whose result names
+ * no reason, as a Runtime released before interrupted results named theirs sends, failed as
+ * `runtime_failed`.
  */
 function labRunEnd(
   result: RuntimeTerminalResult,
 ): Readonly<{ outcome: RuntimeTerminalOutcome; reason: RuntimeEndReason }> {
   if (result.outcome === "completed") return { outcome: "ended", reason: result.reason };
 
-  if (result.outcome === "failed_to_start" || result.reason === undefined)
+  if (
+    result.outcome === "failed_to_start" ||
+    result.outcome === "lost" ||
+    result.reason === undefined
+  )
     return { outcome: "failed", reason: "runtime_failed" };
 
   return {
@@ -107,7 +112,8 @@ export const persistLabTerminalResult = (
 
       if (row === null) return null;
 
-      if (result.outcome !== "failed_to_start") {
+      // A result that cannot vouch that the Run went live names no transcript to match.
+      if (result.outcome === "completed" || result.outcome === "interrupted") {
         const snapshot =
           row.transcript_revision !== null &&
           row.transcript_digest !== null &&
@@ -129,7 +135,10 @@ export const persistLabTerminalResult = (
         return JSON.stringify(stored) === json ? "idempotent" : "completion_conflict";
       }
 
-      const ref = result.outcome === "failed_to_start" ? null : result.transcriptSnapshot;
+      const ref =
+        result.outcome === "completed" || result.outcome === "interrupted"
+          ? result.transcriptSnapshot
+          : null;
       const end = labRunEnd(result);
 
       const written = yield* write(

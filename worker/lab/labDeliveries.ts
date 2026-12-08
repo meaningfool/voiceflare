@@ -131,7 +131,8 @@ export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
         yield* wake(terminal.runId);
         const accepted = status === "completed" || status === "idempotent";
 
-        if (terminal.outcome === "failed_to_start")
+        // A result that cannot vouch the Run went live is acknowledged plainly, with no receipt.
+        if (terminal.outcome === "failed_to_start" || terminal.outcome === "lost")
           return accepted ? { ok: true as const } : yield* refused(409, "terminal_result_conflict");
 
         const snapshot = yield* statements(getLabTranscriptSnapshotRow(terminal.runId));

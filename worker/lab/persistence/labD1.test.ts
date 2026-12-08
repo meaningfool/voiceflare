@@ -367,6 +367,75 @@ describe("Lab D1 persistence", () => {
     },
   );
 
+  it("stores a Run whose state Runtime lost as failed/runtime_failed, keeps its result as delivered, and refuses it as a conflict once another result is stored", async () => {
+    const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
+
+    const snapshot = await createRuntimeTranscriptSnapshot(1, {
+      turns: [{ role: "participant", text: "Said before the loss." }],
+    });
+
+    await runLab(database.d1, persistLabRunTranscriptSnapshot({ runId: run.runId, snapshot }));
+
+    const lost: RuntimeTerminalResult = {
+      runId: run.runId,
+      outcome: "lost",
+      endedAt: 1_700_000_030_000,
+      runtimeUsage: { completeness: "incomplete", observations: [] },
+      runtimeVersion: "runtime-version-test",
+    };
+
+    await expect(runLab(database.d1, persistLabTerminalResult(lost))).resolves.toBe("completed");
+    await expect(runLab(database.d1, persistLabTerminalResult(lost))).resolves.toBe("idempotent");
+    await expect(runLab(database.d1, listLabRuns())).resolves.toEqual([
+      {
+        runId: run.runId,
+        startedAt: 1_700_000_000_000,
+        endedAt: 1_700_000_030_000,
+        outcome: "failed",
+        endReason: "runtime_failed",
+        transcriptTurnCount: 1,
+      },
+    ]);
+    await expect(runLab(database.d1, getLabTerminalResult(run.runId))).resolves.toEqual(lost);
+
+    // A Run whose result Lab already stored, sent lost once Runtime lost its state: a conflict.
+    const delivered = await runLab(
+      database.d1,
+      heldClock(1_700_000_000_000).provide(createLabRun()),
+    );
+
+    await runLab(
+      database.d1,
+      persistLabRunTranscriptSnapshot({ runId: delivered.runId, snapshot }),
+    );
+
+    const completed: RuntimeTerminalResult = {
+      runId: delivered.runId,
+      outcome: "completed",
+      reason: "participant_stopped",
+      liveAt: 1_700_000_001_000,
+      endedAt: 1_700_000_030_000,
+      transcriptSnapshot: {
+        revision: snapshot.revision,
+        digest: snapshot.digest,
+        turnCount: snapshot.turnCount,
+      },
+      transcriptCompleteness: "complete",
+      transcriptIncompleteReasons: [],
+      runtimeUsage: { completeness: "complete", observations: [] },
+    };
+
+    await expect(runLab(database.d1, persistLabTerminalResult(completed))).resolves.toBe(
+      "completed",
+    );
+    await expect(
+      runLab(database.d1, persistLabTerminalResult({ ...lost, runId: delivered.runId })),
+    ).resolves.toBe("completion_conflict");
+    await expect(runLab(database.d1, getLabTerminalResult(delivered.runId))).resolves.toEqual(
+      completed,
+    );
+  });
+
   it("preserves historical ended Lab Runs without an end reason", async () => {
     const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 

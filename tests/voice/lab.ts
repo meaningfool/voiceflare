@@ -458,7 +458,7 @@ export async function readSettlement(runId: string) {
     result:
       result === undefined
         ? null
-        : result.outcome === "failed_to_start"
+        : result.outcome === "failed_to_start" || result.outcome === "lost"
           ? {
               outcome: result.outcome,
               reason: null,
