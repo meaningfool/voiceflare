@@ -39,11 +39,10 @@ export class RuntimeRefused extends Data.TaggedError("RuntimeRefused")<{
   readonly exchangeId?: string;
 }> {}
 
-/** A Stop the participant's page asks for, with what the page observed when it stopped. */
+/** A Stop the participant's page asks for: its end reason, and where it came from. */
 export type RunStopRequest = Readonly<{
   endReason: RuntimeEndReason;
   source: "browser_request" | "browser_close";
-  microphoneStoppedAt?: number;
 }>;
 
 export { runStopStatus, type RunStopAnswer } from "./runStop.ts";

@@ -82,6 +82,7 @@ import {
   inFlight,
   lastAnswerTimer,
   outputOf,
+  turnsOffEventId,
   waitTimer,
   withOutput,
   type Intent,
@@ -347,7 +348,7 @@ function applyDirective(
       // buffered, an answer committed and not yet transcribed is the last one: nothing is
       // committed, and its transcript settles it.
       const held = stopped.state.buffered === null ? stopped.state.awaitingTranscript : null;
-      const eventId = `${directiveId}.turns`;
+      const eventId = turnsOffEventId(directiveId);
 
       const turnsOff = side(
         {

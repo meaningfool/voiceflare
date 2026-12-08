@@ -82,17 +82,14 @@ export function createWorkerLabRunStore(
   };
 }
 
-/** A stored Run as the Lab shows it: each turn's words, and an interviewer turn's output tokens. */
+/**
+ * A stored Run as the Lab shows it: each turn's words and step, whether a participant's words
+ * were ignored or an interviewer's reply cut, and an interviewer turn's output tokens.
+ */
 function toLabRunDetail(value: typeof LabRunDetailSchema.Type): LabRunDetail {
   const detail: LabRunDetail = {
     ...toLabRunListItem(value),
-    transcript: {
-      turns: value.transcript.turns.map((turn) =>
-        "outputTokens" in turn
-          ? { role: turn.role, text: turn.text, outputTokens: turn.outputTokens }
-          : { role: turn.role, text: turn.text },
-      ),
-    },
+    transcript: { turns: value.transcript.turns.map(toLabTranscriptTurn) },
   };
 
   if (value.terminalResult !== undefined) detail.terminalResult = value.terminalResult;
@@ -102,6 +99,24 @@ function toLabRunDetail(value: typeof LabRunDetailSchema.Type): LabRunDetail {
   if (value.maxOutputTokens !== undefined) detail.maxOutputTokens = value.maxOutputTokens;
 
   return detail;
+}
+
+function toLabTranscriptTurn(
+  turn: (typeof LabRunDetailSchema.Type)["transcript"]["turns"][number],
+): LabTranscriptTurn {
+  if ("ignored" in turn)
+    return { role: turn.role, text: turn.text, step: turn.step, ignored: turn.ignored };
+
+  if ("cut" in turn)
+    return {
+      role: turn.role,
+      text: turn.text,
+      step: turn.step,
+      cut: turn.cut,
+      outputTokens: turn.outputTokens,
+    };
+
+  return { role: turn.role, text: turn.text };
 }
 
 function toLabRunListItem(value: typeof LabRunListItemSchema.Type): LabRunListItem {

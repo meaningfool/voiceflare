@@ -7,10 +7,11 @@
  * - the side driver opens the call's side connection, retrying until the starting deadline (D20)
  *   before the Run is live (`sidebandAcquisition.ts`), sends Carry out's client
  *   events on it, and delivers each server event it carries, read by `driverMessages.ts`, in
- *   arrival order (R1). Once it is open it never reconnects: a side connection lost while live,
- *   closing or ending is the call lost. An error event on it is delivered as it is
- *   (`side.error`), and the connection goes on delivering what it carries; its close, if one
- *   follows, is the call lost.
+ *   arrival order (R1), after the host observes it: each frame is decoded once, and an
+ *   observation that fails drops no event. Once it is open it never reconnects: a side
+ *   connection lost while live, closing or ending is the call lost. An error event on it is
+ *   delivered as it is (`side.error`), and the connection goes on delivering what it carries;
+ *   its close, if one follows, is the call lost.
  *
  * Drivers decide nothing and never sequence (R9). Their provider I/O is bounded by its own
  * deadlines: the call's creation by the Start's expiry, the side connection by the starting
@@ -24,6 +25,7 @@ import { Effect, Option } from "effect";
 import {
   normalizeProviderRealtimeEvent,
   parseRealtimeEvent,
+  type ParsedProviderEvent,
   type ProviderEventSummary,
 } from "../../../providers/openaiRealtime/providerEvents.ts";
 import {
@@ -293,6 +295,20 @@ function observationOf(
   };
 }
 
+/**
+ * Hands the listener an event's receipt. The receipt is diagnostics: a defect in making or
+ * observing it goes to the platform's log, and neither drops the event, which is delivered after
+ * it, nor escapes the connection's message listener, where workerd would error the connection,
+ * which would then deliver nothing more.
+ */
+function observe(listener: SideListener, event: ParsedProviderEvent): void {
+  try {
+    listener.observe(observationOf(normalizeProviderRealtimeEvent(event)));
+  } catch (defect) {
+    console.error("realtime.provider_event_observation_failed", defect);
+  }
+}
+
 function attach(
   socket: ProviderWebSocket,
   models: RealtimeUsageModels,
@@ -310,16 +326,9 @@ function attach(
 
   socket.addEventListener("message", (event) => {
     if (released || lost) return;
-    let parsed: ReturnType<typeof parseRealtimeEvent>;
-
-    try {
-      parsed = parseRealtimeEvent(event.data);
-      listener.observe(observationOf(normalizeProviderRealtimeEvent(event.data)));
-    } catch {
-      // A frame the provider's decoders cannot read carries nothing Translate reads.
-      return;
-    }
-
+    // The frame is decoded once; its receipt and Translate's message read the same event.
+    const parsed = parseRealtimeEvent(event.data);
+    observe(listener, parsed);
     const raw = read(parsed);
 
     if (Option.isSome(raw)) listener.deliver(raw.value);

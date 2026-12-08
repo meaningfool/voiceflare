@@ -666,9 +666,16 @@ h3 {
   background: var(--lab-selection);
 }
 
+.turn-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
 .turn-label {
   min-width: 0;
-  margin-bottom: 2px;
   color: var(--lab-muted);
   font-size: var(--lab-type-caption);
   font-weight: 600;
@@ -682,6 +689,19 @@ h3 {
   font-size: var(--lab-type-body);
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.turn-flag {
+  color: var(--lab-muted);
+}
+
+/* Ignored words are no answer: they read as set aside. */
+.turn-ignored .turn-message-content {
+  border-style: dashed;
+}
+
+.turn-ignored .turn-text {
+  color: var(--lab-muted);
 }
 
 @media (max-width: 900px) {

@@ -14,7 +14,8 @@
  * - A Run that never went live failed to start: its result names only when it ended and its
  *   usage. One that went live completed, with the end reason, when the participant, the time
  *   limit or the interviewer ended it, and was interrupted otherwise, or when a provider failure
- *   ended its closing, as the Lifecycle's end says (D12, #1154).
+ *   ended its closing, as the Lifecycle's end says (D12, #1154). Either names the end reason, which
+ *   a provider failure that interrupts a closing leaves as the closing set it.
  * - Completeness: incomplete for the reasons `incompleteReasons` names.
  * - Warnings: none. They stay with the Runtime, in the controller state's completion
  *   (`outward.ts`) and the Run's diagnostics (D22).
@@ -218,5 +219,5 @@ export function terminalResult(
 
   return lifecycle.end?.interrupted === false && isCompletingReason(reason)
     ? { ...live, outcome: "completed", reason }
-    : { ...live, outcome: "interrupted" };
+    : { ...live, outcome: "interrupted", reason };
 }

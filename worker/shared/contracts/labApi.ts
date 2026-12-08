@@ -30,9 +30,6 @@ const LabPrompt = Schema.Struct({
   content: Schema.String,
 });
 
-/** A Run Lab created for the page. */
-const CreatedLabRun = Schema.Struct({ runId: Schema.String, startedAt: Schema.Finite });
-
 export const LabRunEndOutcome = Schema.Literals(["ended", "failed"]);
 
 export const LabRunEndReason = Schema.Literals([
@@ -227,13 +224,11 @@ export const LabStartupDisposition = Schema.Struct({
 });
 
 /**
- * The page's request to stop its Run, with how its local media ended. Lab reads each field once it
- * found the Run: it refuses an end reason Runtime does not know, and passes on a microphone time
- * that is a whole, non-negative number, which Runtime reads.
+ * The page's request to stop its Run, with the end reason it asks for. Lab reads it once it found
+ * the Run, and refuses an end reason Runtime does not know.
  */
 export const LabRunStop = Schema.Struct({
   endReason: Schema.optionalKey(Schema.Unknown),
-  microphoneStoppedAt: Schema.optionalKey(Schema.Unknown),
 });
 
 /**
@@ -328,14 +323,6 @@ class StorageGroup extends HttpApiGroup.make("storage")
     }),
   )
   .add(HttpApiEndpoint.get("listRuns", "/_api/runs", { success: Schema.Array(LabRunListItem) }))
-  .add(
-    HttpApiEndpoint.post("createRun", "/_api/runs", {
-      // Lab keeps the prompt's provenance as the page sent it, once it names a prompt
-      // (worker/lab/routes/labStorage.ts).
-      payload: Schema.Struct({ promptProvenance: Schema.optionalKey(Schema.Unknown) }),
-      success: CreatedLabRun.pipe(HttpApiSchema.status(201)),
-    }),
-  )
   .add(HttpApiEndpoint.get("getRun", "/_api/runs/:runId", { ...run, success: LabRunDetail }))
   .add(
     HttpApiEndpoint.get("getStartRequest", "/_api/runs/:runId/start-request", {

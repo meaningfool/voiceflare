@@ -313,6 +313,60 @@ describe("Lab D1 persistence", () => {
     });
   });
 
+  // A participant who left ends the Run as a disconnect. A failure fails it, and so does a
+  // provider failure that ended a closing, which keeps its reason; a result from a Runtime that
+  // names no reason reads as a failure.
+  it.each([
+    { reason: "participant_disconnected", outcome: "ended", endReason: "participant_disconnected" },
+    { reason: "runtime_failed", outcome: "failed", endReason: "runtime_failed" },
+    { reason: "agent_requested_end", outcome: "failed", endReason: "agent_requested_end" },
+    { reason: undefined, outcome: "failed", endReason: "runtime_failed" },
+  ] as const)(
+    "stores an interrupted Run whose reason is $reason as $outcome/$endReason",
+    async ({ reason, outcome, endReason }) => {
+      const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
+
+      const snapshot = await createRuntimeTranscriptSnapshot(1, {
+        turns: [{ role: "participant", text: "I have to go." }],
+      });
+
+      await runLab(database.d1, persistLabRunTranscriptSnapshot({ runId: run.runId, snapshot }));
+
+      const interrupted: Extract<RuntimeTerminalResult, { outcome: "interrupted" }> = {
+        runId: run.runId,
+        outcome: "interrupted",
+        liveAt: 1_700_000_001_000,
+        endedAt: 1_700_000_030_000,
+        transcriptSnapshot: {
+          revision: snapshot.revision,
+          digest: snapshot.digest,
+          turnCount: snapshot.turnCount,
+        },
+        transcriptCompleteness: "complete",
+        transcriptIncompleteReasons: [],
+        runtimeUsage: { completeness: "complete", observations: [] },
+      };
+
+      const result: RuntimeTerminalResult =
+        reason === undefined ? interrupted : { ...interrupted, reason };
+
+      await expect(runLab(database.d1, persistLabTerminalResult(result))).resolves.toBe(
+        "completed",
+      );
+      await expect(runLab(database.d1, listLabRuns())).resolves.toEqual([
+        {
+          runId: run.runId,
+          startedAt: 1_700_000_000_000,
+          endedAt: 1_700_000_030_000,
+          outcome,
+          endReason,
+          transcriptTurnCount: 1,
+        },
+      ]);
+      await expect(runLab(database.d1, getLabTerminalResult(run.runId))).resolves.toEqual(result);
+    },
+  );
+
   it("preserves historical ended Lab Runs without an end reason", async () => {
     const created = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
 
