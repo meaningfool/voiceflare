@@ -27,7 +27,8 @@ const frozen: readonly Freeze[] = [];
  * override of test code. The modules that imported them when the bans came keep them: one override
  * lifts each ban for its frozen modules and keeps the other. Each lists how many of its imports
  * the ban it is frozen for reaches. No module keeps the routes since they were retired (#50), and
- * their ban stays.
+ * their ban stays. An override that bans more for some test code, as the property-based oracle's
+ * import fence does, keeps both bans whole.
  */
 const quarantined: Readonly<Record<"paths" | "patterns", readonly Freeze[]>> = {
   paths: [
@@ -84,14 +85,42 @@ const importBans = policy.overrides.flatMap(({ files, rules }) => {
   return [{ files, ...options }];
 });
 
-/** The quarantine's override: the one that bans both `node:assert` and the retired routes. */
-const [quarantine, ...otherQuarantines] = importBans.filter(
+type ImportBan = (typeof importBans)[number];
+
+/** How many paths and patterns the override bans. */
+const bansIn = ({ paths, patterns }: ImportBan) => (paths?.length ?? 0) + (patterns?.length ?? 0);
+
+/** The overrides that ban both `node:assert` and the retired routes. */
+const banningBoth = importBans.filter(
   ({ paths, patterns }) =>
     paths !== undefined &&
     patterns !== undefined &&
     JSON.stringify(paths).includes('"node:assert"') &&
     JSON.stringify(patterns).includes("runtimeRoutes"),
 );
+
+/** The quarantine's override: the one of them over all test code, its test files included. */
+const [quarantine, ...otherQuarantines] = banningBoth.filter(({ files }) =>
+  files.includes("**/*.test.*"),
+);
+
+/** The others, which ban more for some test code. */
+const extensions = banningBoth.filter((options) => options !== quarantine);
+
+/** Whether the override keeps every one of the quarantine's bans as it is, and bans more. */
+function extendsQuarantine(options: ImportBan): boolean {
+  const keeps = (ban: "paths" | "patterns") =>
+    (quarantine?.[ban] ?? []).every((kept) =>
+      (options[ban] ?? []).some((own) => JSON.stringify(own) === JSON.stringify(kept)),
+    );
+
+  return (
+    quarantine !== undefined &&
+    keeps("paths") &&
+    keeps("patterns") &&
+    bansIn(options) > bansIn(quarantine)
+  );
+}
 
 /** The setting that turns `rule` on outside its frozen files. */
 function enablingSetting(rule: string): Schema.Json {
@@ -250,9 +279,10 @@ describe("the quarantined imports of test code", () => {
       .toSorted();
   };
 
-  it("are banned by one override of test code, and lifted only for their frozen modules", () => {
+  it("are banned by one override of test code, kept whole by any that bans more, and lifted only for their frozen modules", () => {
     expect(quarantine).toBeDefined();
     expect(otherQuarantines).toEqual([]);
+    expect(extensions.filter((options) => !extendsQuarantine(options))).toEqual([]);
     expect(lifted("paths")).toEqual(quarantined.paths.map(({ file }) => file).toSorted());
     expect(lifted("patterns")).toEqual(quarantined.patterns.map(({ file }) => file).toSorted());
   });

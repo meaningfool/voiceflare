@@ -169,6 +169,14 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     The routes and their bindings are retired and deleted
     ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and their ban stays, with no
     module frozen for it: tests reach Runtime through its typed RPC methods.
+  - a fence around the property-based oracle (`no-restricted-imports`): its test code
+    (`worker/runtime-core/run/histories*` and the `histories/` folder there) imports nothing from
+    `executions/` but the execution contract (`executions/contract/`), an execution's raw and
+    command messages (`messages.ts`), its performer (`performer.ts`) and test helpers
+    (`*.testing.ts`). Its translation, Carry out, state, closing, procedures, handle and drivers
+    stay out of reach, so the oracle judges the core by outside witnesses
+    ([testing policy](testing-policy.md#the-property-based-oracle)). Its override keeps the
+    quarantine above whole.
 
   `scripts/test-policy-lint.test.ts` lints fixture modules with the real policy to show what each
   of these rules reports, and that a ratchet burned to 0 leaves its former file no allowance.
@@ -195,7 +203,8 @@ that the debt can only shrink:
   `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
   same way. These 18 test modules of `worker/runtime-core/` are the one debt left: Checkpoint #1
   deferred them, so no module joins them, and one leaves when a change converts it to `expect`.
-  No override lifts the ban of Runtime's former routes.
+  No override lifts the ban of Runtime's former routes, and one that bans more for some test
+  code, as the oracle's fence does, keeps both bans whole.
 
 `scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 

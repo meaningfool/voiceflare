@@ -67,7 +67,7 @@ import type { Simulation, SimulatedPass } from "./simulation.testing.ts";
 
 // Actions
 
-type ToolName = "next_question" | "finish" | "unknown_tool";
+type ToolName = "finish" | "unknown_tool";
 
 export type Action =
   | Readonly<{ kind: "connect" }>
@@ -107,7 +107,7 @@ export type Action =
 
 type TranscriptOutcome = "completed" | "failed" | "none";
 
-const tools: readonly ToolName[] = ["next_question", "finish", "unknown_tool"];
+const tools: readonly ToolName[] = ["finish", "unknown_tool"];
 const reports = ["present", "absent", "silent"] as const;
 
 /**
@@ -1344,6 +1344,14 @@ export const invariants: readonly Invariant[] = [
       const start = trace.passes[entered];
 
       if (start === undefined) return null;
+
+      /** Whether the fake OpenAI cut the output's reply on its own, before the Runtime cut it. */
+      const cutByOpenAi = (stored: Stored, outputId: string) =>
+        (trace.interruption?.cuts ?? []).some(
+          ({ responseId, runtimeFirst }) =>
+            !runtimeFirst && replyEntry(stored, responseId)?.outputId === outputId,
+        );
+
       let asked = 0;
       let index = entered;
 
@@ -1354,19 +1362,20 @@ export const invariants: readonly Invariant[] = [
 
         if (record.spoke) asked += 1;
 
-        // No closing cuts the agent; only OpenAI may, on its own.
-        const cut =
-          record.pass.report.event === "output_cut"
-            ? undefined
-            : record.pass.stored.record.transcript.find(
-                (entry) =>
-                  entry.role === "agent" &&
-                  entry.cut &&
-                  agentEntry(record.before, entry.outputId)?.cut !== true,
-              );
+        // No closing cuts the agent; only OpenAI may, on its own. The witnesses are the fake
+        // OpenAI's log of its own cuts and the pass's commands, not how the core classed the pass.
+        const cut = record.pass.stored.record.transcript.find(
+          (entry) =>
+            entry.role === "agent" &&
+            entry.cut &&
+            agentEntry(record.before, entry.outputId)?.cut !== true &&
+            (record.stopped || !cutByOpenAi(record.pass.stored, entry.outputId)),
+        );
 
         if (cut?.role === "agent")
-          return `${passName(record, index)}: the closing cut ${cut.outputId}`;
+          return record.stopped
+            ? `${passName(record, index)}: the closing cut ${cut.outputId}`
+            : `${passName(record, index)}: ${cut.outputId} was filed cut while closing, yet OpenAI did not cut it on its own`;
       }
 
       if (trace.closing.farewell ? asked > 1 : asked > 0)

@@ -86,6 +86,16 @@ freezes a file. The one left is the `node:assert` quarantine's 18 test modules i
 
 - The expected values come from the plan and the invariants, and from what the fake OpenAI says
   happened, never from the core under test.
+- The oracle checks coarse laws that cut across a whole trace, judged by outside witnesses: what
+  the fake OpenAI says happened, the commands the Run sent and the state it stored. Exact command
+  sequences, wording and an execution's narrow branches belong in focused unit tests. If a check
+  would need the execution's internal branching to decide what is allowed, leave it to those
+  tests. A lint fence holds the oracle to this: its modules import nothing from `executions/`
+  but the execution contract, an execution's raw and command messages (`messages.ts`), its
+  performer and its test helpers ([verification](verification.md#pnpm-check)).
+- New invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of
+  the [runtime invariants](../invariants.md). They do not use the `D*`, `R*` and `X*`
+  identifiers of the retired EventPulse target design that older checks still carry.
 - Every message type the Realtime drivers deliver (`RealtimeRaw`) has an entry in its coverage
   table, which the compiler holds to the type, saying which action or answer feeds it, or why no
   history does. A test fails when the seeded runs feed none of a variant the table expects. A
