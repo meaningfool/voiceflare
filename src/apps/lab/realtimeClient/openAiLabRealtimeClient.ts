@@ -101,7 +101,6 @@ class LabParticipation implements LabInterviewSession {
   private rejectOutcome: ((error: Error) => void) | null = null;
   /** Whether participation is ending: Runtime announced its Ending, or the participant stopped. */
   private ending = false;
-  private microphoneStoppedAt: number | null = null;
   private closingCaptureStopped = false;
   private requestedEndReason: LabRunEndReason | null = null;
   private transcriptEvidence: LabInterviewTranscriptEvidence = {
@@ -139,7 +138,6 @@ class LabParticipation implements LabInterviewSession {
         });
       },
       onDisposed: () => {
-        this.microphoneStoppedAt ??= this.now();
         this.stopParticipation();
       },
     });
@@ -536,7 +534,6 @@ class LabParticipation implements LabInterviewSession {
         this.acceptedConversation = accepted;
 
         if (accepted.phase === "closing") {
-          this.microphoneStoppedAt ??= this.now();
           this.closingCaptureStopped = true;
           this.media.stopMicrophone();
         }
@@ -550,11 +547,10 @@ class LabParticipation implements LabInterviewSession {
       }
     });
 
-    for (const type of ["runtime.ending", "runtime.controller_close_requested"])
-      source.addEventListener(type, (event) => {
-        if (this.media.disposed || this.result !== null || !isEndingEvent(event)) return;
-        this.beginEnding();
-      });
+    source.addEventListener("runtime.ending", (event) => {
+      if (this.media.disposed || this.result !== null || !isEndingEvent(event)) return;
+      this.beginEnding();
+    });
     this.sendPresence();
     this.presenceTimer = setInterval(() => this.sendPresence(), 5_000);
   }
@@ -578,7 +574,6 @@ class LabParticipation implements LabInterviewSession {
   }
   private beginEnding(): void {
     if (this.ending) return;
-    this.microphoneStoppedAt ??= this.now();
     this.ending = true;
     const live = this.media.liveReady;
     this.media.beginEnding();
@@ -605,7 +600,6 @@ class LabParticipation implements LabInterviewSession {
       runId: this.recoveryRunId,
       timeoutMs: 4_000,
       endReason,
-      microphoneStoppedAt: this.microphoneStoppedAt ?? this.now(),
     });
   }
   private failureEndReason(): LabRunEndReason {
