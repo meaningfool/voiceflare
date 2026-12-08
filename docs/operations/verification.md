@@ -229,7 +229,7 @@ provider key, and checks that:
   status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
   an event stream it closes, is no error.
 
-It runs no interview: the stack tests run a Realtime Run end to end on the stand-in, and the live
+It starts no Run: the stack tests run a Realtime Run end to end on the stand-in, and the live
 voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 

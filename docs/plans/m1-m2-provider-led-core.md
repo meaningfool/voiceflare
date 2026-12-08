@@ -4,8 +4,13 @@ Status: M0 is done. M1's VoiceFlare scope (items 1–8 under
 [#13](https://github.com/meaningfool/voiceflare/issues/13)) landed in PRs #20–#25, and its
 post-review follow-ups [#26](https://github.com/meaningfool/voiceflare/issues/26) and
 [#27](https://github.com/meaningfool/voiceflare/issues/27) are done. The M1 hardening under
-[#61](https://github.com/meaningfool/voiceflare/issues/61) comes before the one-time port back to
-EventPulse (item 9). M2 is not built yet.
+[#61](https://github.com/meaningfool/voiceflare/issues/61) is done, with its follow-ups
+[#73](https://github.com/meaningfool/voiceflare/issues/73),
+[#75](https://github.com/meaningfool/voiceflare/issues/75) and
+[#76](https://github.com/meaningfool/voiceflare/issues/76), and the M1 exit gate below passed: the
+live voice suite passed 9 of 9 on OpenAI Realtime on
+[#68](https://github.com/meaningfool/voiceflare/pull/68). Next is the one-time port back to
+EventPulse (item 9), which EventPulse tracks. M2 is not built yet.
 
 M0, M1 and M2 introduce **no runtime-led concepts**. They establish a clean, tested, provider-led
 runtime on voiceflare. Do not add speculative hooks for post-M2 features during these milestones;

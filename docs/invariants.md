@@ -44,8 +44,8 @@ design inherited from EventPulse. M1 retired that design; it stays readable in
    playback locally in the browser immediately. Browser microphone muting is never trusted to keep
    speech out of the call (leaks are assumed): under `not_allowed`, speech that leaks past it
    never counts as a participant turn. On OpenAI Realtime WebRTC, OpenAI itself clears the
-   interviewer's playing audio when it hears speech, even with `interrupt_response` off, so the
-   browser's microphone switch-off is what protects the interviewer's audio under `not_allowed`.
+   agent's playing audio when it hears speech, even with `interrupt_response` off, so the
+   browser's microphone switch-off is what protects the agent's audio under `not_allowed`.
    The runtime does not fight that clear: it suppresses the phantom turn, and whenever OpenAI
    clears or truncates a reply's audio on its own, the Record marks that reply `cut: true` with
    the text it had produced by then. _Why:_ prevents leaked audio from triggering phantom turns,
