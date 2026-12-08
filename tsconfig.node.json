@@ -32,6 +32,7 @@
     "stack/stageVariables.ts",
     "stack/description.ts",
     "tests/freePort.ts",
+    "tests/pageErrors.ts",
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",

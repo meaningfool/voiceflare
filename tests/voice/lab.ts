@@ -66,7 +66,7 @@ export async function loadClip(
 /** How a test sets up Lab's page before Start. Anything not named keeps Lab's default. */
 export type RunPlan = Readonly<{
   conversation: "provider-led-realtime";
-  /** The interviewer's instructions (./prompts.ts), in place of Lab's saved prompt. */
+  /** The agent's instructions (./prompts.ts), in place of Lab's saved prompt. */
   instructions: string;
   /** The `finish` tool's description, in place of Lab's default. */
   finishToolDescription?: string;
@@ -95,10 +95,10 @@ const timelineScript = `(() => {
   let last = "";
   globalThis.__voiceTimeline = timeline;
   const sample = () => {
-    const interview = document.querySelector('[data-testid="lab-interview"]');
+    const surface = document.querySelector('[data-testid="lab-interview"]');
     const conversation = document.querySelector('[data-testid="conversation-state"]');
     const entry = {
-      phase: interview?.getAttribute("data-runtime-phase") ?? null,
+      phase: surface?.getAttribute("data-runtime-phase") ?? null,
       conversation: conversation?.textContent ?? null,
       farewell: conversation?.getAttribute("data-farewell") ?? null,
     };
@@ -115,7 +115,7 @@ const timelineScript = `(() => {
 /**
  * Leaked speech, which `not_allowed` assumes can happen: the page's switch-off of its microphone
  * never reaches the track, so the participant's speech still reaches the call while the
- * interviewer speaks. Its stop still ends the track. Added after the testkit's microphone, which
+ * agent speaks. Its stop still ends the track. Added after the testkit's microphone, which
  * it wraps.
  */
 const leakScript = `(() => {
@@ -181,7 +181,7 @@ export async function prepareRun(
  * failed.
  */
 async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
-  const interview = page.getByTestId("lab-interview");
+  const surface = page.getByTestId("lab-interview");
 
   await page
     .locator(
@@ -189,7 +189,7 @@ async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: numb
     )
     .waitFor({ timeout: timeoutMs });
 
-  if ((await interview.getAttribute("data-runtime-phase")) === "failed")
+  if ((await surface.getAttribute("data-runtime-phase")) === "failed")
     throw new Error(
       `Lab shows the Run failed: ${await page.getByRole("status").first().innerText()}`,
     );
@@ -242,8 +242,8 @@ export async function waitFor<Value>(
   }
 }
 
-/** Whether the interviewer has spoken and then been silent for `quietMs`. */
-export function interviewerQuiet(state: VoiceBrowserState, quietMs: number, now: number): boolean {
+/** Whether the agent has spoken and then been silent for `quietMs`. */
+export function agentQuiet(state: VoiceBrowserState, quietMs: number, now: number): boolean {
   const last = state.incoming.transitions.at(-1);
 
   return (
@@ -258,21 +258,21 @@ export function interviewerQuiet(state: VoiceBrowserState, quietMs: number, now:
 const microphoneOn = (state: VoiceBrowserState) =>
   state.track !== null && state.track.enabled && state.track.readyState === "live";
 
-/** Waits until the interviewer has finished speaking and the microphone is on for an answer. */
+/** Waits until the agent has finished speaking and the microphone is on for an answer. */
 export async function waitForAnswerTurn(session: VoiceBrowserSession): Promise<void> {
-  await waitFor("the interviewer to finish and the microphone to open", 60_000, async () => {
+  await waitFor("the agent to finish and the microphone to open", 60_000, async () => {
     const state = await session.readState();
 
-    return interviewerQuiet(state, 800, Date.now()) && microphoneOn(state) ? true : undefined;
+    return agentQuiet(state, 800, Date.now()) && microphoneOn(state) ? true : undefined;
   });
 }
 
-/** Waits until the interviewer has been speaking for `forMs`. */
-export async function waitForInterviewerSpeaking(
+/** Waits until the agent has been speaking for `forMs`. */
+export async function waitForAgentSpeaking(
   session: VoiceBrowserSession,
   forMs: number,
 ): Promise<void> {
-  await waitFor("the interviewer to speak", 60_000, async () => {
+  await waitFor("the agent to speak", 60_000, async () => {
     const state = await session.readState();
     const first = state.incoming.firstNonzeroAtUnixMs;
 
@@ -444,7 +444,7 @@ export async function readSettlement(runId: string) {
   const result = detail.terminalResult;
 
   const turns: Turn[] = detail.transcript.turns.map((turn) => ({
-    role: turn.role === "participant" ? "participant" : "interviewer",
+    role: turn.role === "participant" ? "participant" : "agent",
     text: turn.text,
     step: "step" in turn ? turn.step : null,
     cut: "cut" in turn ? turn.cut : false,
@@ -485,6 +485,13 @@ export async function readSettlement(runId: string) {
 /** What a test keeps of its Run, filled as it goes, so that a failure still leaves what it saw. */
 export type Evidence = {
   scenario: string;
+  /**
+   * What the page reported going wrong, in order, each with its source: uncaught exceptions,
+   * console errors, responses with an error status and failed requests (../pageErrors.ts).
+   */
+  pageErrors: readonly string[];
+  /** The requests the page cancelled itself, which are no error, such as its closed event stream. */
+  cancelledRequests: readonly string[];
   plan?: RunPlan;
   runId?: string;
   /** The testkit's account of the page's microphone, playback and clips, or why it has none. */
