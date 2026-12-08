@@ -1,6 +1,6 @@
 // A restart of the local stage: every Worker stops while a Run is live and starts again from the
-// state it kept, as under `alchemy dev` after Ctrl-C. The Run is ended on waking (D21) and its
-// result reaches Lab.
+// state it kept, as under `alchemy dev` after Ctrl-C. The Run is ended on waking, as a restart
+// always ends it (invariant 4 of docs/invariants.md), and its result reaches Lab.
 import * as Core from "@alchemy.run/test/Core";
 import { afterAll, expect, it } from "@effect/vitest";
 import type { StackEffect } from "alchemy/Stack";

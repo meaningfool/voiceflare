@@ -17,8 +17,8 @@ export type RuntimeName = keyof typeof runtimes;
 export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 
 /**
- * The four scenarios of #5, as the suite's tests: each test's id, title and Runtime, and the issue
- * of a known gap.
+ * The four scenarios of #5, the second with #65's Stop while the agent speaks, as the suite's
+ * tests: each test's id, title and Runtime, and the issue of a known gap.
  */
 export const scenarios = [
   {
@@ -33,6 +33,11 @@ export const scenarios = [
   },
   { id: "stop-mid-speech", title: "2. Participant Stop mid-speech", runtime: "gate" },
   {
+    id: "stop-while-agent-speaks",
+    title: "2. Participant Stop while the agent speaks",
+    runtime: "gate",
+  },
+  {
     id: "time-limit-without-farewell",
     title: "3. Time limit without a farewell",
     runtime: "gate",
@@ -44,12 +49,12 @@ export const scenarios = [
   },
   {
     id: "interruption-allowed",
-    title: "4. Interruption allowed cuts the interviewer",
+    title: "4. Interruption allowed cuts the agent",
     runtime: "gate",
   },
   {
     id: "interruption-not-allowed",
-    title: "4. Interruption not allowed keeps the microphone off while the interviewer speaks",
+    title: "4. Interruption not allowed keeps the microphone off while the agent speaks",
     runtime: "gate",
   },
   {
