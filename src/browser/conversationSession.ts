@@ -1,7 +1,16 @@
 import { Option, Schema } from "effect";
+import type { RuntimeEndingStrategy } from "../../worker/shared/contracts/runtimeEnding.ts";
 
 /** The interruption the Run's Start set: `interruption` in the Runtime Start contract. */
 type BrowserInterruption = "allowed" | "not_allowed";
+
+/**
+ * How the session's media ends (`beginEnding`), as Runtime's `runtime.ending` names it in
+ * `strategy`. A hard stop stops capture and playback at once; a participant's Stop is always one.
+ * A graceful agent completion stops capture at once and lets the agent's output finish playing:
+ * once it settled, `onPlaybackSettled` tells the client, which then releases the call.
+ */
+export type BrowserEndingStrategy = RuntimeEndingStrategy;
 
 /** A microphone track: the session switches it on and off, and stops it. */
 type MicrophoneTrack = {
@@ -124,6 +133,11 @@ type SessionOptions = Readonly<{
   devices?: BrowserMediaPorts | undefined;
   onStage?: (stage: string) => void;
   onReady?: () => void;
+  /**
+   * A graceful ending's playback settled: the agent's output finished playing, by the relayed
+   * events. Called once, and never for a hard stop, whose playback stops at once.
+   */
+  onPlaybackSettled?: () => void;
   onDisposed?: () => void;
 }>;
 
@@ -147,12 +161,15 @@ export class BrowserConversationSession {
   private readinessStarted = false;
   private startupPermitted = false;
   private liveNotified = false;
-  private ending = false;
+  /** How the session is ending, once it is: a hard stop overrides a graceful completion. */
+  private ending: BrowserEndingStrategy | null = null;
   private playbackContained = false;
   private microphoneStopped = false;
   private outputBufferActive = false;
   /** Whether the relayed events showed the interviewer's output finish playing, at least once. */
-  private playbackSettled = false;
+  private settlementObserved = false;
+  /** Whether `onPlaybackSettled` was called: a graceful ending's playback settles once. */
+  private settlementNotified = false;
   /** Whether the relayed events last showed interviewer output, which keeps the microphone off. */
   private relayedOutputActive = false;
   /**
@@ -185,7 +202,15 @@ export class BrowserConversationSession {
   }
 
   get liveReady(): boolean {
-    return this.nativeReady && this.startupPermitted && !this.ending;
+    return this.nativeReady && this.startupPermitted && this.ending === null;
+  }
+
+  /**
+   * Whether the interviewer's output has finished playing, by the relayed events: one finished,
+   * and none started since.
+   */
+  get playbackSettled(): boolean {
+    return this.settlementObserved && !this.relayedOutputActive;
   }
 
   /** Whether the participant may speak over the interviewer: the microphone stays on. */
@@ -307,7 +332,7 @@ export class BrowserConversationSession {
   }
 
   private coordinateReadiness(): void {
-    if (!this.nativeReady || this.ending) return;
+    if (!this.nativeReady || this.ending !== null) return;
 
     if (this.liveReady && !this.liveNotified) {
       this.liveNotified = true;
@@ -316,7 +341,7 @@ export class BrowserConversationSession {
       // unless the participant may interrupt the interviewer.
       this.setMicrophoneEnabled(
         this.interruptible ||
-          (this.playbackSettled && !this.outputBufferActive && this.directReply === null),
+          (this.settlementObserved && !this.outputBufferActive && this.directReply === null),
       );
       this.options.onReady?.();
     }
@@ -397,14 +422,25 @@ export class BrowserConversationSession {
     audio.remove();
   }
 
-  /** Runtime's Ending, or the participant's Stop: capture and playback stop at once. */
-  beginEnding(): void {
-    if (this.disposed || this.ending) return;
-    this.ending = true;
-    this.cancelReadiness();
-    this.stopMicrophone();
-    this.stopPlayback();
-    this.scheduleCleanup();
+  /**
+   * Runtime's Ending, or the participant's Stop: capture stops at once. A hard stop stops playback
+   * at once too, even during a graceful ending; a graceful completion lets the agent's output
+   * finish playing, and calls `onPlaybackSettled` once it settled, at once when nothing plays.
+   * The cleanup bound releases the call if the client does not.
+   */
+  beginEnding(strategy: BrowserEndingStrategy): void {
+    if (this.disposed || this.ending === "hard_stop" || this.ending === strategy) return;
+
+    if (this.ending === null) {
+      this.cancelReadiness();
+      this.stopMicrophone();
+      this.scheduleCleanup();
+    }
+
+    this.ending = strategy;
+
+    if (strategy === "hard_stop") this.stopPlayback();
+    else if (this.playbackSettled) this.notifyPlaybackSettled();
   }
 
   scheduleCleanup(): void {
@@ -486,14 +522,22 @@ export class BrowserConversationSession {
     if (this.directReply === null) return;
     this.directReply = null;
 
-    if (this.playbackSettled && !this.relayedOutputActive)
+    if (this.settlementObserved && !this.relayedOutputActive)
       this.setMicrophoneEnabled(this.liveReady);
   }
 
   private settlePlayback(): void {
-    this.playbackSettled = true;
+    this.settlementObserved = true;
     this.relayedOutputActive = false;
     this.setMicrophoneEnabled(this.liveReady && this.directReply === null);
+
+    if (this.ending === "graceful_agent_completion") this.notifyPlaybackSettled();
+  }
+
+  private notifyPlaybackSettled(): void {
+    if (this.settlementNotified) return;
+    this.settlementNotified = true;
+    this.options.onPlaybackSettled?.();
   }
 
   dispose(): void {

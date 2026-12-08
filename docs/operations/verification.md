@@ -45,8 +45,10 @@ stops at the first failure:
 4. `pnpm knip:check` (`tooling/check-knip.ts`): [Knip](https://knip.dev), configured in
    `knip.jsonc`, looks for unused files, exports, types and dependencies twice: on the whole
    repository, and with `--production` on what ships alone (Runtime's and Lab's Workers, the Lab
-   page, the stack, `pnpm dev` and `pnpm keys`). An export used only within its own module counts
-   as unused. Its findings must be exactly those frozen in `tooling/knip-baseline.json`, each by
+   page, the stack, `pnpm dev` and `pnpm keys`, and the public client contract
+   `src/browser/clientContract.ts`, whose named exports are library API for application clients:
+   see the [testing policy](testing-policy.md#public-client-contracts-are-not-dead-code)). An
+   export used only within its own module counts as unused. Its findings must be exactly those frozen in `tooling/knip-baseline.json`, each by
    category, Knip's issue type, file and symbol. The categories are `unused` (nothing uses it),
    `usedOnlyInOwnFile` (an export only its own module uses) and `usedOnlyByTests` (unused in what
    ships, used only by tests, their helpers or tooling). A new finding fails, and so does a frozen

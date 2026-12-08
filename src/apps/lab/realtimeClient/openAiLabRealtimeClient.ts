@@ -30,6 +30,7 @@ import {
   type LabInterviewInputBuilder,
 } from "../data/conversationPresets";
 import { providerLedRealtimeSelection } from "../../../../worker/shared/contracts/conversationSelection.ts";
+import { decodeRuntimeEnding } from "../../../../worker/shared/contracts/runtimeEnding.ts";
 
 /** How long a polled terminal result waits for the Run's queued events to reach the page. */
 const runtimeEventDrainBoundMs = 2_000;
@@ -578,7 +579,11 @@ class LabParticipation implements LabInterviewSession {
     if (this.ending) return;
     this.ending = true;
     const live = this.media.liveReady;
-    this.media.beginEnding();
+    // The Lab ends its media at once, whatever strategy Runtime's Ending names: the page plays no
+    // agent audio after End (#65), and Runtime announces an agent's graceful completion only once
+    // its final output was heard. Application clients that let that output settle use the
+    // graceful strategy (`onPlaybackSettled`).
+    this.media.beginEnding("hard_stop");
     this.notify({
       phase: "ending",
       label: "Thank you",
@@ -633,24 +638,14 @@ class LabParticipation implements LabInterviewSession {
   }
 }
 
-/** Runtime's announcement that a Run is ending, and why. */
-const EndingEvent = Schema.Struct({
-  endReason: Schema.Literals([
-    "participant_stopped",
-    "timebox_reached",
-    "agent_requested_end",
-    "participant_disconnected",
-    "runtime_failed",
-  ]),
-});
-
-const decodeEndingEvent = Schema.decodeUnknownOption(Schema.fromJsonString(EndingEvent));
-
-/** Whether a `runtime.ending` event announces an Ending Lab knows: one it does not is ignored. */
+/**
+ * Whether a `runtime.ending` event announces an Ending as Runtime sends it (`RuntimeEnding`): one
+ * that does not decode is ignored.
+ */
 function isEndingEvent(event: Event): boolean {
   if (!(event instanceof MessageEvent) || typeof event.data !== "string") return false;
 
-  return Option.isSome(decodeEndingEvent(event.data));
+  return Option.isSome(decodeRuntimeEnding(event.data));
 }
 
 /**

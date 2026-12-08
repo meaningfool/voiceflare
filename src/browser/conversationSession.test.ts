@@ -169,7 +169,7 @@ describe("browser participation resource ownership", () => {
     }
 
     // Ending still stops it.
-    session.beginEnding();
+    session.beginEnding("hard_stop");
     expect(stream.track.readyState).toBe("ended");
     session.dispose();
   });
@@ -263,19 +263,103 @@ describe("browser participation resource ownership", () => {
     session.dispose();
   });
 
-  it("contains every Runtime Ending immediately and rejects stale playback readiness", async () => {
-    const { stream, peer, session } = await nativeReady();
+  it("contains a hard stop immediately and rejects stale playback readiness", async () => {
+    const settled: string[] = [];
+    const { stream, peer, session } = await nativeReady({
+      onPlaybackSettled: () => settled.push("settled"),
+    });
     session.setStartupDisposition("succeeded");
-    session.beginEnding();
+    relay(session, ["response.created", "output_audio_buffer.started"]);
+    session.beginEnding("hard_stop");
     expect(stream.track.readyState).toBe("ended");
     expect(document.querySelector("audio")).toBeNull();
-    session.beginEnding();
+    // Neither another hard stop nor a graceful completion brings playback back.
+    session.beginEnding("hard_stop");
+    session.beginEnding("graceful_agent_completion");
     session.observeOpenAiEvent("output_audio_buffer.stopped");
     peer.track();
     expect(stream.track.enabled).toBe(false);
     expect(document.querySelector("audio")).toBeNull();
     expect(session.liveReady).toBe(false);
+    expect(settled).toEqual([]);
+    expect(peer.closeCount).toBe(0);
     session.dispose();
+  });
+
+  it("lets a graceful agent completion's output play to its end, then reports its playback settled once", async () => {
+    const settled: string[] = [];
+    const { stream, peer, session } = await liveAfterOpening({
+      onPlaybackSettled: () => settled.push("settled"),
+    });
+    // The farewell is playing when Runtime's Ending arrives.
+    relay(session, ["response.created", "output_audio_buffer.started"]);
+    expect(session.playbackSettled).toBe(false);
+    session.beginEnding("graceful_agent_completion");
+    const audio = document.querySelector("audio");
+    expect({
+      microphone: stream.track.readyState,
+      live: session.liveReady,
+      playing: audio !== null && !audio.muted && audio.srcObject !== null,
+      settled,
+    }).toEqual({ microphone: "ended", live: false, playing: true, settled: [] });
+    session.beginEnding("graceful_agent_completion");
+    relay(session, ["response.done"]);
+    expect(settled).toEqual([]);
+    relay(session, ["output_audio_buffer.stopped"]);
+    expect(session.playbackSettled).toBe(true);
+    expect(settled).toEqual(["settled"]);
+    // The client releases the call; nothing reports the settling again.
+    relay(session, ["response.created", "output_audio_buffer.stopped"]);
+    session.beginEnding("graceful_agent_completion");
+    expect(settled).toEqual(["settled"]);
+    expect(peer.closeCount).toBe(0);
+    session.dispose();
+    expect(peer.closeCount).toBe(1);
+  });
+
+  it("reports a graceful agent completion's playback settled at once when nothing plays", async () => {
+    const settled: string[] = [];
+    const { stream, session } = await liveAfterOpening({
+      onPlaybackSettled: () => settled.push("settled"),
+    });
+    expect(session.playbackSettled).toBe(true);
+    session.beginEnding("graceful_agent_completion");
+    expect(settled).toEqual(["settled"]);
+    expect(stream.track.readyState).toBe("ended");
+    expect(document.querySelector("audio")).toBeInstanceOf(HTMLAudioElement);
+    session.dispose();
+  });
+
+  it("stops a graceful ending's playback at once on a hard stop, which never reports it settled", async () => {
+    const settled: string[] = [];
+    const { session } = await liveAfterOpening({
+      onPlaybackSettled: () => settled.push("settled"),
+    });
+    relay(session, ["response.created", "output_audio_buffer.started"]);
+    session.beginEnding("graceful_agent_completion");
+    expect(document.querySelector("audio")).toBeInstanceOf(HTMLAudioElement);
+    // The participant's Stop during the farewell.
+    session.beginEnding("hard_stop");
+    expect(document.querySelector("audio")).toBeNull();
+    relay(session, ["output_audio_buffer.stopped"]);
+    expect(settled).toEqual([]);
+    session.dispose();
+  });
+
+  it("releases a graceful ending whose playback never settles on the cleanup bound", async () => {
+    vi.useFakeTimers();
+    const settled: string[] = [];
+    const { peer, session } = await liveAfterOpening({
+      onPlaybackSettled: () => settled.push("settled"),
+    });
+    relay(session, ["response.created", "output_audio_buffer.started"]);
+    session.beginEnding("graceful_agent_completion");
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(peer.closeCount).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer.closeCount).toBe(1);
+    expect(document.querySelector("audio")).toBeNull();
+    expect(settled).toEqual([]);
   });
 
   it("cancels participation observation on the cleanup bound without claiming server outcome", async () => {
@@ -285,7 +369,7 @@ describe("browser participation resource ownership", () => {
     const { peer, stream, session } = sessionOn({ onDisposed: disposed });
     await session.prepare();
     session.retainObservation(observation);
-    session.beginEnding();
+    session.beginEnding("hard_stop");
     expect(peer.closeCount).toBe(0);
     await vi.advanceTimersByTimeAsync(25_000);
     expect(peer.closeCount).toBe(1);
