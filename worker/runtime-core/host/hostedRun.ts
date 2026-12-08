@@ -27,12 +27,13 @@
  *
  * The frozen result is delivered to whoever started the Run (D27): each attempt the Lifecycle
  * records goes out after the pass's write, in the delivery contract's formats (`result.ts`,
- * `delivery.ts`), and its outcome comes back to the inbox naming the attempt. The alarm waits for
- * the attempts it started, so a failed attempt is caught and answered, and the alarm never throws
- * for it: the Lifecycle's `DeliveryRetry` timer is the only retry schedule. Each change of the
- * transcript goes out as a live revision, best effort. Every diagnostic is of a kind the catalog
- * declares (`diagnosticCatalog.ts`). The Run's log opens with what ran (`run.started`), and each
- * pass has a record naming the provider
+ * `delivery.ts`), and its outcome comes back to the inbox naming the attempt. The object retains
+ * each attempt, and the alarm waits for those in flight (`background.ts`), so a failed attempt is
+ * caught and answered, and the alarm never throws for it: the Lifecycle's `DeliveryRetry` timer is
+ * the only retry schedule. Each change of the transcript goes out as a live revision, best effort,
+ * and so does the readiness callback; the object retains both. Every diagnostic is of a kind the
+ * catalog declares (`diagnosticCatalog.ts`). The Run's log opens with what ran (`run.started`),
+ * and each pass has a record naming the provider
  * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
  * only took in a fragment of a provider message has none. Diagnostics stay in the Run's log: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
@@ -75,6 +76,7 @@ import { runNextPass, type Act, type PassResult, type Run } from "../run/pass.ts
 import type { RecordFact, RecordInput } from "../record/record.ts";
 import { resumeAfterRestart } from "../run/start.ts";
 import { RunAlarm } from "./alarm.ts";
+import { HostBackground } from "./background.ts";
 import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
 import type { FiledEntry } from "./hostDiagnostics.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
@@ -207,6 +209,7 @@ type HostedServices = Readonly<{
   ctx: HostPlatform["Service"]["ctx"];
   store: RunStoreService;
   alarm: RunAlarm["Service"];
+  background: HostBackground["Service"];
   diagnosticLog: RunDiagnosticLog["Service"];
   catalog: HostCatalog["Service"];
   delivery: HostDelivery["Service"];
@@ -397,6 +400,7 @@ export class HostedRuns extends Context.Service<
       ctx: (yield* HostPlatform).ctx,
       store: yield* RunStore,
       alarm: yield* RunAlarm,
+      background: yield* HostBackground,
       diagnosticLog: yield* RunDiagnosticLog,
       catalog: yield* HostCatalog,
       delivery: yield* HostDelivery,
@@ -415,7 +419,8 @@ function runOn<Raw, Command>(
   hosting: ExecutionHosting<Raw, Command>,
 ): Effect.Effect<HostedRun> {
   return Effect.gen(function* () {
-    const { ctx, store, alarm, diagnosticLog, catalog, delivery, credentials } = services;
+    const { ctx, store, alarm, background, diagnosticLog, catalog, delivery, credentials } =
+      services;
 
     const runtime = yield* Effect.context<never>();
 
@@ -452,8 +457,6 @@ function runOn<Raw, Command>(
     let stopSource: string | null = null;
     let presenceSeen = false;
     let lastDeliveryError: string | null = null;
-    /** The delivery attempts in flight: the alarm waits for the ones it started. */
-    const attempts = new Set<Fiber.Fiber<void>>();
     /**
      * The delivery of a failed Run's result (`failedResult`), which no Lifecycle schedules: `due`
      * when an attempt should go out, `sending` while one does, `settled` once one delivered it,
@@ -605,11 +608,8 @@ function runOn<Raw, Command>(
         for (const sent of done.commands) yield* execution.command(sent);
         const attempt = run?.stored.lifecycle.delivery?.attempts;
 
-        if (done.deliver !== null && attempt !== undefined) {
-          const fiber = yield* Effect.forkDetach(deliverAttempt(attempt));
-          attempts.add(fiber);
-          fiber.addObserver(() => attempts.delete(fiber));
-        }
+        if (done.deliver !== null && attempt !== undefined)
+          yield* background.awaited(deliverAttempt(attempt));
       });
 
     // Delivery (D27).
@@ -808,7 +808,7 @@ function runOn<Raw, Command>(
 
         if (was.phase === "starting" && lifecycle.phase === "live") {
           yield* startup({ stage: "liveAt", at: lifecycle.liveAt ?? at });
-          yield* Effect.forkDetach(readiness(at));
+          yield* background.detach(readiness(at));
         }
 
         if (hasBegunEnding(lifecycle) && !endingPublished) {
@@ -819,7 +819,7 @@ function runOn<Raw, Command>(
         const frozen = result.run.stored.record;
 
         if (frozen.result === null && frozen !== before.stored.record && revisionChanged)
-          yield* Effect.forkDetach(deliverRevision(frozen, ledger.revision));
+          yield* background.detach(deliverRevision(frozen, ledger.revision));
         const status = lifecycle.delivery?.status;
 
         if (status === "expired" && was.delivery?.status === "pending")
@@ -1082,9 +1082,7 @@ function runOn<Raw, Command>(
 
       if (failedDelivery !== "due" || kept === null || failure === null) return;
       failedDelivery = "sending";
-      const fiber = yield* Effect.forkDetach(deliverFailed(kept, failure));
-      attempts.add(fiber);
-      fiber.addObserver(() => attempts.delete(fiber));
+      yield* background.awaited(deliverFailed(kept, failure));
     });
 
     const endUndecodable = (
@@ -1461,11 +1459,11 @@ function runOn<Raw, Command>(
           return { acceptance };
         }),
       acceptance: resolveAcceptance,
+      // The alarm then waits for the attempts in flight (`hostRun.ts`): each failure is caught
+      // and answered.
       wake: Effect.gen(function* () {
         yield* drain;
         yield* sendFailed;
-        // The alarm waits for the attempts it started: each failure is caught and answered.
-        yield* Fiber.awaitAll([...attempts]);
       }),
       state: (runId) =>
         Effect.gen(function* () {

@@ -773,8 +773,11 @@ describe("E0 · Realtime · the host on workerd", () => {
       .poll(async () => (await state(runId)).completion?.endReason)
       .toBe("runtime_failed");
 
+    // The Run's end stopped the opening, so the driver releases the upgrade no attempt takes.
     expect(await (await probe(runId, "open-side")).json()).toEqual({ opened: true });
-    await expect.poll(async () => (await evidence(runId)).closes).toEqual(["run_ended"]);
+    await expect
+      .poll(async () => (await evidence(runId)).closes)
+      .toEqual(["sideband_restore_no_longer_allowed"]);
     expect((await evidence(runId)).commands).toEqual([]);
   });
 });
