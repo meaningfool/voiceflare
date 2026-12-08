@@ -1161,7 +1161,7 @@ describe("E6 · Realtime · restarts and storage", () => {
         type: "runtime.live_degraded",
         payload: {
           source: "runtime_controller",
-          errorText: "interviewer_response_failed",
+          errorText: "agent_response_failed",
           degradationKind: "session_message",
           sessionId: "rtc_host_reply_failed",
         },

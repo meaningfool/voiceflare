@@ -41,7 +41,7 @@ export abstract class InterviewHost<
   }
 
   #methods(): Methods {
-    if (this.#host === undefined) throw new Error("The interview host is not open");
+    if (this.#host === undefined) throw new Error("The Run's host is not open");
 
     return this.#host.methods;
   }
@@ -87,13 +87,13 @@ export abstract class InterviewHost<
   }
 
   override fetch(request: Request): Promise<Response> {
-    if (this.#host === undefined) throw new Error("The interview host is not open");
+    if (this.#host === undefined) throw new Error("The Run's host is not open");
 
     return Effect.runPromise(this.#host.attach(request));
   }
 
   override alarm(): Promise<void> {
-    if (this.#host === undefined) throw new Error("The interview host is not open");
+    if (this.#host === undefined) throw new Error("The Run's host is not open");
 
     return Effect.runPromise(this.#host.wake);
   }

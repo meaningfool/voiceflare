@@ -871,7 +871,7 @@ function runOn<Raw, Command>(
         diagnosticLog.write();
         yield* execution.close;
         // The next wake handles the Run from its last stored state, through the restart path.
-        ctx.abort("interview_write_failed");
+        ctx.abort("run_write_failed");
       });
 
     // One pass, its write and its commands are never cut short (D31): a driver's fiber that

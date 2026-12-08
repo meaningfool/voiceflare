@@ -57,7 +57,7 @@ const diagnosticCatalog = {
     "A pass's state write threw: nothing of that pass went out, and the Run ends from its last stored state.",
   ),
   "run.participant_speech_ignored": declared(
-    "The participant spoke over the interviewer in a Run that does not allow interruption: the commit ignored, and the step.",
+    "The participant spoke over the agent in a Run that does not allow interruption: the commit ignored, and the step.",
   ),
   "run.pass": declared(
     "One pass of the Run: the event it handled, and for an OpenAI message its event_id; the stages it visited; whether it wrote and how many bytes; the commands it sent; what it filed in the Record; and the phase after it. A pass that only took in a fragment of an OpenAI message, and did nothing else, has none.",
