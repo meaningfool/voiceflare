@@ -9,8 +9,8 @@
  * given as unavailable; the call is still hung up. Replies record the instructions and tools they started
  * from. A test can also have it do what OpenAI does on its own: add a reply's audio item to its
  * response, end a reply without completing it, fail a transcription, and cut the reply playing
- * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10), and
- * answer hang-ups as refused, unknown or timed out.
+ * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10), refuse
+ * a commit or a session update, and answer hang-ups as refused, unknown or timed out.
  * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
@@ -206,6 +206,11 @@ export interface OpenAiFake {
   startSpeaking(words?: string | null): string;
   /** OpenAI refuses the next commit with this error code. */
   refuseCommit(code: string): void;
+  /**
+   * OpenAI refuses the session update sent under this event id with this error code: the session
+   * stays as it was.
+   */
+  refuseUpdate(eventId: string, code: string): void;
   /** OpenAI's call answers every hang-up from now on this way; each hangs up by default. */
   answerHangUps(answer: HangupAnswer): void;
   /**
@@ -285,6 +290,7 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
   let buffered: Readonly<{ itemId: string; words: string | null }> | null = null;
   let withoutSpeech: Readonly<{ itemId: string; words: null }> | null = null;
   let commitRefusal: string | null = null;
+  const updateRefusals = new Map<string, string>();
   let hangupAnswer: HangupAnswer = "ok";
   const replies: FakeReply[] = [];
   const unanswered = new Set<string>();
@@ -336,6 +342,14 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
 
     switch (event.type) {
       case "session.update": {
+        const refusal = updateRefusals.get(event.event_id);
+
+        if (refusal !== undefined) {
+          feed(sim, recorded.providerError(event.event_id, refusal));
+
+          return;
+        }
+
         const session = event.session;
 
         if (session.instructions !== undefined) instructions = session.instructions;
@@ -438,6 +452,9 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
     },
     refuseCommit(code) {
       commitRefusal = code;
+    },
+    refuseUpdate(eventId, code) {
+      updateRefusals.set(eventId, code);
     },
     answerHangUps(answer) {
       hangupAnswer = answer;
