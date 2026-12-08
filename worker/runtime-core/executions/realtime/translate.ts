@@ -606,9 +606,17 @@ function responseDone(
   ];
 }
 
-/** A provider error: an Ending operation's answer, or the running procedure's failure. */
+/**
+ * A provider error: an Ending operation's answer, or the running procedure's failure. OpenAI
+ * refusing the session update with which settling the last answer stops automatic turns answers
+ * the settlement as uncertain, as that update going unsent does: whether the participant's last
+ * words settled is unknown.
+ */
 function providerError(state: RealtimeState, eventId: string | null, code: string): Translated {
-  const operation = state.pending.find((pending) => pending.directiveId === eventId);
+  const operation = eventId === null ? undefined : pendingOfEvent(state, eventId);
+
+  if (operation !== undefined && operation.directiveId !== eventId)
+    return [state, [uncertainOutcome(state, operation)]];
 
   if (operation !== undefined) {
     const nothingToDo =

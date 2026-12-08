@@ -860,3 +860,100 @@ test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcrib
     ),
   );
 });
+
+test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts, with no speech buffered, when OpenAI refuses the session update settling it sends: its settlement is uncertain at once for that commit, and the call is hung up then, before Ending's drain checkpoint and cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
+  const outcomes = endCauses.map((cause) => {
+    const { sim, openai, claims, before } = intoEnding(cause);
+    const endingAt = sim.now();
+    const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
+    // Settling the answer sends only the session update that stops automatic turns, as no speech
+    // is buffered to commit; OpenAI answers that update with an error.
+    openai.refuseUpdate("ending:settle_last_answer#1.turns", "invalid_value");
+    openai.settle();
+    expect(claims.commands()).toEqual(["hang up call-1"]);
+    expect(claims.writes()).toEqual([
+      ...firstAnswersWrites(cause),
+      ...repeated("ending_operation_outcome", 2),
+    ]);
+    expect(claims.deliveries(endOf)).toEqual([endedBy[cause]]);
+
+    return {
+      sent: commitsAndHangUps(sim, before),
+      endedAfterMs: sim.now() - endingAt,
+      endedBeforeCutoff: cutoffAt !== null && sim.now() < cutoffAt && delivered(sim).length === 1,
+      delivered: delivered(sim),
+      finalInput: sim.stored().record.finalInput,
+    };
+  });
+
+  // The refused update leaves unknown whether the answer settled: the settlement is uncertain,
+  // naming the commit it waited for, so the final input may be incomplete; the hang-up goes out
+  // at once, and its answer reports the session closed with that answer still awaited.
+  expect(outcomes).toEqual(
+    endCauses.map((cause) => ({
+      sent: ["hang up call-1"],
+      endedAfterMs: 0,
+      endedBeforeCutoff: true,
+      delivered: [
+        {
+          ...endedBy[cause],
+          warnings: ["final_input_may_be_incomplete", "session_closed_with_pending_input"],
+        },
+      ],
+      finalInput: { outcome: "uncertain", settlement: null, timedOut: false, commitId: "item-1" },
+    })),
+  );
+});
+
+test("D22 · Realtime · with speech buffered when Ending starts, OpenAI refusing the session update that stops automatic turns leaves the settlement uncertain, though the commit still goes out and its words are kept", () => {
+  const sim = stepped();
+  const claims = claim(sim, label);
+  const openai = fakeOpenAi(sim);
+  firstAnswer(sim, openai);
+  expect(claims.commands()).toEqual(firstAnswerCommands);
+  expect(claims.writes()).toEqual(firstAnswerWrites);
+  openai.startSpeaking("<last words>");
+  sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+  expect(claims.commands()).toEqual([
+    "cancel resp-2",
+    "update ending:settle_last_answer#1.turns: -, input closed",
+    "commit ending:settle_last_answer#1",
+    "clear input ending:discard_later_input#1",
+  ]);
+  expect(claims.writes()).toEqual(["participant_started_speaking", "stop"]);
+  openai.refuseUpdate("ending:settle_last_answer#1.turns", "invalid_value");
+  openai.settle();
+  // The refusal answers the settlement before its commit does: automatic turns may have gone on,
+  // so whether the commit holds the participant's last words is unknown, and no commit is named.
+  // The commit's words still reach the transcript.
+  expect(claims.commands()).toEqual(["hang up call-1"]);
+  expect(claims.writes()).toEqual([
+    "usage_reported",
+    ...repeated("ending_operation_outcome", 2),
+    "usage_reported",
+    "participant_turn_ended",
+    "usage_reported",
+    "participant_text_final",
+    ...repeated("ending_operation_outcome", 2),
+  ]);
+  expect(claims.deliveries(summary)).toEqual([
+    {
+      outcome: "ended",
+      endReason: "participant_stopped",
+      warnings: ["final_input_may_be_incomplete"],
+    },
+  ]);
+  expect(sim.stored().record.finalInput).toEqual({
+    outcome: "uncertain",
+    settlement: null,
+    timedOut: false,
+    commitId: null,
+  });
+  expect(sim.deliveries()[0]?.transcript.at(-1)).toEqual({
+    role: "participant",
+    commitId: "item-2",
+    step: "step-1",
+    text: "<last words>",
+    ignored: true,
+  });
+});
