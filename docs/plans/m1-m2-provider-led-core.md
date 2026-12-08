@@ -21,7 +21,11 @@ milestone keeps the [runtime invariants](../invariants.md).
   is optional and not assumed.
 - **Core names drop "interview" in M1**, before the port-back, since voiceflare covers more than
   interviews: for example the core's folder is `worker/runtime-core/`, like its lint plugin,
-  `tools/oxlint/runtime-core/`.
+  `tools/oxlint/runtime-core/`. [#76](https://github.com/meaningfool/voiceflare/issues/76)
+  finished it on the Runtime side, Lab keeping its own names: the speaker is the agent, the session
+  the conversation or the Run, and the Run's SQLite tables are `run_*`. The store renames an
+  object's tables from their former `interview_*` names in place when it opens, the path
+  EventPulse's objects take at the port-back.
 - **Local secrets stay in `.dev.vars`**, managed with `pnpm keys`. Varlock was dropped.
 
 ---
