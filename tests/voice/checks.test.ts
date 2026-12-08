@@ -185,9 +185,24 @@ describe("a normal finish", () => {
       "expected agent_requested_end, settled as Lab failed/agent_requested_end, result completed/agent_requested_end, transcript complete, warnings none",
     ],
     [
-      "an interrupted result",
-      { result: result === null ? null : { ...result, outcome: "interrupted" } },
-      "expected agent_requested_end, settled as Lab ended/agent_requested_end, result interrupted/agent_requested_end, transcript complete, warnings none",
+      "an interrupted result, for the reason Runtime gave",
+      {
+        labEndReason: "participant_disconnected",
+        result:
+          result === null
+            ? null
+            : { ...result, outcome: "interrupted", reason: "participant_disconnected" },
+      },
+      "expected agent_requested_end, settled as Lab ended/participant_disconnected, result interrupted/participant_disconnected, transcript complete, warnings none",
+    ],
+    [
+      "an interrupted result with no reason",
+      {
+        labOutcome: "failed",
+        labEndReason: "runtime_failed",
+        result: result === null ? null : { ...result, outcome: "interrupted", reason: null },
+      },
+      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/none, transcript complete, warnings none",
     ],
     [
       "another end reason in Runtime's result",

@@ -22,6 +22,10 @@ export type Settlement = Readonly<{
   labEndReason: string | null;
   result: Readonly<{
     outcome: string;
+    /**
+     * The end reason Runtime's result names, completed or interrupted; null for a Run that failed
+     * to start, or an interrupted result that names none.
+     */
     reason: string | null;
     transcriptCompleteness: string | null;
     incompleteReasons: readonly string[];

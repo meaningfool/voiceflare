@@ -469,7 +469,7 @@ export async function readSettlement(runId: string) {
             }
           : {
               outcome: result.outcome,
-              reason: result.outcome === "completed" ? result.reason : null,
+              reason: result.reason ?? null,
               transcriptCompleteness: result.transcriptCompleteness,
               incompleteReasons: result.transcriptIncompleteReasons.map((reason) => reason.kind),
               liveAt: result.liveAt,
