@@ -4,15 +4,15 @@
 
 /** A transcript turn as Lab saved it from Runtime's delivery. */
 export type Turn = Readonly<{
-  role: "participant" | "interviewer";
+  role: "participant" | "agent";
   text: string;
   /** Runtime's step: `closing` for the closing's output. Null for a turn saved without one. */
   step: string | null;
-  /** An interviewer turn cut before its end. */
+  /** An agent turn cut before its end. */
   cut: boolean;
-  /** Participant speech Runtime ignored: spoken over the interviewer when it may not interrupt. */
+  /** Participant speech Runtime ignored: spoken over the agent when it may not interrupt. */
   ignored: boolean;
-  /** OpenAI's response id for an interviewer turn, when recorded. */
+  /** OpenAI's response id for an agent turn, when recorded. */
   replyId?: string | null;
 }>;
 
@@ -43,7 +43,7 @@ export type Clip = Readonly<{
 }>;
 
 /**
- * When the interviewer's audio played in the page, in Unix milliseconds: each stretch from its
+ * When the agent's audio played in the page, in Unix milliseconds: each stretch from its
  * start to its end, null while still playing when the page was last read.
  */
 export type Activity = readonly Readonly<{ start: number; end: number | null }>[];
@@ -166,7 +166,7 @@ function spokenPrefix(clip: Clip, elapsedSeconds: number): string {
 
 const quoted = (text: string) => `"${text.length > 120 ? `${text.slice(0, 117)}...` : text}"`;
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-const interviewer = (turns: readonly Turn[]) => turns.filter((turn) => turn.role === "interviewer");
+const agent = (turns: readonly Turn[]) => turns.filter((turn) => turn.role === "agent");
 const counted = (turns: readonly Turn[]) =>
   turns.filter((turn) => turn.role === "participant" && !turn.ignored);
 
@@ -217,13 +217,13 @@ function answerCounted(turns: readonly Turn[], answer: string): Check {
     : { ok: true, finding: `answer heard as ${quoted(match.text)}` };
 }
 
-/** No interviewer turn was cut. */
+/** No agent turn was cut. */
 function nothingCut(turns: readonly Turn[]): Check {
-  const cut = interviewer(turns).find((turn) => turn.cut);
+  const cut = agent(turns).find((turn) => turn.cut);
 
   return cut === undefined
-    ? { ok: true, finding: "no interviewer words cut" }
-    : { ok: false, finding: `interviewer cut at ${quoted(cut.text)}` };
+    ? { ok: true, finding: "no agent words cut" }
+    : { ok: false, finding: `agent cut at ${quoted(cut.text)}` };
 }
 
 /**
@@ -238,7 +238,7 @@ function farewell(
     announced: readonly string[];
   }>,
 ): Check {
-  const closing = interviewer(observed.turns).filter((turn) => turn.step === "closing");
+  const closing = agent(observed.turns).filter((turn) => turn.step === "closing");
   const announced = observed.announced.includes("true");
 
   if (observed.farewell === null)
@@ -270,7 +270,7 @@ function farewell(
   };
 }
 
-/** 1. The interviewer finished on its own after the answer: with or without a farewell. */
+/** 1. The agent finished on its own after the answer: with or without a farewell. */
 export function judgeFinish(
   observed: Readonly<{
     settled: Settlement;
@@ -290,6 +290,29 @@ export function judgeFinish(
   ];
 }
 
+/** When the click on End started, and when it returned. */
+type Click = Readonly<{ startedAt: number; doneAt: number }>;
+
+/** The agent's playback after the Run ended: still in the page, and its last audio. */
+type Playback = Readonly<{ connected: boolean; lastAudioAt: number | null }>;
+
+/**
+ * Stop silenced the agent's playback in the page (invariant 8): the page removed it, and its last
+ * audio came no later than `silentBy`.
+ */
+function silencedByStop(playback: Playback, click: Click, silentBy: number): Check {
+  return playback.lastAudioAt === null
+    ? { ok: false, finding: "the page measured no agent audio at all" }
+    : playback.connected
+      ? { ok: false, finding: "agent playback still in the page after the Run ended" }
+      : playback.lastAudioAt > silentBy
+        ? {
+            ok: false,
+            finding: `agent audio played ${playback.lastAudioAt - click.startedAt} ms after the click on End`,
+          }
+        : { ok: true, finding: "agent playback removed, no audio after Stop" };
+}
+
 /** 2. Stop in the middle of the long answer. */
 export function judgeStop(
   observed: Readonly<{
@@ -297,10 +320,8 @@ export function judgeStop(
     clip: Clip;
     /** When the page stopped taking the answer from the microphone, and how far into it. */
     cutoff: Readonly<{ atUnixMs: number | null; seconds: number | null }>;
-    /** When the click on End started, and when it returned. */
-    click: Readonly<{ startedAt: number; doneAt: number }>;
-    /** The interviewer's playback after the Run ended: still in the page, and its last audio. */
-    playback: Readonly<{ connected: boolean; lastAudioAt: number | null }>;
+    click: Click;
+    playback: Playback;
   }>,
 ): Check[] {
   const { settled, cutoff, click, playback } = observed;
@@ -320,18 +341,6 @@ export function judgeStop(
 
   const silentBy = Math.min(click.doneAt, stoppedAt + 250);
 
-  const playbackCheck: Check =
-    playback.lastAudioAt === null
-      ? { ok: false, finding: "the page measured no interviewer audio at all" }
-      : playback.connected
-        ? { ok: false, finding: "interviewer playback still in the page after the Run ended" }
-        : playback.lastAudioAt > silentBy
-          ? {
-              ok: false,
-              finding: `interviewer audio played ${playback.lastAudioAt - click.startedAt} ms after the click on End`,
-            }
-          : { ok: true, finding: "interviewer playback removed, no audio after Stop" };
-
   // What the participant said before the microphone went off: all of it when it never went off.
   const spoken = spokenPrefix(observed.clip, cutoff.seconds ?? observed.clip.durationSeconds);
   const expected = transcriptCharacters(spoken).length;
@@ -348,10 +357,70 @@ export function judgeStop(
     finding: `transcript kept ${heard} characters of the ${expected} spoken before Stop (5% allowed), with ${Math.round(recall * 100)}% of its words (75% needed)`,
   };
 
-  return [settledCleanly(settled, "participant_stopped"), microphone, playbackCheck, kept];
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    microphone,
+    silencedByStop(playback, click, silentBy),
+    kept,
+  ];
 }
 
-/** 3. The time limit is reached while the interviewer speaks. */
+/**
+ * How recently before the click on End the agent's audio must have played for the click to count
+ * as a Stop while it speaks: the page's meter reads a pause between two sentences as silence.
+ */
+const speakingBeforeStopMs = 500;
+
+/**
+ * 2. Stop while the agent reads a long passage: the page silences the agent's audio within the
+ * click (invariant 8), and the Run settles as the participant's Stop. Only what VoiceFlare
+ * controls is judged. The Record's text of the reply is not: OpenAI streams a reply's text faster
+ * than the page plays its audio, so the Record may hold words, up to the whole passage, that never
+ * played before Stop.
+ */
+export function judgeStopWhileSpeaking(
+  observed: Readonly<{
+    settled: Settlement;
+    click: Click;
+    /** The agent's audio in the page, up to the end of the Run. */
+    activity: Activity;
+    playback: Playback;
+  }>,
+): Check[] {
+  const { settled, click, playback } = observed;
+
+  // Without audio playing at the click, silence after it would prove nothing.
+  const speaking = playedDuring(
+    observed.activity,
+    click.startedAt - speakingBeforeStopMs,
+    click.startedAt,
+  );
+
+  const precondition: Check = speaking
+    ? { ok: true, finding: "agent audio playing when End was clicked" }
+    : {
+        ok: false,
+        finding: `no agent audio played in the ${speakingBeforeStopMs} ms before the click on End`,
+      };
+
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    precondition,
+    silencedByStop(playback, click, click.doneAt),
+  ];
+}
+
+/** The page threw no uncaught exception and logged no console error during the scenario. */
+export function pageErrorsCheck(errors: readonly string[]): Check {
+  return errors.length === 0
+    ? { ok: true, finding: "the page threw no exception and logged no console error" }
+    : {
+        ok: false,
+        finding: `the page reported ${errors.length === 1 ? "an error" : `${errors.length} errors`}: ${errors.map(quoted).join(", ")}`,
+      };
+}
+
+/** 3. The time limit is reached while the agent speaks. */
 export function judgeTimeLimit(
   observed: Readonly<{
     settled: Settlement;
@@ -395,8 +464,8 @@ export function judgeTimeLimit(
         : `closing began ${seconds(closedAfterMs)} after live, Run lasted ${ranMs === null ? "an unknown time" : seconds(ranMs)}, for a ${seconds(observed.limitMs)} limit and a closing of at most ${seconds(observed.maximumClosingMs)}`,
   };
 
-  // The reply in flight when the closing began: the last interviewer turn before the closing's.
-  const inFlightTurn = interviewer(settled.turns)
+  // The reply in flight when the closing began: the last agent turn before the closing's.
+  const inFlightTurn = agent(settled.turns)
     .filter((turn) => turn.step !== "closing")
     .at(-1);
 
@@ -418,12 +487,12 @@ export function judgeTimeLimit(
   const inFlight: Check = {
     ok,
     finding: ok
-      ? "interviewer speaking when the closing began, still speaking 2 s later, its reply not cut"
+      ? "agent speaking when the closing began, still speaking 2 s later, its reply not cut"
       : !speaking
-        ? "the interviewer was not speaking when the closing began"
+        ? "the agent was not speaking when the closing began"
         : inFlightTurn === undefined || inFlightTurn.cut
           ? "the reply in flight was cut"
-          : "the interviewer stopped speaking as the closing began",
+          : "the agent stopped speaking as the closing began",
   };
 
   return [
@@ -452,7 +521,7 @@ export type RuntimeCommand = Readonly<{
 /** OpenAI's events for participant speech its turn detection heard. */
 const speechEvents = new Set(["input_audio_buffer.speech_started", "input_audio_buffer.committed"]);
 
-/** OpenAI's events for interviewer audio it stopped or shortened. */
+/** OpenAI's events for agent audio it stopped or shortened. */
 const cutEvents = new Set(["output_audio_buffer.cleared", "conversation.item.truncated"]);
 
 /** Driver commands Runtime uses to cancel or clear a reply's audio. */
@@ -476,7 +545,7 @@ function commandResponseId(id: string | null): string | null {
   return null;
 }
 
-/** Whether a Runtime command cancels or clears the active interviewer reply. */
+/** Whether a Runtime command cancels or clears the active agent reply. */
 function cutsActiveReply(command: RuntimeCommand, targetResponseId: string | null): boolean {
   if (!cutCommands.has(command.command)) return false;
 
@@ -489,7 +558,7 @@ function cutsActiveReply(command: RuntimeCommand, targetResponseId: string | nul
 }
 
 /**
- * The reply the answer spoke over: the first interviewer turn's, or else the last OpenAI started
+ * The reply the answer spoke over: the first agent turn's, or else the last OpenAI started
  * by the answer's start; null when neither names one.
  */
 function activeReplyId(
@@ -527,7 +596,7 @@ function runtimeCutNothing(
     ? { ok: true, finding: "Runtime issued no cancel or clear for the active reply" }
     : {
         ok: false,
-        finding: `Runtime cut the interviewer's active reply under not_allowed: ${runtimeCut.map(formatCommand).join(", ")}`,
+        finding: `Runtime cut the agent's active reply under not_allowed: ${runtimeCut.map(formatCommand).join(", ")}`,
       };
 }
 
@@ -617,9 +686,9 @@ function targetCutEvents(
 }
 
 /**
- * 4. The participant speaks over the interviewer, with interruption allowed or not. Not allowed,
+ * 4. The participant speaks over the agent, with interruption allowed or not. Not allowed,
  * the answer leaks past the page's switch-off of its microphone (#10): it reaches the call and
- * counts as no turn. OpenAI's WebRTC call may clear the interviewer's audio when it hears it, even
+ * counts as no turn. OpenAI's WebRTC call may clear the agent's audio when it hears it, even
  * with `interrupt_response` off: if it cleared or truncated it, the Record must mark the reply
  * cut; if it did not, the reply plays through and is not marked cut. Runtime itself must never
  * cancel or clear the active reply under `not_allowed`.
@@ -641,16 +710,16 @@ export function judgeInterruption(
   }>,
 ): Check[] {
   const { settled, clip, activity } = observed;
-  const first = interviewer(settled.turns)[0];
+  const first = agent(settled.turns)[0];
   const speaking = playedDuring(activity, clip.startedAt - 1_000, clip.startedAt);
 
   const precondition: Check = {
     ok: speaking && clip.cutoffSeconds === null,
     finding: !speaking
-      ? "the interviewer was not speaking when the answer began"
+      ? "the agent was not speaking when the answer began"
       : clip.cutoffSeconds !== null
         ? `the page cut the microphone ${seconds(clip.cutoffSeconds * 1000)} into the answer`
-        : `the whole answer reached the call while the interviewer spoke`,
+        : `the whole answer reached the call while the agent spoke`,
   };
 
   if (observed.interruption === "allowed") {
@@ -663,10 +732,10 @@ export function judgeInterruption(
 
     const cut: Check =
       stopped === null
-        ? { ok: false, finding: "the interviewer's audio did not stop within 3 s of the answer" }
+        ? { ok: false, finding: "the agent's audio did not stop within 3 s of the answer" }
         : {
             ok: first?.cut === true,
-            finding: `interviewer audio stopped ${seconds(stopped - clip.startedAt)} after the answer began, its reply ${first?.cut === true ? "marked cut" : "not marked cut"}`,
+            finding: `agent audio stopped ${seconds(stopped - clip.startedAt)} after the answer began, its reply ${first?.cut === true ? "marked cut" : "not marked cut"}`,
           };
 
     return [
@@ -736,16 +805,16 @@ export function judgeInterruption(
           ok: first?.cut === true,
           finding:
             first?.cut === true
-              ? `OpenAI cut the interviewer's audio (${eventTypes(cut)}), and the Record marks its reply cut at ${quoted(first.text)}`
-              : `OpenAI cut the interviewer's audio (${eventTypes(cut)}), but the Record does not mark its reply cut`,
+              ? `OpenAI cut the agent's audio (${eventTypes(cut)}), and the Record marks its reply cut at ${quoted(first.text)}`
+              : `OpenAI cut the agent's audio (${eventTypes(cut)}), but the Record does not mark its reply cut`,
         }
       : {
           ok: kept && first !== undefined && !first.cut,
           finding: !kept
-            ? "the interviewer's audio stopped during the leaked answer, though OpenAI cut nothing"
+            ? "the agent's audio stopped during the leaked answer, though OpenAI cut nothing"
             : first === undefined || first.cut
-              ? "the interviewer's reply is marked cut, though OpenAI cut nothing"
-              : "interviewer kept speaking through the leaked answer, its reply not cut",
+              ? "the agent's reply is marked cut, though OpenAI cut nothing"
+              : "agent kept speaking through the leaked answer, its reply not cut",
         };
 
   return [
@@ -801,9 +870,9 @@ function microphoneOnDuring(
 }
 
 /**
- * 4. With interruption not allowed, the participant answers while the interviewer speaks: the page
+ * 4. With interruption not allowed, the participant answers while the agent speaks: the page
  * keeps its microphone off, so the answer never reaches the call, Runtime cuts nothing, and the
- * interviewer's reply plays in full.
+ * agent's reply plays in full.
  */
 export function judgeMicrophoneOff(
   observed: Readonly<{
@@ -832,10 +901,10 @@ export function judgeMicrophoneOff(
   const precondition: Check = {
     ok: speaking && driven,
     finding: !speaking
-      ? "the interviewer was not speaking when the answer began"
+      ? "the agent was not speaking when the answer began"
       : !driven
         ? "the answer never played to its end into the page's microphone"
-        : "the answer began while the interviewer spoke, and played to its end into the microphone",
+        : "the answer began while the agent spoke, and played to its end into the microphone",
   };
 
   // Without a measured track the page's microphone cannot be shown off: that passes nothing.
@@ -881,7 +950,7 @@ export function judgeMicrophoneOff(
 
   const continued = paused === null && playedDuring(activity, clip.endedAt + 3_000);
   const cut = beforeEnd.filter((event) => cutEvents.has(event.type));
-  const first = interviewer(settled.turns)[0];
+  const first = agent(settled.turns)[0];
   const full = continued && cut.length === 0 && first !== undefined && !first.cut;
 
   const noRuntimeCut = runtimeCutNothing(
@@ -893,12 +962,12 @@ export function judgeMicrophoneOff(
   const played: Check = {
     ok: full,
     finding: full
-      ? "interviewer kept speaking through and past the answer, its reply not cut"
+      ? "agent kept speaking through and past the answer, its reply not cut"
       : !continued
-        ? "the interviewer's audio stopped during the answer"
+        ? "the agent's audio stopped during the answer"
         : cut.length > 0
-          ? `OpenAI cut the interviewer's audio: ${eventTypes(cut)}`
-          : "the interviewer's reply is marked cut",
+          ? `OpenAI cut the agent's audio: ${eventTypes(cut)}`
+          : "the agent's reply is marked cut",
   };
 
   return [

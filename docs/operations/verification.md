@@ -80,7 +80,8 @@ stops at the first failure:
    on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
    Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
    recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
-   and a restart's recovery as `runtime_failed`, delivered to Lab. They read a Run's state
+   with Runtime's result, `failed_to_start`, stored in Lab, and a restart's recovery as
+   `runtime_failed`, delivered to Lab. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
@@ -231,8 +232,8 @@ included, with two jobs in parallel on Node 24. Neither gets a secret.
 
 ## Live voice suite
 
-`pnpm test:voice` runs real interviews on OpenAI Realtime through the Lab page and Runtime, in the
-Chromium of [@meaningfool/browser-audio-testkit](https://github.com/meaningfool/browser-audio-testkit),
+`pnpm test:voice` runs real conversations on OpenAI Realtime through the Lab page and Runtime, in
+the Chromium of [@meaningfool/browser-audio-testkit](https://github.com/meaningfool/browser-audio-testkit),
 which plays recorded answers into the page's microphone and measures what the page sends and
 plays. **It is paid**: every test is a Realtime call on the key's account.
 
@@ -243,30 +244,38 @@ Voice workflow there.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
 Runtime for the normal finishes, which need the model's `finish`, then a Runtime built
-with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Eight
+with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Nine
 tests cover four scenarios, each on Provider-led · Realtime:
 
 1. Normal finish after one answer: without a farewell, then with one, which is spoken word for
    word.
-2. The participant presses End in the middle of a long answer: the microphone goes off with the
-   click, no interviewer audio plays after it, and the words said before End are kept.
-3. A one-minute time limit is reached while the interviewer reads a long passage: its words
-   finish, then the farewell plays when the run sets one, and nothing does when it sets none.
-4. The participant answers over the interviewer. With interruption `allowed`, the answer cuts the
-   interviewer and counts. With `not_allowed`, the page switches its microphone off while the
-   interviewer speaks: the answer never reaches the call (OpenAI hears no speech, and the
-   transcript holds none), Runtime cancels and clears none of the interviewer's reply, and the
-   reply plays in full, its audio uninterrupted and its turn not cut. Still with `not_allowed`,
-   the test then makes the microphone leak past the switch-off: the answer reaches the call
-   (OpenAI hears it) and counts as no turn, the transcript keeping its words marked ignored. If
-   OpenAI cleared or truncated the interviewer's audio on hearing it, as Realtime WebRTC does
-   even with `interrupt_response` off, the transcript marks the interviewer's reply cut; if it
-   did not, the reply plays through, not cut
+2. The participant presses End:
+   - in the middle of a long answer: the microphone goes off with the click, no agent audio plays
+     after it, and the words said before End are kept;
+   - while the agent reads a half-minute passage
+     ([#65](https://github.com/meaningfool/voiceflare/issues/65)): the agent's audio was playing
+     right before the click, the page plays none of it after the click returns and removes its
+     playback, and the Run settles as the participant's Stop. The transcript of the passage is not
+     judged: OpenAI streams a reply's text faster than the page plays it, so the transcript can
+     hold words, up to the whole passage, that never played before End.
+3. A one-minute time limit is reached while the agent reads a long passage: its words finish, then
+   the farewell plays when the run sets one, and nothing does when it sets none.
+4. The participant answers over the agent. With interruption `allowed`, the answer cuts the agent
+   and counts. With `not_allowed`, the page switches its microphone off while the agent speaks:
+   the answer never reaches the call (OpenAI hears no speech, and the transcript holds none),
+   Runtime cancels and clears none of the agent's reply, and the reply plays in full, its audio
+   uninterrupted and its turn not cut. Still with `not_allowed`, the test then makes the
+   microphone leak past the switch-off: the answer reaches the call (OpenAI hears it) and counts
+   as no turn, the transcript keeping its words marked ignored. If OpenAI cleared or truncated
+   the agent's audio on hearing it, as Realtime WebRTC does even with `interrupt_response` off,
+   the transcript marks the agent's reply cut; if it did not, the reply plays through, not cut
    ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
-result is completed with a complete transcript, and Runtime's completion carries no warning. The
-interviewer's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
+result is completed with a complete transcript, and Runtime's completion carries no warning. As in
+the Lab smoke test, the page must throw no uncaught exception and log no console error during a
+test, even when its Run still ends; the errors go into the test's finding and its evidence. The
+agent's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
 (`tests/voice/audio/`) are synthetic speech.
 
 Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`. The run writes
@@ -305,4 +314,4 @@ and so does the workflow's `known_gaps` input. To run the known gaps alone:
 There is none today. The last one,
 [#10](https://github.com/meaningfool/voiceflare/issues/10)'s leaked-speech test, "4. Interruption
 not allowed ignores leaked speech", is in the default run since #10's fix, so the default run has
-all eight tests.
+all nine tests.
