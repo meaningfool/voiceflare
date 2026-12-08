@@ -18,7 +18,7 @@ import { overTheBridge } from "./rpcBridge.ts";
 
 type Methods = RunControllerMethods;
 
-export abstract class InterviewHost<
+export abstract class PlatformHost<
   Env extends HostEnvironment = HostEnvironment,
 > extends DurableObject<Env> {
   #host: OpenHost | undefined;

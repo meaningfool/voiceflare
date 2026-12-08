@@ -20,7 +20,7 @@ import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
 import { ApplicationRefused, ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
-import { InterviewHost } from "../../runtime/testing/platformHost.ts";
+import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
@@ -360,7 +360,7 @@ const observedLog = (runEvidence: Evidence) =>
     }),
   );
 
-export class TestHost extends InterviewHost<HostTestEnvironment> {
+export class TestHost extends PlatformHost<HostTestEnvironment> {
   protected layer(ctx: DurableObjectState, env: HostTestEnvironment) {
     const name = ctx.id.name ?? "";
     const runEvidence = evidenceOf(name);
@@ -571,7 +571,7 @@ function front(request: Request, env: HostTestEnvironment) {
   const url = new URL(request.url);
 
   return url.pathname.startsWith("/probe/")
-    ? env.INTERVIEW_RUNTIME_CONTROLLER.getByName(url.searchParams.get("run") ?? "").fetch(request)
+    ? env.RUN_CONTROLLER.getByName(url.searchParams.get("run") ?? "").fetch(request)
     : null;
 }
 

@@ -136,7 +136,7 @@ export type RealtimeState = Readonly<{
    * The items whose speech started while the interviewer spoke and the Run does not allow
    * interruption: their commits are ignored (D9).
    */
-  overInterviewer: readonly string[];
+  overAgent: readonly string[];
   /**
    * An ignored commit was made: a reply OpenAI starts on its own from it is cancelled before it
    * is heard, until the participant's next commit that counts (D9).
@@ -215,7 +215,7 @@ export function initialState(settings: RealtimeSettings): RealtimeState {
     commits: [],
     buffered: null,
     speechSinceCommit: false,
-    overInterviewer: [],
+    overAgent: [],
     ignoringReply: false,
     speechStarts: [],
     awaitingTranscript: null,

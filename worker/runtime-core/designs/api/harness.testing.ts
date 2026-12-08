@@ -8,7 +8,7 @@
  * Implements: none
  */
 import { Result } from "effect";
-import type { InterviewExecution } from "../../../shared/contracts/runtimeStart.ts";
+import type { RuntimeStartExecution } from "../../../shared/contracts/runtimeStart.ts";
 import {
   deepFreeze,
   rulesOf,
@@ -36,7 +36,7 @@ export interface DesignHarness<State, Timer> {
 
 export function designHarness<State, Input, Timer>(
   design: Design<State, Input, Timer>,
-  rawInput: InterviewExecution["agentInput"],
+  rawInput: RuntimeStartExecution["agentInput"],
 ): DesignHarness<State, Timer> {
   const input: Frozen<Input> = Result.getOrThrowWith(
     decodeStrictly(design.input.schema, rawInput, "input"),

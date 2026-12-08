@@ -363,9 +363,9 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
     !heard.inputClosed &&
     heard.settings.interruption === "not_allowed" &&
     heard.outputs.some(speaking) &&
-    !heard.overInterviewer.includes(itemId);
+    !heard.overAgent.includes(itemId);
 
-  const marked = over ? { ...heard, overInterviewer: [...heard.overInterviewer, itemId] } : heard;
+  const marked = over ? { ...heard, overAgent: [...heard.overAgent, itemId] } : heard;
 
   const started: RealtimeState = { ...marked, speechSinceCommit: true };
 
@@ -400,7 +400,7 @@ function committed(state: RealtimeState, itemId: string): Translated {
 
   if (!admitted) return [consumed, [usageEvent([expected])]];
   const step = currentStep(state);
-  const ignored = state.overInterviewer.includes(itemId);
+  const ignored = state.overAgent.includes(itemId);
 
   const settle = state.pending.find(
     (pending) => pending.operation === "settle_last_answer" && pending.itemId === null,
@@ -415,7 +415,7 @@ function committed(state: RealtimeState, itemId: string): Translated {
   const next: RealtimeState = {
     ...consumed,
     commits: [...state.commits, { itemId, step, ignored }],
-    overInterviewer: state.overInterviewer.filter((candidate) => candidate !== itemId),
+    overAgent: state.overAgent.filter((candidate) => candidate !== itemId),
     buffered: null,
     awaitingTranscript: itemId,
     committing: false,

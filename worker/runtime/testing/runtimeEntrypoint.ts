@@ -18,7 +18,7 @@ import { bridgedLabMethods, type BridgedLabMethods } from "./rpcBridge.ts";
 
 /** A test Runtime's environment: the providers' keys as text, and its Run controllers. */
 export type TestRuntimeEnvironment = RuntimeKeys &
-  Readonly<{ INTERVIEW_RUNTIME_CONTROLLER: DurableObjectNamespace }>;
+  Readonly<{ RUN_CONTROLLER: DurableObjectNamespace }>;
 
 /** What a composition answers before Runtime: its own probes, or null for Runtime's reads. */
 export type RuntimeFront<Env> = (
@@ -29,7 +29,7 @@ export type RuntimeFront<Env> = (
 
 /** Runtime's parts over `env`: Lab's methods, and its reads of a Run over HTTP. */
 function runtimeOver(declaration: RuntimeDeclaration, env: TestRuntimeEnvironment) {
-  const namespace = env.INTERVIEW_RUNTIME_CONTROLLER;
+  const namespace = env.RUN_CONTROLLER;
 
   const controllers: RunControllers = (runId) =>
     makeRpcStub<RpcClient<RunControllerMethods>>(namespace.getByName(runId), {

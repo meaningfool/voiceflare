@@ -212,7 +212,7 @@ function fileFact(record: RecordState, fact: RecordFact): RecordState {
           };
     case "agent_text":
       // A cut output keeps the text it had when it was cut, and stays cut (X3).
-      return upsertInterviewer(record, fact.outputId, fact.step, (entry) =>
+      return upsertAgent(record, fact.outputId, fact.step, (entry) =>
         entry.cut ? entry : { ...entry, text: fact.text },
       );
     case "tool_call":
@@ -280,7 +280,7 @@ function withReply(
 }
 
 function markCut(record: RecordState, output: CutFact): RecordState {
-  return upsertInterviewer(record, output.outputId, output.step, (entry) =>
+  return upsertAgent(record, output.outputId, output.step, (entry) =>
     entry.cut
       ? entry
       : {
@@ -295,7 +295,7 @@ type AgentEntry = Extract<TranscriptEntry, { role: "agent" }>;
 
 type ParticipantEntry = Extract<TranscriptEntry, { role: "participant" }>;
 
-function upsertInterviewer(
+function upsertAgent(
   record: RecordState,
   outputId: string,
   step: string,

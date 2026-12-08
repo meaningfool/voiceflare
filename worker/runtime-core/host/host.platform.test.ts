@@ -72,7 +72,7 @@ function createPlatform() {
         modules: [{ name: "runtime.js", type: "ESModule", content: scripts.runtime }],
         compatibilityDate: "2026-06-05",
         compatibilityFlags: ["nodejs_compat"],
-        durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "TestHost" },
+        durableObjects: { RUN_CONTROLLER: "TestHost" },
         bindings: {
           OPENAI_API_KEY: "test-key",
           TEST_CLOCK_START: clockStart,

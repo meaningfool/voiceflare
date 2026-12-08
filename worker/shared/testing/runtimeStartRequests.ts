@@ -3,7 +3,7 @@ import type { RuntimeConnectionExchange } from "../contracts/runtimeConnection.t
 import type { RuntimeDeliveryTarget } from "../contracts/runtimeDelivery.ts";
 import {
   parseRuntimeStartRequest,
-  type InterviewExecution,
+  type RuntimeStartExecution,
   type RuntimeDiagnosticsContext,
   type RuntimeLanguage,
   type RuntimeReasoningEffort,
@@ -16,7 +16,7 @@ export type ApplicationRuntimeStartInput = Readonly<{
   selection: ConversationSelection;
   profile: string;
   connection: RuntimeConnectionExchange;
-  agentInput: InterviewExecution["agentInput"];
+  agentInput: RuntimeStartExecution["agentInput"];
   createdAt?: number;
   startupExpiresAt: number;
   reasoningEffort?: RuntimeReasoningEffort | null;

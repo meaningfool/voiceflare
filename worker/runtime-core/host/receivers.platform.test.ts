@@ -82,7 +82,7 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
         bindings: {
           OPENAI_API_KEY: "synthetic-test",
         },
-        durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "Controller" },
+        durableObjects: { RUN_CONTROLLER: "Controller" },
         serviceBindings: {
           Lab: "lab",
           PROVIDER: async (request: Request) => {
@@ -506,7 +506,7 @@ const storedTranscript = {
  * transcript incomplete, the usage of each response and transcription, and no Runtime version,
  * since this platform names none.
  */
-const storedForInterview = {
+const storedForRun = {
   result: {
     transcriptSnapshot: {
       revision: 2,
@@ -571,7 +571,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
     "D27 · D12 · Realtime · $name stores the interview's result and transcript, with each turn's step, ids and output tokens",
     async (application) => {
       const runId = await interview("host", application, crypto.randomUUID());
-      expect(await comparable("host", application, runId)).toEqual(storedForInterview);
+      expect(await comparable("host", application, runId)).toEqual(storedForRun);
     },
     60_000,
   );

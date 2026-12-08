@@ -13,7 +13,7 @@ import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
-import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
+import type { RuntimeStartExecution } from "./shared/contracts/runtimeStart.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
@@ -198,7 +198,7 @@ it.each(entries)(
 async function checkInput(
   body: Readonly<{
     selection?: object;
-    agentInput?: InterviewExecution["agentInput"] | undefined;
+    agentInput?: RuntimeStartExecution["agentInput"] | undefined;
     executionSettings?: object;
     extra?: boolean;
   }>,

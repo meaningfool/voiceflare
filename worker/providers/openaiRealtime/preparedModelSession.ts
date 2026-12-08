@@ -223,7 +223,7 @@ interface ProviderRealtimeSessionEventSummarizer {
   (event: unknown): ProviderRealtimeSessionSummary | null;
 }
 
-function selectInterviewModels(): RealtimeUsageModels {
+function selectRealtimeModels(): RealtimeUsageModels {
   return { speechToSpeech: REALTIME_MODEL, speechToText: TRANSCRIPTION_MODEL };
 }
 
@@ -240,7 +240,7 @@ export function prepareRealtimeSettings(
     requested?: ExecutionSettingsPreparation["requested"];
     language?: ExecutionSettingsPreparation["language"];
   }>,
-  models: RealtimeUsageModels = selectInterviewModels(),
+  models: RealtimeUsageModels = selectRealtimeModels(),
 ): RealtimeSessionSettings {
   const requested =
     input.requested === undefined
