@@ -79,7 +79,7 @@ it.effect(
 );
 
 it.effect(
-  "Invariant 8 · D9 · Realtime · over generated histories on every design, with interruption allowed and not, no session lets OpenAI interrupt a reply; not allowed, speech over the interviewer while live is no turn: the Runtime cuts nothing for it, its commit is filed ignored, the Design never hears it and no reply to it is heard; allowed, it counts and cuts the reply playing",
+  "Invariant 8 · D9 · Realtime · over generated histories on every design, with interruption allowed and not, no session lets OpenAI interrupt a reply; not allowed, speech over the agent while live is no turn: the Runtime cuts nothing for it, its commit is filed ignored, the Design never hears it and no reply to it is heard; allowed, it counts and cuts the reply playing",
   () => holds("Invariant 8 · D9"),
 );
 
@@ -89,7 +89,7 @@ it.effect(
 );
 
 it.effect(
-  "D5 · D18 · over generated histories on every design and execution, a closing cuts no interviewer output, asks for no reply without a farewell and at most one with one, and ends within its declared cap, or at once when the Runtime runs again after being down past it",
+  "D5 · D18 · over generated histories on every design and execution, a closing cuts no agent output, asks for no reply without a farewell and at most one with one, and ends within its declared cap, or at once when the Runtime runs again after being down past it",
   () => holds("D5 · D18"),
 );
 

@@ -74,7 +74,7 @@ const startBody: RuntimeStartRequest = {
   connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
   // Instructions no model receives: this test never reaches a provider.
   execution: {
-    agentInput: createProviderLedInput("<interview instructions>", "<finish>"),
+    agentInput: createProviderLedInput("<agent instructions>", "<finish>"),
   },
   startupExpiresAt: startedAt + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },

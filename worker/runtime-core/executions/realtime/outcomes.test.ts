@@ -69,7 +69,7 @@ function lastSent(sim: RealtimeSimulation, type: string): string {
 }
 
 test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on its own fails the Run; one already cut ends nothing", () => {
-  // Each ends the interview (#1150).
+  // Each ends the conversation (#1150).
   const ended = (["failed", "incomplete", "cancelled"] as const).map((status) => {
     const { sim, openai, claims } = openingSpoken();
     feed(sim, recorded.responseDone(openai.latest(), null, status));

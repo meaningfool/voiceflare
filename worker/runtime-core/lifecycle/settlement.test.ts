@@ -17,7 +17,7 @@ import {
 const limits = { timeLimitMs: 60_000, closingAllowanceMs: 10_000 };
 const silent: LifecyclePlayback = { outputs: [], audioPlaying: false };
 
-/** The interviewer's reply out-1 still being produced, and its audio playing. */
+/** The agent's reply out-1 still being produced, and its audio playing. */
 const speaking: LifecyclePlayback = {
   outputs: [{ outputId: "out-1", stage: "started" }],
   audioPlaying: true,
@@ -43,7 +43,7 @@ function live(): LifecycleState {
   return step(connected.state, { kind: "browser_audio_ready" }, 0).state;
 }
 
-/** The participant pressed Stop at 1 s while the interviewer was speaking: Ending asked for all. */
+/** The participant pressed Stop at 1 s while the agent was speaking: Ending asked for all. */
 function ending(): LifecycleState {
   return step(live(), { kind: "stop", cause: "participant_stopped" }, 1_000, speaking).state;
 }

@@ -30,7 +30,7 @@ const labInput = {
 
 describe("Runtime start contract", () => {
   it("carries raw Lab Agent input unchanged without interpreting tool fields", () => {
-    const agentInput = { finishInterviewDescription: 42, futureAgentField: [true, null] };
+    const agentInput = { finishToolDescription: 42, futureAgentField: [true, null] };
     const request = buildLabRuntimeStartRequest({ ...labInput, agentInput });
     expect(parseRuntimeStartRequest(request)).toEqual({ ok: true, value: request });
     expect(request.execution).toEqual({

@@ -96,7 +96,7 @@ async function bundle(entry: URL) {
 }
 
 beforeAll(async () => {
-  persistence = await mkdtemp(join(tmpdir(), "interview-host-"));
+  persistence = await mkdtemp(join(tmpdir(), "runtime-host-"));
 
   const [caller, runtime] = await Promise.all([
     bundle(new URL("./runtimeCaller.worker.testing.ts", import.meta.url)),
@@ -154,7 +154,7 @@ type Selection = typeof providerLedSelection;
 
 /** Instructions no model receives: this suite never reaches a provider. */
 const withoutFarewellInput = (durationMs = 300_000) =>
-  createProviderLedInput("<interview instructions>", "<finish description>", durationMs);
+  createProviderLedInput("<agent instructions>", "<finish description>", durationMs);
 
 const controller = (runId: string, operation = "") =>
   `https://runtime.test/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
@@ -671,7 +671,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     // neither.
     expect(calls).toEqual([
       {
-        instructions: { kind: "literal", text: "<interview instructions>" },
+        instructions: { kind: "literal", text: "<agent instructions>" },
         tools: ["finish"],
         turnDetection: {
           type: "semantic_vad",
@@ -1137,12 +1137,12 @@ describe("E6 · Realtime · restarts and storage", () => {
   /**
    * A reply OpenAI fails on its own while live records `runtime.live_degraded`
    * as a session message naming the reply's status; a farewell's closing reply that OpenAI cancels or
-   * fails after its audio began records none, and the interview is interrupted, the reason kept,
+   * fails after its audio began records none, and the conversation is interrupted, the reason kept,
    * with `closing_response_failed` then `post_end_output_leaked`; a failed finishing reply without a farewell
    * records none either. These Runs' Starts name no diagnostics context, which the records would
    * otherwise begin with (#1156).
    */
-  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the interview with its warnings", async () => {
+  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the conversation with its warnings", async () => {
     const degradations = async (runId: string) =>
       (await diagnostics(runId)).filter(({ type }) => type === "runtime.live_degraded");
 
@@ -1396,7 +1396,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 30 * day);
   }, 15_000);
 
-  it("D13 · Realtime · over a long interview each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
+  it("D13 · Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
     const runId = "host-long";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1950,7 +1950,7 @@ function withoutUsage(body: Delivered["body"]) {
 const isCompletion = (callback: string) => callback === "completeRun";
 
 describe("D27 · Realtime · the frozen result delivered through the host", () => {
-  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the interviewer's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
+  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the agent's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
     const runId = "host-delivery";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3483,7 +3483,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
         application: { surface: "lab", appResourceKind: "lab_run", appResourceId: runId },
       },
     });
-    expect(JSON.stringify(rows)).not.toContain("<interview instructions>");
+    expect(JSON.stringify(rows)).not.toContain("<agent instructions>");
 
     // One record for each OpenAI message but its fragments, in the order they were sent.
     const sent = openai.sent();

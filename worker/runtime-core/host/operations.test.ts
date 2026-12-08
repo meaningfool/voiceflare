@@ -35,7 +35,7 @@ const startBody: RuntimeStartRequest = {
   },
   connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
   // Instructions no model receives: OpenAI's call is a stand-in.
-  execution: { agentInput: createProviderLedInput("<interview instructions>", "<finish>") },
+  execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: Date.now() + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },
 };

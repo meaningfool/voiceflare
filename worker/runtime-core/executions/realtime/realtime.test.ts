@@ -335,7 +335,7 @@ function participantEntries(sim: RealtimeSimulation) {
   return sim.stored().record.transcript.filter((entry) => entry.role === "participant");
 }
 
-test("D9 · X3 · Realtime · interruption not allowed, the default: speech over the interviewer cuts nothing, its commit reaches no Design, the reply OpenAI starts from it is cancelled before it is heard, the item leaves OpenAI's conversation once transcribed, and the Record keeps the words marked ignored", () => {
+test("D9 · X3 · Realtime · interruption not allowed, the default: speech over the agent cuts nothing, its commit reaches no Design, the reply OpenAI starts from it is cancelled before it is heard, the item leaves OpenAI's conversation once transcribed, and the Record keeps the words marked ignored", () => {
   const sim = withFarewellRun();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -414,7 +414,7 @@ test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no re
   assert.deepEqual(openai.inProgress(), [answered]);
 });
 
-test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the interviewer cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
+test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
   const sim = interruptible.withFarewell();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -484,7 +484,7 @@ test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the inter
 });
 
 test("X4 · Realtime · every call is answered at once with its fixed output; one not offered, or from a cut output, is recorded only", () => {
-  // Interruption is allowed, so speech over the interviewer cuts it (X3).
+  // Interruption is allowed, so speech over the agent cuts it (X3).
   const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -614,7 +614,7 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
 });
 
 test("S1 · S4 · Realtime · output stages: requested when Carry out asks, started when OpenAI creates the reply, ended at its end, played when its audio stopped, cut when stopped before", () => {
-  // Interruption is allowed, so speech over the interviewer cuts it (X3).
+  // Interruption is allowed, so speech over the agent cuts it (X3).
   const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);

@@ -51,7 +51,7 @@ function replyGoesOn(sim: RealtimeSimulation, reply: string): void {
   );
 }
 
-/** The interviewer's entries in the Record, as the transcript delivers them. */
+/** The agent's entries in the Record, as the transcript delivers them. */
 function agentEntries(sim: RealtimeSimulation) {
   return sim
     .stored()

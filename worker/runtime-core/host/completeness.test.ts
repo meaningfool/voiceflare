@@ -418,7 +418,7 @@ function openAiEnds(
 }
 
 /**
- * An interviewer reply that OpenAI ends as cancelled or failed on its own while live, after it
+ * An agent reply that OpenAI ends as cancelled or failed on its own while live, after it
  * streamed words (#1150): the Run fails with `runtime_failed` and no warning, whatever the
  * status, and the transcript is complete. The reply's words are kept whether or not OpenAI sent
  * its final transcript before its end: without one, the streamed words are kept, as a cut
@@ -510,7 +510,7 @@ type ClosingFailure = Readonly<{
 }>;
 
 /**
- * The participant answers, the interviewer's reply calls `finish` and the closing
+ * The participant answers, the agent's reply calls `finish` and the closing
  * begins: a farewell is spoken in a reply of its own; without one, the closing lets the
  * reply that called it finish. OpenAI then ends that closing reply on its own as `status`, with
  * its final transcript, after its audio began or, with `audio` false, before.
@@ -561,12 +561,12 @@ function closingReplyEnds(
 
 /**
  * A closing reply OpenAI cancels or fails on its own (#1150, #1154), whatever the status: the
- * interview is interrupted and the reason stays `agent_requested_end`. A farewell's closing reply
- * warns `closing_response_failed`, then `post_end_output_leaked` when its audio had begun. A
+ * conversation is interrupted and the reason stays `agent_requested_end`. A farewell's closing
+ * reply warns `closing_response_failed`, then `post_end_output_leaked` when its audio had begun. A
  * finishing reply without farewell warns `agent_output_not_fully_delivered` alone. The transcript
  * keeps the reply's words and is complete.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the interview, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
+test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the conversation, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
   const measured = (["with farewell", "without farewell"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
@@ -627,7 +627,7 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
       end,
       result: realtimeEnds(opened),
       turns: turns.map(({ text }) => text),
-      // The interviewer turns' cut flags: the reply the end cut is delivered as cut (#1273).
+      // The agent turns' cut flags: the reply the end cut is delivered as cut (#1273).
       cut: turns.flatMap((turn) => ("cut" in turn ? [turn.cut] : [])),
     };
   });
@@ -649,12 +649,12 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
 });
 
 /**
- * A restart while the interviewer's reply is in progress (decided on #1148): words the reply had
+ * A restart while the agent's reply is in progress (decided on #1148): words the reply had
  * produced and whose text lived only in the lost execution's memory are lost, so the transcript is
  * incomplete with `conversation_evidence_gap`. A reply cut before the restart keeps its words and
  * leaves no gap.
  */
-test("D12 · D14 · D22 · a restart while the interviewer's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
+test("D12 · D14 · D22 · a restart while the agent's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
   const realtime = (["in progress", "cut by Stop first"] as const).map((reply) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
