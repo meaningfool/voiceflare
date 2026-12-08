@@ -233,7 +233,8 @@ export type SideConnection = Readonly<{
  * Opens the call's side connection, retrying until `retryDeadlineAt`. Once open, the listener
  * holds it first; it then delivers the call connected, then every server event it carries and
  * each error event it raises. An unexpected close is the call lost, and so is a connection that
- * could not be opened, whose failure the listener hears first.
+ * could not be opened, whose failure the listener hears first. Interrupted, it stops trying;
+ * `retain` hears the release of a socket whose upgrade arrives once no attempt takes it.
  */
 export function openSide(
   input: Readonly<{
@@ -242,6 +243,7 @@ export function openSide(
     retryDeadlineAt: number;
     models: RealtimeUsageModels;
     listener: SideListener;
+    retain: (task: Promise<void>) => void;
   }>,
 ): Effect.Effect<void, never, RealtimeDriver> {
   return acquireSideband({
@@ -249,6 +251,7 @@ export function openSide(
     apiKey: input.apiKey,
     retryDeadlineAt: input.retryDeadlineAt,
     emit: () => undefined,
+    retainAcquisition: input.retain,
   }).pipe(
     Effect.map((socket) => {
       input.listener.opened(attach(socket, input.models, input.listener));

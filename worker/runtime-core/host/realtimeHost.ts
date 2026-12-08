@@ -11,8 +11,15 @@
  * count, and the Run's summary carries the fragments of messages that never closed.
  *
  * A call created before the execution connected is stored as soon as OpenAI names it, so a
- * restart before the handle was stored hangs that call up too (E6, R12). The browser joins the
- * call through OpenAI's answer, so a separate media attachment is refused.
+ * restart before the handle was stored hangs that call up too (E6, R12). A Run that began ending
+ * while OpenAI created its call has that call hung up, and its Start fails: no answer is kept or
+ * given for a call already gone. The browser joins the call through OpenAI's answer, so a separate
+ * media attachment is refused.
+ *
+ * The object retains every task this part leaves running (`background.ts`): the side
+ * connection's opening, with the release of a socket whose upgrade arrives too late, and each
+ * hang-up, which the alarm also waits for. Once the Run's session is no longer needed, a side
+ * connection still being opened stops trying.
  *
  * A local build may host Realtime on the stand-in at OpenAI's edge
  * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which needs no key: the Start is
@@ -22,7 +29,7 @@
  * Implements: R12, D19, E6
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
-import { Effect, Schema, type Context } from "effect";
+import { Effect, Fiber, Schema, type Context } from "effect";
 import {
   decodeConversationOffer,
   realtimeConnectionSetup,
@@ -59,6 +66,7 @@ import type { Interruption } from "../executions/contract/interruption.ts";
 import { realtimeExecution } from "../executions/realtime/performer.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
 import type { UnclosedFragments } from "./hostDiagnostics.ts";
+import { HostBackground } from "./background.ts";
 import { withDeclaredUsage } from "./declaredUsage.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "./errors.ts";
 import type { Phase } from "../lifecycle/phases.ts";
@@ -71,17 +79,12 @@ import {
   type StartFailure,
   type ToolCallSource,
 } from "./execution.ts";
-import {
-  HostCredentials,
-  HostGate,
-  HostPlatform,
-  openRealtime,
-  type RealtimeGate,
-} from "./services.ts";
+import { HostCredentials, HostGate, openRealtime, type RealtimeGate } from "./services.ts";
 import { RunStore, type RunStoreService } from "./store.ts";
 
 type RealtimeHostServices = Readonly<{
-  ctx: HostPlatform["Service"]["ctx"];
+  /** Where the tasks the part leaves running are retained (`background.ts`). */
+  background: HostBackground["Service"];
   store: RunStoreService;
   credentials: HostCredentials["Service"];
   driver: RealtimeDriver["Service"];
@@ -211,7 +214,7 @@ function closes(open: OpenMessage, event: ProviderEventFields): boolean {
 function realtimeHost(
   services: RealtimeHostServices,
 ): ExecutionHosting<RealtimeRaw, RealtimeCommand> {
-  const { ctx, store, credentials } = services;
+  const { background, store, credentials } = services;
   const runSync = Effect.runSyncWith(services.runtime);
 
   const withDriver = <A>(effect: Effect.Effect<A, never, RealtimeDriver>) =>
@@ -222,6 +225,8 @@ function realtimeHost(
     let callId: string | null = null;
     let creating = false;
     let abandoned = false;
+    /** The side connection's opening while it runs, which the session's close stops. */
+    let opening: Fiber.Fiber<void> | null = null;
     /** What OpenAI said of each tool call: its response and its arguments' size. */
     const toolCalls = new Map<string, ToolCallSource>();
     /** The Gate's options at OpenAI's edge, from the Run's Start; none before it. */
@@ -476,7 +481,7 @@ function realtimeHost(
                 callId ??= identified;
                 store.keepCall({ callId: identified });
               },
-              retain: (task) => ctx.waitUntil(task),
+              retain: background.retain,
             }),
           ).pipe(Effect.ensuring(Effect.sync(() => (creating = false))));
 
@@ -506,25 +511,35 @@ function realtimeHost(
           const reply = created.reply;
           yield* context.startup({ stage: "providerCreated", at: yield* now });
           callId = reply.callId;
+          const lifecycle = context.lifecycle();
 
-          if (abandoned) {
-            yield* Effect.forkDetach(Effect.flatMap(hangUp(reply.callId), context.deliver));
-          } else {
-            const lifecycle = context.lifecycle();
-            const startingDeadline = lifecycle === null ? null : timerAt(lifecycle, "Starting");
-            sideRequestedAt = yield* now;
-            yield* Effect.forkDetach(
-              withDriver(
-                openSide({
-                  apiKey,
-                  callId: reply.callId,
-                  retryDeadlineAt: startingDeadline ?? kept.startupExpiresAt,
-                  models: realtimeUsageModels(settings),
-                  listener: native,
-                }),
-              ),
-            );
+          // The Run began ending while OpenAI created its call. A hang-up that came before OpenAI
+          // named the call goes now; one that came after went to the call then. The Start fails,
+          // and no answer for the call is kept or given.
+          if (abandoned || lifecycle?.phase !== "starting") {
+            if (abandoned)
+              yield* background.awaited(Effect.flatMap(hangUp(reply.callId), context.deliver));
+
+            return yield* Effect.fail<StartFailure>({
+              failure: new RequestConflict({ code: "runtime_controller_start_failed" }),
+              acceptance: "accepted",
+            });
           }
+
+          const startingDeadline = timerAt(lifecycle, "Starting");
+          sideRequestedAt = yield* now;
+          opening = yield* background.detach(
+            withDriver(
+              openSide({
+                apiKey,
+                callId: reply.callId,
+                retryDeadlineAt: startingDeadline ?? kept.startupExpiresAt,
+                models: realtimeUsageModels(settings),
+                listener: native,
+                retain: background.retain,
+              }),
+            ),
+          );
 
           const diagnostics = {
             sessionId: reply.callId,
@@ -593,7 +608,7 @@ function realtimeHost(
             return;
           }
 
-          yield* Effect.forkDetach(Effect.flatMap(hangUp(target), context.deliver));
+          yield* background.awaited(Effect.flatMap(hangUp(target), context.deliver));
         }),
       providerMessage: (raw) =>
         driversOwn.has(raw.type) || !("event_id" in raw)
@@ -609,9 +624,16 @@ function realtimeHost(
       degradation: (code, phase) => realtimeDegradation(code, phase, openingUnsent),
       attach: () =>
         Effect.succeed(Response.json({ error: "browser_attachment_unavailable" }, { status: 409 })),
-      close: Effect.sync(() => {
+      close: Effect.gen(function* () {
         side?.close();
         side = null;
+        const stopping = opening;
+        opening = null;
+
+        // A side connection still being opened stops trying; a socket whose upgrade is on its
+        // way is still released (`retainAcquisition`). The pass that closes the session does not
+        // wait for the opening to stop, and may run within it.
+        if (stopping !== null) yield* background.detach(Fiber.interrupt(stopping));
       }),
       restore: (_kept, handle, call) =>
         Effect.sync(() => {
@@ -620,7 +642,7 @@ function realtimeHost(
       releaseLate: (call) =>
         credentials.openAiKey === null && !services.standIn
           ? Effect.void
-          : Effect.asVoid(Effect.forkDetach(hangUp(call.callId))),
+          : Effect.asVoid(background.awaited(hangUp(call.callId))),
     };
   };
 }
@@ -653,7 +675,7 @@ export function hostedRealtimeOn(options: Readonly<{ standIn: boolean }>): Hoste
     standIns: options.standIn,
     hosting: Effect.gen(function* () {
       const hosting = realtimeHost({
-        ctx: (yield* HostPlatform).ctx,
+        background: yield* HostBackground,
         store: yield* RunStore,
         credentials: yield* HostCredentials,
         driver: yield* RealtimeDriver,

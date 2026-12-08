@@ -20,6 +20,7 @@ import {
   type RealtimeDriverLayer,
 } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { RunAlarm } from "./alarm.ts";
+import { HostBackground } from "./background.ts";
 import { HostExecutions, type RuntimeDeclaration } from "./declaration.ts";
 import { RunDiagnosticLog, RunDiagnosticReader } from "./diagnosticLog.ts";
 import { HostedRuns } from "./hostedRun.ts";
@@ -80,6 +81,7 @@ export function hostLayer(
     layers.delivery ?? HostDelivery.layer,
     HostCredentials.layer,
   ).pipe(
+    Layer.provideMerge(HostBackground.layer),
     Layer.provideMerge(layers.diagnosticLog ?? RunDiagnosticLog.layer),
     Layer.provideMerge(platform),
   );

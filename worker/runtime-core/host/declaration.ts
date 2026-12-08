@@ -16,6 +16,7 @@ import type { ConversationInputCheck } from "../../shared/contracts/conversation
 import type { ConnectionSetup } from "../../shared/contracts/runtimeConnection.ts";
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { catalogLists, type Offer } from "../catalog.ts";
+import type { HostBackground } from "./background.ts";
 import type { ExecutionHosting } from "./execution.ts";
 import type { HostedRun } from "./hostedRun.ts";
 import type { HostCredentials, HostGate, HostPlatform } from "./services.ts";
@@ -50,7 +51,13 @@ export type ExecutionSelection = Readonly<{
 }>;
 
 /** The host's services an execution's part is made from. */
-type HostServices = HostPlatform | RunStore | HostCredentials | RealtimeDriver | HostGate;
+type HostServices =
+  | HostPlatform
+  | HostBackground
+  | RunStore
+  | HostCredentials
+  | RealtimeDriver
+  | HostGate;
 
 /** Makes a Run on an execution's part of the host, whatever its driver messages and commands. */
 type RunOn = <Raw, Command>(hosting: ExecutionHosting<Raw, Command>) => Effect.Effect<HostedRun>;

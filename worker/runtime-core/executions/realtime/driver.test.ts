@@ -61,6 +61,8 @@ it.effect(
         retryDeadlineAt: 30_000,
         models: { speechToSpeech: "<speech model>", speechToText: "<transcription model>" },
         listener,
+        // The connection opens at once: no late upgrade is left to release.
+        retain: () => undefined,
       }).pipe(Effect.provide(realtimeTestDriver({ connectSideband: side.connect })));
 
       side.receive('{"type":"input_audio_buffer.committed","event_id":"evt-1","item_id":"item-1"}');
