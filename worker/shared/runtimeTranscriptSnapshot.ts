@@ -1,7 +1,7 @@
 /**
  * One turn of a delivered transcript: its role and text, and, from a Runtime that delivers them
- * (#1273), what links it to its records in the Run's diagnostic log: its interview step, and for
- * a participant turn its commit id and whether it was ignored, for an interviewer turn its output
+ * (#1273), what links it to its records in the Run's diagnostic log: its conversation step, and for
+ * a participant turn its commit id and whether it was ignored, for an agent turn its output
  * id, OpenAI's reply id where there is one, whether it was cut, and its output tokens, null when
  * unknown. A turn delivered or stored before #1273 holds role and text only.
  */

@@ -17,7 +17,7 @@
  * warning is added (#1018).
  *
  * The outcome the application receives is completed with the end reason when the participant,
- * the time limit or the interviewer ended the Run, and interrupted otherwise. A provider failure
+ * the time limit or the agent ended the Run, and interrupted otherwise. A provider failure
  * that ends a closing interrupts it too, with the reason kept, whatever the execution and the
  * design (#1154).
  *
@@ -35,7 +35,7 @@ export type { RuntimeEndReason, RuntimeTerminalOutcome, RuntimeWarning };
 /**
  * What a Stop names as its cause: the end reason of the request that asked for it (`/complete`
  * with its end reason, or an application's required stop as `runtime_failed`). Never
- * `agent_requested_end`: only the interviewer side ends a Run as the agent (D12).
+ * `agent_requested_end`: only the agent's side ends a Run as the agent (D12).
  */
 export type StopCause = Exclude<RuntimeEndReason, "agent_requested_end">;
 
@@ -102,7 +102,7 @@ export function isCompletingReason(reason: RuntimeEndReason): reason is Completi
   return completingReasons.some((candidate) => candidate === reason);
 }
 
-/** Whether a closing ended this way interrupts the interview: only a provider failure does. */
+/** Whether a closing ended this way interrupts the conversation: only a provider failure does. */
 export function interruptsClosing(cause: ClosingEndCause): boolean {
   return cause.kind === "failure";
 }

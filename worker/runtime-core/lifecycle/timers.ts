@@ -15,7 +15,7 @@ export const LifecycleTimer = Schema.TaggedUnion({
   Starting: {},
   /** The presence deadline, renewed by browser presence reports (D20). */
   PresenceGrace: {},
-  /** The interview time limit, which the Design hears first (D6). */
+  /** The Run's time limit, which the Design hears first (D6). */
   TimeLimit: {},
   /** The closing's hard deadline, from the declared allowance (R8). */
   ClosingCutoff: {},

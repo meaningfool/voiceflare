@@ -1,5 +1,5 @@
 /**
- * The Record (S5): what the Run stores as true. Interviewer text is filed by output, under the
+ * The Record (S5): what the Run stores as true. Agent text is filed by output, under the
  * step current when that output was created; a cut output stays in the transcript with the text
  * it had submitted, marked cut, whether Carry out or the provider cut it, and no text filed later
  * replaces it (X3, #10). Participant words are filed under the step their input was
@@ -7,7 +7,7 @@
  * it happens, or when an execution heard its first words before it, and its text fills that place
  * whenever it arrives, so participant words are in commit order, not arrival order (X7); which
  * commits were transcribed, with words or none, is kept too. A commit the execution ignored,
- * because its speech started over the interviewer while the Run does not allow interruption, keeps
+ * because its speech started over the agent while the Run does not allow interruption, keeps
  * its place and its words, marked ignored (D9). Tool calls are recorded with what
  * became of them; warnings, the Lifecycle's and those the execution reports (D22), and the
  * Design's faults (X10) are kept. So are the usage the execution reports (D29, `usage.ts`) and
@@ -42,7 +42,7 @@ export type TranscriptEntry =
       commitId: string;
       step: string;
       text: string;
-      /** Spoken over the interviewer while interruption was not allowed, and ignored (D9). */
+      /** Spoken over the agent while interruption was not allowed, and ignored (D9). */
       ignored: boolean;
     }>;
 
@@ -60,7 +60,7 @@ type ToolCallEntry = Readonly<{
 type Diagnostic = Readonly<{ kind: "design_fault"; stage: string; message: string }>;
 
 /**
- * What the execution told of an interviewer output besides its text (#1273): OpenAI's reply id,
+ * What the execution told of an agent output besides its text (#1273): OpenAI's reply id,
  * from its first words, where it has one, and its reply's output tokens, once the provider's
  * account of them came; null while unknown.
  */
@@ -90,9 +90,9 @@ export type RecordState = Readonly<{
   transcript: readonly TranscriptEntry[];
   /** The commits whose transcription came back, with words or none, in that order. */
   transcribed: readonly string[];
-  /** The interviewer outputs whose first words were produced, in that order. */
+  /** The agent outputs whose first words were produced, in that order. */
   produced: readonly string[];
-  /** The interviewer outputs' reply ids and output tokens, by output, as they were reported. */
+  /** The agent outputs' reply ids and output tokens, by output, as they were reported. */
   replies: readonly OutputReply[];
   /**
    * The outputs a restart found with words produced and no text filed, neither whole, nor at

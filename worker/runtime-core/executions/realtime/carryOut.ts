@@ -14,7 +14,7 @@
  *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
  * - X3, D9: every turn detection keeps `interrupt_response` off: OpenAI
  *   cancels no reply when the participant starts speaking, and the Run's interruption setting
- *   decides. When it allows interruption, speech over the interviewer has Carry out cut the
+ *   decides. When it allows interruption, speech over the agent has Carry out cut the
  *   output playing (its reply cancelled, its audio cleared), the Record marks it cut, and the
  *   commit is a normal turn. When it does not, Carry out cuts nothing. OpenAI's WebRTC call may
  *   still clear the audio playing when it hears the speech: Translate then reports that output
@@ -38,7 +38,7 @@
  *   no procedure runs.
  * - X6, D5: the closing removes the tools, closes input, commits the last words, lets what is in
  *   flight play to its end, then has the model repeat the farewell (closing.ts). No closing cuts
- *   the interviewer.
+ *   the agent.
  * - X8: each acknowledgement wait sets a `Wait` timer on the clock.
  * - X9: Stop's cut follows in the pass: Ending cancels the reply being produced and clears what
  *   the browser still plays.
@@ -161,7 +161,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 
   switch (event.kind) {
     case "participant_started_speaking":
-      // Speech over the interviewer cuts the output playing when the Run allows interruption
+      // Speech over the agent cuts the output playing when the Run allows interruption
       // (X3); OpenAI does not, since `interrupt_response` is off (D9).
       return live && work.state.settings.interruption === "allowed"
         ? work.state.outputs
@@ -169,7 +169,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
             .reduce((current, output) => cutOutput(current, output.outputId), work)
         : work;
     case "participant_turn_ended": {
-      // A commit spoken over the interviewer is no turn: a reply OpenAI starts from it is
+      // A commit spoken over the agent is no turn: a reply OpenAI starts from it is
       // cancelled (D9). Any other ends the wait for one.
       if (event.ignored) return { ...work, state: { ...work.state, ignoringReply: true } };
       const counted = { ...work, state: { ...work.state, ignoringReply: false } };
@@ -286,7 +286,7 @@ function applyDirective(
       },
     });
 
-    // No closing cuts the interviewer: what is in flight plays to its end (D5).
+    // No closing cuts the agent: what is in flight plays to its end (D5).
     return queue(closed, [{ kind: "closing", farewell: directive.farewell }]);
   }
 

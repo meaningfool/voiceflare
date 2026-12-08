@@ -9,7 +9,7 @@
  * current when it was committed (X7); the procedure running and those waiting; the Ending
  * operations waiting for an answer; and what the execution handle keeps (R12): the call's id,
  * whether speech is buffered, whether the answer last committed still awaits its transcript and
- * whether the side connection is open; the speech started over the interviewer while the Run does
+ * whether the side connection is open; the speech started over the agent while the Run does
  * not allow interruption, and whether a reply from an ignored commit is still to be cancelled
  * (D9); with what follows from them for Ending's warnings (D22):
  * whether events the side connection carried may be missing, whether Ending closed input, and
@@ -32,7 +32,7 @@ import type { SessionConfig } from "./messages.ts";
 
 /**
  * A Run's settings: the turn detection they choose, a semantic VAD and its eagerness,
- * and whether the participant may interrupt the interviewer, which Start sets for every
+ * and whether the participant may interrupt the agent, which Start sets for every
  * execution (D9).
  */
 export type RealtimeSettings = Readonly<{
@@ -133,7 +133,7 @@ export type RealtimeState = Readonly<{
    */
   speechSinceCommit: boolean;
   /**
-   * The items whose speech started while the interviewer spoke and the Run does not allow
+   * The items whose speech started while the agent spoke and the Run does not allow
    * interruption: their commits are ignored (D9).
    */
   overAgent: readonly string[];
@@ -329,7 +329,7 @@ export function inFlight(output: RealtimeOutput): boolean {
 }
 
 /**
- * The interviewer speaks with this output (D9): OpenAI is producing it, or its audio plays, and
+ * The agent speaks with this output (D9): OpenAI is producing it, or its audio plays, and
  * it was not cut. A reply that ended without audio no longer speaks.
  */
 export function speaking(output: RealtimeOutput): boolean {

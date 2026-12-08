@@ -3,7 +3,7 @@
  * with the Lifecycle, the Design's and the Performer's are held here in memory and never stored.
  * When one falls due, the clock delivers one kind of event, timer fired, carrying the timer
  * unchanged; it reads only when each falls due and never interprets one (D26). No timer changes
- * Run or interview state except as that event through the inbox.
+ * Run or conversation state except as that event through the inbox.
  *
  * Piece: run
  * Implements: R11, R12, D26

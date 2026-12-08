@@ -89,7 +89,7 @@ type Conversation = (typeof conversations)[number];
 
 export type ConversationId = Conversation["id"];
 
-/** One combination a Runtime offers: an interview on an execution. */
+/** One combination a Runtime offers: a conversation on an execution. */
 export type Combination = Readonly<{ conversation: Conversation; execution: HostedExecution }>;
 
 export type RuntimeDeclaration = Readonly<{
@@ -102,8 +102,8 @@ export type RuntimeDeclaration = Readonly<{
 }>;
 
 /**
- * Declares a Runtime: each interview it offers, by its catalog id, with the executions it runs
- * that interview on. A pairing the catalog does not list is not offered.
+ * Declares a Runtime: each conversation it offers, by its catalog id, with the executions it runs
+ * that conversation on. A pairing the catalog does not list is not offered.
  */
 export function declareRuntime(
   offered: Partial<Readonly<Record<ConversationId, readonly HostedExecution[]>>>,

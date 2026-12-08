@@ -1,7 +1,7 @@
 /**
  * Realtime's procedures, written as data (D13): the fixed sequence of provider operations Carry
  * out uses for one move, each a list of commands to send and conditions to wait for, with the
- * time each acknowledgement may take (X8). A procedure never reads interview or Run state: a
+ * time each acknowledgement may take (X8). A procedure never reads conversation or Run state: a
  * session update it sends is built when its step runs, from the view current then (X5).
  *
  * - A reply (`speak`, the opening): once nothing is left to hear, the session gets the current
@@ -22,7 +22,7 @@ import type { Procedure, ProcedureStep, RealtimeSettings, Turns, ViewSnapshot } 
 /**
  * How long OpenAI may take to acknowledge a session update, to create a reply asked for, or to
  * settle the replies being produced. This procedure timeout was set at 10 s, and lowered to 5 s
- * in the #1082 review so that a stuck interview fails sooner (#1231).
+ * in the #1082 review so that a stuck Run fails sooner (#1231).
  */
 export const acknowledgementMs = 5_000;
 

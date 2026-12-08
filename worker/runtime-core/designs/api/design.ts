@@ -1,5 +1,5 @@
 /**
- * The Design API: what one interview design provides. An input contract (versioned and strict;
+ * The Design API: what one conversation design provides. An input contract (versioned and strict;
  * model-facing wording arrives only through it), declarations (its timer type, where the time
  * limit and closing allowance come from), and three pure functions over a private state. The
  * input is frozen and passed read-only (D11). A Design hears conversation events not tied to cut

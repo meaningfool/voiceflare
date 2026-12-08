@@ -14,7 +14,7 @@ const runtimeReasoningEffortValues = Object.freeze([
 ] as const);
 
 /**
- * Whether the participant may interrupt the interviewer during this Run. Every execution reads
+ * Whether the participant may interrupt the agent during this Run. Every execution reads
  * it and honours it (the execution contract); a Start without it does not allow interruption.
  */
 const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);

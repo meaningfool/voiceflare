@@ -1,6 +1,6 @@
 /**
  * The payload schemas of the kinds of record the host writes itself to a Run's diagnostic log, the
- * interview's included, which the diagnostic catalog declares (`diagnosticCatalog.ts`) alongside
+ * conversation's included, which the diagnostic catalog declares (`diagnosticCatalog.ts`) alongside
  * an execution's and the voice Gate's. Readers of the log decode its rows with them.
  *
  * Piece: host
@@ -63,7 +63,7 @@ export type SentCommand = typeof command.Type;
 
 const conversationTransition = providerLedDiagnostics["conversation.transition"];
 
-/** Where the interview stood, or moved to, as a tool call's record names it. */
+/** Where the conversation stood, or moved to, as a tool call's record names it. */
 const position = Schema.NullOr(conversationPositionSchema);
 
 const toolCall = {
@@ -84,7 +84,7 @@ const toolCallHandled = Schema.Union([
   }),
 ]);
 
-/** The payload schemas of the kinds the host records itself, the interview's included. */
+/** The payload schemas of the kinds the host records itself, the conversation's included. */
 export const hostDiagnostics = {
   "run.started": Schema.Struct({
     combination: Schema.Struct({ conversation: identity, execution: identity }),
