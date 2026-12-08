@@ -1,0 +1,253 @@
+# Shared WebSocket media for speech-to-speech and Cascade (`ws-media-v1`)
+
+> **Status: proposal, not approved.** This is the design note asked for in
+> [#88](https://github.com/meaningfool/voiceflare/issues/88), under
+> [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built. It waits on
+> the Gemini 4 Live probe ([#86](https://github.com/meaningfool/voiceflare/issues/86)) and the
+> Phonic 1.1 probe ([#87](https://github.com/meaningfool/voiceflare/issues/87)), whose findings
+> fill the [open points](#waiting-on-the-provider-probes), and on the
+> [maintainer's decisions](#decisions-for-the-maintainer). It feeds
+> [#67](https://github.com/meaningfool/voiceflare/issues/67) and the M2 tickets once the
+> EventPulse port-back gate opens.
+
+## What this settles
+
+M2 brings voice that travels through the Run's Durable Object: Cascade voice, and possibly the
+WebSocket speech-to-speech models Gemini 4 Live (`gemini-4-live`) and Phonic 1.1 (`phonic-1.1`).
+OpenAI Realtime is different: its audio goes from the browser to OpenAI over WebRTC and never
+passes through the object. This note shapes the one media layer the object-carried executions
+share, so that each of them adds only its provider's wire protocol:
+
+1. a neutral media profile, `ws-media-v1`, in place of Cascade's own `cascade-media-v1`;
+2. how the object keeps the participant's audio out of the provider under `not_allowed`;
+3. one execution per provider protocol, rather than a generic speech-to-speech execution;
+4. where [invariant 4](../invariants.md) draws the line when a provider's socket is replaced.
+
+[#67](https://github.com/meaningfool/voiceflare/issues/67) already covers decoupling the shared
+host files and Lab's start response, and
+[#81](https://github.com/meaningfool/voiceflare/issues/81) the split of the property-based oracle.
+This note does not repeat them.
+
+## Starting point: `cascade-media-v1`
+
+M1 deleted Cascade, and its media code stays readable at the `alchemy-cutover-baseline` tag:
+`worker/shared/contracts/cascadeMedia.ts` (the wire contract),
+`worker/providers/cascade/mediaSession.ts` (the object's end) and
+`src/apps/lab/cascadeClient/labCascadeClient.ts` (Lab's browser end). It reaches the object the way
+`ws-media-v1` would: `GET /_api/runtime/runs/:runId/media` in Lab (`attachLabRunMedia` in
+`worker/lab/routes/labRuntime.ts`) forwards the upgrade over the binding to
+`/_runtime/controllers/:runId/attachment` (`attachment` in `worker/runtime-core/host/operations.ts`),
+which hands it to the Run's execution. That path is still wired today.
+
+It already did more than a turn-taking protocol. Under `allowed` it kept one listening opportunity
+open for the whole live phase, so the microphone streamed continuously and barge-in worked. What
+it lacks for speech-to-speech:
+
+| Aspect       | `cascade-media-v1`                                                                                                                         | Needed                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Formats      | 16 kHz PCM16 mono in, 24 kHz PCM16 mono out                                                                                                | Same: the formats #86 and #87 test for Gemini and Phonic                                  |
+| Framing      | JSON text with base64 audio, both ways                                                                                                     | Binary audio frames, JSON control messages ([benchmark](#framing-benchmark))              |
+| Input gating | Listening opportunities: the object names one, the browser streams audio tagged with its id, audio naming no open opportunity is discarded | A gate inside the object, with a `drop` and a `silence` mode; no ids on the wire          |
+| Microphone   | The browser enables its track only while an opportunity is open                                                                            | Streams continuously while live; Phonic needs a steady stream even while the agent speaks |
+| Capture      | `ScriptProcessorNode` (deprecated) with 1,024-sample buffers: 64 ms chunks                                                                 | An `AudioWorklet` sending 20 ms chunks                                                    |
+| Playback end | Estimated in the object from the audio delivered, as a `PlaybackEnd` timer; browser playback is never an acknowledgement                   | Same                                                                                      |
+| Clearing     | `output.cancelled` clears an output in the browser at once                                                                                 | Same, used for barge-in, Stop and the finish hand-off                                     |
+| Names        | Cascade's                                                                                                                                  | Neutral                                                                                   |
+
+## Proposal
+
+### Two layers: the media session and its transport
+
+The [comment on #88](https://github.com/meaningfool/voiceflare/issues/88) about a later WebRTC edge
+(Cloudflare Realtime SFU with its WebSocket adapter) asks for one split, and this note takes it:
+
+- **The media session** is the object's internal contract, the same whatever carries the audio:
+  participant PCM in (16 kHz mono), agent PCM out (24 kHz mono) in identified outputs, the input
+  gate, cancelling an output, and the playback-end estimate. Executions talk only to it.
+- **The transport** carries the audio between the browser and the object. `ws-media-v1` is the
+  first: the browser's `AudioWorklet` talks to the object over one WebSocket, keyless and with no
+  Cloudflare account, so it works under `pnpm dev`, the stack harness and Playwright. A later
+  `cf-realtime-sfu` would bring the browser's WebRTC to the SFU, whose adapter talks to the object
+  (48 kHz stereo PCM in Protobuf frames, so the adapter resamples the participant down by 3 and
+  the agent up by 2).
+
+Each transport is its own connection profile, as `realtime-v1` is today. Provider differences
+(Gemini's farewell and session limit, Phonic's `say` and keepalive, Cascade's three providers)
+stay in each execution. Neither transport changes them.
+
+### The `ws-media-v1` wire
+
+One WebSocket per Run, attached once, with no reconnection, as in `cascade-media-v1`.
+
+- **Binary frames are audio and nothing else.** From the browser: raw 16 kHz PCM16 LE, 20 ms per
+  frame (640 bytes). From the object: raw 24 kHz PCM16 LE, in whatever chunk sizes the provider
+  sent, forwarded as they arrive. A frame carries no header. An output's audio is every binary
+  frame between its `output.started` and its `output.ended` or `output.cancelled`: one socket
+  keeps the order.
+- **Text frames are JSON control messages**, strictly decoded as today:
+  - object to browser: `output.started { outputId }`, `output.ended { outputId, chunkCount }`,
+    `output.cancelled { outputId }`, `output.failed { outputId, code }`;
+  - browser to object: `output.played { outputId }`, as a diagnostic only (below).
+- **The microphone streams for the whole live phase**, in both interruption modes. The browser may
+  still disable its track as an extra precaution under `not_allowed`: a disabled track keeps
+  producing silent frames, so the stream stays steady. The object's gate is what counts
+  ([invariant 8](../invariants.md): browser muting is never trusted).
+- **Stop silences playback in the browser first**, before any request, as invariant 8 requires;
+  the object then cancels the output and ends the Run.
+- **Clearing:** on `output.cancelled` the browser stops every scheduled chunk of that output at once
+  and drops any of its frames still arriving, as `CascadePlayback.clear` did.
+- **Playback end stays the object's estimate.** Providers send audio faster than real time, so the
+  output's last frame leaves long before it has played. The object keeps a playhead per Run
+  (`max(playhead, written at) + duration of the frame`) and sets a `PlaybackEnd` timer for the
+  output's last frame (`worker/runtime-core/executions/contract/timers.ts`), as Cascade's driver
+  did. The browser's `output.played` goes to diagnostics, to measure how far the estimate drifts.
+  It never ends a wait: the Lifecycle has to end the Run even when the browser has gone
+  ([invariant 6](../invariants.md)).
+- **Capture:** an `AudioWorklet` resamples the microphone to 16 kHz itself rather than relying on
+  an `AudioContext` at 16 kHz, which some browsers refuse to connect to a microphone running at
+  another rate. `getUserMedia` keeps `echoCancellation` on.
+
+### The input gate under `not_allowed`
+
+Because the participant's audio passes through the object, the object can keep speech out of the
+provider entirely while the agent speaks, which WebRTC does not allow. The media session holds one
+gate with three states:
+
+- `open`: frames go to the provider as they arrive;
+- `drop`: frames are discarded;
+- `silence`: each frame is replaced by a frame of zeros of the same length, so the provider still
+  receives a steady stream, paced by the browser's own capture.
+
+Each execution declares which closed state it uses: `drop` for Cascade, whose speech-to-text
+stream runs only while listening; `silence` for Phonic, which needs a continuous stream; Gemini
+waits on [#86](#waiting-on-the-provider-probes). Under `allowed` the gate stays open.
+
+The core decides when the gate changes, through commands from Carry out, like any other I/O at the
+edge ([invariant 2](../invariants.md)). Under `not_allowed` it closes when an output starts, and it
+opens when that output's `PlaybackEnd` timer fires or the output is cancelled. **Audio frames never
+enter the Run's inbox**: at 50 frames per second each would cost a pass and a storage write
+([invariants 1 and 3](../invariants.md)). They go from the browser socket to the provider socket
+inside the driver, and only the provider's events (transcripts, turn ends, tool calls) become inbox
+events, as in Cascade before.
+
+Speech that still reaches the provider, for example through a late gate change, follows invariant 8
+as it stands: it never counts as a participant turn.
+
+### Cancelling an output
+
+Neither Gemini nor Phonic has an equivalent of OpenAI's `response.cancel` (to be confirmed by #86
+and #87). The media session gives every execution the same cut whatever the provider offers: once
+an output is cancelled, the session sends `output.cancelled`, discards the provider's later audio
+for it and stops counting it toward the playhead. The Record marks the reply `cut: true` with the
+text produced by then. What the provider must also be told, if anything (Gemini's `clientContent`,
+Phonic's `reset`, or nothing), stays in its execution. Barge-in under `allowed`, Stop and the
+`finish` hand-off all use this.
+
+### One execution per provider protocol
+
+Keep separate executions: `realtime` (OpenAI over WebRTC, as now), `gemini-live`, `phonic` and
+`cascade`. The last three share the media session and `ws-media-v1`, and every execution shares
+#67's decoupled host. A generic speech-to-speech execution would bring back the capability layer
+M1 deleted: the two providers differ in their farewells, cancellation, keepalive, session limit and
+transcript events, so a shared layer would be mostly per-provider branches.
+
+Two follow-ups line up with #67:
+
+- **Stored Start reply:** `reply` in `worker/runtime-core/host/storedState.ts` is OpenAI's answer
+  (`{ sdp, diagnostics }`). It becomes a union by profile: `realtime-v1` keeps `sdp`; `ws-media-v1`
+  carries the formats the browser plays and sends. That moves `storedVersion` from 9 to 10. Under
+  [invariant 5](../invariants.md) a Run stored at version 9 then ends at its next wake, as with
+  every version change so far, and the call row's own version still lets it hang up its OpenAI
+  call.
+- **Language:** Start accepts `en` and `fr` today (`runtimeLanguageValues` in
+  `worker/shared/contracts/runtimeStart.ts`). M2's plan already moves to Start accepting a language
+  tag that each execution checks against its provider and voice. Each provider then takes its own
+  form of it: for example `fr-FR` for Gemini's `languageCode`, `fr` for Phonic's
+  `default_language`.
+
+### Invariant 4 and a provider socket that is replaced
+
+Invariant 4 is about the object: when it restarts, its memory is gone, and the Run always ends as
+`runtime_failed`. A provider socket replaced while the object keeps running is not a restart. If
+Gemini's `goAway` and `sessionResumptionUpdate` turn out usable (#86), the rule would be:
+
+- **The resumption handle lives in memory only.** It is never written to storage nor put in the
+  stored execution handle, so a restarted object has nothing to resume with and ends the Run as
+  invariant 4 requires.
+- **The swap happens inside the driver.** The inbox, the Lifecycle and the Record carry on. The
+  driver reports the swap as a diagnostic, holds the input gate in `drop` until the new socket is
+  ready, and bounds the swap with a `Wait` timer whose expiry is a provider failure, so a swap that
+  never completes ends the Run.
+- **A restart has nothing to hang up.** A WebSocket provider's session ends when its socket closes,
+  and the socket dies with the object. So these executions store no call to hang up, and their
+  stored handle carries only identifiers for diagnostics.
+
+The simpler first slice may be to support only interviews shorter than Gemini's connection limit:
+an execution refuses at Start a `durationMs` it cannot carry on one socket. Socket swaps then come
+later, if longer interviews need them.
+
+## Framing benchmark
+
+Base64 JSON (`cascade-media-v1`'s framing) compared with binary frames, on local `workerd`
+(Miniflare 4) in a cloud container, on 2026-12-08. A front Worker forwards the WebSocket upgrade to
+a Durable Object, as Lab forwards it to the Runtime. A Node client sends 16 kHz participant chunks.
+For each chunk the object decodes it as `mediaSession.ts` does and sends back one agent chunk of the
+same duration at 24 kHz, so both directions run at once. CPU is the whole `workerd` process's, read
+from `/proc` (10 ms resolution); its idle CPU was nil.
+
+At real time, 60 s of full-duplex audio:
+
+| Chunk | Framing     | Bytes in / out per chunk | `workerd` CPU per audio second | Round trip p50 / p99 |
+| ----- | ----------- | ------------------------ | ------------------------------ | -------------------- |
+| 20 ms | base64 JSON | 979 / 1,369              | 14.3 ms                        | 0.58 / 1.74 ms       |
+| 20 ms | binary      | 649 / 969                | 11.3 ms                        | 0.54 / 1.98 ms       |
+| 40 ms | base64 JSON | 1,832 / 2,649            | 14.2 ms                        | 1.04 / 2.86 ms       |
+| 40 ms | binary      | 1,289 / 1,929            | 11.3 ms                        | 1.02 / 2.51 ms       |
+
+As fast as possible, 50,000 chunks:
+
+| Chunk | Framing     | CPU per chunk, both directions |
+| ----- | ----------- | ------------------------------ |
+| 20 ms | base64 JSON | 66 µs                          |
+| 20 ms | binary      | 18 µs                          |
+| 40 ms | base64 JSON | 109 µs                         |
+| 40 ms | binary      | 22 µs                          |
+
+What this says:
+
+- **At real time, any framing is cheap:** about 1.1 to 1.4 % of one core per call, and a round trip
+  under 3 ms. The fixed cost of handling each message dominates, not the encoding.
+- **Binary costs a quarter to a fifth of the CPU** per chunk once the encoding shows, and sends
+  about 30 % fewer bytes: roughly 650 kbit/s rather than 940 kbit/s for both directions, which
+  counts on a mobile connection.
+- **The chunk size barely changes the CPU at real time,** but every 20 ms more in a capture chunk
+  adds 20 ms before the provider hears the participant. Hence 20 ms frames from the browser.
+
+Limits: one local hop rather than Lab's binding to the Runtime, a container's CPU rather than
+Cloudflare's edge, and memory is not compared, since neither framing keeps frames once forwarded.
+Running the same under Alchemy's full `pnpm dev` stack is still to do; it adds Lab's hop but not a
+different runtime.
+
+## Waiting on the provider probes
+
+| Point                                                                                                                         | Probe    | What it decides here                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- |
+| Whether Gemini needs `audioStreamEnd` when its input stops, and how `NO_INTERRUPTION` treats speech during the agent's output | #86      | Gemini's closed gate: `drop` or `silence`                            |
+| Whether Phonic stays healthy, with no phantom turns, on zeros while the agent speaks                                          | #87      | That `silence` works as designed                                     |
+| How each provider cancels an output (`clientContent`, `reset`, closing the socket)                                            | #86, #87 | What each execution sends besides the media session's cut            |
+| How each reports the text spoken before a cut (`interrupted`, `interrupted_response`)                                         | #86, #87 | `cut: true` in the Record                                            |
+| Output chunk sizes and how far ahead of real time they arrive                                                                 | #86, #87 | The playhead estimate, and whether the browser needs a jitter buffer |
+| Gemini's connection limit, `goAway` lead time, session resumption                                                             | #86      | The first slice's interview length, and socket swaps                 |
+
+## Decisions for the maintainer
+
+1. **M2's scope.** The active plan lists Cascade voice, Realtime text and Cascade text, and asks for
+   no speculative hooks. Adding `gemini-live` or `phonic` changes M2's scope. `ws-media-v1` should
+   land with its first consumer, whichever that is, which is also the "first M2 execution" #67 asks
+   to confirm.
+2. **Playback end.** Keep the object's estimate as the only signal, with the browser's report as a
+   diagnostic (proposed), or let a browser report end a playback early.
+3. **Gemini's first slice.** Cap interviews below its connection limit, or build socket swaps
+   straight away.
+4. **Where the benchmark lives.** The script ran from a scratch directory. Commit it (for example
+   under `scripts/`) or leave the method described here as the record.
