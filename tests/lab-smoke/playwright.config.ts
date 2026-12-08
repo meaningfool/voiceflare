@@ -17,5 +17,8 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: origin,
+    // Full Chromium, as the live voice suite's testkit runs it, not the headless shell: it loads
+    // the page as a browser does, the favicon included (#65).
+    channel: "chromium",
   },
 });

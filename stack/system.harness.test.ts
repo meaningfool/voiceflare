@@ -169,6 +169,13 @@ test(
 
     const startup = yield* request(`${lab}/_api/runtime/runs/${runId}/startup`);
 
+    // Runtime, which accepted the Run, delivers its terminal result to Lab, which stores it in its
+    // database: a Run that never went live failed to start.
+    const stored = yield* until(
+      labRun(lab, runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+    );
+
     expect(yield* jsonBody(Startup)(startup.body)).toEqual({
       disposition: "failed",
       reason: "deadline_expired",
@@ -176,6 +183,7 @@ test(
     });
     expect(ended?.completion?.endReason).toBe("runtime_failed");
     expect(yield* startEndedBy(runtime, runId)).toBe("stop");
+    expect(stored?.terminalResult).toEqual({ outcome: "failed_to_start" });
   }),
   30_000,
 );

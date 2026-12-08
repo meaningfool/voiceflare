@@ -69,17 +69,18 @@ describe("the report", () => {
 
     expect(formatReport(results, (id) => `no result for ${id}`)).toBe(
       [
-        "### Live voice suite: 1 of 8 scenarios passed",
+        "### Live voice suite: 1 of 9 scenarios passed",
         "",
         "| Scenario | Result | Finding |",
         "| --- | --- | --- |",
         "| 1. Normal finish without a farewell | not run | no result for finish-without-farewell |",
         "| 1. Normal finish with a farewell | not run | no result for finish-with-farewell |",
         "| 2. Participant Stop mid-speech | **failed** (1.5 min) | settled as a\\|b then more |",
+        "| 2. Participant Stop while the agent speaks | not run | no result for stop-while-agent-speaks |",
         "| 3. Time limit without a farewell | not run | no result for time-limit-without-farewell |",
         "| 3. Time limit with a farewell | not run | no result for time-limit-with-farewell |",
-        "| 4. Interruption allowed cuts the interviewer | passed (0.2 min) | cut |",
-        "| 4. Interruption not allowed keeps the microphone off while the interviewer speaks | not run | no result for interruption-not-allowed |",
+        "| 4. Interruption allowed cuts the agent | passed (0.2 min) | cut |",
+        "| 4. Interruption not allowed keeps the microphone off while the agent speaks | not run | no result for interruption-not-allowed |",
         "| 4. Interruption not allowed ignores leaked speech | **failed** (0.2 min) | audio stopped |",
         "",
       ].join("\n"),
