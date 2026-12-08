@@ -4,6 +4,8 @@
  * it when none is set. It never waits for the platform inside a pass: the request goes out at
  * once, in the pass's own synchronous step, and a refusal is reported when it arrives, so the
  * next pass sets the alarm again. It counts the requests it sent, for the Run's summary (D13).
+ * The object retains each request until the platform answers it, and the alarm waits for them
+ * before it returns (`background.ts`).
  *
  * It also wakes for the expiry of the Run's diagnostic log (`diagnosticLog.ts`): each request asks
  * for the earlier of the time it is given and the log's expiry.
@@ -13,6 +15,7 @@
  * I/O: the Durable Object's alarm.
  */
 import { Context, Data, Effect, Layer } from "effect";
+import { HostBackground } from "./background.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { HostPlatform } from "./services.ts";
 
@@ -32,6 +35,7 @@ export class RunAlarm extends Context.Service<
     Effect.gen(function* () {
       const { ctx } = yield* HostPlatform;
       const log = yield* RunDiagnosticLog;
+      const background = yield* HostBackground;
       // What this instance last asked for; unknown after a restart, so the first pass asks again.
       let armed: number | null | undefined;
       let requests = 0;
@@ -47,7 +51,7 @@ export class RunAlarm extends Context.Service<
             armed = at;
             requests += 1;
             const request = at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at);
-            yield* Effect.forkDetach(
+            yield* background.awaited(
               Effect.tryPromise({
                 try: () => request,
                 catch: (cause) => new AlarmRefused({ cause }),

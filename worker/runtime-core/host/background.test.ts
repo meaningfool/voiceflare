@@ -1,0 +1,487 @@
+/**
+ * The host's background work (`background.ts`) through a real host in Node, over an in-memory
+ * storage that keeps the tasks the object was given to retain (`memoryState.testing.ts`). OpenAI
+ * is the Realtime test driver at its edge, and the application a stand-in at the delivery
+ * transport; each holds its answer until the test lets it go, so the test reads what the object
+ * retains, and what the alarm waits for, while that work is still in flight. Time is a
+ * `TestClock` the test never moves unless it says so.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Fiber, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+import {
+  openAiDriverOver,
+  realtimeTestDriver,
+  type RealtimeDriverScript,
+} from "../../providers/openaiRealtime/testing/testDriver.ts";
+import type { ApplicationCallback } from "../../runtime/applicationCallbacks.ts";
+import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
+import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
+import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
+import { storedAnswer } from "../../runtime/testing/storingDelivery.ts";
+import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import { declareRuntime } from "./declaration.ts";
+import { hostLayer, openHost } from "./hostLayer.ts";
+import { memoryHostState } from "./memoryState.testing.ts";
+import { hostedRealtimeOn } from "./realtimeHost.ts";
+import { HostDelivery, type HostState } from "./services.ts";
+
+/** The host's clock at the Start. */
+const startedAt = Date.UTC(2040, 0, 1);
+
+const runId = "run-background";
+
+const startBody: RuntimeStartRequest = {
+  runId,
+  profile: "realtime-v1",
+  selection: {
+    conversation: { id: "provider-led", version: 1 },
+    execution: { id: "realtime", version: 1 },
+  },
+  connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
+  // Instructions no model receives: OpenAI's call is a stand-in.
+  execution: { agentInput: createProviderLedInput("<interview instructions>", "<finish>") },
+  startupExpiresAt: startedAt + 30_000,
+  deliveryTarget: { integration: "lab", context: { runId } },
+};
+
+/** The call OpenAI creates for the Start. */
+const call = {
+  status: 201,
+  responseContentType: "application/sdp",
+  sessionLocation: "https://provider.test/rtc_background",
+  sessionId: "rtc_background",
+  upstreamRequestId: "req_call",
+};
+
+const created = providerSuccess({ ...call, answerSdp: "answer-sdp" });
+
+const hungUp = providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
+
+/**
+ * A point the code under test reaches and waits at until the test opens it: `reached` settles
+ * when it arrives there.
+ */
+function gate() {
+  let reach = () => {};
+  let open = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const opened = new Promise<void>((resolve) => (open = resolve));
+
+  return {
+    reached,
+    open,
+    /** Waits at the gate, telling the test it arrived. */
+    pass: () => {
+      reach();
+
+      return opened;
+    },
+  };
+}
+
+/**
+ * OpenAI's side connection, open at once, which takes in what Runtime sends. `listening` settles
+ * once Runtime has attached its listeners, the error listener last, after which it takes in the
+ * call as connected in the same turn.
+ */
+function sideConnection() {
+  let listened = () => {};
+  const listening = new Promise<void>((resolve) => (listened = resolve));
+
+  const socket: ProviderWebSocket = {
+    readyState: 1,
+    accept: () => undefined,
+    close: () => undefined,
+    send: () => undefined,
+    addEventListener: (type) => {
+      if (type === "error") listened();
+    },
+  };
+
+  return { socket, listening };
+}
+
+/**
+ * The application, which stores every delivery once `hold` lets it through; `order` hears each
+ * terminal result it stored.
+ */
+function application(
+  order: string[],
+  hold: (callback: ApplicationCallback) => Promise<void> = async () => undefined,
+): RuntimeDelivery {
+  return {
+    authorize: () => Effect.void,
+    deliver: (_target, callback, delivery) =>
+      Effect.andThen(
+        Effect.promise(() => hold(callback)),
+        Effect.sync(() => {
+          if (callback === "completeRun") order.push("result stored");
+
+          return storedAnswer(callback, delivery);
+        }),
+      ),
+  };
+}
+
+/** The host of one object over `state`, with OpenAI as `script` plays it. */
+const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: RuntimeDelivery) =>
+  openHost(
+    hostLayer(
+      state,
+      { OPENAI_API_KEY: "test-key" },
+      declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] }),
+      { driver: realtimeTestDriver(script), delivery: Layer.succeed(HostDelivery, delivery) },
+    ),
+  );
+
+/** Waits until at most `count` of the object's retained tasks still run. */
+const settledTo = (state: ReturnType<typeof memoryHostState>, count: number) =>
+  Effect.promise(() => state.retained.settledTo(count));
+
+describe("D27 · Realtime · the host's background work is retained by its object", () => {
+  it.effect(
+    "D27 · Realtime · a hang-up, and the result's delivery it leads to, each run in a task the object retains until it settles",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const order: string[] = [];
+        const hangUp = gate();
+        const delivery = gate();
+
+        const host = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            // The side connection is refused for good: the Run ends, and its call is hung up.
+            connectSideband: async () =>
+              providerFailure({
+                stage: "session_setup",
+                code: "sideband_connect_failed",
+                providerStatus: 503,
+                retryable: false,
+              }),
+            hangUp: async (input) => {
+              order.push(`hang-up ${input.callId}`);
+              await hangUp.pass();
+              order.push("hung up");
+
+              return hungUp;
+            },
+          },
+          application(order, (callback) =>
+            callback === "completeRun" ? delivery.pass() : Promise.resolve(),
+          ),
+        );
+
+        yield* TestClock.setTime(startedAt);
+        yield* host.methods.startRun(startBody);
+        yield* Effect.promise(() => hangUp.reached);
+        yield* settledTo(state, 1);
+        const whileHangingUp = { running: state.retained.running(), order: [...order] };
+
+        hangUp.open();
+        yield* Effect.promise(() => delivery.reached);
+        yield* settledTo(state, 1);
+        const whileDelivering = { running: state.retained.running(), order: [...order] };
+
+        delivery.open();
+        yield* settledTo(state, 0);
+
+        expect({ whileHangingUp, whileDelivering, order }).toEqual({
+          whileHangingUp: { running: 1, order: ["hang-up rtc_background"] },
+          whileDelivering: { running: 1, order: ["hang-up rtc_background", "hung up"] },
+          order: ["hang-up rtc_background", "hung up", "result stored"],
+        });
+      }),
+  );
+
+  it.effect(
+    "E6 · Realtime · a restart's release of a call stored before its handle runs in a task the object retains until it settles",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const order: string[] = [];
+        const identified = gate();
+        const hangUp = gate();
+        yield* TestClock.setTime(startedAt);
+
+        // OpenAI names the call, and the Start goes no further before the object restarts.
+        const first = yield* hostOver(
+          state,
+          {
+            createCall: async (input) => {
+              await input.onCallIdentified?.(call);
+              await identified.pass();
+
+              return created;
+            },
+          },
+          application(order),
+        );
+
+        yield* Effect.forkDetach(first.methods.startRun(startBody));
+        yield* Effect.promise(() => identified.reached);
+
+        yield* hostOver(
+          state,
+          {
+            hangUp: async (input) => {
+              order.push(`hang-up ${input.callId}`);
+              await hangUp.pass();
+              order.push("hung up");
+
+              return hungUp;
+            },
+          },
+          application([]),
+        );
+        yield* Effect.promise(() => hangUp.reached);
+        yield* settledTo(state, 1);
+        const whileReleasing = state.retained.running();
+
+        hangUp.open();
+        yield* settledTo(state, 0);
+
+        expect({ whileReleasing, order }).toEqual({
+          whileReleasing: 1,
+          order: ["hang-up rtc_background", "hung up"],
+        });
+      }),
+  );
+
+  it.effect(
+    "D20 · Realtime · the side connection's opening runs in a task the object retains, with each attempt's native request; the Run's end stops it, and no attempt follows",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const attempted = gate();
+        const signals: (AbortSignal | null | undefined)[] = [];
+
+        // OpenAI never answers an attempt, and gives it up once its request is aborted.
+        const transport = (_url: string | URL | Request, init?: RequestInit) => {
+          const signal = init?.signal;
+          signals.push(signal);
+          void attempted.pass();
+
+          return new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
+        };
+
+        const host = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            connectSideband: (input) => openAiDriverOver(transport).connectSideband(input),
+            hangUp: async () => hungUp,
+          },
+          application([]),
+        );
+
+        yield* TestClock.setTime(startedAt);
+        yield* host.methods.startRun(startBody);
+        yield* Effect.promise(() => attempted.reached);
+        yield* settledTo(state, 2);
+        const whileOpening = state.retained.running();
+
+        // The application's required stop ends the Run while its side connection is opening.
+        yield* host.methods.stopFailedStart(runId);
+        yield* settledTo(state, 0);
+        const aborted = signals.map((signal) => signal?.aborted);
+
+        // Past the opening's every pause and its deadline, no other attempt goes out.
+        yield* TestClock.adjust(60_000);
+        yield* settledTo(state, 0);
+
+        expect({ whileOpening, aborted, attempts: signals.length }).toEqual({
+          whileOpening: 2,
+          aborted: [true],
+          attempts: 1,
+        });
+      }),
+  );
+
+  it.effect(
+    "D26 · a request to the object's alarm runs in a task the object retains, and the alarm returns only once the platform answered it",
+    () =>
+      Effect.gen(function* () {
+        const memory = memoryHostState();
+        const order: string[] = [];
+        const answered = gate();
+
+        // The platform answers the alarm's request only when the test lets it.
+        const state: HostState = {
+          ...memory,
+          storage: {
+            ...memory.storage,
+            deleteAlarm: async () => {
+              await answered.pass();
+              order.push("alarm cleared");
+            },
+          },
+        };
+
+        const host = yield* hostOver(state, {}, application(order));
+
+        // With no Run here, the alarm clears itself.
+        const waking = yield* Effect.forkChild(
+          Effect.andThen(
+            host.wake,
+            Effect.sync(() => order.push("alarm returned")),
+          ),
+          { startImmediately: true },
+        );
+
+        yield* Effect.promise(() => answered.reached);
+        yield* settledTo(memory, 1);
+        const whileRequesting = memory.retained.running();
+
+        answered.open();
+        yield* Fiber.join(waking);
+
+        expect({ whileRequesting, order }).toEqual({
+          whileRequesting: 1,
+          order: ["alarm cleared", "alarm returned"],
+        });
+      }),
+  );
+});
+
+describe("D21 · Realtime · the alarm after a restart", () => {
+  it.effect(
+    "D21 · E6 · Realtime · an alarm that wakes a restarted object returns only once the restart's hang-up and the result's delivery it led to have settled",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const order: string[] = [];
+        const hangUp = gate();
+        const side = sideConnection();
+        yield* TestClock.setTime(startedAt);
+
+        const first = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            connectSideband: async () => providerSuccess(side.socket),
+          },
+          application([]),
+        );
+
+        yield* first.methods.startRun(startBody);
+        yield* Effect.promise(() => side.listening);
+        yield* first.methods.reportMediaReady(runId);
+        const live = (yield* first.methods.readState(runId))?.phase;
+
+        // The object restarts while live: the restart hangs the call up and ends the Run.
+        const restarted = yield* hostOver(
+          state,
+          {
+            hangUp: async (input) => {
+              order.push(`hang-up ${input.callId}`);
+              await hangUp.pass();
+              order.push("hung up");
+
+              return hungUp;
+            },
+          },
+          application(order),
+        );
+
+        const waking = yield* Effect.forkChild(
+          Effect.andThen(
+            restarted.wake,
+            Effect.sync(() => order.push("alarm returned")),
+          ),
+          { startImmediately: true },
+        );
+
+        yield* Effect.promise(() => hangUp.reached);
+        hangUp.open();
+        yield* Fiber.join(waking);
+
+        expect({ live, order }).toEqual({
+          live: "live",
+          order: ["hang-up rtc_background", "hung up", "result stored", "alarm returned"],
+        });
+      }),
+  );
+});
+
+describe("E6 · Realtime · a Run that ends while OpenAI creates its call", () => {
+  it.effect.each([
+    { when: "before OpenAI names the call", identifiedFirst: false },
+    { when: "after OpenAI names the call", identifiedFirst: true },
+  ])(
+    "E6 · Realtime · a required stop $when hangs that call up once, opens no side connection, and the Start fails with no answer kept",
+    ({ identifiedFirst }) =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const creating = gate();
+        const hangups: string[] = [];
+        let sideAttempts = 0;
+
+        const host = yield* hostOver(
+          state,
+          {
+            createCall: async (input) => {
+              if (identifiedFirst) await input.onCallIdentified?.(call);
+              await creating.pass();
+
+              if (!identifiedFirst) await input.onCallIdentified?.(call);
+
+              return created;
+            },
+            connectSideband: async () => {
+              sideAttempts += 1;
+
+              return providerSuccess(sideConnection().socket);
+            },
+            hangUp: async (input) => {
+              hangups.push(input.callId);
+
+              return hungUp;
+            },
+          },
+          application([]),
+        );
+
+        yield* TestClock.setTime(startedAt);
+
+        const starting = yield* Effect.forkChild(Effect.flip(host.methods.startRun(startBody)), {
+          startImmediately: true,
+        });
+
+        yield* Effect.promise(() => creating.reached);
+        const stopped = yield* host.methods.stopFailedStart(runId);
+        creating.open();
+        const refused = yield* Fiber.join(starting);
+        yield* settledTo(state, 0);
+
+        const repeated = yield* Effect.flip(
+          host.methods.continueConnection(runId, { exchangeId: startBody.connection.exchangeId }),
+        );
+
+        expect({
+          stopped: stopped.acceptance,
+          refused: { status: refused.status, error: refused.error, acceptance: refused.acceptance },
+          repeated: { status: repeated.status, acceptance: repeated.acceptance },
+          hangups,
+          sideAttempts,
+          phase: (yield* host.methods.readState(runId))?.phase,
+        }).toEqual({
+          stopped: "accepted",
+          refused: {
+            status: 409,
+            error: "runtime_controller_start_failed",
+            acceptance: "accepted",
+          },
+          repeated: { status: 409, acceptance: "accepted" },
+          hangups: ["rtc_background"],
+          sideAttempts: 0,
+          phase: "ended",
+        });
+      }),
+  );
+});

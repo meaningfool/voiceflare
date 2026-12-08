@@ -8,6 +8,8 @@
  * Run's operations answer that it has not started, and a required stop or an acceptance query
  * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
  * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
+ * The alarm returns only once the hang-ups, deliveries and alarm requests in flight have settled,
+ * and those they led to (`background.ts`).
  *
  * Piece: host
  * Implements: D14, D21
@@ -18,6 +20,7 @@ import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConn
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { RunAlarm } from "./alarm.ts";
+import { HostBackground } from "./background.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { RequestConflict, RunNotStarted, type RequestFailure } from "./errors.ts";
@@ -56,7 +59,7 @@ export type HostRunService = Readonly<{
     runId: string,
   ): Effect.Effect<Readonly<{ acceptance: "accepted" | "not_accepted" }>, RequestConflict>;
   acceptance(runId: string): Effect.Effect<"accepted" | "not_accepted", RequestConflict>;
-  /** The alarm: whatever fell due, and the delivery attempts it started. */
+  /** The alarm: whatever fell due, and the hang-ups, deliveries and alarm requests in flight. */
   wake: Effect.Effect<void>;
   state(runId: string | null): Effect.Effect<ControllerState | null, RequestFailure>;
   /** The Run's live events as server-sent events, which the reader cancels to stop reading. */
@@ -79,6 +82,7 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     const hostedRuns = yield* HostedRuns;
     const alarm = yield* RunAlarm;
     const diagnosticLog = yield* RunDiagnosticLog;
+    const background = yield* HostBackground;
 
     const hostings = yield* Effect.forEach(yield* HostExecutions, ({ selection, hosting }) =>
       Effect.map(hosting, (runOn) => ({ selection, runOn })),
@@ -166,13 +170,15 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
           : hosted.requiredStop(runId),
       acceptance: (runId) => (hosted === null ? fence(runId) : hosted.acceptance(runId)),
       // The alarm may be due for the diagnostic log's expiry, which comes first; with no Run, the
-      // alarm is set again for whatever the log still needs.
+      // alarm is set again for whatever the log still needs. It returns once the work it, or the
+      // object's restart before it, set going has settled: an alarm that returned early could let
+      // the platform drop the object mid hang-up or mid delivery.
       wake: Effect.gen(function* () {
         diagnosticLog.expire(yield* Clock.currentTimeMillis);
 
-        if (hosted === null) return yield* alarm.arm(null);
-
-        return yield* hosted.wake;
+        if (hosted === null) yield* alarm.arm(null);
+        else yield* hosted.wake;
+        yield* background.settled;
       }),
       state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
       events: (runId, sessionId, durationMs) =>
