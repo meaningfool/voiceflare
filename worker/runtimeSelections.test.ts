@@ -13,7 +13,7 @@ import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
-import type { InterviewExecution } from "./shared/contracts/runtimeStart.ts";
+import type { RuntimeStartExecution } from "./shared/contracts/runtimeStart.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
@@ -181,9 +181,9 @@ const { selections: entries } = await Effect.runPromise(
 );
 
 it.each(entries)(
-  "lists catalog entry $id with its interview's records, each warning and usage entry once",
+  "lists catalog entry $id with its conversation's records, each warning and usage entry once",
   ({ selection, usage, warnings }) => {
-    // Its interview is provider-led, the one conversation whose records Lab and the voice suite
+    // Its conversation is provider-led, the one whose records Lab and the voice suite
     // read.
     expect(selection.conversation).toEqual(providerLedRealtimeSelection.conversation);
     expect(new Set(warnings).size).toBe(warnings.length);
@@ -198,7 +198,7 @@ it.each(entries)(
 async function checkInput(
   body: Readonly<{
     selection?: object;
-    agentInput?: InterviewExecution["agentInput"] | undefined;
+    agentInput?: RuntimeStartExecution["agentInput"] | undefined;
     executionSettings?: object;
     extra?: boolean;
   }>,
@@ -296,7 +296,7 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
 
   for (const selection of [
     {
-      conversation: { id: "unknown-interview", version: 1 },
+      conversation: { id: "unknown-conversation", version: 1 },
       execution: { id: "realtime", version: 1 },
     },
     {

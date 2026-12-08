@@ -901,7 +901,7 @@ describe("OpenAI Realtime provider driver", () => {
             sdp: "offer",
             session: preparedSession({
               runId: "late",
-              instructions: "Interview",
+              instructions: "Instructions",
             }),
             deadlineAt: 1_010,
             fetchImpl,
@@ -948,7 +948,7 @@ describe("OpenAI Realtime provider driver", () => {
           sdp: "offer",
           session: preparedSession({
             runId: "pending",
-            instructions: "Interview",
+            instructions: "Instructions",
           }),
           deadlineAt: 1_010,
           fetchImpl: openAiEdge(async () => response).fetchImpl,
@@ -983,7 +983,7 @@ describe("OpenAI Realtime provider driver", () => {
             sdp: "offer",
             session: preparedSession({
               runId: "expired",
-              instructions: "Interview",
+              instructions: "Instructions",
             }),
             // A deadline the test clock, at 0, has passed.
             deadlineAt: -1,

@@ -5,8 +5,8 @@
  * step label (`conversation`). The closing is the phase `closing`, saying
  * whether it speaks a farewell; its outputs are filed under the step label `closing` (D28), which
  * the browser is not told. Lab's page stops the microphone when the closing starts.
- * Runtime's records name where the interview stands the same way (#1257, `conversationPosition`).
- * The stream carries only the declared live events (`liveEventNames`).
+ * Runtime's records name where the conversation stands the same way (#1257,
+ * `conversationPosition`). The stream carries only the declared live events (`liveEventNames`).
  * The completion names the outcome, end reason and warnings (D12, D22). Only the controller
  * state and the live completion event carry it; the result delivered to the application
  * (`result.ts`) has no warnings.
@@ -66,7 +66,7 @@ export function conversationState(
 }
 
 /**
- * Where the interview stands as Runtime's records name it (#1257), such as
+ * Where the conversation stands as Runtime's records name it (#1257), such as
  * `runtime.tool_call_handled`: the live event's conversation state without its deadline, so a
  * record and a live event read alike.
  */
@@ -130,7 +130,7 @@ export function failedEndingPayload(now: number): EndingPayload {
 /**
  * The `runtime.ending` source for each cause: a Stop's is its
  * request's, `/complete`'s `browser_request` unless it names another; the time limit's is the
- * timebox alarm; the interviewer's finish is its completion; a failure is the session's, lost or
+ * timebox alarm; the agent's finish is its completion; a failure is the session's, lost or
  * failed; a design's fault is the conversation's; a restart loses the session; browser audio
  * that never came and a presence deadline are their timeouts.
  */

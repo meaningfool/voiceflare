@@ -11,7 +11,7 @@
  *   OpenAI gave it, outer whitespace included, as the transcript's digest reads it;
  *   a failed transcription is the commit's final text, holding nothing.
  * - Speech started is reported as it is; Carry out decides what it means (X3). Speech that starts
- *   while the interviewer speaks, in a Run that does not allow interruption, makes its item's
+ *   while the agent speaks, in a Run that does not allow interruption, makes its item's
  *   commit ignored: the commit and its words are reported marked ignored (D9).
  * - Output stages, as every execution reports them: a reply the Performer asks for is requested
  *   from then on (Carry out notes it); a reply OpenAI creates has started: one the Performer
@@ -358,14 +358,14 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
     ? ["ambiguous_final_activity"]
     : ["final_input_may_be_incomplete"];
 
-  // Speech over the interviewer, when the Run does not allow interruption, is ignored (D9).
+  // Speech over the agent, when the Run does not allow interruption, is ignored (D9).
   const over =
     !heard.inputClosed &&
     heard.settings.interruption === "not_allowed" &&
     heard.outputs.some(speaking) &&
-    !heard.overInterviewer.includes(itemId);
+    !heard.overAgent.includes(itemId);
 
-  const marked = over ? { ...heard, overInterviewer: [...heard.overInterviewer, itemId] } : heard;
+  const marked = over ? { ...heard, overAgent: [...heard.overAgent, itemId] } : heard;
 
   const started: RealtimeState = { ...marked, speechSinceCommit: true };
 
@@ -400,7 +400,7 @@ function committed(state: RealtimeState, itemId: string): Translated {
 
   if (!admitted) return [consumed, [usageEvent([expected])]];
   const step = currentStep(state);
-  const ignored = state.overInterviewer.includes(itemId);
+  const ignored = state.overAgent.includes(itemId);
 
   const settle = state.pending.find(
     (pending) => pending.operation === "settle_last_answer" && pending.itemId === null,
@@ -415,7 +415,7 @@ function committed(state: RealtimeState, itemId: string): Translated {
   const next: RealtimeState = {
     ...consumed,
     commits: [...state.commits, { itemId, step, ignored }],
-    overInterviewer: state.overInterviewer.filter((candidate) => candidate !== itemId),
+    overAgent: state.overAgent.filter((candidate) => candidate !== itemId),
     buffered: null,
     awaitingTranscript: itemId,
     committing: false,

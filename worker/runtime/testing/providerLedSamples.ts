@@ -4,7 +4,7 @@
  */
 
 /** A finish tool description that asks for the closing message before the call. */
-const defaultFinishToolDescription = `End the interview when the participant asks to stop, even if questions
+const defaultFinishToolDescription = `End the conversation when the participant asks to stop, even if questions
 remain, or after the final question and any needed follow-ups have
 been answered.
 
@@ -29,8 +29,8 @@ export function createProviderLedInput(
 
 /** Instructions that leave the closing to the farewell, which no model generates. */
 const sampleFarewellInstructions = [
-  "Conduct this participant feedback interview in English.",
-  "Use this interview flow as the source of truth.",
+  "Conduct this participant feedback conversation in English.",
+  "Use this conversation flow as the source of truth.",
   "Begin with the Warm-up and the first question together in one spoken turn.",
   "Warm-up — utter this first, verbatim:",
   "Welcome.",
@@ -42,7 +42,7 @@ const sampleFarewellInstructions = [
 ].join("\n");
 
 /** A finish tool description that leaves the closing to the farewell. */
-const sampleFarewellFinishDescription = `End the interview when the participant asks to stop, even if questions
+const sampleFarewellFinishDescription = `End the conversation when the participant asks to stop, even if questions
 remain, or after the final question and any needed follow-ups have
 been answered.
 

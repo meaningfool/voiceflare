@@ -94,11 +94,11 @@ test("D5 · D6 · the closing's cap: with or without a farewell, the time limit 
 
 type Trigger = "finish" | "time_limit";
 
-/** What a Run ended with, and its interviewer turns: their step, their text, whether cut. */
+/** What a Run ended with, and its agent turns: their step, their text, whether cut. */
 type Ending = Readonly<{
   endReason: string;
   warnings: readonly string[];
-  interviewer: readonly Readonly<{ step: string; text: string; cut: boolean }>[];
+  agent: readonly Readonly<{ step: string; text: string; cut: boolean }>[];
 }>;
 
 function endingOf(sim: Readonly<{ deliveries(): readonly DeliveredResult[] }>): Ending {
@@ -109,7 +109,7 @@ function endingOf(sim: Readonly<{ deliveries(): readonly DeliveredResult[] }>): 
   return {
     endReason: result.endReason,
     warnings: result.warnings,
-    interviewer: result.transcript.flatMap((entry) =>
+    agent: result.transcript.flatMap((entry) =>
       entry.role === "agent" ? [{ step: entry.step, text: entry.text, cut: entry.cut }] : [],
     ),
   };
@@ -117,7 +117,7 @@ function endingOf(sim: Readonly<{ deliveries(): readonly DeliveredResult[] }>): 
 
 /**
  * The opening plays, the participant answers, and the reply OpenAI started at the answer's end
- * is speaking when the interview ends, by that reply's own `finish` call or by the
+ * is speaking when the conversation ends, by that reply's own `finish` call or by the
  * time limit. The rest of the reply follows and the browser plays it, then the closing.
  */
 function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Ending {
@@ -157,7 +157,7 @@ function endWhileSpeakingOnRealtime(entry: DesignEntry, trigger: Trigger): Endin
   return endingOf(sim);
 }
 
-test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: with or without a farewell, finish and the time limit while the model speaks let its words finish, then the farewell plays if the input has one, and the end reason names the cause", () => {
+test("D5 · D6 · E3 · E5 · no ending cuts the agent: with or without a farewell, finish and the time limit while the model speaks let its words finish, then the farewell plays if the input has one, and the end reason names the cause", () => {
   for (const entry of designs)
     for (const trigger of ["finish", "time_limit"] as const) {
       const step = "conversation";
@@ -165,7 +165,7 @@ test("D5 · D6 · E3 · E5 · no ending cuts the interviewer: with or without a 
       const expected: Ending = {
         endReason: trigger === "time_limit" ? "timebox_reached" : "agent_requested_end",
         warnings: [],
-        interviewer: [
+        agent: [
           { step, text: "<question 1>", cut: false },
           { step, text: "<words, half><words, end>", cut: false },
           ...(entry.name === "without farewell"

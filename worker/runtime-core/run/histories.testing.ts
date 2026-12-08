@@ -357,13 +357,13 @@ type SpeechSeen = Readonly<{
   itemId: string;
   phase: Phase;
   /**
-   * The interviewer was speaking, as the fake OpenAI says: a reply it was producing or whose
+   * The agent was speaking, as the fake OpenAI says: a reply it was producing or whose
    * audio played, that neither OpenAI nor the Runtime had cut.
    */
   over: boolean;
   /** The reply whose audio played then, that neither OpenAI nor the Runtime had cut, if any. */
   playing: string | null;
-  /** Whether the Runtime cut the interviewer as the speech started: a cancel or a clear. */
+  /** Whether the Runtime cut the agent as the speech started: a cancel or a clear. */
   stopped: boolean;
   /** The reply OpenAI started on its own at the turn's end, while live, if it started one. */
   answeredBy: string | null;
@@ -415,7 +415,7 @@ interface World<Command> {
   restart(downtimeMs: number): void;
   /** Whether the command carries out a decided step: it asks for speech. */
   speaks(command: Command): boolean;
-  /** Whether the command cuts the interviewer: it cancels a reply or clears what plays. */
+  /** Whether the command cuts the agent: it cancels a reply or clears what plays. */
   stops(command: Command): boolean;
   toolCalls: ToolCallWatch<Command> | null;
   /** Realtime only: what Invariant 8 needs to know, as it stands. */
@@ -447,8 +447,8 @@ function interrupting(command: RealtimeCommand): boolean {
   );
 }
 
-/** Whether the command cuts the interviewer: it cancels a reply or clears what plays. */
-function stopsTheInterviewer(command: RealtimeCommand): boolean {
+/** Whether the command cuts the agent: it cancels a reply or clears what plays. */
+function stopsTheAgent(command: RealtimeCommand): boolean {
   return (
     command.driver === "side" &&
     (command.event.type === "response.cancel" || command.event.type === "output_audio_buffer.clear")
@@ -513,7 +513,7 @@ function realtimeWorld<State, Input, Timer>(
               index >= (audioFrom.get(responseId) ?? Infinity))),
       );
 
-  /** The replies the interviewer speaks with, as the fake OpenAI says: produced or playing. */
+  /** The replies the agent speaks with, as the fake OpenAI says: produced or playing. */
   const heard = () =>
     openai
       .states()
@@ -534,7 +534,7 @@ function realtimeWorld<State, Input, Timer>(
       phase: at,
       over: speakingNow.length > 0,
       playing: speakingNow.find(({ audio }) => audio === "playing")?.responseId ?? null,
-      stopped: sim.commands().slice(sent).some(stopsTheInterviewer),
+      stopped: sim.commands().slice(sent).some(stopsTheAgent),
       answeredBy: null,
     });
 
@@ -665,7 +665,7 @@ function realtimeWorld<State, Input, Timer>(
       sim.restart(downtimeMs);
     },
     speaks: (command) => command.driver === "side" && command.event.type === "response.create",
-    stops: stopsTheInterviewer,
+    stops: stopsTheAgent,
     interruption: () => ({
       setting: interruption,
       speech,
@@ -748,7 +748,7 @@ type PassRecord = Readonly<{
   pass: SimulatedPass<unknown>;
   /** Whether one of the pass's commands asks for speech. */
   spoke: boolean;
-  /** Whether one of the pass's commands cuts the interviewer. */
+  /** Whether one of the pass's commands cuts the agent. */
   stopped: boolean;
 }>;
 
@@ -1014,7 +1014,7 @@ const json = (
 type AgentEntry = Extract<TranscriptEntry, { role: "agent" }>;
 type ParticipantEntry = Extract<TranscriptEntry, { role: "participant" }>;
 
-/** The Record's entry of an interviewer output, if it has one. */
+/** The Record's entry of an agent output, if it has one. */
 function agentEntry(stored: Stored, outputId: string): AgentEntry | undefined {
   return stored.record.transcript
     .flatMap((entry) => (entry.role === "agent" ? [entry] : []))
@@ -1261,7 +1261,7 @@ export const invariants: readonly Invariant[] = [
       if (log.interruptingSessions > 0)
         return `the Runtime let OpenAI's turn detection interrupt a reply in ${String(log.interruptingSessions)} of the sessions it set`;
       const final = trace.final;
-      const overInterviewer = log.speech.filter(({ phase, over }) => phase === "live" && over);
+      const overAgent = log.speech.filter(({ phase, over }) => phase === "live" && over);
 
       if (log.setting === "allowed") {
         const ignored = participantEntries(final).find((entry) => entry.ignored);
@@ -1269,8 +1269,8 @@ export const invariants: readonly Invariant[] = [
         if (ignored !== undefined)
           return `interruption is allowed, yet ${ignored.commitId} was filed ignored`;
 
-        // Speech over the interviewer has the Runtime cut the output playing, at once.
-        return firstFailure(overInterviewer, ({ itemId, playing, stopped }) => {
+        // Speech over the agent has the Runtime cut the output playing, at once.
+        return firstFailure(overAgent, ({ itemId, playing, stopped }) => {
           if (playing === null) return null;
           const allowed = `interruption is allowed, yet ${itemId}, spoken over ${playing} while live,`;
 
@@ -1282,18 +1282,18 @@ export const invariants: readonly Invariant[] = [
         });
       }
 
-      // Not allowed: the Runtime never cuts the interviewer for speech over it.
+      // Not allowed: the Runtime never cuts the agent for speech over it.
       const cutForSpeech = firstFailure(trace.passes, (record, index) =>
         record.pass.report.event === "participant_started_speaking" && record.stopped
-          ? `${passName(record, index)}: interruption is not allowed, yet the Runtime cut the interviewer when speech started`
+          ? `${passName(record, index)}: interruption is not allowed, yet the Runtime cut the agent when speech started`
           : null,
       );
 
       if (cutForSpeech !== null) return cutForSpeech;
 
-      // Speech over the interviewer, leaked past the browser's microphone, counts as no turn.
-      return firstFailure(overInterviewer, ({ itemId, answeredBy }) => {
-        const leaked = `${itemId}, spoken over the interviewer while live with interruption not allowed`;
+      // Speech over the agent, leaked past the browser's microphone, counts as no turn.
+      return firstFailure(overAgent, ({ itemId, answeredBy }) => {
+        const leaked = `${itemId}, spoken over the agent while live with interruption not allowed`;
 
         if (participantEntry(final, itemId)?.ignored === false)
           return `${leaked}, was filed as a participant turn`;
@@ -1354,7 +1354,7 @@ export const invariants: readonly Invariant[] = [
 
         if (record.spoke) asked += 1;
 
-        // No closing cuts the interviewer; only OpenAI may, on its own.
+        // No closing cuts the agent; only OpenAI may, on its own.
         const cut =
           record.pass.report.event === "output_cut"
             ? undefined

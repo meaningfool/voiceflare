@@ -142,7 +142,7 @@ export const startLabRun = (lab: string, connectionInput: ConnectionInput = { sd
         conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },
       },
-      agentInput: createProviderLedInput("<interview instructions>"),
+      agentInput: createProviderLedInput("<agent instructions>"),
     });
 
     return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };

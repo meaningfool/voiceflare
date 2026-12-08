@@ -8,12 +8,12 @@
  *   with its text as the provider gave it: the snapshot's digest reads provider-final text as
  *   given, and blank text makes no turn (`asFinalTranscript` in
  *   `worker/providers/openaiRealtime/providerEvents.ts`). Since #1273 each turn also carries its
- *   step, its ids and its flags, and an interviewer turn its output tokens, which link its words to
+ *   step, its ids and its flags, and an agent turn its output tokens, which link its words to
  *   its records in the Run's diagnostic log; the result carries the Runtime's version.
  * - Revision: how many times the turns changed, one Record change at a time.
  * - A Run that never went live failed to start: its result names only when it ended and its
  *   usage. One that went live completed, with the end reason, when the participant, the time
- *   limit or the interviewer ended it, and was interrupted otherwise, or when a provider failure
+ *   limit or the agent ended it, and was interrupted otherwise, or when a provider failure
  *   ended its closing, as the Lifecycle's end says (D12, #1154). Either names the end reason, which
  *   a provider failure that interrupts a closing leaves as the closing set it.
  * - Completeness: incomplete for the reasons `incompleteReasons` names.
@@ -38,7 +38,7 @@ import { createRecord, recordStep, type RecordInput, type RecordState } from "..
 
 /**
  * The Record's transcript as the delivered turns, each with its step, ids and flags (#1273): a
- * participant turn its commit and whether it was ignored, an interviewer turn its output, the
+ * participant turn its commit and whether it was ignored, an agent turn its output, the
  * reply id and output tokens the execution reported for it, null while unknown, and whether it
  * was cut.
  */
@@ -130,7 +130,7 @@ function canonicalUsage(usage: RuntimeUsageAggregate): RuntimeUsageAggregate {
  * Why the transcript is incomplete, in this order; none when it is complete.
  *
  * - `conversation_evidence_gap`: a restart during the closing left it uncertain what was said
- *   (`closing_recovery_uncertain`); or a restart lost an interviewer output that had produced
+ *   (`closing_recovery_uncertain`); or a restart lost an agent output that had produced
  *   words before the Record had its text (decided on #1148).
  * - A participant commit with no words, in commit order: pending until its transcription comes
  *   back, failed once it came back with none (`observeTranscriptProof`).

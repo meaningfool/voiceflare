@@ -7,9 +7,9 @@
  * Piece: designs/api (test support)
  * Implements: none
  */
-import type { InterviewExecution } from "../../../shared/contracts/runtimeStart.ts";
+import type { RuntimeStartExecution } from "../../../shared/contracts/runtimeStart.ts";
 
-type Json = InterviewExecution["agentInput"];
+type Json = RuntimeStartExecution["agentInput"];
 
 /** The farewell the sample with a farewell closes with. */
 export const sampleFarewell = "Thank you. Goodbye.";

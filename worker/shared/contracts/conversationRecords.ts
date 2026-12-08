@@ -50,7 +50,7 @@ const closingAssessmentSchema = closedStruct({
   endReason: Schema.String,
 });
 
-/** The diagnostic an interview records when it assesses its closing. */
+/** The diagnostic a conversation records when it assesses its closing. */
 export const closingAssessmentType = "conversation.closing_assessment";
 
 /** The records the provider-led conversation keeps: its transitions and its closing assessment. */

@@ -7,7 +7,7 @@
  * approved instruction around the sentence, an empty `input` so it starts from no history, no
  * tools and the lowest reasoning, in the default conversation, tagged with the closing so its
  * output carries the identity the Lifecycle names and is filed under the step label `closing`
- * (D28). No closing cuts the interviewer (D5, #1227): the farewell is asked for once what is in
+ * (D28). No closing cuts the agent (D5, #1227): the farewell is asked for once what is in
  * flight has played to its end. With no farewell there is nothing to say: the reply in flight, if
  * any, is the closing's last output.
  *

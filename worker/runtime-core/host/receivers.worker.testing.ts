@@ -12,7 +12,7 @@ import {
 } from "../../runtime/applicationCallbacks.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { withApplicationCallbacks } from "../../runtime/testing/applicationCallbacks.ts";
-import { InterviewHost } from "../../runtime/testing/platformHost.ts";
+import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
@@ -126,7 +126,7 @@ const reportingResults = (
     ),
 });
 
-export class Controller extends InterviewHost<ReceiversEnvironment> {
+export class Controller extends PlatformHost<ReceiversEnvironment> {
   readonly #name: string;
 
   constructor(ctx: DurableObjectState, env: ReceiversEnvironment) {
@@ -178,7 +178,7 @@ function front(request: Request, env: ReceiversEnvironment) {
   const [, probe = "", name = ""] = new URL(request.url).pathname.split("/");
 
   return ["provider", "crash", "taken-in"].includes(probe)
-    ? env.INTERVIEW_RUNTIME_CONTROLLER.getByName(name).fetch(
+    ? env.RUN_CONTROLLER.getByName(name).fetch(
         new Request(`https://controller.test/${probe}`, request),
       )
     : null;

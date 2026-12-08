@@ -2,7 +2,7 @@ import { Schema } from "effect";
 
 /**
  * The voice Gate's test option (#1059), which only a local build selects
- * (`runtimeLocalConfiguration.ts`): a deployed Runtime has none, and no interview input or Start
+ * (`runtimeLocalConfiguration.ts`): a deployed Runtime has none, and no agent input or Start
  * request names it.
  *
  * - `noTools`: the model receives no tools and no tool choice; its instructions are unchanged.

@@ -14,7 +14,7 @@
  *   that settles an output's reply also names the output and its output tokens (#1273).
  * - Final-input evidence: the outcome of settling the last answer names the commit that holds it.
  * - Interruption (D9, `interruption.ts`): each participant commit says whether it is ignored,
- *   because its speech started over the interviewer while the Run does not allow interruption.
+ *   because its speech started over the agent while the Run does not allow interruption.
  *   An ignored commit reaches no Design and no reply answers it; the Record keeps its words,
  *   marked ignored.
  * - Participant words heard before their commit take its place in the Record, so the result
@@ -50,7 +50,7 @@ export type DriverEvent =
       kind: "participant_turn_ended";
       step: string;
       commitId: string;
-      /** Spoken over the interviewer while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed (D9). */
       ignored: boolean;
     }>
   /**
@@ -62,7 +62,7 @@ export type DriverEvent =
       kind: "participant_words_heard";
       step: string;
       commitId: string;
-      /** Spoken over the interviewer while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed (D9). */
       ignored: boolean;
     }>
   | Readonly<{
@@ -71,7 +71,7 @@ export type DriverEvent =
       step: string;
       commitId: string;
       text: string;
-      /** Spoken over the interviewer while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed (D9). */
       ignored: boolean;
     }>
   | Readonly<{

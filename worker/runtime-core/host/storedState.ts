@@ -30,14 +30,14 @@ import type { RecordInput } from "../record/record.ts";
  * Version 2 adds
  * the Lifecycle's live and ending times (D12) and the Start's delivery callbacks (D27); version 3
  * adds the Record's facts for an output's first words and for a restart; version 4 adds whether
- * the Lifecycle's end interrupts the interview (D12, #1154); version 5 adds the Start's
+ * the Lifecycle's end interrupts the conversation (D12, #1154); version 5 adds the Start's
  * diagnostics context (#1156); version 6 drops the Start's callback addresses, since every
  * callback goes to its delivery target's application (#1104), and keeps the answer's
  * diagnostics, which a repeated exchange answers with; version 7 adds whether a participant
- * commit was ignored, spoken over the interviewer, and the Start's interruption setting (D9);
+ * commit was ignored, spoken over the agent, and the Start's interruption setting (D9);
  * version 8 adds OpenAI's reply id to an output's first words and the output whose reply a usage
- * fact settles, with its output tokens (#1273); version 9 renames an output's facts from
- * `interviewer_words` and `interviewer_text` to `agent_words` and `agent_text`.
+ * fact settles, with its output tokens (#1273); version 9 renames an output's facts, named for
+ * the speaker's former name, to `agent_words` and `agent_text`.
  */
 const storedVersion = 9;
 
@@ -238,7 +238,7 @@ const Start = Schema.Struct({
   contract: Schema.String,
   input: Schema.Json,
   settings: Schema.Json,
-  /** Whether the participant may interrupt the interviewer, as Start set it or by default (D9). */
+  /** Whether the participant may interrupt the agent, as Start set it or by default (D9). */
   interruption: Schema.Literals(["allowed", "not_allowed"]),
   deliveryTarget: Schema.NullOr(
     Schema.Struct({ integration: Schema.String, context: Schema.Json }),

@@ -9,7 +9,7 @@
  */
 import type { Schema } from "effect";
 import { providerLedDesign } from "./designs/providerLed/design.ts";
-import type { InterviewExecution } from "../shared/contracts/runtimeStart.ts";
+import type { RuntimeStartExecution } from "../shared/contracts/runtimeStart.ts";
 import type { Design } from "./designs/api/design.ts";
 import { strictProblems } from "./designs/api/strict.ts";
 import type { Execution } from "./executions/contract/performer.ts";
@@ -18,7 +18,7 @@ import { startRun, type Started } from "./run/start.ts";
 type ExecutionName = "realtime";
 
 /** A design's input as Start carries it: JSON, in the Start contract. */
-export type DesignInput = InterviewExecution["agentInput"];
+export type DesignInput = RuntimeStartExecution["agentInput"];
 
 type CatalogEntry = Readonly<{
   contract: string;

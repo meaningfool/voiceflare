@@ -119,7 +119,7 @@ function executionOf(settings: RealtimeSessionSettings, interruption: Interrupti
  * The degradation a Realtime provider failure records (#1154, #1156):
  *
  * - a reply OpenAI ends on its own while live is the session message
- *   `interviewer_response_<status>`; the same reply's failure in closing records none;
+ *   `agent_response_<status>`; the same reply's failure in closing records none;
  * - the opening reply that the side connection could not carry while live is the session's
  *   failure; any other command it could not carry, such as a move's or a cancel's, records none;
  * - a wait's expiry records none;
@@ -148,7 +148,7 @@ function realtimeDegradation(
     : {
         kind: "session_message",
         source: "runtime_controller",
-        errorText: `interviewer_response_${status}`,
+        errorText: `agent_response_${status}`,
       };
 }
 

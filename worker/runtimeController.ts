@@ -3,8 +3,9 @@
 // (`worker/runtimeHost.ts`); this module holds no Runtime code, so the stack's own project and
 // Node's import of it read the classes alone.
 //
-// The Run controller's logical id is `INTERVIEW_RUNTIME_CONTROLLER` and its class name
-// `RunController`.
+// The Run controller's logical id is `RUN_CONTROLLER` and its class name `RunController`. Its
+// namespace and stored objects follow the class name: renaming the logical id under the same
+// class name, as #76 did, ships no Durable Object migration.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -48,7 +49,7 @@ export type RunControllerEntries = {
  * `RunController`. Its stubs reconstruct a refusal as `RuntimeRefused`.
  */
 export class RunController extends Cloudflare.DurableObject<RunController, RunControllerEntries>()(
-  "INTERVIEW_RUNTIME_CONTROLLER",
+  "RUN_CONTROLLER",
   { className: "RunController", errors: [RuntimeRefused] },
 ) {}
 

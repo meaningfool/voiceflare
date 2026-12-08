@@ -2,7 +2,7 @@
  * Directives as an execution receives them: what the Lifecycle requires of it. The closing
  * directive closes input and carries the farewell each execution builds its closing from and the
  * closing output's id, which the Lifecycle names. The output in flight always finishes first: no
- * closing cuts the interviewer (D5, #1227).
+ * closing cuts the agent (D5, #1227).
  * Ending's operations carry their attempt, also in their id, so an outcome for one attempt never
  * settles another. The Lifecycle declares the same union on its side; run/ hands one to the
  * other and the compiler checks that they agree.

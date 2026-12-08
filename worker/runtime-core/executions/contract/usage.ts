@@ -35,7 +35,7 @@ export type UsageEvidence =
   | Readonly<{ status: "uncertain" }>;
 
 /**
- * The output tokens of one interviewer output's reply, as its provider accounted for them: on
+ * The output tokens of one agent output's reply, as its provider accounted for them: on
  * Realtime, OpenAI's output tokens of the reply's response. Null when
  * the provider gave no account, or one its decoder does not accept (#1273).
  */

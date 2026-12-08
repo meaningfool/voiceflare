@@ -20,7 +20,7 @@
  * - Closing ends at the final output played plus the margin (D18) or at the cutoff, whichever
  *   comes first; `closing_cutoff_exhausted` is added only when the final output had not played,
  *   and the reason is kept (R8). A provider failure that ends the closing keeps the reason and
- *   interrupts the interview (D12, #1154).
+ *   interrupts the conversation (D12, #1154).
  * - Ending has its own cutoff: what is still outstanding then fails with timeout warnings and the
  *   Run ends (D19, D22).
  * - A restart ends the Run (D14) and is handled before any deadline that fell due while the

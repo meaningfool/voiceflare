@@ -11,7 +11,7 @@
  * clock's timers (R12). When the Run leaves live the Design is dropped with its timers (D4). A
  * tool call reaches the Design only when the view its reply started from offered the tool and its
  * output was not cut (X4), and a participant commit only when the execution did not ignore it as
- * spoken over the interviewer (D9). Timers are routed by their owner and type, and each owner
+ * spoken over the agent (D9). Timers are routed by their owner and type, and each owner
  * sees only its own (D26). The pass writes the execution handle as the Performer
  * now holds it (R12). The Record files the result warnings the execution reports with its
  * events and as it carries out directives (D22), the usage it reports (D29), how settling the
@@ -384,7 +384,7 @@ function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
   switch (event.kind) {
     case "participant_turn_ended":
     case "participant_text_final":
-      // Speech the execution ignored, spoken over the interviewer, is no turn (D9).
+      // Speech the execution ignored, spoken over the agent, is no turn (D9).
       return event.ignored ? null : event;
     case "tool_call":
     case "output_started":

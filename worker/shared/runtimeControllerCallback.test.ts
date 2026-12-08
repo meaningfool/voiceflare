@@ -30,7 +30,7 @@ describe("Runtime Controller protocol contracts", () => {
       "runtime_failed",
     ])
       expect(isRuntimeEndReason(reason)).toBe(true);
-    expect(isRuntimeEndReason("agent_completed_interview")).toBe(false);
+    expect(isRuntimeEndReason("agent_completed_conversation")).toBe(false);
     expect(isRuntimeEndReason("future_reason")).toBe(false);
   });
 

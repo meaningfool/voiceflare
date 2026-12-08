@@ -117,7 +117,7 @@ const answered = <Value>(
       (cause) => Cause.hasDies(cause),
       (cause) =>
         Effect.andThen(
-          Effect.logError("The interview host failed a request", Cause.pretty(cause)),
+          Effect.logError("The Run's host failed a request", Cause.pretty(cause)),
           Effect.fail(defectRefusal()),
         ),
     ),
@@ -153,10 +153,7 @@ export function hostOperations(
       hostRun.connectionFailed({ runId, exchangeId, start, ...answer }).pipe(
         // The record never replaces the answer to the failed request.
         Effect.catchCause((cause) =>
-          Effect.logError(
-            "The interview host could not record a failed Start",
-            Cause.pretty(cause),
-          ),
+          Effect.logError("The Run's host could not record a failed Start", Cause.pretty(cause)),
         ),
       );
 
@@ -185,7 +182,7 @@ export function hostOperations(
         (cause) => Cause.hasDies(cause),
         (cause) =>
           Effect.gen(function* () {
-            yield* Effect.logError("The interview host failed a request", Cause.pretty(cause));
+            yield* Effect.logError("The Run's host failed a request", Cause.pretty(cause));
             yield* recorded({
               error: "runtime_controller_failed",
               status: 500,

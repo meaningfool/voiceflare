@@ -82,7 +82,7 @@ export interface Performer<Raw, Command> {
 /** One execution, configured by its settings: makes Performers. */
 export interface Execution<Raw, Command> {
   readonly name: string;
-  /** Whether the Run lets the participant interrupt the interviewer, which it honours (D9). */
+  /** Whether the Run lets the participant interrupt the agent, which it honours (D9). */
   readonly interruption: Interruption;
   /** The result warnings it may report, by name (D22). */
   readonly resultWarnings: readonly ResultWarning[];

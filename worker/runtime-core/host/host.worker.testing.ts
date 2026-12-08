@@ -20,7 +20,7 @@ import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
 import { ApplicationRefused, ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
-import { InterviewHost } from "../../runtime/testing/platformHost.ts";
+import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
@@ -360,7 +360,7 @@ const observedLog = (runEvidence: Evidence) =>
     }),
   );
 
-export class TestHost extends InterviewHost<HostTestEnvironment> {
+export class TestHost extends PlatformHost<HostTestEnvironment> {
   protected layer(ctx: DurableObjectState, env: HostTestEnvironment) {
     const name = ctx.id.name ?? "";
     const runEvidence = evidenceOf(name);
@@ -457,6 +457,32 @@ export class TestHost extends InterviewHost<HostTestEnvironment> {
 
         return Response.json(this.ctx.storage.sql.exec(`SELECT row FROM ${table}`).toArray());
       }
+      case "/probe/tables": {
+        // Every row of each of the store's tables the object holds, by table, as stored, under
+        // the tables' names now and their former ones.
+        const tables = this.ctx.storage.sql
+          .exec(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'run_%' OR name LIKE 'interview_%')",
+          )
+          .toArray()
+          .flatMap(({ name }) => (typeof name === "string" ? [name] : []));
+
+        return Response.json(
+          Object.fromEntries(
+            tables.map((table) => [
+              table,
+              this.ctx.storage.sql.exec(`SELECT row FROM ${table} ORDER BY rowid`).toArray(),
+            ]),
+          ),
+        );
+      }
+      case "/probe/former-tables":
+        // The store's tables move back under the names they had before #76, as an object created
+        // then holds them. The test evicts the object next, before it writes again.
+        for (const table of ["start", "lifecycle", "record", "call", "failure", "fence"])
+          this.ctx.storage.sql.exec(`ALTER TABLE run_${table} RENAME TO interview_${table}`);
+
+        return Response.json({ ok: true });
       case "/probe/log": {
         // The diagnostic log, read as a person reads it through Cloudflare's query.
         const present =
@@ -545,7 +571,7 @@ function front(request: Request, env: HostTestEnvironment) {
   const url = new URL(request.url);
 
   return url.pathname.startsWith("/probe/")
-    ? env.INTERVIEW_RUNTIME_CONTROLLER.getByName(url.searchParams.get("run") ?? "").fetch(request)
+    ? env.RUN_CONTROLLER.getByName(url.searchParams.get("run") ?? "").fetch(request)
     : null;
 }
 

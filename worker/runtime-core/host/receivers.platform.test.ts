@@ -82,7 +82,7 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
         bindings: {
           OPENAI_API_KEY: "synthetic-test",
         },
-        durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "Controller" },
+        durableObjects: { RUN_CONTROLLER: "Controller" },
         serviceBindings: {
           Lab: "lab",
           PROVIDER: async (request: Request) => {
@@ -128,7 +128,7 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
 }
 
 beforeAll(async () => {
-  persistence = await mkdtemp(join(tmpdir(), "interview-receivers-"));
+  persistence = await mkdtemp(join(tmpdir(), "runtime-receivers-"));
 
   await createPlatform("host", {
     host: await bundleRuntime(),
@@ -276,7 +276,7 @@ class OpenAi {
         return;
     }
   }
-  /** The reply OpenAI created for the interviewer speaks `text`, ends and plays. */
+  /** The reply OpenAI created for the agent speaks `text`, ends and plays. */
   reply(responseId: string, item: string, text: string) {
     const place = { response_id: responseId, item_id: item, output_index: 0, content_index: 0 };
     this.send(
@@ -335,7 +335,7 @@ class OpenAi {
       },
     );
   }
-  /** The interviewer's reply calls `name`, then ends. */
+  /** The agent's reply calls `name`, then ends. */
   call(responseId: string, name: string) {
     this.send(
       {
@@ -411,7 +411,7 @@ const lab: Application = {
       profile: "realtime-v1",
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
       selection: providerLedRealtimeSelection,
-      agentInput: createProviderLedInput("<interview instructions>"),
+      agentInput: createProviderLedInput("<agent instructions>"),
     });
 
     expect(started.status, await started.clone().text()).toBe(200);
@@ -432,12 +432,12 @@ const lab: Application = {
 };
 
 /**
- * One provider-led interview without a farewell on Realtime: the interviewer's opening, spoken
+ * One provider-led conversation without a farewell on Realtime: the agent's opening, spoken
  * with outer whitespace; an answer with outer whitespace and one whose transcription holds
  * no words; then the participant's Stop through the application, Ending answered as OpenAI
  * answers it, and the call hung up.
  */
-async function interview(variant: Variant, application: Application, attempt: string) {
+async function conversation(variant: Variant, application: Application, attempt: string) {
   const runId = await application.start(variant, attempt);
   const openai = await OpenAi.connect(variant, runId);
   await post(variant, application.mediaReady(runId), { runId });
@@ -477,7 +477,7 @@ async function comparable(variant: Variant, application: Application, runId: str
 }
 
 /**
- * The turns Lab stores for `interview`: the text kept as OpenAI gave it, each turn with
+ * The turns Lab stores for `conversation`: the text kept as OpenAI gave it, each turn with
  * its step and ids since #1273: the opening is the reply the Run asked for, OpenAI's `resp-1`,
  * which accounts for 2 output tokens, and the answer OpenAI's committed `item-1`.
  */
@@ -503,11 +503,11 @@ const storedTranscript = {
 } as const;
 
 /**
- * What Lab stores for `interview`, with the turns above: an answer transcribed with no words left out of the turns and marking the
+ * What Lab stores for `conversation`, with the turns above: an answer transcribed with no words left out of the turns and marking the
  * transcript incomplete, the usage of each response and transcription, and no Runtime version,
  * since this platform names none.
  */
-const storedForInterview = {
+const storedForRun = {
   result: {
     transcriptSnapshot: {
       revision: 2,
@@ -569,10 +569,10 @@ const storedForInterview = {
 
 describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
   it.each([lab])(
-    "D27 · D12 · Realtime · $name stores the interview's result and transcript, with each turn's step, ids and output tokens",
+    "D27 · D12 · Realtime · $name stores the Run's result and transcript, with each turn's step, ids and output tokens",
     async (application) => {
-      const runId = await interview("host", application, crypto.randomUUID());
-      expect(await comparable("host", application, runId)).toEqual(storedForInterview);
+      const runId = await conversation("host", application, crypto.randomUUID());
+      expect(await comparable("host", application, runId)).toEqual(storedForRun);
     },
     60_000,
   );

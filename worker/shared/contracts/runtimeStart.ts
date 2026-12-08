@@ -14,7 +14,7 @@ const runtimeReasoningEffortValues = Object.freeze([
 ] as const);
 
 /**
- * Whether the participant may interrupt the interviewer during this Run. Every execution reads
+ * Whether the participant may interrupt the agent during this Run. Every execution reads
  * it and honours it (the execution contract); a Start without it does not allow interruption.
  */
 const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);
@@ -39,7 +39,7 @@ const strict = { onExcessProperty: "error" } as const;
 const agentInputTransportSchema = Schema.MutableJson;
 
 // Runtime retains opaque agent-owned input; only the selected Agent interprets it.
-const interviewExecutionSchema = Schema.Struct({
+const runtimeStartExecutionSchema = Schema.Struct({
   agentInput: agentInputTransportSchema,
 });
 
@@ -67,7 +67,7 @@ const runtimeStartRequestSchema = Schema.Struct({
   selection: conversationSelectionSchema,
   profile: trimmedNonBlankStringSchema,
   connection: runtimeConnectionExchangeSchema,
-  execution: interviewExecutionSchema,
+  execution: runtimeStartExecutionSchema,
   createdAt: Schema.optional(safeIntegerSchema),
   startupExpiresAt: safeIntegerSchema.check(Schema.isGreaterThanOrEqualTo(0)),
   reasoningEffort: Schema.optional(Schema.NullOr(reasoningEffortSchema)),
@@ -78,7 +78,7 @@ const runtimeStartRequestSchema = Schema.Struct({
   diagnosticsContext: Schema.optional(runtimeDiagnosticsContextSchema),
 });
 
-export type InterviewExecution = typeof interviewExecutionSchema.Type;
+export type RuntimeStartExecution = typeof runtimeStartExecutionSchema.Type;
 
 export type RuntimeReasoningEffort = typeof reasoningEffortSchema.Type;
 

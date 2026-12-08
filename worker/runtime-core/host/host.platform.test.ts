@@ -72,7 +72,7 @@ function createPlatform() {
         modules: [{ name: "runtime.js", type: "ESModule", content: scripts.runtime }],
         compatibilityDate: "2026-06-05",
         compatibilityFlags: ["nodejs_compat"],
-        durableObjects: { INTERVIEW_RUNTIME_CONTROLLER: "TestHost" },
+        durableObjects: { RUN_CONTROLLER: "TestHost" },
         bindings: {
           OPENAI_API_KEY: "test-key",
           TEST_CLOCK_START: clockStart,
@@ -96,7 +96,7 @@ async function bundle(entry: URL) {
 }
 
 beforeAll(async () => {
-  persistence = await mkdtemp(join(tmpdir(), "interview-host-"));
+  persistence = await mkdtemp(join(tmpdir(), "runtime-host-"));
 
   const [caller, runtime] = await Promise.all([
     bundle(new URL("./runtimeCaller.worker.testing.ts", import.meta.url)),
@@ -154,7 +154,7 @@ type Selection = typeof providerLedSelection;
 
 /** Instructions no model receives: this suite never reaches a provider. */
 const withoutFarewellInput = (durationMs = 300_000) =>
-  createProviderLedInput("<interview instructions>", "<finish description>", durationMs);
+  createProviderLedInput("<agent instructions>", "<finish description>", durationMs);
 
 const controller = (runId: string, operation = "") =>
   `https://runtime.test/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
@@ -671,7 +671,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     // neither.
     expect(calls).toEqual([
       {
-        instructions: { kind: "literal", text: "<interview instructions>" },
+        instructions: { kind: "literal", text: "<agent instructions>" },
         tools: ["finish"],
         turnDetection: {
           type: "semantic_vad",
@@ -832,7 +832,7 @@ describe("E1 · Realtime · endings through the host", () => {
 
     // Besides the creation and each pass that wrote, Realtime keeps the call OpenAI named and the
     // answered Start, one save each.
-    const kept = [await row("interview_call"), await row("interview_start")];
+    const kept = [await row("run_call"), await row("run_start")];
 
     // The opening's reply is the first procedure, the closing the second.
     const closingCommands = (await evidence(runId)).commands.filter((command) =>
@@ -886,7 +886,7 @@ async function rewriteRows(runId: string, table: string, rewrite: (row: string) 
 
 /** When the Run's stored failure says it ended. */
 async function storedFailureAt(runId: string) {
-  const [row] = await rows(runId, "interview_failure");
+  const [row] = await rows(runId, "run_failure");
 
   return loose({ value: loose({ at: Schema.Number }) }).pipe(read)(JSON.parse(row ?? "null")).value
     .at;
@@ -1137,12 +1137,12 @@ describe("E6 · Realtime · restarts and storage", () => {
   /**
    * A reply OpenAI fails on its own while live records `runtime.live_degraded`
    * as a session message naming the reply's status; a farewell's closing reply that OpenAI cancels or
-   * fails after its audio began records none, and the interview is interrupted, the reason kept,
+   * fails after its audio began records none, and the conversation is interrupted, the reason kept,
    * with `closing_response_failed` then `post_end_output_leaked`; a failed finishing reply without a farewell
    * records none either. These Runs' Starts name no diagnostics context, which the records would
    * otherwise begin with (#1156).
    */
-  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the interview with its warnings", async () => {
+  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the conversation with its warnings", async () => {
     const degradations = async (runId: string) =>
       (await diagnostics(runId)).filter(({ type }) => type === "runtime.live_degraded");
 
@@ -1161,7 +1161,7 @@ describe("E6 · Realtime · restarts and storage", () => {
         type: "runtime.live_degraded",
         payload: {
           source: "runtime_controller",
-          errorText: "interviewer_response_failed",
+          errorText: "agent_response_failed",
           degradationKind: "session_message",
           sessionId: "rtc_host_reply_failed",
         },
@@ -1288,9 +1288,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_lifecycle", (row) =>
-      row.replace('"version":9', '"version":99'),
-    );
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":9', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1318,7 +1316,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    for (const table of ["interview_start", "interview_lifecycle"])
+    for (const table of ["run_start", "run_lifecycle"])
       await rewriteRows(runId, table, (row) => row.replace('"version":9', '"version":8'));
 
     await probe(runId, "evict");
@@ -1343,7 +1341,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-sealed";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_start", () => "{");
+    await rewriteRows(runId, "run_start", () => "{");
     await probe(runId, "evict");
 
     for (const life of ["first", "after a restart"]) {
@@ -1367,9 +1365,9 @@ describe("E6 · Realtime · restarts and storage", () => {
         },
       });
       expect({
-        fence: await rows(runId, "interview_fence"),
-        start: await rows(runId, "interview_start"),
-        failures: (await rows(runId, "interview_failure")).length,
+        fence: await rows(runId, "run_fence"),
+        start: await rows(runId, "run_start"),
+        failures: (await rows(runId, "run_failure")).length,
         calls: (await evidence(runId)).calls.length,
       }).toEqual({ fence: [], start: ["{"], failures: 1, calls: 1 });
       await probe(runId, "evict");
@@ -1380,7 +1378,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-failed-retry";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_lifecycle", () => "{");
+    await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "receiver?answers=unavailable");
     await probe(runId, "evict");
 
@@ -1408,13 +1406,13 @@ describe("E6 · Realtime · restarts and storage", () => {
 
     expect(refused).toMatchObject({ refused: { acceptance: "accepted" } });
     expect({
-      lifecycle: (await rows(runId, "interview_lifecycle")).length,
-      calls: await rows(runId, "interview_call"),
+      lifecycle: (await rows(runId, "run_lifecycle")).length,
+      calls: await rows(runId, "run_call"),
     }).toEqual({ lifecycle: 1, calls: [] });
     const before = completions(await evidence(runId)).length;
 
     await setClock(runId, now + 5_000);
-    await rewriteRows(runId, "interview_lifecycle", () => "{");
+    await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "evict");
 
     expect(await state(runId)).toMatchObject({
@@ -1431,7 +1429,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-undecodable-call";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "interview_call", () => "{");
+    await rewriteRows(runId, "run_call", () => "{");
     await probe(runId, "evict");
 
     expect(await state(runId)).toMatchObject({
@@ -1466,7 +1464,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     // The receiver holds the completed result, so it refuses any other as a conflict, as Lab does.
     await probe(runId, "receiver?answers=refuses");
     await setClock(runId, now + 5_000);
-    await rewriteRows(runId, "interview_lifecycle", () => "{");
+    await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "evict");
 
     expect(await state(runId)).toMatchObject({ phase: "ended" });
@@ -1485,7 +1483,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(completions(await evidence(runId))).toEqual([completed, lost]);
   }, 15_000);
 
-  it("D13 · Realtime · over a long interview each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
+  it("D13 · Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
     const runId = "host-long";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1519,6 +1517,158 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(passes.filter((pass) => pass.wrote === true).length).toBe(
       (await evidence(runId)).writes.length,
     );
+  }, 15_000);
+});
+
+/** The store's tables, by their names now. */
+const runTables = [
+  "run_call",
+  "run_failure",
+  "run_fence",
+  "run_lifecycle",
+  "run_record",
+  "run_start",
+];
+
+/** Every row of each of the store's tables the Run's object holds, by table, as stored. */
+async function storedTables(runId: string) {
+  return Schema.Record(Schema.String, Schema.Array(Schema.Struct({ row: Schema.String }))).pipe(
+    read,
+  )(await (await probe(runId, "tables")).json());
+}
+
+/**
+ * The Run's object holds its tables under their names before #76, and leaves memory: what the
+ * probe that renamed them answered.
+ */
+async function asBeforeTheRename(runId: string) {
+  const renamed: unknown = await (await probe(runId, "former-tables")).json();
+  await evict(runId);
+
+  return renamed;
+}
+
+/** The words of the last transcript delivered among `deliveries`. */
+function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"]) {
+  return deliveries
+    .filter(({ callback }) => callback === "recordTranscript")
+    .map(
+      ({ body }) =>
+        Schema.Struct({
+          snapshot: Schema.Struct({
+            transcript: Schema.Struct({
+              turns: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
+            }),
+          }),
+        }).pipe(read)(body).snapshot.transcript.turns,
+    )
+    .at(-1);
+}
+
+describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
+  it("#76 · E6 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
+    const runId = "host-former-tables";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    openai.reply(openai.latest(), "<opening>");
+    await openai.settle();
+    openai.turn("item-1", "<answer>");
+    await openai.settle();
+
+    const kept = await storedTables(runId);
+    const delivered = (await evidence(runId)).deliveries.length;
+
+    // Created fresh, the object holds the store's tables under their names now, and no other.
+    expect(Object.keys(kept).toSorted()).toEqual(runTables);
+    expect(await asBeforeTheRename(runId)).toEqual({ ok: true });
+    await setClock(runId, now + 1_000);
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_former_tables"]);
+
+    const woken = await storedTables(runId);
+
+    expect({
+      tables: Object.keys(woken).toSorted(),
+      start: woken.run_start,
+      call: woken.run_call,
+      record: woken.run_record?.slice(0, kept.run_record?.length),
+      failure: woken.run_failure,
+      fence: woken.run_fence,
+    }).toEqual({
+      tables: runTables,
+      start: kept.run_start,
+      call: kept.run_call,
+      record: kept.run_record,
+      failure: [],
+      fence: [],
+    });
+    // The Lifecycle read back live, so the wake is the restart's and nothing was undecodable.
+    expect(
+      (await diagnostics(runId)).flatMap(({ type, payload }) =>
+        ["run.restarted", "run.stored_state_undecodable"].includes(type)
+          ? [{ type, phase: payload.phase }]
+          : [],
+      ),
+    ).toEqual([{ type: "run.restarted", phase: "live" }]);
+    // The Record read back: the transcript delivered after the restart holds the words before it.
+    await expect
+      .poll(async () => lastTranscript((await evidence(runId)).deliveries.slice(delivered)))
+      .toEqual([
+        { role: "conversationAgent", text: "<opening>" },
+        { role: "participant", text: "<answer>" },
+      ]);
+  }, 15_000);
+
+  it("#76 · D30 · Realtime · an object created before the rename keeps its failure and its fence: the failed Run still answers as failed, and the fenced run id is still refused", async () => {
+    const sealed = "host-former-sealed";
+    await setClock(sealed, now);
+    await goLive(sealed, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(sealed, "run_start", () => "{");
+    await probe(sealed, "evict");
+    expect(await state(sealed)).toMatchObject({ completion: { outcome: "failed" } });
+
+    const fenced = "host-former-fenced";
+    await setClock(fenced, now);
+    expect(await answer(runtime.stopFailedStart(fenced))).toMatchObject({
+      value: { acceptance: "not_accepted" },
+    });
+
+    const kept = { sealed: await storedTables(sealed), fenced: await storedTables(fenced) };
+
+    expect([await asBeforeTheRename(sealed), await asBeforeTheRename(fenced)]).toEqual([
+      { ok: true },
+      { ok: true },
+    ]);
+
+    const restarted = {
+      sealed: await answer(
+        runtime.startLabRun(startBody(sealed, providerLedSelection, withoutFarewellInput())),
+      ),
+      fenced: await answer(
+        runtime.startLabRun(startBody(fenced, providerLedSelection, withoutFarewellInput())),
+      ),
+    };
+
+    expect({
+      sealed: { state: await state(sealed), start: restarted.sealed },
+      fenced: restarted.fenced,
+    }).toMatchObject({
+      sealed: {
+        state: { phase: "ended", completion: { outcome: "failed", endReason: "runtime_failed" } },
+        start: { refused: { acceptance: "accepted", error: "runtime_controller_run_failed" } },
+      },
+      fenced: { refused: { acceptance: "not_accepted", error: "runtime_start_not_accepted" } },
+    });
+    expect({ sealed: await storedTables(sealed), fenced: await storedTables(fenced) }).toEqual(
+      kept,
+    );
+    expect((await evidence(fenced)).calls).toEqual([]);
   }, 15_000);
 });
 
@@ -1842,7 +1992,7 @@ const storedLifecycleSchema = Schema.Struct({
 /** The Lifecycle as the host stored it. */
 async function storedLifecycle(runId: string) {
   const [row] = Schema.Array(Schema.Struct({ row: Schema.String })).pipe(read)(
-    await (await probe(runId, "row?table=interview_lifecycle")).json(),
+    await (await probe(runId, "row?table=run_lifecycle")).json(),
   );
 
   return storedLifecycleSchema.pipe(read)(JSON.parse(row?.row ?? "null")).value;
@@ -1887,7 +2037,7 @@ function withoutUsage(body: Delivered["body"]) {
 const isCompletion = (callback: string) => callback === "completeRun";
 
 describe("D27 · Realtime · the frozen result delivered through the host", () => {
-  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the interviewer's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
+  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the agent's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
     const runId = "host-delivery";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3013,7 +3163,7 @@ async function evict(runId: string) {
 
 /** The Run's state tables, row for row. */
 async function stateTables(runId: string) {
-  const tables = ["interview_start", "interview_lifecycle", "interview_record", "interview_call"];
+  const tables = ["run_start", "run_lifecycle", "run_record", "run_call"];
 
   return Promise.all(
     tables.map(async (table) => ({
@@ -3420,7 +3570,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
         application: { surface: "lab", appResourceKind: "lab_run", appResourceId: runId },
       },
     });
-    expect(JSON.stringify(rows)).not.toContain("<interview instructions>");
+    expect(JSON.stringify(rows)).not.toContain("<agent instructions>");
 
     // One record for each OpenAI message but its fragments, in the order they were sent.
     const sent = openai.sent();

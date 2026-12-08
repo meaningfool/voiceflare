@@ -108,7 +108,7 @@ export const isMissingCredentialsRefusal: (code: string) => boolean = Schema.is(
 );
 
 /**
- * Runtime's catalog check of a selection's interview input, and of the execution settings the
+ * Runtime's catalog check of a selection's agent input, and of the execution settings the
  * Start will carry, asked before any Run starts (`checkConversationInput`). Runtime answers when
  * the selected Conversation accepts the input, its execution can prepare the settings and the
  * combination can start, or refuses with one of `conversationInputRefusals` or a
@@ -146,6 +146,6 @@ const decodeConversationInputRefusalBody = Schema.decodeUnknownSync(
   strict,
 );
 
-/** The code of Runtime's refusal of a selection's interview input. */
+/** The code of Runtime's refusal of a selection's agent input. */
 export const decodeConversationInputRefusal = (body: unknown) =>
   decodeConversationInputRefusalBody(body).error;

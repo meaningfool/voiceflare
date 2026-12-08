@@ -2,7 +2,7 @@
  * The voice Gate's test option (#1059) on the host: only a
  * local build selects it (`worker/runtimeLocalConfiguration.ts`), and only the full Runtime
  * (`worker/runtime.ts`) plugs it into its host (`gateLayer`). A deployed Runtime has none, and
- * no interview input or Start names it. A Run under it records `gate.test_options` once, as it
+ * no agent input or Start names it. A Run under it records `gate.test_options` once, as it
  * starts, and its execution's provider sees:
  *
  * - `noTools`: no tools and no tool choice; the instructions are unchanged.

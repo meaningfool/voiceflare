@@ -341,9 +341,9 @@ const fingerprintOf = (text: string) =>
 
 /**
  * What became of a tool call, in `runtime.tool_call_handled`'s terms (`hostDiagnostics.ts`):
- * heard by the interview, it moved it when its position changed, to another step or into the
+ * heard by the conversation, it moved it when its position changed, to another step or into the
  * closing, else it kept its position; a tool the call's reply was not offered was not accepted; a
- * call from a cut reply belongs to an earlier step; and outside the live interview it was not
+ * call from a cut reply belongs to an earlier step; and outside the live conversation it was not
  * interpreted.
  */
 function toolOutcome(
@@ -766,7 +766,7 @@ function runOn<Raw, Command>(
         } else if (from !== null && to?.phase === "closing") {
           if (from.phase !== "closing") transition(from, to, at);
         } else if (from !== null && to === null && hasBegunEnding(lifecycle)) {
-          // The participant's Stop ends the interview; the closing ends when it was heard or cut.
+          // The participant's Stop ends the Run; the closing ends when it was heard or cut.
           const event = result.report.event;
 
           const completes =
@@ -785,7 +785,7 @@ function runOn<Raw, Command>(
         if (failure !== null) degrade(failure.code, was, at);
         const fact = result.recordChange?.fact;
 
-        // A commit spoken over the interviewer in a Run that does not allow interruption (D9).
+        // A commit spoken over the agent in a Run that does not allow interruption (D9).
         if (
           fact?.kind === "participant_commit" &&
           fact.ignored &&
@@ -882,7 +882,7 @@ function runOn<Raw, Command>(
         diagnosticLog.write();
         yield* execution.close;
         // The next wake handles the Run from its last stored state, through the restart path.
-        ctx.abort("interview_write_failed");
+        ctx.abort("run_write_failed");
       });
 
     // One pass, its write and its commands are never cut short (D31): a driver's fiber that
@@ -1406,8 +1406,8 @@ function runOn<Raw, Command>(
               conflict: false,
               state: stateOf(runId),
             };
-          // An outside request to end as the agent is ignored before the interviewer side
-          // has closed; once closing, the closing's own reason is kept whatever the Stop names.
+          // An outside request to end as the agent is ignored before the agent's side has
+          // closed; once closing, the closing's own reason is kept whatever the Stop names.
           const ignored = endReason === "agent_requested_end" && before === "live";
 
           if (!ignored) {
