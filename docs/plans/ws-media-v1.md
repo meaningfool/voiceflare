@@ -199,6 +199,22 @@ events, as in Cascade before.
 Speech that still reaches the provider, for example through a late gate change, follows invariant 8
 as it stands: it never counts as a participant turn.
 
+**Speech that spans the end of an output is clipped.** When the participant starts speaking about
+a second before the agent's output ends and goes on past it, Gemini under `NO_INTERRUPTION`
+transcribes and answers only the part after the end; the head is lost and never reported. A `drop`
+gate gives the same result (#86's addendum, with the gate emulated in the probe client). That is
+`not_allowed` working as intended, but the participant's turn then starts mid-sentence: "On mange
+toujours chez mes parents." for "Ah, et le dimanche, on mange toujours chez mes parents.". With
+frames dropped, Gemini's `audioOffset` counts only the audio it received, so a driver cannot read it
+as time since the start.
+
+**An early end of turn is the bigger risk under `not_allowed`.** In every pass of the follow-up
+prompt test, Gemini took a 1.5 s hesitation in the participant's answer for the end of the turn and
+started replying. With barge-in allowed it stopped itself within half a second. Under
+`not_allowed` nothing would stop it: the agent would speak over the rest of the answer, and the gate
+would drop that rest. OpenAI did the same once in yesterday's comparison. Tuning Gemini's voice
+detection (its end-of-speech sensitivity and silence duration) was not tested.
+
 ### Cancelling an output
 
 Neither provider has an equivalent of OpenAI's `response.cancel`. The media session gives every
@@ -221,10 +237,17 @@ must also be told stays in its execution:
 frames, and the audio arrives about a second ahead of playback, so at a cut the text received
 covers more than the participant heard: in #86's barge-in run, 2.24 s of audio had arrived but only
 about 1.2 s could have played. So the media session tells the execution how much of a cancelled
-output had played by its playhead, and the execution keeps the text that came with that audio. The
-Record's `cut: true` text then matches what was heard, to within the estimate's drift. Phonic's
-`interrupted_response.text` is exactly the text of the audio streamed before the cut, which its
-pacing in real time keeps close to what played (#87); the same rule covers it.
+output had played by its playhead, and the execution keeps the text of that audio.
+
+On Gemini that can only be best effort. #86's addendum logged every frame against word times. The
+transcript arrives in deltas of 1 to 6 words, about one per second of audio, at fixed audio
+positions rather than word boundaries, and a delta's words end a median 0.54 s after the audio that
+carried it. Keeping every delta whose frame has played matches the heard words in 37 % of simulated
+cuts, between 4 words short and 5 words long. Spreading each delta's words evenly over the audio up
+to the next delta does better: the same words in 45 % of cuts, within 2 words in 95 %. The execution
+does that, and the Record's `cut: true` text is then right to about two words, plus the playhead's
+own drift. Phonic's `interrupted_response.text` is exactly the text of the audio streamed before the
+cut, which its pacing in real time keeps close to what played (#87).
 
 **An output's text is filed only once the output completes uncut.** The Record's `markCut`
 (`worker/runtime-core/record/record.ts`) writes a cut output's text only when the entry's text is
@@ -344,25 +367,30 @@ different runtime.
 
 What the probes settled for this note.
 
-| Point                | Gemini 4 Live (#86)                                                                                          | Phonic 1.1 (#87)                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Closed input gate    | `drop`: `NO_INTERRUPTION` already discards speech over the agent                                             | `silence`: zeros make no phantom turn                                                                                                                                    |
-| Cancelling an output | `clientContent` with `turnComplete: true` cuts it in about 25 ms; Stop closes the socket                     | Nothing immediate in its default mode; quiet `finish` flags, then `say`; Stop closes the socket                                                                          |
-| Text of a cut reply  | Arrives about 1 s ahead of playback: trim it by the playhead                                                 | `interrupted_response.text` matches the audio streamed before the cut                                                                                                    |
-| Output pacing        | About 1.1 s ahead of real time; `turnComplete` about 1.1 s after the last frame                              | Real time: one 20 ms chunk every 20 ms, silence included between turns, so the execution forwards only the audio between `assistant_started_speaking` and the turn's end |
-| Connection limit     | Closes after about 2 minutes with no input; no `goAway` seen in 15 minutes; resumption works but once failed | Closes after `websocket_timeout_sec` (60 s) with no input; no call length limit seen                                                                                     |
-| Audio on the wire    | Binary frames of JSON with base64 audio; `Blob` in workerd unless `binaryType = "arraybuffer"`               | JSON with base64 audio                                                                                                                                                   |
+| Point                           | Gemini 4 Live (#86)                                                                                                               | Phonic 1.1 (#87)                                                                                                                                                         |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Closed input gate               | `drop`: `NO_INTERRUPTION` already discards speech over the agent                                                                  | `silence`: zeros make no phantom turn                                                                                                                                    |
+| Cancelling an output            | `clientContent` with `turnComplete: true` cuts it in about 25 ms; Stop closes the socket                                          | Nothing immediate in its default mode; quiet `finish` flags, then `say`; Stop closes the socket                                                                          |
+| Text of a cut reply             | Arrives up to about 1 s ahead of playback, in clumps: spread over its audio and trimmed by the playhead, right to about two words | `interrupted_response.text` matches the audio streamed before the cut                                                                                                    |
+| Speech spanning an output's end | Clipped: only the part after the end is transcribed and answered, gate or not                                                     | Not tested                                                                                                                                                               |
+| Early end of turn               | A 1.5 s hesitation ended the turn in every prompt-test pass                                                                       | Not tested                                                                                                                                                               |
+| Output pacing                   | About 1.1 s ahead of real time; `turnComplete` about 1.1 s after the last frame                                                   | Real time: one 20 ms chunk every 20 ms, silence included between turns, so the execution forwards only the audio between `assistant_started_speaking` and the turn's end |
+| Connection limit                | Closes after about 2 minutes with no input; no `goAway` seen in 15 minutes; resumption works but once failed                      | Closes after `websocket_timeout_sec` (60 s) with no input; no call length limit seen                                                                                     |
+| Audio on the wire               | Binary frames of JSON with base64 audio; `Blob` in workerd unless `binaryType = "arraybuffer"`                                    | JSON with base64 audio                                                                                                                                                   |
 
-Still open: for Gemini, the `goAway` lead time under a steady 16 kHz stream, and speech that starts
-during the agent's reply and runs past its end; for Phonic, its concurrency limit, which the probe
-did not reach.
+Still open: for Gemini, the `goAway` lead time under a steady 16 kHz stream, and whether tuning its
+voice detection prevents early ends of turn; for Phonic, its concurrency limit, which the probe did
+not reach.
 
 ## Decisions for the maintainer
 
 1. **M2's scope.** The active plan lists Cascade voice, Realtime text and Cascade text, and asks for
    no speculative hooks. Adding `gemini-live` or `phonic` changes M2's scope. `ws-media-v1` should
    land with its first consumer, whichever that is, which is also the "first M2 execution" #67 asks
-   to confirm.
+   to confirm. The follow-up prompt test found Gemini's interviewing style fixable by prompt, not a
+   limit of its `MINIMAL` thinking: a tighter French prompt removed every comment on the answers and
+   every question asking the participant to design the product, so Gemini can be that first
+   consumer.
 2. **Playback end.** Keep the object's estimate as the only signal, with the browser's report as a
    diagnostic (proposed), or let a browser report end a playback early.
 3. **Gemini's first slice.** Cap a Run's interview and closing together below 10 minutes and end
