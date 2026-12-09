@@ -93,8 +93,8 @@ suite runs.
 
 - [Runtime invariants](docs/invariants.md): the nine rules every Run keeps.
 - [Plans](docs/plans/): the active [provider-led core plan](docs/plans/m1-m2-provider-led-core.md)
-  (M1 and M2), the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md) and the
-  [`ws-media-v1` proposal](docs/plans/ws-media-v1.md) for WebSocket voice, not yet approved.
+  (M1 and M2), the approved [`ws-media-v1` design note](docs/plans/ws-media-v1.md) for WebSocket
+  voice, and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
 - [Operations](docs/operations/): [local development](docs/operations/local-dev.md),
   [verification](docs/operations/verification.md) and the
   [testing policy](docs/operations/testing-policy.md).

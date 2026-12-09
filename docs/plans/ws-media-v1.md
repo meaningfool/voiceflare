@@ -1,18 +1,18 @@
 # Shared WebSocket media for speech-to-speech and Cascade (`ws-media-v1`)
 
-> **Status: proposal, not approved.** This is the design note asked for in
+> **Status: approved design note (decisions locked 2026-12-09).** This is the design note from
 > [#88](https://github.com/meaningfool/voiceflare/issues/88), under
-> [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built. It folds in
+> [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built yet. It folds in
 > the findings of the Gemini 4 Live probe
 > ([#86](https://github.com/meaningfool/voiceflare/issues/86),
 > [research note](../research/gemini-4-live-ws-probe-2026-12-08.md)) and the Phonic 1.1 probe
 > ([#87](https://github.com/meaningfool/voiceflare/issues/87),
 > [research note](../research/phonic-1-1-websocket-probe-2026-12-08.md)), summed up under
-> [provider findings](#provider-findings), and an architecture review of 2026-12-09 with its
-> follow-up Gemini checks. It waits on the
-> [maintainer's decisions](#decisions-for-the-maintainer). It feeds
-> [#67](https://github.com/meaningfool/voiceflare/issues/67) and the M2 tickets once the
-> EventPulse port-back gate opens.
+> [provider findings](#provider-findings), an architecture review of 2026-12-09 with its
+> follow-up Gemini checks, and the [locked decisions](#decisions-locked-2026-12-09) below. It feeds
+> [#67](https://github.com/meaningfool/voiceflare/issues/67),
+> [#81](https://github.com/meaningfool/voiceflare/issues/81), and the first M2 shaping slice
+> (`ws-media-v1` + `gemini-live`) once the EventPulse port-back gate opens.
 
 ## What this settles
 
@@ -273,9 +273,9 @@ Three follow-ups line up with #67:
   ([invariant 5](../invariants.md)). At its next wake the host still hangs up its OpenAI call,
   since the call row keeps its own version, and announces the end. But the delivery target lives
   in the Start, so no terminal result and no `runtime.controller_completed` go out for it
-  (`endUndecodable` in `worker/runtime-core/host/hostedRun.ts`). Two ways through: let the Start
-  codec accept version 9 as well, read as a `realtime-v1` reply, so Runs live during the deploy
-  end normally; or deploy only when no Run is live.
+  (`endUndecodable` in `worker/runtime-core/host/hostedRun.ts`). Decision: take a clean single-version
+  bump to `storedVersion = 10` with no version-9 Start compatibility branch, matching v1 through v9.
+  voiceflare runs locally with no live deployment, and EventPulse stays on M1.
 - **#67's list grows by three files:** `worker/runtime-core/host/storedState.ts` (the reply above),
   `worker/runtime-core/host/hostDiagnostics.ts` (`realtime_execution` as a degradation source) and
   `worker/runtime-core/host/diagnosticCatalog.ts` (the catalog imports the Realtime diagnostics
@@ -382,23 +382,51 @@ Still open: for Gemini, the `goAway` lead time under a steady 16 kHz stream, and
 voice detection prevents early ends of turn; for Phonic, its concurrency limit, which the probe did
 not reach.
 
-## Decisions for the maintainer
+### Gemini wire rules to carry into implementation
 
-1. **M2's scope.** The active plan lists Cascade voice, Realtime text and Cascade text, and asks for
-   no speculative hooks. Adding `gemini-live` or `phonic` changes M2's scope. `ws-media-v1` should
-   land with its first consumer, whichever that is, which is also the "first M2 execution" #67 asks
-   to confirm. The follow-up prompt test found Gemini's interviewing style fixable by prompt, not a
-   limit of its `MINIMAL` thinking: a tighter French prompt removed every comment on the answers and
-   every question asking the participant to design the product, so Gemini can be that first
-   consumer.
-2. **Playback end.** Keep the object's estimate as the only signal, with the browser's report as a
-   diagnostic (proposed), or let a browser report end a playback early.
-3. **Gemini's first slice.** Cap a Run's interview and closing together below 10 minutes and end
-   the Run on `goAway` or an unexpected close (proposed, as #86 recommends), or build socket swaps
-   straight away.
-4. **The `storedVersion` change.** Let the Start codec read version 9 too, or deploy #67 only when
-   no Run is live (see [one execution per provider protocol](#one-execution-per-provider-protocol)).
-5. **Phonic and participants' data.** On the Starter plan Phonic keeps transcripts and audio
-   recordings with no deletion date; zero retention needs an Enterprise plan, and no EU residency
-   is documented (#87). Keep Phonic to development until that is settled, or settle it before an
-   execution is built.
+Captured from [#86](../research/gemini-4-live-ws-probe-2026-12-08.md) so the `gemini-live`
+implementation does not rediscover them:
+
+- **Upgrade and auth:** `fetch()` with `Upgrade: websocket` and `x-goog-api-key` in the header
+  (never in the URL) on `v1beta` `BidiGenerateContent`.
+- **Binary JSON frames:** set `ws.binaryType = "arraybuffer"` before `accept()`; otherwise workerd
+  delivers `Blob`. Ignore empty `{}` heartbeat frames interleaved with audio.
+- **Model alias:** `models/gemini-4-live` resolves to `"version": "3.1-flash-live-03-2026"` as of
+  2026-12-08; log the resolved `version` from `GET /v1beta/models/gemini-4-live`.
+- **Thinking and tools:** pin `thinkingLevel: "MINIMAL"` with `behavior: "BLOCKING"` on `finish`.
+  `LOW` refuses `BLOCKING` at setup (`1007`) and fires premature `turnComplete` on filler speech.
+- **Language pinning:** always set `generationConfig.speechConfig.languageCode` (such as `"fr-FR"`
+  or `"en-US"`); omitting it defaults voices to `"en-US"` conditioning.
+- **Mid-call tool removal and farewell:** wrap the empty list as
+  `{"contextUpdate": {"tools": {"tools": []}}}` (`{"contextUpdate": {"tools": []}}` closes the
+  socket with `1007`), then prompt the exact farewell with `clientContent` (`turnComplete: true`).
+  A `clientContent` (`turnComplete: true`) during an active reply also cancels it in about 25 ms.
+- **Transcripts and cuts:** `inputTranscription` arrives once per turn alongside `ACTIVITY_END`;
+  `outputTranscription` arrives in clumps roughly once per second of audio, ahead of playback.
+  Withhold `output_text_final` until an output finishes uncut, and on a cut spread each delta's
+  words evenly over its audio span up to the playhead.
+- **Clocks and usage:** behind a `drop` gate, `voiceActivity.audioOffset` counts only received
+  audio, not elapsed call time. `usageMetadata` arrives once per turn with `turnComplete`, and
+  `promptTokenCount` is that turn's context size rather than an additive counter.
+- **VAD tuning:** default `realtimeInputConfig` ended the turn on every 1.5 s hesitation; tune and
+  verify `automaticActivityDetection` (`END_SENSITIVITY_LOW` and `silenceDurationMs`) in the
+  `gemini-live` slice, especially under `not_allowed`.
+- **Paid tier for real interviews:** Google AI Studio's free tier may use input data; real
+  participant calls must run on the paid tier.
+
+## Decisions (locked 2026-12-09)
+
+1. **M2 order and scope (`ws-media-v1` + `gemini-live` first).** Shape and build `ws-media-v1`
+   together with `gemini-live` right after `#67` and `#81`, ahead of M2's Cascade voice, Realtime
+   text, Cascade text, and turn-timing slices. Cascade voice then builds on the same `ws-media-v1`
+   media layer. Include Gemini VAD tuning (`END_SENSITIVITY_LOW` and `silenceDurationMs`) as an
+   explicit check in the `gemini-live` slice.
+2. **Playback end.** Keep the object's `PlaybackEnd` estimate as the Lifecycle's only signal, with
+   a 150 to 200 ms jitter cushion for opening the live `not_allowed` gate and browser
+   `output.played` logged as a diagnostic only.
+3. **Gemini's first slice.** Cap `durationMs` plus `maximumClosingDurationMs` below 10 minutes at
+   Start, and end the Run as a provider failure on `goAway` or an unexpected close. Defer live
+   socket swaps to a later slice if longer interviews need them.
+4. **The `storedVersion` bump (9 to 10).** Take a clean single-version bump with no version-9 Start
+   compatibility decoder.
+5. **Phonic 1.1.** Keep parked until Enterprise zero-retention and EU residency are settled.
