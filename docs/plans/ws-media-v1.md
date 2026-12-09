@@ -8,7 +8,8 @@
 > [research note](../research/gemini-4-live-ws-probe-2026-12-08.md)) and the Phonic 1.1 probe
 > ([#87](https://github.com/meaningfool/voiceflare/issues/87),
 > [research note](../research/phonic-1-1-websocket-probe-2026-12-08.md)), summed up under
-> [provider findings](#provider-findings). It waits on the
+> [provider findings](#provider-findings), and an architecture review of 2026-12-09 with its
+> follow-up Gemini checks. It waits on the
 > [maintainer's decisions](#decisions-for-the-maintainer). It feeds
 > [#67](https://github.com/meaningfool/voiceflare/issues/67) and the M2 tickets once the
 > EventPulse port-back gate opens.
@@ -42,9 +43,10 @@ M1 deleted Cascade, and its media code stays readable at the `alchemy-cutover-ba
 `/_runtime/controllers/:runId/attachment` (`attachment` in `worker/runtime-core/host/operations.ts`),
 which hands it to the Run's execution. That path is still wired today.
 
-It already did more than a turn-taking protocol. Under `allowed` it kept one listening opportunity
-open for the whole live phase, so the microphone streamed continuously and barge-in worked. What
-it lacks for speech-to-speech:
+It already did more than a turn-taking protocol. Under `allowed` a listening opportunity was always
+open while live: each recognized end of turn closed one and Carry out opened the next at once
+(`keepListening` in `worker/interview/executions/cascade/carryOut.ts` at the tag). So the
+microphone streamed continuously and barge-in worked. What it lacks for speech-to-speech:
 
 | Aspect       | `cascade-media-v1`                                                                                                                         | Needed                                                                                    |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
@@ -73,7 +75,9 @@ The [comment on #88](https://github.com/meaningfool/voiceflare/issues/88) about 
   Cloudflare account, so it works under `pnpm dev`, the stack harness and Playwright. A later
   `cf-realtime-sfu` would bring the browser's WebRTC to the SFU, whose adapter talks to the object
   (48 kHz stereo PCM in Protobuf frames, so the adapter resamples the participant down by 3 and
-  the agent up by 2).
+  the agent up by 2). How fast the SFU's Buffer Mode clears queued audio on barge-in
+  ([invariant 8](../invariants.md)) is unverified; a WebRTC edge spike settles it before that
+  transport is built.
 
 Each transport is its own connection profile, as `realtime-v1` is today. Provider differences
 (Gemini's farewell and session limit, Phonic's `say` and keepalive, Cascade's three providers)
@@ -88,17 +92,24 @@ One WebSocket per Run, attached once, with no reconnection, as in `cascade-media
   sent, forwarded as they arrive. A frame carries no header. An output's audio is every binary
   frame between its `output.started` and its `output.ended` or `output.cancelled`: one socket
   keeps the order.
+- **Outputs never overlap.** The media session's `open()` takes a single output slot and refuses a
+  second output while one is unsettled. Carry out always settles an output before opening the next
+  (a cut, then the farewell), so a refusal is a defect, and untagged frames can never interleave.
 - **The object asks for `ArrayBuffer` frames.** At the repository's compatibility date, workerd
   hands a WebSocket's binary frames over as `Blob` unless `binaryType` is set to `"arraybuffer"`
   before `accept()`; #86 saw it on Gemini's socket. The media session sets it on the browser's
   socket rather than rely on the default, and each execution on its provider's.
 - **Text frames are JSON control messages**, strictly decoded as today:
   - object to browser: `output.started { outputId }`, `output.ended { outputId, chunkCount }`,
-    `output.cancelled { outputId }`, `output.failed { outputId, code }`;
+    `output.cancelled { outputId }`, `output.failed { outputId, code }`, and
+    `media.ending { strategy }` before the object closes the attachment
+    ([below](#starting-and-ending-a-runs-media));
   - browser to object: `output.played { outputId }`, as a diagnostic only (below).
-- **The microphone streams for the whole live phase**, in both interruption modes. The browser may
-  still disable its track as an extra precaution under `not_allowed`: a disabled track keeps
-  producing silent frames, so the stream stays steady. The object's gate is what counts
+- **The microphone streams for the whole live phase**, in both interruption modes.
+- **Under `not_allowed` the browser also mutes, as defence in depth.** It disables its microphone
+  track from each `output.started` until that output has drained from its local playback. A
+  disabled track keeps producing silent frames, so the stream stays steady. The muting is required
+  but never relied on: the object's gate is what keeps speech out
   ([invariant 8](../invariants.md): browser muting is never trusted).
 - **Stop silences playback in the browser first**, before any request, as invariant 8 requires;
   the object then cancels the output and ends the Run.
@@ -109,13 +120,45 @@ One WebSocket per Run, attached once, with no reconnection, as in `cascade-media
   (`max(playhead, written at) + duration of the frame`) and sets a `PlaybackEnd` timer for the
   output's last frame (`worker/runtime-core/executions/contract/timers.ts`), as Cascade's driver
   did. Gemini sends a reply's audio about 1.1 s ahead of real time (#86), which is the lead the
-  estimate absorbs; Phonic paces it in real time by default (#87). The browser's `output.played`
-  goes to diagnostics, to measure how far the estimate drifts.
-  It never ends a wait: the Lifecycle has to end the Run even when the browser has gone
-  ([invariant 6](../invariants.md)).
+  estimate absorbs; Phonic paces it in real time by default (#87). The estimate is the Lifecycle's
+  only signal that an output played, the closing's included. The browser's `output.played` goes to
+  diagnostics, to measure how far the estimate drifts. It never ends a wait: the Lifecycle has to
+  end the Run even when the browser has gone ([invariant 6](../invariants.md)).
+- **The gate waits a little longer than the estimate.** The browser plays behind a small jitter
+  buffer, so the media session opens the input gate a cushion after `PlaybackEnd`, matching the
+  browser's target buffer (about 150 to 200 ms). The cushion applies to the gate only, not to the
+  Lifecycle.
 - **Capture:** an `AudioWorklet` resamples the microphone to 16 kHz itself rather than relying on
   an `AudioContext` at 16 kHz, which some browsers refuse to connect to a microphone running at
   another rate. `getUserMedia` keeps `echoCancellation` on.
+
+### Starting and ending a Run's media
+
+The Lifecycle goes live, as it does for Realtime, once it has both `execution_connected` and
+`browser_audio_ready`. With `ws-media-v1` they come from:
+
+1. **The Start.** Once accepted, the execution opens its provider socket and sends its setup. The
+   Start's reply gives the browser the formats it plays and sends.
+2. **The attachment.** The browser opens `/attachment`; the media session accepts it, one per Run,
+   with its input gate closed.
+3. **`execution_connected`.** The execution reports it once its provider is set up (Gemini's
+   `setupComplete`, Phonic's `ready_to_start_conversation`) and the attachment is accepted,
+   whichever comes last: before both, no audio can flow.
+4. **`browser_audio_ready`.** The browser sends `/media-ready` once its attachment is open and its
+   capture worklet and playback are running. The host turns it into `browser_audio_ready` only
+   while the Run is `starting` (`mediaReady` in `worker/runtime-core/host/hostedRun.ts`), as for
+   Realtime.
+
+Frames that arrive before the Run is live meet the closed gate and are dropped.
+
+**Ending follows the strategy `runtime.ending` announces**
+(`worker/shared/contracts/runtimeEnding.ts`, from PR #85). On `graceful_agent_completion` the
+browser lets the audio it already received finish playing, then releases. On `hard_stop` it clears
+its playback and stops capture at once. A close of the attachment follows the same rule, so a close
+after a graceful announcement does not cut the farewell. The announcement travels on the event
+stream, which can arrive after the attachment closes, so the media session also sends the strategy
+as a last control message, `media.ending { strategy }`, before it closes the attachment. An
+attachment that closes with no strategy known is treated as `hard_stop`.
 
 ### The input gate under `not_allowed`
 
@@ -138,11 +181,16 @@ Each execution declares which closed state it uses. Under `allowed` the gate sta
 - **Phonic: `silence`.** About 45 s of zeros, during and after the agent's speech, made no phantom
   turn (#87). Phonic closes the socket (code `4506`) when no frame arrives for
   `websocket_timeout_sec`, 60 s by default, so the media session sends zeros on its own if the
-  browser's frames stall.
+  browser's frames stall. That loop runs in the media session's `Scope`, so it stops when the
+  session closes or the object is torn down, and never outlives the Run.
 
 The core decides when the gate changes, through commands from Carry out, like any other I/O at the
-edge ([invariant 2](../invariants.md)). Under `not_allowed` it closes when an output starts, and it
-opens when that output's `PlaybackEnd` timer fires or the output is cancelled. **Audio frames never
+edge ([invariant 2](../invariants.md)). The gate starts closed when the browser attaches. Under
+`allowed` it opens when the Run goes live. Under `not_allowed` it stays closed until the opening
+output has played, or opens when the Run goes live if the agent does not speak first; after that,
+it closes when an output starts and opens a cushion after that output's `PlaybackEnd`, or when the
+output is cancelled. Starting closed means no frame can reach the provider in the gap between the
+first output's audio and Carry out's command to close. **Audio frames never
 enter the Run's inbox**: at 50 frames per second each would cost a pass and a storage write
 ([invariants 1 and 3](../invariants.md)). They go from the browser socket to the provider socket
 inside the driver, and only the provider's events (transcripts, turn ends, tool calls) become inbox
@@ -178,6 +226,13 @@ Record's `cut: true` text then matches what was heard, to within the estimate's 
 `interrupted_response.text` is exactly the text of the audio streamed before the cut, which its
 pacing in real time keeps close to what played (#87); the same rule covers it.
 
+**An output's text is filed only once the output completes uncut.** The Record's `markCut`
+(`worker/runtime-core/record/record.ts`) writes a cut output's text only when the entry's text is
+still empty. If an execution filed the whole text early (`output_text_final`, recorded as
+`agent_text`), a later cut would keep the full sentence the participant never heard. So WebSocket
+executions hold the text back until the output ends uncut, and a cut output gets the trimmed text
+through the cut instead.
+
 ### One execution per provider protocol
 
 Keep separate executions: `realtime` (OpenAI over WebRTC, as now), `gemini-live`, `phonic` and
@@ -186,14 +241,22 @@ Keep separate executions: `realtime` (OpenAI over WebRTC, as now), `gemini-live`
 M1 deleted: the two providers differ in their farewells, cancellation, keepalive, session limit and
 transcript events, so a shared layer would be mostly per-provider branches.
 
-Two follow-ups line up with #67:
+Three follow-ups line up with #67:
 
 - **Stored Start reply:** `reply` in `worker/runtime-core/host/storedState.ts` is OpenAI's answer
   (`{ sdp, diagnostics }`). It becomes a union by profile: `realtime-v1` keeps `sdp`; `ws-media-v1`
-  carries the formats the browser plays and sends. That moves `storedVersion` from 9 to 10. Under
-  [invariant 5](../invariants.md) a Run stored at version 9 then ends at its next wake, as with
-  every version change so far, and the call row's own version still lets it hang up its OpenAI
-  call.
+  carries the formats the browser plays and sends. That moves `storedVersion` from 9 to 10, with a
+  consequence to plan for. A Run stored at version 9 then has a Start its codec refuses
+  ([invariant 5](../invariants.md)). At its next wake the host still hangs up its OpenAI call,
+  since the call row keeps its own version, and announces the end. But the delivery target lives
+  in the Start, so no terminal result and no `runtime.controller_completed` go out for it
+  (`endUndecodable` in `worker/runtime-core/host/hostedRun.ts`). Two ways through: let the Start
+  codec accept version 9 as well, read as a `realtime-v1` reply, so Runs live during the deploy
+  end normally; or deploy only when no Run is live.
+- **#67's list grows by three files:** `worker/runtime-core/host/storedState.ts` (the reply above),
+  `worker/runtime-core/host/hostDiagnostics.ts` (`realtime_execution` as a degradation source) and
+  `worker/runtime-core/host/diagnosticCatalog.ts` (the catalog imports the Realtime diagnostics
+  directly).
 - **Language:** Start accepts `en` and `fr` today (`runtimeLanguageValues` in
   `worker/shared/contracts/runtimeStart.ts`). M2's plan already moves to Start accepting a language
   tag that each execution checks against its provider and voice. Each provider then takes its own
@@ -218,14 +281,18 @@ issue assumed does not exist. If socket swaps are built, the rule would be:
   driver reports the swap as a diagnostic, holds the input gate in `drop` until the new socket is
   ready, and bounds the swap with a `Wait` timer whose expiry is a provider failure, so a swap that
   never completes ends the Run.
-- **A restart has nothing to hang up.** A WebSocket provider's session ends when its socket closes,
-  and the socket dies with the object. So these executions store no call to hang up, and their
-  stored handle carries only identifiers for diagnostics.
+- **A restart has nothing to hang up, but still needs the pending input.** A WebSocket provider's
+  session ends when its socket closes, and the socket dies with the object, so these executions
+  store no call. Their stored handle carries what Ending needs after a restart to report the
+  participant's last answer truthfully: whether speech was buffered and not yet committed, and the
+  commit still awaiting its transcript, as Realtime's handle does (`inputBuffered` and
+  `awaitedCommit` in `worker/runtime-core/executions/realtime/handle.ts`; Cascade's had
+  `heardCommit`). Identifiers for diagnostics go with them.
 
-The first slice should support only interviews shorter than 10 minutes, as #86 recommends: the
-execution refuses at Start a `durationMs` it cannot carry on one socket, and a `goAway` or an
-unexpected close ends the Run as a provider failure. Socket swaps come later, if longer interviews
-need them.
+The first slice should support only interviews that fit on one socket, as #86 recommends: the
+execution refuses at Start a Run whose `durationMs` plus `maximumClosingDurationMs` exceeds 10
+minutes, since the closing runs on the same socket, and a `goAway` or an unexpected close ends the
+Run as a provider failure. Socket swaps come later, if longer interviews need them.
 
 ## Framing benchmark
 
@@ -298,10 +365,11 @@ did not reach.
    to confirm.
 2. **Playback end.** Keep the object's estimate as the only signal, with the browser's report as a
    diagnostic (proposed), or let a browser report end a playback early.
-3. **Gemini's first slice.** Cap interviews below 10 minutes and end the Run on `goAway` or an
-   unexpected close (proposed, as #86 recommends), or build socket swaps straight away.
-4. **Where the benchmark lives.** The script ran from a scratch directory. Commit it (for example
-   under `scripts/`) or leave the method described here as the record.
+3. **Gemini's first slice.** Cap a Run's interview and closing together below 10 minutes and end
+   the Run on `goAway` or an unexpected close (proposed, as #86 recommends), or build socket swaps
+   straight away.
+4. **The `storedVersion` change.** Let the Start codec read version 9 too, or deploy #67 only when
+   no Run is live (see [one execution per provider protocol](#one-execution-per-provider-protocol)).
 5. **Phonic and participants' data.** On the Starter plan Phonic keeps transcripts and audio
    recordings with no deletion date; zero retention needs an Enterprise plan, and no EU residency
    is documented (#87). Keep Phonic to development until that is settled, or settle it before an
