@@ -11,6 +11,21 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
+## WebSocket speech-to-speech providers (2026-12-08)
+
+Two wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89), from Node and
+`workerd`. The [`ws-media-v1` proposal](../plans/ws-media-v1.md) draws on both.
+
+- [gemini-4-live-ws-probe-2026-12-08.md](gemini-4-live-ws-probe-2026-12-08.md): Google's
+  `gemini-4-live` `BidiGenerateContent` WebSocket, for
+  [#86](https://github.com/meaningfool/voiceflare/issues/86). Sanitized traces and go/no-go answers
+  on frame decoding, thinking level, the `finish` tool, verbatim farewells, interruption,
+  transcript order and the connection lifetime.
+- [phonic-1-1-websocket-probe-2026-12-08.md](phonic-1-1-websocket-probe-2026-12-08.md): Phonic's
+  `phonic-1.1` WebSocket, for [#87](https://github.com/meaningfool/voiceflare/issues/87). Sanitized
+  traces and go/no-go verdicts on verbatim `say`, silence gating, interruption reporting,
+  cancellation and limits.
+
 ## Testing strategy (2026-12-07)
 
 - [testing-strategy-audit-2026-12-07.md](testing-strategy-audit-2026-12-07.md): baseline audit of
@@ -57,6 +72,11 @@ named under [Sources](#sources).
 
 ## Sources
 
+- `gemini-4-live-ws-probe-2026-12-08.md` and `phonic-1-1-websocket-probe-2026-12-08.md` were
+  written in voiceflare for [#86](https://github.com/meaningfool/voiceflare/issues/86) and
+  [#87](https://github.com/meaningfool/voiceflare/issues/87) from standalone probes run against
+  `main` at `f8ae708`. They describe Google's and Phonic's services on that date, not voiceflare's
+  code. The probe scripts stay out of `main`, at commit `9a1154c`.
 - `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
   [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come

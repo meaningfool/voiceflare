@@ -5,9 +5,10 @@
 > [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built. It folds in
 > the findings of the Gemini 4 Live probe
 > ([#86](https://github.com/meaningfool/voiceflare/issues/86),
-> [research note](../research/gemini-4-live-ws-probe-2026-12-08.md)); those of the Phonic 1.1
-> probe ([#87](https://github.com/meaningfool/voiceflare/issues/87)) are still to come
-> ([provider findings](#provider-findings)). It waits on the
+> [research note](../research/gemini-4-live-ws-probe-2026-12-08.md)) and the Phonic 1.1 probe
+> ([#87](https://github.com/meaningfool/voiceflare/issues/87),
+> [research note](../research/phonic-1-1-websocket-probe-2026-12-08.md)), summed up under
+> [provider findings](#provider-findings). It waits on the
 > [maintainer's decisions](#decisions-for-the-maintainer). It feeds
 > [#67](https://github.com/meaningfool/voiceflare/issues/67) and the M2 tickets once the
 > EventPulse port-back gate opens.
@@ -108,8 +109,8 @@ One WebSocket per Run, attached once, with no reconnection, as in `cascade-media
   (`max(playhead, written at) + duration of the frame`) and sets a `PlaybackEnd` timer for the
   output's last frame (`worker/runtime-core/executions/contract/timers.ts`), as Cascade's driver
   did. Gemini sends a reply's audio about 1.1 s ahead of real time (#86), which is the lead the
-  estimate absorbs. The browser's `output.played` goes to diagnostics, to measure how far the
-  estimate drifts.
+  estimate absorbs; Phonic paces it in real time by default (#87). The browser's `output.played`
+  goes to diagnostics, to measure how far the estimate drifts.
   It never ends a wait: the Lifecycle has to end the Run even when the browser has gone
   ([invariant 6](../invariants.md)).
 - **Capture:** an `AudioWorklet` resamples the microphone to 16 kHz itself rather than relying on
@@ -134,8 +135,10 @@ Each execution declares which closed state it uses. Under `allowed` the gate sta
   made while the agent talks rather than queuing it for the next turn, and a `drop` gate gives the
   same result under the Runtime's control (#86). Gemini closes a socket that receives no input for
   about two minutes, far longer than any output holds the gate closed (the closing cap is 45 s).
-- **Phonic: `silence`.** It needs a continuous stream; #87 confirms whether zeros keep it healthy
-  with no phantom turns.
+- **Phonic: `silence`.** About 45 s of zeros, during and after the agent's speech, made no phantom
+  turn (#87). Phonic closes the socket (code `4506`) when no frame arrives for
+  `websocket_timeout_sec`, 60 s by default, so the media session sends zeros on its own if the
+  browser's frames stall.
 
 The core decides when the gate changes, through commands from Carry out, like any other I/O at the
 edge ([invariant 2](../invariants.md)). Under `not_allowed` it closes when an output starts, and it
@@ -150,20 +153,30 @@ as it stands: it never counts as a participant turn.
 
 ### Cancelling an output
 
-Gemini has no equivalent of OpenAI's `response.cancel` (#86); Phonic waits on #87. The media
-session gives every execution the same cut whatever the provider offers: once an output is
-cancelled, the session sends `output.cancelled`, discards the provider's later audio for it and
-stops counting it toward the playhead. Barge-in under `allowed`, Stop and the `finish` hand-off all
-use this. What the provider must also be told stays in its execution: Gemini cuts its reply about
-25 ms after a `clientContent` message with `turnComplete: true`, which the `finish` hand-off uses
-before the farewell, and Stop simply closes its socket (#86).
+Neither provider has an equivalent of OpenAI's `response.cancel`. The media session gives every
+execution the same cut whatever the provider offers: once an output is cancelled, the session sends
+`output.cancelled`, discards the provider's later audio for it and stops counting it toward the
+playhead. Barge-in under `allowed`, Stop and the `finish` hand-off all use this. What the provider
+must also be told stays in its execution:
+
+- **Gemini** cuts its reply about 25 ms after a `clientContent` message with `turnComplete: true`,
+  which the `finish` hand-off uses before the farewell (#86).
+- **Phonic** has nothing that stops speech at once in its default mode: `reset` cuts about 3.6 s
+  late and wipes the conversation's memory, and `unmute` cuts in 84 ms only in push-to-talk mode,
+  which hands turn-taking to the client (#87). Its `finish` hand-off needs no cut: with the tool's
+  `require_speech_before_tool_call: false` and `forbid_speech_after_tool_call: true`, a prompt
+  `tool_call_output`, then the farewell as a `say` with `interruptible: false`, the model says
+  nothing of its own around the call.
+- **Stop** closes the provider's socket for both.
 
 **The text of a cut reply is trimmed to what played.** Gemini's transcript deltas ride on its audio
 frames, and the audio arrives about a second ahead of playback, so at a cut the text received
 covers more than the participant heard: in #86's barge-in run, 2.24 s of audio had arrived but only
 about 1.2 s could have played. So the media session tells the execution how much of a cancelled
 output had played by its playhead, and the execution keeps the text that came with that audio. The
-Record's `cut: true` text then matches what was heard, to within the estimate's drift.
+Record's `cut: true` text then matches what was heard, to within the estimate's drift. Phonic's
+`interrupted_response.text` is exactly the text of the audio streamed before the cut, which its
+pacing in real time keeps close to what played (#87); the same rule covers it.
 
 ### One execution per provider protocol
 
@@ -250,6 +263,9 @@ What this says:
   counts on a mobile connection.
 - **The chunk size barely changes the CPU at real time,** but every 20 ms more in a capture chunk
   adds 20 ms before the provider hears the participant. Hence 20 ms frames from the browser.
+- **The provider's side stays base64 JSON.** Both Gemini and Phonic take and give audio as base64
+  inside JSON (#86, #87), so the object encodes each frame once toward the provider whatever the
+  browser's framing. Binary on the browser's side saves the second encode and decode.
 
 Limits: one local hop rather than Lab's binding to the Runtime, a container's CPU rather than
 Cloudflare's edge, compatibility date `2025-01-01` rather than the repository's, and memory is not
@@ -259,19 +275,20 @@ different runtime.
 
 ## Provider findings
 
-What the probes settled for this note. The Phonic column waits on #87's note.
+What the probes settled for this note.
 
-| Point                    | Gemini 4 Live (#86)                                                                                          | Phonic 1.1 (#87)      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------ | --------------------- |
-| Closed input gate        | `drop`: `NO_INTERRUPTION` already discards speech over the agent                                             | `silence`, to confirm |
-| Cancelling an output     | `clientContent` with `turnComplete: true` cuts it in about 25 ms; Stop closes the socket                     | To come               |
-| Text of a cut reply      | Arrives about 1 s ahead of playback: trim it by the playhead                                                 | To come               |
-| Output pacing            | About 1.1 s ahead of real time; `turnComplete` about 1.1 s after the last frame                              | To come               |
-| Connection limit         | Closes after about 2 minutes with no input; no `goAway` seen in 15 minutes; resumption works but once failed | To come               |
-| Binary frames in workerd | `Blob` unless `binaryType = "arraybuffer"`                                                                   | To come               |
+| Point                | Gemini 4 Live (#86)                                                                                          | Phonic 1.1 (#87)                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Closed input gate    | `drop`: `NO_INTERRUPTION` already discards speech over the agent                                             | `silence`: zeros make no phantom turn                                                                                                                                    |
+| Cancelling an output | `clientContent` with `turnComplete: true` cuts it in about 25 ms; Stop closes the socket                     | Nothing immediate in its default mode; quiet `finish` flags, then `say`; Stop closes the socket                                                                          |
+| Text of a cut reply  | Arrives about 1 s ahead of playback: trim it by the playhead                                                 | `interrupted_response.text` matches the audio streamed before the cut                                                                                                    |
+| Output pacing        | About 1.1 s ahead of real time; `turnComplete` about 1.1 s after the last frame                              | Real time: one 20 ms chunk every 20 ms, silence included between turns, so the execution forwards only the audio between `assistant_started_speaking` and the turn's end |
+| Connection limit     | Closes after about 2 minutes with no input; no `goAway` seen in 15 minutes; resumption works but once failed | Closes after `websocket_timeout_sec` (60 s) with no input; no call length limit seen                                                                                     |
+| Audio on the wire    | Binary frames of JSON with base64 audio; `Blob` in workerd unless `binaryType = "arraybuffer"`               | JSON with base64 audio                                                                                                                                                   |
 
-Still open for Gemini: the `goAway` lead time under a steady 16 kHz stream, and speech that starts
-during the agent's reply and runs past its end.
+Still open: for Gemini, the `goAway` lead time under a steady 16 kHz stream, and speech that starts
+during the agent's reply and runs past its end; for Phonic, its concurrency limit, which the probe
+did not reach.
 
 ## Decisions for the maintainer
 
@@ -285,3 +302,7 @@ during the agent's reply and runs past its end.
    unexpected close (proposed, as #86 recommends), or build socket swaps straight away.
 4. **Where the benchmark lives.** The script ran from a scratch directory. Commit it (for example
    under `scripts/`) or leave the method described here as the record.
+5. **Phonic and participants' data.** On the Starter plan Phonic keeps transcripts and audio
+   recordings with no deletion date; zero retention needs an Enterprise plan, and no EU residency
+   is documented (#87). Keep Phonic to development until that is settled, or settle it before an
+   execution is built.
