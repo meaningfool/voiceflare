@@ -144,8 +144,17 @@ default run.
 
 ## Milestone 2: Provider-led everywhere
 
-Goal: fill out the remaining provider-led execution and channel cells (Cascade voice, Realtime
-text, Cascade text) cleanly without adding runtime-led concepts.
+Goal: fill out the remaining provider-led execution and channel cells (WebSocket speech-to-speech,
+Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led concepts.
+
+0. **Shared WebSocket media (`ws-media-v1`) and Gemini 4 Live (decided in [#89](https://github.com/meaningfool/voiceflare/issues/89)).**
+   - Once the EventPulse M1 port-back gate opens and prerequisites
+     [#67](https://github.com/meaningfool/voiceflare/issues/67) and
+     [#81](https://github.com/meaningfool/voiceflare/issues/81) land, shape and build the neutral
+     full-duplex browser-to-DO media layer (`ws-media-v1`) together with `gemini-live` as its first
+     consumer, following [ws-media-v1.md](ws-media-v1.md).
+   - Cascade voice below then plugs into the same `ws-media-v1` media layer instead of rebuilding a
+     Cascade-specific media contract. Phonic 1.1 stays parked until data retention is settled.
 
 1. **Cascade with voice (rebuilt clean for provider-led).**
    - Smallest working form: one default provider per part (Soniox STT/TTS + Cerebras LLM, pulling

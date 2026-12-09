@@ -42,7 +42,8 @@ The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every
 ## Where things live
 
 - `docs/plans/`: the active plan, [m1-m2-provider-led-core.md](docs/plans/m1-m2-provider-led-core.md),
-  and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
+  the approved [`ws-media-v1` design note](docs/plans/ws-media-v1.md), and the unshaped
+  [runtime-led direction](docs/plans/runtime-led-direction.md).
 - `docs/research/`: dated, read-only research history, never a specification
   ([index](docs/research/README.md)).
 - `docs/operations/`: the procedural guides.
