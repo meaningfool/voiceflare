@@ -11,6 +11,14 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
+## Speech-to-speech providers (2026-12-08)
+
+- [phonic-1-1-websocket-probe-2026-12-08.md](phonic-1-1-websocket-probe-2026-12-08.md): a
+  wire-level probe of Phonic's `phonic-1.1` WebSocket from Node and `workerd`, for
+  [#87](https://github.com/meaningfool/voiceflare/issues/87) under
+  [#89](https://github.com/meaningfool/voiceflare/issues/89). Sanitized traces and go/no-go
+  verdicts on verbatim `say`, silence gating, interruption reporting, cancellation and limits.
+
 ## Testing strategy (2026-12-07)
 
 - [testing-strategy-audit-2026-12-07.md](testing-strategy-audit-2026-12-07.md): baseline audit of
@@ -57,6 +65,8 @@ named under [Sources](#sources).
 
 ## Sources
 
+- `phonic-1-1-websocket-probe-2026-12-08.md` was written in voiceflare for
+  [#87](https://github.com/meaningfool/voiceflare/issues/87) against `main` at `f8ae708`.
 - `testing-strategy-audit-2026-12-07.md` was written in voiceflare for
   [#32](https://github.com/meaningfool/voiceflare/issues/32) against `main` at `03e6382`.
 - The five `conversation-logic-*` notes and `conversation-state-anti-patterns-2026-12-01.md` come
