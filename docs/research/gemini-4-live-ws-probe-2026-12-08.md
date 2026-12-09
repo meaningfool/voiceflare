@@ -469,3 +469,228 @@ interview never does.
 
 The agent side of each run was saved as 24 kHz WAV for listening. The recordings are not
 committed.
+
+## Addendum (2026-12-09): transcript alignment and speech spanning a reply's end
+
+Two follow-up checks, run the next day against the same endpoint and model alias, with the same
+Node client and key header, on the free tier. They answer two questions left open above: can a cut
+reply's text be trimmed to the audio that played, and what happens to participant speech that
+starts before the end of a reply and runs past it.
+
+Method, common to both:
+
+- **Setup.** `fr-FR`, `MINIMAL` thinking, no tools, and a French interviewer prompt that asks one
+  short follow-up question after each answer. The participant's sentences are generated test
+  speech (Gemini TTS, voice `Kore`), sent as 16 kHz PCM16 in 20 ms chunks in real time, with
+  silence in between, like an open microphone.
+- **Playhead.** The probe client plays each reply from its first audio frame at real time. Its
+  playhead is the audio played so far: the time since the first frame, capped at the audio
+  received. On `interrupted` it drops the rest. Playback stalled for at most 51 ms, at the start of
+  a few replies (section A).
+- **Word times.** To know when each word is heard, a speech recognizer run locally on the received
+  reply audio (faster-whisper `small`, word timestamps) gave each word's start and end. Compared
+  with the pauses in the audio's energy, these times are good to about ±150 ms (mean absolute
+  difference 148 ms).
+- **Traces.** As above, except that in section A each `modelTurn` frame of the cut reply has its
+  own line: the audio it carries, the reply's audio so far, the client's playhead, and its
+  `outputTranscription` delta. The first frame of a reply carries 2 bytes of audio, shown as 0 ms.
+- **Budget.** These two checks sent 67 s of microphone audio. A French prompt test run the same
+  day with the same client (default `realtimeInputConfig`, `MINIMAL` and `LOW` thinking) sent
+  247 s more. Its 15 replies are used in the frame statistics of section A and are not otherwise
+  reported here.
+
+### A. Output transcript against the reply audio
+
+One run with `activityHandling: "START_OF_ACTIVITY_INTERRUPTS"`: the participant answers in 3.8 s,
+and 2.0 s into the agent's reply by the playhead says "Attendez, pardon, je voulais ajouter une
+chose sur les courses." (2.5 s). The frame statistics use all 23 replies of the day (19 complete).
+Three more cuts came from the prompt test: the server took a 1.5 s hesitation in the participant's
+answer for the end of the turn, started a reply, and was interrupted when the participant went on.
+
+How text and audio arrive:
+
+- In 22 of 23 replies, the first `modelTurn` frame carried 2 bytes of audio (one sample) and the
+  first transcript delta. That delta holds the first 1 to 3 words ("Je vois. ", "D'accord. La ",
+  "Je vois. Qu'est-ce "), which take 0.36 to 1.56 s to say (median 0.46 s). At the start of a reply
+  the text is ahead of the audio by that much.
+- After that the text comes in clumps: one delta per second of audio (720 to 1200 ms of audio
+  apart, median 1000 ms), at nearly the same audio positions in every reply (0, then about 760,
+  1760, 2760, 3760 ms), not at word boundaries. A delta holds 1 to 6 words (median 3), with 1 to 6
+  audio-only frames between deltas (median 4).
+- Measured against the audio delivered up to and including its frame, a later delta's first word
+  starts a median 0.32 s earlier, in audio already received, and its last word ends a median 0.54 s
+  later (0.10 to 0.94 s from the 10th to the 90th percentile, at most 1.10 s). The lead is not
+  steady: in one reply the last four deltas trailed their audio by 0.20 to 0.44 s.
+- The audio runs ahead of real time: a first burst of 0.2 to 1.2 s of audio, then usually 1.0 to
+  1.6 s ahead. In a few replies with a short first burst, the audio ran out briefly in the first
+  half second (playback stalls of up to 51 ms). `generationComplete` came within 50 ms of the end of the playhead in all 19 complete
+  replies: the server times the end of its turn to real-time playback.
+- At any moment, the text received is therefore ahead of what has played by a median 1.16 s of
+  audio (1.99 s at the 95th percentile), 3.6 words on average and up to 11.
+
+The barge-in run, from the end of the participant's answer to the cut:
+
+```text
+  6294  in   {"serverContent": {"inputTranscription": {"text": "Je fais les courses le samedi matin. Mais en semaine, on finit souvent par commander."}}}
+  6295  in   {"voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "5.800s"}}
+  6295  in   {"serverContent": {}}
+  6295  in   modelTurn    0 ms audio, reply    0 ms, playhead    0 ms  outputTranscription: "Je vois. "
+  6298  in   modelTurn  150 ms audio, reply  150 ms, playhead    3 ms
+  6298  in   modelTurn  120 ms audio, reply  270 ms, playhead    3 ms
+  6298  in   modelTurn  120 ms audio, reply  390 ms, playhead    3 ms
+  6360  in   modelTurn  200 ms audio, reply  590 ms, playhead   65 ms
+  6391  in   modelTurn  160 ms audio, reply  750 ms, playhead   96 ms
+  6443  in   modelTurn  320 ms audio, reply 1070 ms, playhead  147 ms  outputTranscription: "Qu'est-ce qui"
+  6457  in   modelTurn  160 ms audio, reply 1230 ms, playhead  162 ms
+  6525  in   modelTurn  160 ms audio, reply 1390 ms, playhead  229 ms
+  6685  in   modelTurn  240 ms audio, reply 1630 ms, playhead  390 ms
+  6924  in   modelTurn  120 ms audio, reply 1750 ms, playhead  629 ms
+  7045  in   modelTurn  120 ms audio, reply 1870 ms, playhead  749 ms  outputTranscription: " fait que vous vous tournez"
+  7165  in   modelTurn  200 ms audio, reply 2070 ms, playhead  870 ms
+  7364  in   modelTurn  120 ms audio, reply 2190 ms, playhead 1069 ms
+  7485  in   modelTurn  240 ms audio, reply 2430 ms, playhead 1189 ms
+  7724  in   modelTurn  120 ms audio, reply 2550 ms, playhead 1429 ms
+  7846  in   modelTurn  160 ms audio, reply 2710 ms, playhead 1551 ms
+  8003  in   modelTurn   40 ms audio, reply 2750 ms, playhead 1708 ms
+  8047  in   modelTurn  360 ms audio, reply 3110 ms, playhead 1752 ms  outputTranscription: " vers la commande"
+  8333  //   barge-in starts (playhead 2038 ms)
+  8409  in   modelTurn  280 ms audio, reply 3390 ms, playhead 2114 ms
+        in   [18 empty {} frames interleaved]
+  8514  in   {"serverContent": {"interrupted": true}}
+  8514  in   {"voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "8.040s"}}
+  8515  in   {"serverContent": {"turnComplete": true}, "usageMetadata": {"promptTokenCount": 356, "responseTokenCount": 91, "totalTokenCount": 447, "thoughtsTokenCount": 65, "…": "details omitted"}}
+        //   words in the reply audio (ms): Je 0-200, vois. 200-440, Qu'est-ce 980-1420, qui 1420-1520,
+        //   fait 1520-1720, que 1720-1940, vous 1940-2140, vous 2140-2300, tournez 2300-2760,
+        //   vers 2760-2960, la 2960-3140, com(mande) 3140-3390 (audio received ends here)
+ 11843  in   {"serverContent": {"inputTranscription": {"text": "Attendez, pardon, je voulais ajouter une chose sur les courses."}}}
+ 11847  in   [15 serverContent.modelTurn audio frames, 2.75s of 24 kHz PCM, until t=13538] outputTranscription: "Je vous en prie, allez-y, je vous écoute."
+```
+
+At the cut, `interrupted` at 8514:
+
+| Measure                                                 | Value                                                                                         |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Playhead                                                | 2219 ms                                                                                       |
+| Audio received                                          | 3390 ms                                                                                       |
+| Text received                                           | "Je vois. Qu'est-ce qui fait que vous vous tournez vers la commande" (12 words)               |
+| Words played                                            | "Je vois. Qu'est-ce qui fait que vous", with the second "vous" half said                      |
+| Deltas whose frame has fully played                     | "Je vois. Qu'est-ce qui fait que vous vous tournez": "tournez" ends 0.54 s after the playhead |
+| Each delta spread evenly over the audio to the next one | "Je vois. Qu'est-ce qui fait que vous": matches                                               |
+
+The three cuts in the prompt test, each about 0.7 to 0.8 s into the reply with about 1.05 s more
+audio received than played:
+
+| Thinking  | Playhead | Audio received | Text received               | Words played | Deltas whose frame played | Each delta spread evenly |
+| --------- | -------- | -------------- | --------------------------- | ------------ | ------------------------- | ------------------------ |
+| `MINIMAL` | 698 ms   | 1760 ms        | "Attention, nous cherchons" | "Attention," | "Attention, nous" (+1)    | "Attention, nous" (+1)   |
+| `MINIMAL` | 775 ms   | 1820 ms        | "D'accord. Quel"            | "D'accord."  | "D'accord."               | "D'accord."              |
+| `LOW`     | 803 ms   | 1850 ms        | "Hm... Je vous écoute."     | "Hm..."      | "Hm... Je" (+1)           | "Hm... Je" (+1)          |
+
+To size the error beyond four cuts, the probe simulated a cut every 50 ms of playhead through the 19
+complete replies (2,050 cuts) and compared the text each rule keeps with the words played (a word
+counts as played once half of it has):
+
+| Text kept at the cut                                                 | Same words as played | Words off (min to max) | Mean words off            | Audio off (5th to 95th percentile) |
+| -------------------------------------------------------------------- | -------------------- | ---------------------- | ------------------------- | ---------------------------------- |
+| All text received                                                    | 9%                   | 0 to +11               | 3.6                       | 0 to +1.99 s                       |
+| Deltas whose frame has fully played                                  | 37%                  | −4 to +5               | 1.0                       | −0.52 to +0.84 s                   |
+| Each delta's words spread evenly over the audio up to the next delta | 45%                  | −3 to +3               | 0.7, 95% of cuts within 2 | −0.54 to +0.41 s                   |
+
+A plus sign means the kept text says more than was heard; the audio column is how long the extra
+words take to say, or how much played audio the kept text leaves out. With word times good to
+about ±150 ms, the "same words" share is approximate.
+
+Verdict: **best effort, not exact.** Text comes one delta per second of audio, about 0.5 s ahead of
+it (up to 1.1 s, and the first delta of a reply up to 1.6 s), so trimming by the playhead at delta
+level is off by up to 5 words (−0.5 to +0.8 s), and spreading each delta over its second of audio
+keeps it within 2 words (about ±0.5 s) for 95% of cuts.
+
+### B. Participant speech spanning the end of a reply
+
+Both cases use `realtimeInputConfig: {"activityHandling": "NO_INTERRUPTION"}`. The participant gives
+the same 3.8 s answer. Near the end of the reply, once its transcript ends with "?", at least
+400 ms more audio has come and no frame has come for 300 ms, the client takes the end of its
+playhead (first reply audio plus the reply's total audio) and starts the next sentence 1 s before
+it: "Ah, et le dimanche, on mange toujours chez mes parents." (3.0 s; "Ah, et le dimanche," is its
+first 1.2 s, and "on mange" starts at 1.36 s).
+
+- (a) No gate: the microphone streams everything, the sentence included.
+- (b) A DO `drop` gate, **emulated in the probe client**, not a Durable Object: from the reply's
+  first audio frame until the client's playhead passes the end of the reply audio, microphone
+  frames are not sent at all. Then they pass again.
+
+| Case           | Sentence against the playhead's end     | Sent / dropped  | During the reply                                                                          | `ACTIVITY_START`                                                                          | `inputTranscription`                  | Next reply                                                                                                         |
+| -------------- | --------------------------------------- | --------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| (a)            | starts 0.99 s before, ends 2.01 s after | 3.0 s / 0       | no event; `generationComplete` at the playhead's end, `turnComplete` 1 ms later           | 138 ms after `turnComplete`; on the input clock 92 ms after it, 1.08 s into the sentence  | "On mange toujours chez mes parents." | "D'accord, c'est une sacrée organisation. Comment cela se passe-t-il pour vous au quotidien avec cette habitude ?" |
+| (a), first try | starts 1.84 s before, ends 1.16 s after | 3.0 s / 0       | no event; `generationComplete` 1 ms before the playhead's end                             | 160 ms after `turnComplete`; on the input clock 117 ms after it, 1.96 s into the sentence | "Toujours chez mes parents."          | "D'accord. Et comment décidez-vous de ce que vous allez manger ensemble le soir ?"                                 |
+| (b)            | starts 1.12 s before, ends 1.88 s after | 1.88 s / 1.12 s | no event; `generationComplete` 1 ms before the playhead's end; the gate opened 5 ms after | 376 ms after the gate opened, 1.46 s into the sentence                                    | "On mange toujours chez mes parents." | "D'accord. Comment s'organise ce moment avec eux au quotidien ?"                                                   |
+
+In the first try of (a), an earlier start rule (a 250 ms pause, without the 400 ms condition) fired
+on a 322 ms pause in the middle of the reply audio, so the sentence started 1.84 s before the end.
+It is kept as a second data point.
+
+Findings:
+
+- Without a gate, the server reported nothing while its reply lasted: no `voiceActivity`, no
+  `interrupted`, no transcription. It ended its turn when the reply had finished playing at real
+  time (within 2 ms of the client's playhead end), and its voice activity detection then started on
+  the speech still coming in, about 0.1 s of input audio later. What was said before that is dropped and never reported. The rest is transcribed and
+  answered as a new turn.
+- The emulated gate gave the same transcript and the same kind of reply. The server's turn ends
+  when the client's playhead does, so here the gate changes nothing the server does not already do.
+- No reply took up the dropped words ("le dimanche"): each answered the tail only.
+- Behind a drop gate, `audioOffset` counts only the audio the server received. In (b),
+  `ACTIVITY_START` says `"6.200s"` 10.7 s after the microphone started, because 4.4 s had been
+  dropped. A driver that drops frames cannot read `audioOffset` as time since the start.
+
+(a), from the end of the participant's answer:
+
+```text
+  6345  in   {"serverContent": {"inputTranscription": {"text": "Je fais les courses le samedi matin. Mais en semaine, on finit souvent par commander."}}}
+  6345  in   {"voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "5.800s"}}
+  6345  in   {"serverContent": {}}
+  6345  in   [32 serverContent.modelTurn audio frames, 6.98s of 24 kHz PCM, until t=12007] outputTranscription: "Je vois, c'est un rythme bien précis. Qu'est-ce qui vous pousse généralement à choisir de commander plutôt que de cuisiner le soir ?"
+        in   [29 empty {} frames interleaved]
+ 12317  //   end of the playhead predicted at 13325: sentence starts at 12325
+ 12337  //   participant: "Ah, et le dimanche, on mange toujours chez mes parents." (2.99 s, every frame sent)
+ 13325  in   {"serverContent": {"generationComplete": true}}
+ 13326  in   {"serverContent": {"turnComplete": true}, "usageMetadata": {"promptTokenCount": 356, "responseTokenCount": 180, "totalTokenCount": 536, "thoughtsTokenCount": 56, "…": "details omitted"}}
+ 13464  in   {"voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "12.920s"}}
+ 15317  //   participant's sentence ends
+ 16382  in   {"serverContent": {"inputTranscription": {"text": "On mange toujours chez mes parents."}}}
+ 16383  in   {"voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "15.840s"}}
+ 16383  in   {"serverContent": {}}
+ 16383  in   [31 serverContent.modelTurn audio frames, 6.52s of 24 kHz PCM, until t=21661] outputTranscription: "D'accord, c'est une sacrée organisation. Comment cela se passe-t-il pour vous au quotidien avec cette habitude ?"
+        in   [31 empty {} frames interleaved]
+ 22900  in   {"serverContent": {"generationComplete": true}}
+ 22901  in   {"serverContent": {"turnComplete": true}, "usageMetadata": {"promptTokenCount": 666, "responseTokenCount": 169, "totalTokenCount": 835, "thoughtsTokenCount": 54, "…": "details omitted"}}
+```
+
+(b), from the end of the participant's answer:
+
+```text
+  6243  in   {"serverContent": {"inputTranscription": {"text": "Je fais les courses le samedi matin. Mais en semaine, on finit souvent par commander."}}}
+  6243  in   {"voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "5.800s"}}
+  6244  in   {"serverContent": {}}
+  6244  in   [22 serverContent.modelTurn audio frames, 4.44s of 24 kHz PCM, until t=9563] outputTranscription: "Je vois. Qu'est-ce qui vous amène le plus souvent à commander vos repas en semaine ?"
+  6250  //   drop gate closed: no microphone frame is sent while the reply plays
+        in   [22 empty {} frames interleaved]
+  9549  //   end of the playhead predicted at 10565: sentence starts at 9565 (a last 120 ms frame came at 9563)
+  9570  //   participant: "Ah, et le dimanche, on mange toujours chez mes parents." (2.99 s)
+ 10683  in   {"serverContent": {"generationComplete": true}}
+ 10683  in   {"serverContent": {"turnComplete": true}, "usageMetadata": {"promptTokenCount": 356, "responseTokenCount": 117, "totalTokenCount": 473, "thoughtsTokenCount": 65, "…": "details omitted"}}
+ 10688  //   drop gate open: playhead past the end of the reply audio, 1.12 s of the sentence dropped
+ 11064  in   {"voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "6.200s"}}
+ 12550  //   participant's sentence ends: 1.88 s sent
+ 13586  in   {"serverContent": {"inputTranscription": {"text": "On mange toujours chez mes parents."}}}
+ 13586  in   {"voiceActivity": {"type": "ACTIVITY_END", "audioOffset": "8.720s"}}
+ 13586  in   {"serverContent": {}}
+ 13586  in   [21 serverContent.modelTurn audio frames, 3.75s of 24 kHz PCM, until t=16219] outputTranscription: "D'accord. Comment s'organise ce moment avec eux au quotidien ?"
+        in   [22 empty {} frames interleaved]
+ 17339  in   {"serverContent": {"generationComplete": true}}
+ 17339  in   {"serverContent": {"turnComplete": true}, "usageMetadata": {"promptTokenCount": 577, "responseTokenCount": 100, "totalTokenCount": 677, "thoughtsTokenCount": 43, "…": "details omitted"}}
+```
+
+Verdict: **a clipped partial turn, with or without the gate.** Speech before the end of the reply,
+as played at real time, is dropped without any event; only the part after it is transcribed and
+answered. Each case was seen once ((a) twice, with different timings): wire facts, not rates.
