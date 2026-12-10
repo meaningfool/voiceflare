@@ -22,7 +22,7 @@ import type { Execution } from "../executions/contract/performer.ts";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { Act } from "../run/pass.ts";
-import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
+import type { ExecutionDiagnostics, RecordedKind, RecordedPayload } from "./diagnosticCatalog.ts";
 import type { SentCommand, UnclosedFragments } from "./hostDiagnostics.ts";
 import type { RequestFailure } from "./errors.ts";
 import type { LiveEventName } from "./outward.ts";
@@ -50,17 +50,26 @@ export type StartFailure = Readonly<{
   acceptance: "accepted" | "not_accepted" | "unresolved";
 }>;
 
-/** What the Run gives its execution's part. */
-export type HostedContext<Raw> = Readonly<{
+/** An execution that declares no diagnostic kind of its own. */
+type NoOwnDiagnostics = Readonly<Record<never, never>>;
+
+/**
+ * What the Run gives its execution's part, which records the host's diagnostic kinds and those it
+ * declares itself (`Own`).
+ */
+export type HostedContext<Raw, Own extends ExecutionDiagnostics = NoOwnDiagnostics> = Readonly<{
   /** Delivers a driver message to the inbox and runs the passes it leads to. */
   deliver(raw: Raw): Effect.Effect<void>;
   /** Queues a driver message for the passes already running, as from inside a pass's commands. */
   queue(raw: Raw): void;
-  /** Records one diagnostic of a kind the catalog declares (`diagnosticCatalog.ts`). */
-  record<Kind extends DiagnosticKind>(
+  /**
+   * Records one diagnostic of a kind the catalog declares, or one the execution declares itself
+   * (`diagnosticCatalog.ts`).
+   */
+  record<Kind extends RecordedKind<Own>>(
     kind: Kind,
     at: number,
-    payload: DiagnosticPayload<Kind>,
+    payload: RecordedPayload<Own, Kind>,
   ): void;
   /** A browser event in its envelope: one of the live stream's declared events. */
   publish<Data extends object>(name: LiveEventName, at: number, data: Data): void;
@@ -103,11 +112,12 @@ type Connected = Readonly<{
 
 /**
  * How a `runtime.live_degraded` record names a failure: the degradation's kind, the
- * source it names, its error text and, for a provider's error, the provider's code.
+ * source it names (the Run controller, the provider, or an execution, by its own name, such as
+ * `realtime_execution`), its error text and, for a provider's error, the provider's code.
  */
 export type Degradation = Readonly<{
   kind: string;
-  source: "runtime_controller" | "provider" | "realtime_execution";
+  source: "runtime_controller" | "provider" | `${string}_execution`;
   errorText: string;
   code?: string;
 }>;
@@ -183,6 +193,6 @@ type ExecutionHost<Raw, Command> = Readonly<{
 }>;
 
 /** An execution's part, made for one Run from what the Run gives it. */
-export type ExecutionHosting<Raw, Command> = (
-  context: HostedContext<Raw>,
+export type ExecutionHosting<Raw, Command, Own extends ExecutionDiagnostics = NoOwnDiagnostics> = (
+  context: HostedContext<Raw, Own>,
 ) => ExecutionHost<Raw, Command>;

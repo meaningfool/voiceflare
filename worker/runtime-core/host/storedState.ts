@@ -15,6 +15,11 @@
  * I/O: decodes the rows the Durable Object's storage returns.
  */
 import { Cause, Exit, Schema } from "effect";
+import {
+  realtimeConnectionProfile,
+  wsMediaConnectionProfile,
+  wsMediaReplySchema,
+} from "../../shared/contracts/runtimeConnection.ts";
 import { runtimeUsageUnits } from "../../shared/contracts/runtimeTerminalResult.ts";
 import {
   runtimeEndReasons,
@@ -37,9 +42,11 @@ import type { RecordInput } from "../record/record.ts";
  * commit was ignored, spoken over the agent, and the Start's interruption setting (D9);
  * version 8 adds OpenAI's reply id to an output's first words and the output whose reply a usage
  * fact settles, with its output tokens (#1273); version 9 renames an output's facts, named for
- * the speaker's former name, to `agent_words` and `agent_text`.
+ * the speaker's former name, to `agent_words` and `agent_text`; version 10 makes the Start's reply
+ * a union by connection profile, `realtime-v1`'s answer or `ws-media-v1`'s formats, each naming its
+ * profile. A Run stored at an earlier version no longer decodes: it ends as `runtime_failed`.
  */
-const storedVersion = 9;
+const storedVersion = 10;
 
 /**
  * The version a stored call is written at, its own rather than `storedVersion`: a deploy that
@@ -223,9 +230,27 @@ const DiagnosticsContext = Schema.Struct({
 });
 
 /**
+ * The Start's reply, once its execution answered it, by connection profile, with the Start
+ * reply's diagnostics: OpenAI's answer to the offer for `realtime-v1`, the audio formats for
+ * `ws-media-v1`.
+ */
+const Reply = Schema.Union([
+  Schema.Struct({
+    profile: Schema.Literal(realtimeConnectionProfile),
+    sdp: Schema.String,
+    diagnostics: Schema.Json,
+  }),
+  Schema.Struct({
+    profile: Schema.Literal(wsMediaConnectionProfile),
+    ...wsMediaReplySchema.fields,
+    diagnostics: Schema.Json,
+  }),
+]);
+
+/**
  * The accepted Start, kept for the Run's life: what the outward contracts need back (the
  * exchange it answered, the delivery target, the reply), the design's
- * input and Realtime's prepared settings, both opaque JSON that their own contracts parse
+ * input and its execution's prepared settings, both opaque JSON that their own contracts parse
  * again, the Worker version that accepted it, when the platform names one, and the Start's
  * diagnostics context.
  */
@@ -245,8 +270,8 @@ const Start = Schema.Struct({
   ),
   startupExpiresAt: Schema.Number,
   createdAt: Schema.Number,
-  /** OpenAI's answer to the offer, once the call exists, with the Start reply's diagnostics. */
-  reply: Schema.NullOr(Schema.Struct({ sdp: Schema.String, diagnostics: Schema.Json })),
+  /** The Start's reply by its profile, once the execution answered it, with its diagnostics. */
+  reply: Schema.NullOr(Reply),
   workerVersion: Schema.NullOr(Schema.String),
   diagnosticsContext: DiagnosticsContext,
 });

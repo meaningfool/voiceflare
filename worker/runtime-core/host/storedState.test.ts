@@ -74,7 +74,7 @@ describe("D30 · the host's stored shapes", () => {
   it("D30 · R12 · the Lifecycle is stored as its versioned shape, its timers in D26's encoded form", () => {
     expect(JSON.parse(encodeLifecycle(lifecycle))).toEqual({
       kind: "lifecycle",
-      version: 9,
+      version: 10,
       value: {
         phase: "starting",
         readiness: { browserAudio: false, execution: false },
@@ -123,7 +123,7 @@ describe("D30 · the host's stored shapes", () => {
   });
 
   it("D30 · a stored row of another version is refused at decode, naming the version", () => {
-    const later = encodeRecordChange(change).replace('"version":9', '"version":10');
+    const later = encodeRecordChange(change).replace('"version":10', '"version":11');
     expect(() => decodeStoredRecordChange(later)).toThrow();
     expect(refusalOf("record_change", later)).toContain("version");
   });
@@ -213,5 +213,70 @@ describe("D30 · the host's stored shapes", () => {
     expect(() =>
       decodeStoredRecordChange(JSON.stringify({ ...row, value: { ...row.value, fact: unmarked } })),
     ).toThrow();
+  });
+
+  it("D30 · a stored Start keeps its reply by connection profile, Realtime's answer or WebSocket media's formats, and refuses a reply that names no profile, as version 9 stored it", () => {
+    const start: StoredStart = {
+      runId: "run-1",
+      exchangeId: "exchange-1",
+      selection: {
+        conversation: { id: "provider-led", version: 1 },
+        execution: { id: "realtime", version: 1 },
+      },
+      contract: "provider-led-input/v1",
+      input: { instructions: "<instructions>" },
+      settings: {},
+      interruption: "not_allowed",
+      deliveryTarget: null,
+      startupExpiresAt: 31_000,
+      createdAt: 1_000,
+      reply: {
+        profile: "realtime-v1",
+        sdp: "v=0 <answer>",
+        diagnostics: { sessionId: "rtc_run_1" },
+      },
+      workerVersion: null,
+      diagnosticsContext: {},
+    };
+
+    expect(decodeStoredStart(encodeStart(start))).toEqual(start);
+
+    const media: StoredStart = {
+      ...start,
+      reply: {
+        profile: "ws-media-v1",
+        formats: {
+          input: { encoding: "pcm16le", sampleRateHz: 16_000, channels: 1 },
+          output: { encoding: "pcm16le", sampleRateHz: 24_000, channels: 1 },
+        },
+        diagnostics: {},
+      },
+    };
+
+    expect(decodeStoredStart(encodeStart(media))).toEqual(media);
+
+    const stored = storedRow(encodeStart(start));
+
+    /** The stored Start with an answer to the offer as its reply, under `profile` if any. */
+    const withAnswer = (profile?: string) =>
+      JSON.stringify({
+        ...stored,
+        value: {
+          ...stored.value,
+          reply: { ...(profile === undefined ? {} : { profile }), sdp: "v=0", diagnostics: {} },
+        },
+      });
+
+    // Version 9's reply: OpenAI's answer, naming no profile.
+    expect(() => decodeStoredStart(withAnswer())).toThrow();
+    expect(refusalOf("start", withAnswer())).toContain("profile");
+
+    // A profile's reply with another profile's content.
+    expect(() => decodeStoredStart(withAnswer("ws-media-v1"))).toThrow();
+    expect(decodeStoredStart(withAnswer("realtime-v1")).reply).toEqual({
+      profile: "realtime-v1",
+      sdp: "v=0",
+      diagnostics: {},
+    });
   });
 });

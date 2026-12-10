@@ -23,7 +23,9 @@ import { createFakeRealtimeSideConnection } from "../../providers/openaiRealtime
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import type { LabMethods } from "../../shared/contracts/lab.ts";
 import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
+import { declareRuntime } from "./declaration.ts";
 import { hostLayer } from "./hostLayer.ts";
+import { hostedRealtimeOn } from "./realtimeHost.ts";
 import type { HostEnvironment } from "./services.ts";
 
 /** The composition's environment: Runtime's, Lab's binding, and the test process's `PROVIDER`. */
@@ -142,8 +144,11 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
     return hostLayer(
       ctx,
       lab === undefined ? env : { ...env, LAB_CALLBACK_WORKER: reportingResults(lab, bound, ctx) },
-      fullRuntime,
-      { driver: driverFor(bound, ctx.id.name ?? "") },
+      declareRuntime({
+        "provider-led": [
+          hostedRealtimeOn({ standIn: false, driver: driverFor(bound, ctx.id.name ?? "") }),
+        ],
+      }),
     );
   }
 

@@ -20,10 +20,16 @@ const time = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const identity = Schema.Struct({ id: Schema.String, version: Schema.Int });
 const optionalText = Schema.optional(Schema.String);
 
-/** Where a failure came from, as `runtime.live_degraded` names it. */
-const degradationSource = Schema.Literals(["runtime_controller", "provider", "realtime_execution"]);
+/**
+ * Where a failure came from, as `runtime.live_degraded` names it: the Run controller, the
+ * provider, or an execution, by its own name, such as `realtime_execution`.
+ */
+const degradationSource = Schema.Union([
+  Schema.Literals(["runtime_controller", "provider"]),
+  Schema.TemplateLiteral([Schema.String, "_execution"]),
+]);
 
-/** One message of OpenAI's whose fragments arrived but which never closed. */
+/** One provider message whose fragments arrived but which never closed, such as OpenAI's. */
 const unclosedFragments = Schema.Struct({
   providerEventType: Schema.String,
   itemId: optionalText,
@@ -32,7 +38,7 @@ const unclosedFragments = Schema.Struct({
   fragmentCount: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
-/** The fragments of one OpenAI message the Run never saw close, as the Realtime host keeps them. */
+/** The fragments of one provider message the Run never saw close, as the execution's part keeps them. */
 export type UnclosedFragments = typeof unclosedFragments.Type;
 
 /** What one pass filed in the Record, by kind, with the id it names when it names one. */

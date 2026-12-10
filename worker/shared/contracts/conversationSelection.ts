@@ -91,6 +91,15 @@ export const conversationCatalogSchema = Schema.Struct({
 export type ConversationCatalog = typeof conversationCatalogSchema.Type;
 
 /**
+ * A provider key's name, such as `OPENAI_API_KEY`: the credential an execution's provider needs,
+ * as Runtime's stack binds it and its catalog names it.
+ */
+export type ProviderKeyName = `${string}_API_KEY`;
+
+/** Provider keys as text, by name; an unset one is absent. */
+export type ProviderKeys = Readonly<{ [Name in ProviderKeyName]?: string | undefined }>;
+
+/**
  * The refusal of a combination that cannot start because Runtime lacks credentials its providers
  * need: `missing_credentials:` followed by their names, comma-separated, such as
  * `missing_credentials:SONIOX_API_KEY`.

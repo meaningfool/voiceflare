@@ -78,7 +78,12 @@ import type { RecordFact, RecordInput } from "../record/record.ts";
 import { resumeAfterRestart } from "../run/start.ts";
 import { RunAlarm } from "./alarm.ts";
 import { HostBackground } from "./background.ts";
-import type { DiagnosticKind, DiagnosticPayload } from "./diagnosticCatalog.ts";
+import {
+  versionOf,
+  type DiagnosticKind,
+  type DiagnosticPayload,
+  type ExecutionDiagnostics,
+} from "./diagnosticCatalog.ts";
 import type { FiledEntry } from "./hostDiagnostics.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { deliverResult, deliverSnapshot, type AttemptOutcome } from "./delivery.ts";
@@ -401,7 +406,10 @@ const runFailed = () => new RequestConflict({ code: "runtime_controller_run_fail
 export class HostedRuns extends Context.Service<
   HostedRuns,
   Readonly<{
-    on<Raw, Command>(hosting: ExecutionHosting<Raw, Command>): Effect.Effect<HostedRun>;
+    on<Raw, Command, Own extends ExecutionDiagnostics>(
+      hosting: ExecutionHosting<Raw, Command, Own>,
+      diagnostics: Own,
+    ): Effect.Effect<HostedRun>;
   }>
 >()("runtime-core/host/HostedRuns") {
   static readonly make = Effect.gen(function* () {
@@ -416,16 +424,17 @@ export class HostedRuns extends Context.Service<
       credentials: yield* HostCredentials,
     };
 
-    return HostedRuns.of({ on: (hosting) => runOn(services, hosting) });
+    return HostedRuns.of({ on: (hosting, diagnostics) => runOn(services, hosting, diagnostics) });
   });
 
   static readonly layer = Layer.effect(HostedRuns, HostedRuns.make);
 }
 
-/** One Run on the execution `hosting` serves. */
-function runOn<Raw, Command>(
+/** One Run on the execution `hosting` serves, which records its own diagnostic kinds (`own`). */
+function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
   services: HostedServices,
-  hosting: ExecutionHosting<Raw, Command>,
+  hosting: ExecutionHosting<Raw, Command, Own>,
+  own: Own,
 ): Effect.Effect<HostedRun> {
   return Effect.gen(function* () {
     const { ctx, store, alarm, background, diagnosticLog, catalog, delivery, credentials } =
@@ -483,17 +492,26 @@ function runOn<Raw, Command>(
     /** Whom the records belong to: the Run, else a Start that failed before creating it. */
     const owner = (): RecordOwner | null => (start === null ? refused : { runId: start.runId });
 
-    // The Run's durable log keeps the payload as the catalog declares it, written with the Run's
-    // next state write. Nothing else sees it: the event stream carries live events only. A failed
-    // Run whose Start no longer decodes still owns its records, its failure's first.
+    // The Run's durable log keeps the payload as the catalog, or the execution for its own kinds,
+    // declares it, written with the Run's next state write. Nothing else sees it: the event stream
+    // carries live events only. A failed Run whose Start no longer decodes still owns its records,
+    // its failure's first.
+    const recordAny = <Payload>(kind: string, observedAt: number, payload: Payload) => {
+      if (owner() === null && failed === null) return;
+
+      diagnosticLog.record({
+        at: observedAt,
+        kind,
+        version: versionOf(kind, own),
+        payload: keptPayloadJson(payload),
+      });
+    };
+
     const record = <Kind extends DiagnosticKind>(
       kind: Kind,
       observedAt: number,
       payload: DiagnosticPayload<Kind>,
-    ) => {
-      if (owner() === null && failed === null) return;
-      diagnosticLog.record({ at: observedAt, kind, payload: keptPayloadJson(payload) });
-    };
+    ) => recordAny(kind, observedAt, payload);
 
     const publish = <Data extends object>(name: LiveEventName, at: number, data: Data) => {
       const envelope: BrowserEventEnvelope = {
@@ -532,12 +550,13 @@ function runOn<Raw, Command>(
     const startup = (observation: StartupObservation) =>
       Effect.sync(() => record("runtime.startup", observation.at, observation));
 
-    const context: HostedContext<Raw> = {
+    const context: HostedContext<Raw, Own> = {
       deliver,
       queue: (raw) => {
         pending.push(raw);
       },
-      record,
+      // The host's kinds and the execution's own, each as its declaration types it.
+      record: recordAny,
       publish,
       publishAfterPass: (name, at, data) => {
         if (held === null) publish(name, at, data);

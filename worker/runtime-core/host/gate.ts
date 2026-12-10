@@ -7,44 +7,24 @@
  *
  * - `noTools`: no tools and no tool choice; the instructions are unchanged.
  *
- * The option is applied at the provider's edge: the Run
- * and its execution see a provider that offers no tools, as the provider would.
+ * Each execution applies the option at its own provider's edge, as Realtime's part does
+ * (`realtimeGate.ts`): the Run and its execution see a provider that offers no tools, as the
+ * provider would.
  *
  * Piece: host
  * Implements: none
- * I/O: the Realtime side connection's messages.
+ * I/O: none; each execution's edge applies the options.
  */
 import { Layer } from "effect";
 import {
   gateTestOptionsRecord,
   type GateTestOptions,
 } from "../../shared/contracts/gateTestOptions.ts";
-import type { ClientEvent } from "../executions/realtime/messages.ts";
-import { HostGate, type GateSession, type RealtimeGate } from "./services.ts";
+import { HostGate, type GateSession } from "./services.ts";
 
 /** The host's Gate under these options, which every Run applies. */
 export function gateLayer(options: GateTestOptions): Layer.Layer<HostGate> {
-  const session: GateSession = {
-    record: gateTestOptionsRecord(options),
-    realtime: () => realtimeGate(options),
-  };
+  const session: GateSession = { record: gateTestOptionsRecord(options), options };
 
   return Layer.succeed(HostGate, () => session);
-}
-
-/** Realtime under a Run's options. */
-function realtimeGate(options: GateTestOptions): RealtimeGate {
-  const outgoingSession = (event: Extract<ClientEvent, { type: "session.update" }>) => {
-    if (!options.noTools) return event;
-    const { tool_choice: _choice, ...withoutChoice } = event.session;
-    const tools = event.session.tools !== undefined ? { tools: [] } : {};
-
-    return { ...event, session: { ...withoutChoice, ...tools } };
-  };
-
-  return {
-    callSession: (session) =>
-      options.noTools ? { ...session, tools: [], toolChoice: null } : session,
-    outgoing: (event) => (event.type === "session.update" ? outgoingSession(event) : event),
-  };
 }

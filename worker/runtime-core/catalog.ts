@@ -15,14 +15,13 @@ import { strictProblems } from "./designs/api/strict.ts";
 import type { Execution } from "./executions/contract/performer.ts";
 import { startRun, type Started } from "./run/start.ts";
 
-type ExecutionName = "realtime";
-
 /** A design's input as Start carries it: JSON, in the Start contract. */
 export type DesignInput = RuntimeStartExecution["agentInput"];
 
 type CatalogEntry = Readonly<{
   contract: string;
-  executions: readonly ExecutionName[];
+  /** The executions the design runs on, each by the name its execution carries (`Execution`). */
+  executions: readonly string[];
   start<Raw, Command>(
     execution: Execution<Raw, Command>,
     input: DesignInput,
@@ -32,7 +31,7 @@ type CatalogEntry = Readonly<{
 
 function entry<State, Input, Timer>(
   design: Design<State, Input, Timer>,
-  executions: readonly ExecutionName[],
+  executions: readonly string[],
 ): CatalogEntry {
   return {
     contract: design.input.version,
@@ -41,6 +40,10 @@ function entry<State, Input, Timer>(
   };
 }
 
+/**
+ * Each design with the executions it runs on: the executions the catalog knows are those its
+ * entries name, and a new execution is listed here, by name, beside the designs it runs.
+ */
 const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime"])];
 
 /** The designs by input contract, for the check that starts nothing. */

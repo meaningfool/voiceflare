@@ -1,9 +1,11 @@
 /**
  * The host's one Run, on the execution its Start chose among those the Runtime's entry plugs in
  * (`declaration.ts`): a Start runs on the execution that accepts its connection profile, such as
- * Realtime's `realtime-v1` (`realtimeHost.ts`), and on Realtime when none does, which refuses it
- * with `connection_profile_unavailable`; a Run found in storage runs on the execution its stored Start
- * names. The Run itself is the same for every execution (`hostedRun.ts`). Before any Run,
+ * Realtime's `realtime-v1` (`realtimeHost.ts`), and on the first execution the entry declares
+ * when none does, whose part refuses it with `connection_profile_unavailable`; a Run found in
+ * storage runs on the execution its stored Start names, and one whose Start no longer decodes on
+ * the execution that stores a call before its Start is decoded, which releases that call. The Run
+ * itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query
  * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
@@ -84,19 +86,23 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     const diagnosticLog = yield* RunDiagnosticLog;
     const background = yield* HostBackground;
 
-    const hostings = yield* Effect.forEach(yield* HostExecutions, ({ selection, hosting }) =>
-      Effect.map(hosting, (runOn) => ({ selection, runOn })),
+    const hostings = yield* Effect.forEach(
+      yield* HostExecutions,
+      ({ selection, storesCalls, hosting }) =>
+        Effect.map(hosting, (runOn) => ({ selection, storesCalls, runOn })),
     );
-
-    const fallback = hostings.find(({ selection }) => selection.id === "realtime") ?? hostings[0];
 
     /**
      * A Run on the execution found, by its Start's profile or its stored Start's execution; when
-     * none is, on Realtime, or the first execution where Realtime is not plugged in, whose part
-     * refuses a Start it does not accept.
+     * none is, on the first execution the Runtime's entry declares, whose part refuses a Start it
+     * does not accept.
      */
-    const hostedOn = (found: (selection: ExecutionSelection) => boolean) => {
-      const hosting = hostings.find(({ selection }) => found(selection)) ?? fallback;
+    const hostedOn = (
+      found: (
+        execution: Readonly<{ selection: ExecutionSelection; storesCalls: boolean }>,
+      ) => boolean,
+    ) => {
+      const hosting = hostings.find(found) ?? hostings[0];
 
       return hosting === undefined
         ? Effect.die("a Runtime plugs at least one execution into its host")
@@ -126,10 +132,13 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         const loaded = store.load();
 
         if (loaded.kind === "empty") return;
-        // Only Realtime stores a call before its Start is decoded, so a Run whose Start no
-        // longer decodes is released as Realtime would release it.
-        const stored = loaded.start?.selection.execution.id ?? "realtime";
-        const run = yield* hostedOn(({ id }) => id === stored);
+        const stored = loaded.start?.selection.execution.id;
+
+        // A Run whose Start no longer decodes is released by the execution that stores a call
+        // before its Start is decoded: only that call can still name what to hang up.
+        const run = yield* hostedOn(({ selection, storesCalls }) =>
+          stored === undefined ? storesCalls : selection.id === stored,
+        );
         hosted = run;
         yield* run.restore(loaded);
       }),
@@ -137,8 +146,8 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         Effect.gen(function* () {
           if (hosted !== null) return yield* hosted.start(request);
 
-          const run = yield* hostedOn(({ connections }) =>
-            connections.some(({ profile }) => profile === request.profile),
+          const run = yield* hostedOn(({ selection }) =>
+            selection.connections.some(({ profile }) => profile === request.profile),
           );
 
           hosted = run;

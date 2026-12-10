@@ -34,6 +34,29 @@ export type RuntimeConnectionExchange = typeof runtimeConnectionExchangeSchema.T
 export const realtimeConnectionProfile = "realtime-v1";
 
 /**
+ * The WebSocket media profile (`docs/plans/ws-media-v1.md`): the browser's audio goes to and
+ * from the Run over one WebSocket, as raw PCM, in the formats the Start's reply gives it.
+ */
+export const wsMediaConnectionProfile = "ws-media-v1";
+
+const positive = Schema.Int.check(Schema.isGreaterThan(0));
+
+/** One direction's audio on a `ws-media-v1` attachment: raw 16-bit little-endian PCM. */
+const pcm16Format = Schema.Struct({
+  encoding: Schema.Literal("pcm16le"),
+  sampleRateHz: positive,
+  channels: positive,
+});
+
+/**
+ * A `ws-media-v1` Start's reply: the formats of the audio the browser sends (`input`) and of the
+ * audio it plays (`output`).
+ */
+export const wsMediaReplySchema = Schema.Struct({
+  formats: Schema.Struct({ input: pcm16Format, output: pcm16Format }),
+});
+
+/**
  * A connection profile's setup. A registry entry declares one for each profile it accepts;
  * the setup alone decodes and fingerprints that profile's native connection input.
  */

@@ -1,19 +1,23 @@
 /**
  * The host's platform services: the Durable Object it runs in, its environment, the catalog it
- * starts designs from, the delivery transport for the Start's readiness callback, Realtime's
- * provider credential and the voice Gate's edges. Bindings and storage are read only through these
- * services, so a test replaces a Layer, never a constructor argument. An execution plugged into the
- * host brings its own services with it (`declaration.ts`).
+ * starts designs from, the delivery transport for the Start's readiness callback, the provider
+ * credentials its executions declare and the voice Gate's options. Bindings and storage are read
+ * only through these services, so a test replaces a Layer, never a constructor argument. An
+ * execution plugged into the host brings its own services with it, its drivers among them
+ * (`declaration.ts`), and applies the Gate's options at its own providers' edges.
  *
  * Piece: host
  * Implements: D11
  * I/O: the Durable Object's state and environment, and the host's delivery transport.
  */
 import { Context, Effect, Layer } from "effect";
-import type { PreparedModelSession } from "../../providers/openaiRealtime/preparedModelSession.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import { createRuntimeHostDelivery, type ApplicationBindings } from "../../runtimeHostDelivery.ts";
-import type { gateTestOptionsRecord } from "../../shared/contracts/gateTestOptions.ts";
+import type { ProviderKeys } from "../../shared/contracts/conversationSelection.ts";
+import type {
+  GateTestOptions,
+  gateTestOptionsRecord,
+} from "../../shared/contracts/gateTestOptions.ts";
 import {
   catalogOffers,
   startFromCatalog,
@@ -22,13 +26,16 @@ import {
   type Offer,
 } from "../catalog.ts";
 import type { Execution } from "../executions/contract/performer.ts";
-import type { ClientEvent } from "../executions/realtime/messages.ts";
+import type { HostCredentialValues } from "./selections.ts";
 
-/** What the host reads of its Worker's environment. */
+/**
+ * What the host reads of its Worker's environment: the providers' keys as text, once Runtime's
+ * Run controller read them (`worker/runtimeHost.ts`), of which the host reads those its executions
+ * declare (`HostCredentials`).
+ */
 export type HostEnvironment = ApplicationBindings &
+  ProviderKeys &
   Readonly<{
-    /** OpenAI's key as text, once Runtime's Run controller read it (`worker/runtimeHost.ts`). */
-    OPENAI_API_KEY?: string | undefined;
     PROVIDER_HANGUP_TIMEOUT_MS?: string;
     /** The Worker's version, as Runtime's entry reads it from its version metadata binding. */
     VERSION_METADATA?: Readonly<{ id?: string }>;
@@ -97,51 +104,55 @@ export class HostDelivery extends Context.Service<HostDelivery, RuntimeDelivery>
   );
 }
 
-/** The OpenAI key Realtime needs, and the hang-up timeout setting, from the environment. */
+/**
+ * The provider credentials the host's executions declare, each by name, as the environment holds
+ * them (an unset or empty one is absent), and the hang-up timeout setting and the Worker's version,
+ * from the environment.
+ */
 export class HostCredentials extends Context.Service<
   HostCredentials,
-  Readonly<{ openAiKey: string | null; hangupTimeoutMs: number; workerVersion: string | null }>
+  Readonly<{
+    /** The declared credential of this name, or null when the Runtime does not hold it. */
+    credential(name: string): string | null;
+    hangupTimeoutMs: number;
+    workerVersion: string | null;
+  }>
 >()("runtime-core/host/HostCredentials") {
-  static readonly layer = Layer.effect(
-    HostCredentials,
-    Effect.gen(function* () {
-      const { env } = yield* HostPlatform;
-      const configured = Number(env.PROVIDER_HANGUP_TIMEOUT_MS ?? "");
+  /** The credentials of these names, as the executions a Runtime declares name them. */
+  static reading(names: readonly string[]): Layer.Layer<HostCredentials, never, HostPlatform> {
+    return Layer.effect(
+      HostCredentials,
+      Effect.gen(function* () {
+        const { env } = yield* HostPlatform;
+        const configured = Number(env.PROVIDER_HANGUP_TIMEOUT_MS ?? "");
 
-      return {
-        openAiKey:
-          typeof env.OPENAI_API_KEY === "string" && env.OPENAI_API_KEY.length > 0
-            ? env.OPENAI_API_KEY
-            : null,
-        // The default hang-up timeout.
-        hangupTimeoutMs:
-          Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 8_000,
-        workerVersion: env.VERSION_METADATA?.id ?? null,
-      };
-    }),
-  );
+        const held: HostCredentialValues = Object.fromEntries(
+          Object.entries(env).filter(
+            (entry): entry is [string, string] =>
+              names.includes(entry[0]) && typeof entry[1] === "string" && entry[1].length > 0,
+          ),
+        );
+
+        return {
+          credential: (name) => held[name] ?? null,
+          // The default hang-up timeout.
+          hangupTimeoutMs:
+            Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 8_000,
+          workerVersion: env.VERSION_METADATA?.id ?? null,
+        };
+      }),
+    );
+  }
 }
 
-/** What the Realtime edge does with each client message under a Run's Gate options. */
-export type RealtimeGate = Readonly<{
-  /** The session the call is created with. */
-  callSession(session: PreparedModelSession): PreparedModelSession;
-  /** A client event as OpenAI gets it. */
-  outgoing(event: ClientEvent): ClientEvent;
-}>;
-
-/** No Gate options: every Realtime message passes as it is. */
-export const openRealtime: RealtimeGate = {
-  callSession: (session) => session,
-  outgoing: (event) => event,
-};
-
-/** The Gate's options one Run applies at its providers' edges. */
+/**
+ * The Gate's options one Run applies: each execution applies them at its own providers' edges,
+ * as its provider would behave under them.
+ */
 export type GateSession = Readonly<{
   /** The `gate.test_options` record the Run keeps once, as it starts. */
   record: ReturnType<typeof gateTestOptionsRecord>;
-  /** Realtime's edge under the options, made for one call. */
-  realtime(): RealtimeGate;
+  options: GateTestOptions;
 }>;
 
 /**

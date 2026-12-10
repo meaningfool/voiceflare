@@ -14,6 +14,7 @@
     "worker/shared/contracts/resultWarnings.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/providerLedInput.ts",
+    "worker/shared/contracts/runtimeConnection.ts",
     "worker/shared/contracts/runtimeTerminalResult.ts",
     "worker/shared/contracts/runtimeEnding.ts",
     "worker/shared/structs.ts",

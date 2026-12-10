@@ -5,13 +5,18 @@
  * accept, fails type-checking (`DiagnosticPayload`). A payload holds no participant's words and
  * no prompt text.
  *
- * The catalog lists every kind with its version and what one record says. The host declares the
- * payload schemas of the kinds it records itself (`hostDiagnostics.ts`), from the design's own
- * declarations where it has one; an execution declares its own kinds' payloads
- * (`worker/providers/openaiRealtime/diagnostics.ts`), and so does the voice Gate
- * (`worker/shared/contracts/gateTestOptions.ts`). The catalog takes their types alone, so a
- * Runtime build holds no code of an execution it does not offer, nor a local build's options. A
- * compile-time proof keeps the list and the payloads naming the same kinds.
+ * The catalog lists every kind the host records with its version and what one record says. The
+ * host declares the payload schemas of the kinds it records itself (`hostDiagnostics.ts`), from
+ * the design's own declarations where it has one, and so does the voice Gate
+ * (`worker/shared/contracts/gateTestOptions.ts`), whose schemas the catalog takes by type alone, so
+ * a Runtime build holds no code of a local build's options. A compile-time proof keeps the list
+ * and the payloads naming the same kinds.
+ *
+ * An execution declares its own kinds, each with its version, what one record says and its
+ * payload's schema (`ExecutionDiagnostics`), beside its part of the host, as Realtime's does
+ * (`realtimeHost.ts`). Its part records those and the host's kinds, and no other execution's: the
+ * catalog imports no execution, so a Runtime build holds no code of an execution it does not
+ * offer.
  *
  * Every kind is at version 2: the log of #1271 wrote each record at version 1, whatever its kind,
  * so a reader tells the two apart while both are kept. A kind whose payload changes takes the
@@ -21,7 +26,7 @@
  * Implements: D15
  * I/O: none; the declarations of what the diagnostic log writes (`diagnosticLog.ts`).
  */
-import type { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
+import type { Schema } from "effect";
 import { closingAssessmentType } from "../../shared/contracts/conversationRecords.ts";
 import type { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
 import type { hostDiagnostics } from "./hostDiagnostics.ts";
@@ -35,12 +40,10 @@ function declared(about: string): DiagnosticDeclaration {
 }
 
 /**
- * Every kind's payload schema, by type alone: the host's, each execution's and the voice Gate's,
+ * Every kind's payload schema the host records, by type alone: the host's and the voice Gate's,
  * which only a local build applies.
  */
-type DiagnosticSchemas = typeof hostDiagnostics &
-  typeof gateTestOptionsDiagnostics &
-  Omit<typeof realtimeDiagnostics, "gate.test_options">;
+type DiagnosticSchemas = typeof hostDiagnostics & typeof gateTestOptionsDiagnostics;
 
 /** Every kind a Run's diagnostic log holds. */
 const diagnosticCatalog = {
@@ -84,10 +87,6 @@ const diagnosticCatalog = {
   [closingAssessmentType]: declared(
     "The conversation's assessment of its closing, once the result froze.",
   ),
-  "realtime.provider_event_observed": declared(
-    "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
-  ),
-  "realtime.close_finished": declared("The OpenAI call's hang-up answered."),
 } satisfies Readonly<Record<string, DiagnosticDeclaration>>;
 
 /** A kind the catalog declares. */
@@ -101,7 +100,48 @@ void (true satisfies Same<DiagnosticKind, keyof DiagnosticSchemas>);
 /** The payload a record of `Kind` carries, as its schema accepts it. */
 export type DiagnosticPayload<Kind extends DiagnosticKind> = DiagnosticSchemas[Kind]["Type"];
 
-/** The version of `kind` the log writes. */
-export function versionOf(kind: DiagnosticKind): number {
-  return diagnosticCatalog[kind].version;
+/** One kind an execution declares: its version, what one record says, and its payload's schema. */
+type ExecutionDiagnostic = DiagnosticDeclaration & Readonly<{ payload: Schema.Top }>;
+
+/**
+ * An execution's own kinds, by name, which its part of the host records beside the host's
+ * (`declaration.ts`). Its kinds are its own: they name none the catalog declares.
+ */
+export type ExecutionDiagnostics = Readonly<Record<string, ExecutionDiagnostic>>;
+
+/** An execution's kind at the catalog's first version, with its payload's schema. */
+export function executionDiagnostic<Payload extends Schema.Top>(
+  about: string,
+  payload: Payload,
+): DiagnosticDeclaration & Readonly<{ payload: Payload }> {
+  return { ...declared(about), payload };
+}
+
+/** A kind an execution's part records: one the catalog declares, or one of its own. */
+export type RecordedKind<Own extends ExecutionDiagnostics> = DiagnosticKind | (keyof Own & string);
+
+/** The payload a record of `Kind` carries, as the catalog or the execution's own schema accepts it. */
+export type RecordedPayload<
+  Own extends ExecutionDiagnostics,
+  Kind extends RecordedKind<Own>,
+> = Kind extends DiagnosticKind
+  ? DiagnosticPayload<Kind>
+  : Kind extends keyof Own
+    ? Own[Kind]["payload"]["Type"]
+    : never;
+
+const catalogVersions: ReadonlyMap<string, number> = new Map(
+  Object.entries(diagnosticCatalog).map(([kind, { version }]) => [kind, version]),
+);
+
+/**
+ * The version of `kind` the log writes: the catalog's, else the execution's own declaration's
+ * (`own`). The compiler admits only a declared kind; any other is a defect.
+ */
+export function versionOf(kind: string, own: ExecutionDiagnostics = {}): number {
+  const version = catalogVersions.get(kind) ?? own[kind]?.version;
+
+  if (version === undefined) throw new Error(`undeclared diagnostic kind ${kind}`);
+
+  return version;
 }

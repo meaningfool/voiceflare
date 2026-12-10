@@ -6,7 +6,7 @@
  * its answers, its state and its diagnostic log.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
@@ -22,7 +22,7 @@ import { hostLayer, openHost, type OpenHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import type { RunControllerMethods } from "./operations.ts";
 import { hostedRealtimeOn } from "./realtimeHost.ts";
-import { HostDelivery } from "./services.ts";
+import { HostDelivery, type HostEnvironment } from "./services.ts";
 
 const runId = "run-1";
 
@@ -61,11 +61,15 @@ function sideConnection() {
   return { connect: async () => providerSuccess(socket), listening };
 }
 
+/** What a test may change of the host: its environment's provider keys, and Realtime's stand-in. */
+type HostOptions = Readonly<{ keys?: HostEnvironment; standIn?: boolean }>;
+
 /**
  * A host with its Run started: OpenAI accepts the call and its side connection opens. The
- * application stores every delivery unless a test gives another.
+ * application stores every delivery unless a test gives another, and the environment holds
+ * OpenAI's key unless a test gives other keys.
  */
-const startedHost = (delivery: RuntimeDelivery = storingDelivery()) =>
+const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: HostOptions = {}) =>
   Effect.gen(function* () {
     const side = sideConnection();
 
@@ -85,10 +89,11 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery()) =>
     const host = yield* openHost(
       hostLayer(
         memoryHostState(),
-        { OPENAI_API_KEY: "test-key" },
-        declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] }),
+        options.keys ?? { OPENAI_API_KEY: "test-key" },
+        declareRuntime({
+          "provider-led": [hostedRealtimeOn({ standIn: options.standIn ?? false, driver })],
+        }),
         {
-          driver,
           delivery: Layer.succeed(HostDelivery, delivery),
           diagnosticLog: RunDiagnosticLog.readable,
         },
@@ -291,6 +296,33 @@ describe("D12 · the host's operations decode their requests", () => {
           404,
           { error: "not_found" },
         ]);
+      }),
+  );
+
+  it.effect(
+    "a Start reads the provider key its execution declares, by name: without it, empty, or with only another provider's key, it is refused as missing that key; on stand-ins it needs none",
+    () =>
+      Effect.gen(function* () {
+        /** The Start's refusal on a host with these keys, or none when it was accepted. */
+        const refusalWith = (options: HostOptions) =>
+          Effect.map(startedHost(storingDelivery(), options), ({ started }) =>
+            Result.isFailure(started) ? { ...started.failure } : null,
+          );
+
+        // Refused before any Run: OpenAI's key, by its name, is what the Runtime lacks.
+        const missing = {
+          status: 503,
+          error: "missing_credentials:OPENAI_API_KEY",
+          acceptance: "not_accepted",
+        };
+
+        expect(yield* refusalWith({ keys: {} })).toMatchObject(missing);
+        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "" } })).toMatchObject(missing);
+        expect(yield* refusalWith({ keys: { SONIOX_API_KEY: "<other key>" } })).toMatchObject(
+          missing,
+        );
+        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "test-key" } })).toBeNull();
+        expect(yield* refusalWith({ keys: {}, standIn: true })).toBeNull();
       }),
   );
 });

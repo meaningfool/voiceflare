@@ -7,8 +7,9 @@
  *
  * - **The table.** `diagnostic_log` holds one row per record, in the order recorded: its
  *   sequence as the key, its time, its kind, its version and its payload JSON, with no secondary
- *   index. Each kind and its version come from the closed catalog (`diagnosticCatalog.ts`); rows
- *   the log of #1271 wrote, before the catalog, have version 1.
+ *   index. Each kind and its version come from the closed catalog, or from the Run's execution's
+ *   own declarations (`diagnosticCatalog.ts`); rows the log of #1271 wrote, before the catalog,
+ *   have version 1.
  * - **Writing together.** Records wait in memory. The host writes them in the same synchronous
  *   step as a Run state write, so Cloudflare's single wait for durable storage covers both;
  *   without one, at most 2 seconds after the first waiting record, and at the end of the Run. A
@@ -32,7 +33,7 @@
  * I/O: the Durable Object's SQLite storage, and a 2-second timer for the waiting records.
  */
 import { Context, Effect, Layer, Schema } from "effect";
-import { versionOf, type DiagnosticKind } from "./diagnosticCatalog.ts";
+import type { DiagnosticKind } from "./diagnosticCatalog.ts";
 import { diagnosticPageRows, type DiagnosticRow } from "./diagnosticPage.ts";
 import { HostPlatform } from "./services.ts";
 
@@ -51,8 +52,11 @@ const expiryRetryMs = 60 * 60 * 1_000;
 /** The Run's summary, which keeps the log's last row past the ceiling. */
 const summaryKind: DiagnosticKind = "run.summary";
 
-/** One record as the log keeps it: a declared kind, and its payload's JSON. */
-type LoggedRecord = Readonly<{ at: number; kind: DiagnosticKind; payload: string }>;
+/**
+ * One record as the log keeps it: a kind the catalog or the Run's execution declares, at its
+ * declared version, and its payload's JSON.
+ */
+type LoggedRecord = Readonly<{ at: number; kind: string; version: number; payload: string }>;
 
 /** What the log did for the Run in this life of its object, for the Run's summary. */
 type LogTally = Readonly<{
@@ -213,12 +217,12 @@ const openLog = Effect.gen(function* () {
         storage.transactionSync(() => {
           if (!created) sql.exec(createLog);
 
-          for (const { at, kind, payload } of batch)
+          for (const { at, kind, version, payload } of batch)
             sql.exec(
               "INSERT INTO diagnostic_log (at, kind, version, payload) VALUES (?, ?, ?, ?)",
               at,
               kind,
-              versionOf(kind),
+              version,
               payload,
             );
         }),

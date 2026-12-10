@@ -12,6 +12,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import { conversationCatalogSchema } from "./conversationSelection.ts";
+import { wsMediaReplySchema } from "./runtimeConnection.ts";
 import { runtimeTerminalResultSchema } from "./runtimeTerminalResult.ts";
 
 /** Read strictly: a field the contract does not name fails the answer, or the body Lab reads. */
@@ -201,18 +202,47 @@ export const LabRunStart = Schema.Struct({
   language: Schema.optionalKey(Schema.Unknown),
 });
 
-/** A Realtime Run's accepted connection: OpenAI's answer to the page's offer. */
-const RealtimeConnectionReply = Schema.Struct({
-  runId: Schema.NonEmptyString,
-  exchangeId: Schema.NonEmptyString,
-  acceptance: Schema.Literal("accepted"),
-  reply: Schema.Struct({ sdp: Schema.NonEmptyString }),
-  diagnostics: Schema.Struct({
+/**
+ * A Run's accepted connection in one connection profile, as Runtime answers its Start
+ * (`RuntimeConnectionResult` in `worker/shared/contracts/runtimeConnection.ts`): the profile's
+ * reply and the Start's diagnostics.
+ */
+const acceptedConnection = <Reply extends Schema.Top, Diagnostics extends Schema.Top>(
+  reply: Reply,
+  diagnostics: Diagnostics,
+) =>
+  Schema.Struct({
+    runId: Schema.NonEmptyString,
+    exchangeId: Schema.NonEmptyString,
+    acceptance: Schema.Literal("accepted"),
+    reply,
+    diagnostics,
+  });
+
+/** A `realtime-v1` Run's accepted connection: OpenAI's answer to the page's offer. */
+const RealtimeConnectionReply = acceptedConnection(
+  Schema.Struct({ sdp: Schema.NonEmptyString }),
+  Schema.Struct({
     sessionId: Schema.NonEmptyString,
     sessionLocation: Schema.optionalKey(Schema.NullOr(Schema.String)),
     upstreamRequestId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
-});
+);
+
+/**
+ * A `ws-media-v1` Run's accepted connection: the formats of the audio the page sends and plays
+ * over its media attachment, with the Start's diagnostics as Runtime gives them.
+ */
+const WsMediaConnectionReply = acceptedConnection(
+  wsMediaReplySchema,
+  Schema.Record(Schema.String, Schema.Json),
+);
+
+/**
+ * A Run's accepted connection, by the connection profile its Start named: each profile's reply
+ * has its own shape, so the page reads the one of the profile it sent.
+ */
+const ConnectionReply = Schema.Union([RealtimeConnectionReply, WsMediaConnectionReply]);
 
 /** Whether a Run's start was decided, and how. */
 export const LabStartupDisposition = Schema.Struct({
@@ -263,7 +293,7 @@ class RuntimeGroup extends HttpApiGroup.make("runtime")
   .add(
     HttpApiEndpoint.post("startRun", "/_api/runtime/runs", {
       payload: LabRunStart,
-      success: RealtimeConnectionReply,
+      success: ConnectionReply,
     }).annotate(HttpApi.PayloadParseOptions, strict),
   )
   .add(

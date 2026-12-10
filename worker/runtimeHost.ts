@@ -11,9 +11,10 @@
 // controller over the typed stubs of its namespace, and over HTTP only the reads the test tools
 // make and a Run's media upgrade, which Lab forwards (`localRuntimeReads`). It binds Lab with
 // `bindWorker`, and its Run controller delivers to Lab over that binding's typed stub
-// (`worker/runtimeLabDelivery.ts`). OpenAI's key is a Secrets Store secret (stack/runtime.ts),
-// read with `get()` where a Start or an operation needs it. The Worker's version is its version
-// metadata binding, which the entry yields.
+// (`worker/runtimeLabDelivery.ts`). It reads the provider keys its declared executions name, each
+// from the binding the stack gives it (stack/runtime.ts): a Secrets Store secret, read with `get()`
+// where a Start or an operation needs it, as OpenAI's key is, or secret text. The Worker's version
+// is its version metadata binding, which the entry yields.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { runtimeProps } from "../stack/runtime.ts";
 import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import { hostLayer, openHost, type HostLayers } from "./runtime-core/host/hostLayer.ts";
+import { hostCredentialNames } from "./runtime-core/host/selections.ts";
 import type { HostEnvironment } from "./runtime-core/host/services.ts";
 import { Lab } from "./labWorker.ts";
 import type { ApplicationCallbacks } from "./runtime/applicationCallbacks.ts";
@@ -33,6 +35,7 @@ import { RunController, Runtime } from "./runtimeController.ts";
 import { labCallbacks } from "./runtimeLabDelivery.ts";
 import { labRuntimeMethods } from "./runtimeLabMethods.ts";
 import { localRuntimeReads, runtimeOperations, type RunControllers } from "./runtimeWorker.ts";
+import type { ProviderKeyName } from "./shared/contracts/conversationSelection.ts";
 import type { LabMethods } from "./shared/contracts/lab.ts";
 import type { RpcClient } from "./shared/contracts/runtime.ts";
 import {
@@ -41,9 +44,12 @@ import {
   storedSecretText,
 } from "./shared/secretsStore.ts";
 
-/** Runtime's environment as the stack binds it: OpenAI's key is its Secrets Store binding. */
-type RuntimeBindings = Omit<RuntimeKeys, "OPENAI_API_KEY"> &
-  Readonly<{ OPENAI_API_KEY?: SecretsStoreBinding; PROVIDER_HANGUP_TIMEOUT_MS?: string }>;
+/**
+ * Runtime's environment as the stack binds it: each provider key a Secrets Store binding, as
+ * OpenAI's is, or secret text (stack/runtime.ts).
+ */
+type RuntimeBindings = Readonly<{ [Name in ProviderKeyName]?: SecretsStoreBinding | string }> &
+  Readonly<{ PROVIDER_HANGUP_TIMEOUT_MS?: string }>;
 
 /** The applications a Run controller delivers to, over their `bindWorker` stubs. */
 type Applications = Readonly<{ lab: RpcClient<LabMethods> }>;
@@ -52,19 +58,33 @@ type Applications = Readonly<{ lab: RpcClient<LabMethods> }>;
 type VersionAccessor = Cloudflare.Workers.VersionMetadataAccessor;
 
 /**
- * OpenAI's key as text, as the host and Runtime's operations read a provider key, from its Secrets
- * Store binding; missing when the stage binds none. A key that cannot be read is missing, which
- * makes the combinations that need it unavailable.
+ * A provider key as text, as the host and Runtime's operations read it, from its binding: secret
+ * text as it is, a Secrets Store secret read with `get()`; missing when the stage binds none. A
+ * key that cannot be read is missing, which makes the combinations that need it unavailable.
  */
-const readOpenAiKey = (stored: SecretsStoreBinding | undefined) =>
-  Effect.map(
-    readStoredSecret(stored, { event: "openai_api_key_unavailable", service: "runtime" }),
-    storedSecretText,
-  );
+const readProviderKey = (name: ProviderKeyName, bound: SecretsStoreBinding | string | undefined) =>
+  typeof bound === "string"
+    ? Effect.succeed(bound)
+    : Effect.map(
+        readStoredSecret(bound, {
+          event: "provider_key_unavailable",
+          service: "runtime",
+          key: name,
+        }),
+        storedSecretText,
+      );
 
-/** The environment's keys, each as text. */
-const keysOf = (env: RuntimeBindings): Effect.Effect<RuntimeKeys> =>
-  Effect.map(readOpenAiKey(env.OPENAI_API_KEY), (key) => ({ ...env, OPENAI_API_KEY: key }));
+/** The keys the declared executions name, each as text; a missing one is absent. */
+const keysOf = (
+  env: RuntimeBindings,
+  names: readonly ProviderKeyName[],
+): Effect.Effect<RuntimeKeys> =>
+  Effect.map(
+    Effect.forEach(names, (name) =>
+      Effect.map(readProviderKey(name, env[name]), (key) => [name, key] as const),
+    ),
+    (keys) => Object.fromEntries(keys.filter((entry) => entry[1] !== undefined)),
+  );
 
 /**
  * A Web Response, answered as it is: its status, headers and body, and the client end of a
@@ -148,7 +168,7 @@ const instanceHost = (
     if (versionMetadata !== undefined) present.VERSION_METADATA = versionMetadata;
 
     const environment: HostEnvironment = {
-      ...(yield* keysOf(env)),
+      ...(yield* keysOf(env, hostCredentialNames(declaration))),
       ...present,
       LAB_CALLBACK_WORKER: withEnvironment(labCallbacks(applications.lab), workerEnvironment),
     };
@@ -226,7 +246,7 @@ const runtimeParts = (declaration: RuntimeDeclaration, layers: HostLayers | unde
 
     const operations = runtimeOperations(
       declaration,
-      Effect.suspend(() => keysOf(env)),
+      Effect.suspend(() => keysOf(env, hostCredentialNames(declaration))),
     );
 
     return { controllers, operations, forward };

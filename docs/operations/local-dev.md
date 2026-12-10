@@ -19,8 +19,8 @@ to approve.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 
-Real interviews need OpenAI's key, `OPENAI_API_KEY`, the only provider key Runtime reads
-(`runtimeSecretNames` in `stack/environment.ts`).
+Real interviews need OpenAI's key, `OPENAI_API_KEY`, the only provider key Runtime reads: it reads
+the keys its declared executions name, which `runtimeSecretNames` in `stack/environment.ts` lists.
 
 `pnpm dev` first asks for `OPENAI_API_KEY` if it has not saved it yet. Type or paste it, or press
 Enter to skip it; input is hidden. It is saved in `.dev.vars`, which git ignores; never commit it.
