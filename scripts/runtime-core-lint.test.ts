@@ -264,7 +264,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { testLabSql } from "./testing/labDatabase.ts";', [imports]],
       ['import { sample } from "../runtime/testing/providerLedSamples.ts";', [imports]],
       ['import { stored } from "./labRuns.test.ts";', [imports]],
-      ['import { world } from "../runtime-core/run/histories.testing.ts";', [imports]],
+      ['import { world } from "../runtime-core/run/histories/runner.testing.ts";', [imports]],
       ['import { contract } from "../typecheck-contracts/runtime.typecheck.ts";', [imports]],
       ["export const labApi = [labRuns, testLabSql, sample, stored, world, contract];", []],
       ["export type Options = MakeOptions;", []],
@@ -295,7 +295,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     "worker/lab/labApi.test.ts",
     [
       ['import { testLabSql } from "./testing/labDatabase.ts";', []],
-      ['import { world } from "../runtime-core/run/histories.testing.ts";', []],
+      ['import { world } from "../runtime-core/run/histories/runner.testing.ts";', []],
       ["export const used = [testLabSql, world];", []],
     ],
   ],

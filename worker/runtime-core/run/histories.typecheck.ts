@@ -6,7 +6,7 @@
  * Piece: run (type cases)
  * Implements: none
  */
-import type { RealtimeCoverage } from "./histories.testing.ts";
+import type { RealtimeCoverage } from "./histories/realtime.testing.ts";
 
 declare const withoutSideError: Omit<RealtimeCoverage, "side.error">;
 declare const table: RealtimeCoverage;
