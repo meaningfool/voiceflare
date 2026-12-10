@@ -35,31 +35,31 @@ import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import {
   decodeConversationOffer,
   realtimeConnectionSetup,
-} from "../../providers/openaiRealtime/connection.ts";
-import { realtimeCredentials } from "../../providers/openaiRealtime/credentials.ts";
+} from "../../../providers/openaiRealtime/connection.ts";
+import { realtimeCredentials } from "../../../providers/openaiRealtime/credentials.ts";
 import {
   openAiRealtimeDriver,
   RealtimeDriver,
   type RealtimeDriverLayer,
-} from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+} from "../../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
   decodeRealtimeSessionSettings,
   prepareRealtimeSettings,
   realtimeUsageModels,
   summarizePreparedModelSession,
   type RealtimeSessionSettings,
-} from "../../providers/openaiRealtime/preparedModelSession.ts";
-import { realtimeUsageDeclarations } from "../../providers/openaiRealtime/usage.ts";
-import { realtimeResultWarnings } from "../../providers/openaiRealtime/warnings.ts";
+} from "../../../providers/openaiRealtime/preparedModelSession.ts";
+import { realtimeUsageDeclarations } from "../../../providers/openaiRealtime/usage.ts";
+import { realtimeResultWarnings } from "../../../providers/openaiRealtime/warnings.ts";
 import {
   executionDiagnostics,
   type ProviderEventFields,
-} from "../../providers/openaiRealtime/diagnostics.ts";
-import { missingCredentialsRefusal } from "../../shared/contracts/conversationSelection.ts";
+} from "../../../providers/openaiRealtime/diagnostics.ts";
+import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
 import {
   connectionPayloadSchema,
   realtimeConnectionProfile,
-} from "../../shared/contracts/runtimeConnection.ts";
+} from "../../../shared/contracts/runtimeConnection.ts";
 import {
   callSession,
   createCall,
@@ -67,20 +67,20 @@ import {
   openSide,
   type ProviderObservation,
   type SideConnection,
-} from "../executions/realtime/driver.ts";
-import { readHandle } from "../executions/realtime/handle.ts";
-import { procedureOfEventId } from "../executions/realtime/procedures.ts";
-import type { RealtimeCommand, RealtimeRaw } from "../executions/realtime/messages.ts";
-import type { Interruption } from "../executions/contract/interruption.ts";
-import { realtimeExecution } from "../executions/realtime/performer.ts";
-import { timerAt } from "../lifecycle/lifecycle.ts";
-import type { UnclosedFragments } from "./hostDiagnostics.ts";
-import { HostBackground } from "./background.ts";
-import { withDeclaredUsage } from "./declaredUsage.ts";
-import { executionDiagnostic } from "./diagnosticCatalog.ts";
-import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "./errors.ts";
-import type { Phase } from "../lifecycle/phases.ts";
-import type { ExecutionSelection, HostedExecution } from "./declaration.ts";
+} from "../../executions/realtime/driver.ts";
+import { readHandle } from "../../executions/realtime/handle.ts";
+import { procedureOfEventId } from "../../executions/realtime/procedures.ts";
+import type { RealtimeCommand, RealtimeRaw } from "../../executions/realtime/messages.ts";
+import type { Interruption } from "../../executions/contract/interruption.ts";
+import { realtimeExecution } from "../../executions/realtime/performer.ts";
+import { timerAt } from "../../lifecycle/lifecycle.ts";
+import type { UnclosedFragments } from "../hostDiagnostics.ts";
+import { HostBackground } from "../background.ts";
+import { withDeclaredUsage } from "../declaredUsage.ts";
+import { executionDiagnostic } from "../diagnosticCatalog.ts";
+import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
+import type { Phase } from "../../lifecycle/phases.ts";
+import type { ExecutionSelection, HostedExecution } from "../declaration.ts";
 import {
   interruptionOf,
   languageOf,
@@ -88,11 +88,11 @@ import {
   type ExecutionHosting,
   type StartFailure,
   type ToolCallSource,
-} from "./execution.ts";
+} from "../execution.ts";
 import { openRealtime, realtimeGate, type RealtimeGate } from "./realtimeGate.ts";
-import { HostCredentials, HostGate } from "./services.ts";
-import type { StoredStart } from "./storedState.ts";
-import { RunStore, type RunStoreService } from "./store.ts";
+import { HostCredentials, HostGate } from "../services.ts";
+import type { StoredStart } from "../storedState.ts";
+import { RunStore, type RunStoreService } from "../store.ts";
 
 type RealtimeHostServices = Readonly<{
   /** Where the tasks the part leaves running are retained (`background.ts`). */

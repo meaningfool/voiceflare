@@ -121,6 +121,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
     also import the provider connections and Runtime's delivery code;
+  - `host/` keeps generic hosting at its top level, and each execution's part of the host in
+    `host/executions/`, such as Realtime's `realtime.ts`, under the same rules, in an override of
+    its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
+    way;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;

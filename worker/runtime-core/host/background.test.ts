@@ -24,7 +24,7 @@ import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts
 import { declareRuntime } from "./declaration.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
-import { hostedRealtimeOn } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, type HostState } from "./services.ts";
 
 /** The host's clock at the Start. */

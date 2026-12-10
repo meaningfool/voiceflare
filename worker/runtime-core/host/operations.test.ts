@@ -21,7 +21,7 @@ import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost, type OpenHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import type { RunControllerMethods } from "./operations.ts";
-import { hostedRealtimeOn } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, type HostEnvironment } from "./services.ts";
 
 const runId = "run-1";

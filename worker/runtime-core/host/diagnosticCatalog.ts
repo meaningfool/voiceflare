@@ -14,9 +14,9 @@
  *
  * An execution declares its own kinds, each with its version, what one record says and its
  * payload's schema (`ExecutionDiagnostics`), beside its part of the host, as Realtime's does
- * (`realtimeHost.ts`). Its part records those and the host's kinds, and no other execution's: the
- * catalog imports no execution, so a Runtime build holds no code of an execution it does not
- * offer.
+ * (`executions/realtime.ts`). Its part records those and the host's kinds, and no other
+ * execution's: the catalog imports no execution, so a Runtime build holds no code of an execution
+ * it does not offer.
  *
  * Every kind is at version 2: the log of #1271 wrote each record at version 1, whatever its kind,
  * so a reader tells the two apart while both are kept. A kind whose payload changes takes the
