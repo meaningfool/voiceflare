@@ -1,31 +1,35 @@
 {
-  "source": "meaningfool/skills/install-boundary-aware-anti-slop",
+  "source": "meaningfool/skills/install-boundary-aware-lint",
   "version": 2,
   "component": "plugin",
   "files": [
     {
       "path": "index.mjs",
-      "sha256": "f850e472b33f04b8272b5e690c1099de62fa91b3d20f379d4c286bdab7b22b21"
+      "sha256": "c56b69b80d2d22bd78a74f8f79f6093d1f3608192451cc305fafb5385852dc84"
     },
     {
       "path": "shared.mjs",
-      "sha256": "0e973128e6bed873f32c8b1597c2f50b4c7e756739882cd794782e9fef7875be"
+      "sha256": "9590553701d333364529d7214e5039b60f708347dfd678401fc129c1edfbf626"
     },
     {
       "path": "rules/no-raw-boundary-data-escape.mjs",
-      "sha256": "18e21aa45e454ef8ed8fe26b1b37a6010f7a4ed9b446cfc3fa020db9b3a33d67"
+      "sha256": "36c73762cc9332fdfd16563259583cf723a23e0971a9aa6a70ee71e7bda881a3"
     },
     {
       "path": "rules/require-declared-boundary.mjs",
-      "sha256": "8156c515fd178698649e98f7b172daa39f51fd620a8488f28aaa1d1bdecc64f8"
+      "sha256": "5f2957e4f6d5cd52deb6e87e1e53257eb657a19b8c2c20aa0af1fed00d13c8cd"
     },
     {
       "path": "rules/require-constraining-schema.mjs",
-      "sha256": "42a051dc804bbf25a465e6f3d17095ea76662b27ffb163269fcdc070ed41b6c9"
+      "sha256": "37608f71188cc37e6e0b10d8da172b49514cd37070d38e6a55e1c65c3fa82187"
     },
     {
       "path": "rules/require-bounded-tolerant-boundary.mjs",
-      "sha256": "38fc08a90751e75619608083a55a0dd68a9f41115459d3af0e88485e688e73fe"
+      "sha256": "72af0f0c9e43ca99555890a1c803c24d883ddd90d6b5c92f251b09fccb3e01c0"
+    },
+    {
+      "path": "rules/no-constant-declare-guard.mjs",
+      "sha256": "5e00bd01e9f557bd182b8a47cc3b470ce1c7de6585561342b5134c03bbb2759e"
     }
   ]
 }
