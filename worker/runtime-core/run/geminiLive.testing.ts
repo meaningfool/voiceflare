@@ -3,7 +3,8 @@
  * Live driver that answers the Performer's commands as the real driver and Gemini's session do
  * together: it opens a model turn for each user turn of text it is sent, streams the turn's
  * transcript and audio, plays an opened turn's audio on the page's playhead, ends the turn, answers
- * every Ending operation at once, and closes on the release. It also does what Gemini does on its
+ * every Ending operation at once, and closes on the release. A turn can call a tool only when the
+ * session had its tools as the turn started, as Gemini's does. It also does what Gemini does on its
  * own: start a reply at the end of a participant's turn, hear speech, interrupt its own reply when
  * its session interrupts, call a tool, and lose its session. As a witness it keeps every model
  * turn, whether its session interrupts, when the participant spoke and whether a turn was open
@@ -34,6 +35,8 @@ type FakeTurn = {
   readonly turn: number;
   /** Whether a user turn of text asked for it: a reply Gemini did not start on its own. */
   readonly requested: boolean;
+  /** Whether the session had its tools when it started: only then can it call one. */
+  readonly tools: boolean;
   generating: boolean;
   /** The output the page plays it as; null while Carry out has not opened it. */
   opened: string | null;
@@ -60,7 +63,7 @@ export interface GeminiFake {
   produce(words?: string): void;
   /** The open turn ends. */
   finish(): void;
-  /** The open turn calls a tool; returns the call's id. */
+  /** The open turn calls a tool, if it has any; returns the call's id. */
   call(name: string): string | null;
   /**
    * The participant starts speaking. Gemini hears it only while the page's audio reaches it; under
@@ -92,6 +95,7 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
   let answeredUpTo = 0;
   let owed = 0;
   let listening = false;
+  let hasTools = false;
   let closed = false;
   let isReady = false;
   let speechHeard = false;
@@ -145,7 +149,13 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
         return;
       }
 
+      case "tools_on":
+        hasTools = true;
+
+        return;
       case "tools_off":
+        hasTools = false;
+
         return;
       case "tool_answer":
         unanswered.delete(command.callId);
@@ -207,6 +217,7 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
       const turn: FakeTurn = {
         turn: turns.length + 1,
         requested,
+        tools: hasTools,
         generating: true,
         opened: null,
         cancelled: false,
@@ -244,7 +255,7 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
     call(name) {
       const turn = open();
 
-      if (turn === null || closed) return null;
+      if (turn === null || closed || !turn.tools) return null;
       calls += 1;
       const callId = `call-${String(calls)}`;
       unanswered.add(callId);
@@ -307,11 +318,13 @@ export function goLiveOnGemini(sim: GeminiSimulation, gemini: GeminiFake): void 
 export function geminiLabel(command: GeminiLiveCommand): string {
   switch (command.op) {
     case "setup":
-      return `setup ${String(command.setup.tools.length)} tools`;
+      return "setup";
     case "listen":
       return command.on ? "listen" : "stop listening";
     case "prompt":
       return `prompt ${command.purpose}: ${command.text}`;
+    case "tools_on":
+      return `tools on: ${command.tools.map(({ name }) => name).join(", ")}`;
     case "tools_off":
       return "tools off";
     case "tool_answer":

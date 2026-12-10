@@ -2,7 +2,8 @@
 // `alchemy dev` runs it, on the stand-in at Google's edge (stack/harness.setup.ts): Lab starts the
 // Run with Gemini Live's execution settings, Gemini's session opens with them, the page's media
 // WebSocket reaches the Run through Lab, the agent's audio arrives as binary frames between its
-// control messages, the agent finishes, the farewell plays, the attachment is told how the media
+// control messages, Gemini gets its tools after the opening, the agent finishes once the
+// participant answered, the farewell plays, the attachment is told how the media
 // ends before it closes, and Lab records the result and the model. Settings Gemini Live does not
 // take are refused before any Run.
 import * as Test from "@alchemy.run/test/Vitest";
@@ -29,7 +30,10 @@ afterAll(destroy(Stack), { timeout: 60_000 });
 
 const urls = Effect.flatMap(deployed, decodeUrls);
 
-/** The stand-in's marker: its opening turn calls `finish` (worker/providers/geminiLive/testing). */
+/**
+ * The stand-in's marker: given `finish` after its opening, it hears an answer and calls it
+ * (worker/providers/geminiLive/testing).
+ */
 const finishMarker = "[stand-in:finish]";
 
 const farewell = "Thank you, goodbye.";
@@ -161,10 +165,12 @@ test(
       reason: "agent_requested_end",
     });
     expect((yield* runState(runtime, runId))?.completion?.endReason).toBe("agent_requested_end");
-    // The opening and the farewell, each started, its audio and its end; then how the media ends.
+    // The opening, started and ended; the turn that calls `finish`, which has no audio to end; the
+    // farewell, started and ended; then how the media ends.
     expect(controls.map((text) => /"type":"([^"]+)"/u.exec(text)?.[1])).toEqual([
       "output.started",
       "output.ended",
+      "output.started",
       "output.started",
       "output.ended",
       "media.ending",

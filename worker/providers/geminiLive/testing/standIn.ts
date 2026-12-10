@@ -12,10 +12,12 @@
  *   its transcript, sent ahead of real time as Gemini sends it, then `generationComplete` and
  *   `turnComplete` with an account, once the tone has had time to play. A farewell request
  *   (`Say exactly this sentence and nothing else: "…"`) is spoken as that sentence;
- * - when the setup's instructions hold `[stand-in:finish]`, the opening turn first calls `finish`
- *   and waits for its answer, as `BLOCKING` has Gemini do, so a keyless Run closes with its
- *   farewell;
- * - the participant's audio is taken and never heard: no participant speaks;
+ * - a `contextUpdate` replaces the session's tools, with no reply of its own;
+ * - when the setup's instructions hold `[stand-in:finish]`, it hears the participant answer once it
+ *   is given the `finish` tool, calls it, and ends that turn with no audio once the call is
+ *   answered, as `BLOCKING` has Gemini do, so a keyless Run closes with its farewell. Never given
+ *   `finish`, it never calls it;
+ * - the participant's audio is taken and never heard: no other participant speaks;
  * - a close ends the session.
  *
  * Piece: providers/geminiLive (test support)
@@ -33,8 +35,11 @@ import {
 type GeminiListener = Parameters<GeminiLiveConnection["open"]>[0]["listener"];
 import { readServerFrame } from "../wire.ts";
 
-/** The marker in a setup's instructions that has the opening turn call `finish`. */
+/** The marker in a setup's instructions that has the participant answer, then `finish` called. */
 const finishMarker = "[stand-in:finish]";
+
+/** What the stand-in hears the participant answer under the marker. */
+const standInAnswer = "An answer the stand-in heard.";
 
 /** The words the stand-in speaks for a reply of its own. */
 const standInReply = "Hello from the Gemini Live stand-in.";
@@ -59,6 +64,17 @@ const ClientMessage = Schema.Struct({
       ),
     }),
   ),
+  contextUpdate: Schema.optional(
+    Schema.Struct({
+      tools: Schema.Struct({
+        tools: Schema.Array(
+          Schema.Struct({
+            functionDeclarations: Schema.Array(Schema.Struct({ name: Schema.String })),
+          }),
+        ),
+      }),
+    }),
+  ),
   toolResponse: Schema.optional(
     Schema.Struct({ functionResponses: Schema.Array(Schema.Struct({ id: Schema.String })) }),
   ),
@@ -74,10 +90,12 @@ type ServerMessage = Readonly<{
       parts: readonly Readonly<{ inlineData: Readonly<{ mimeType: string; data: string }> }>[];
     }>;
     outputTranscription?: Readonly<{ text: string }>;
+    inputTranscription?: Readonly<{ text: string }>;
     generationComplete?: boolean;
     turnComplete?: boolean;
   }>;
   usageMetadata?: typeof usage;
+  voiceActivity?: Readonly<{ type: "ACTIVITY_START" | "ACTIVITY_END" }>;
   toolCall?: Readonly<{ functionCalls: readonly Readonly<{ id: string; name: string }>[] }>;
 }>;
 
@@ -112,11 +130,11 @@ const usage = {
 /** A session in memory, answering as Gemini does. */
 function standInSession(listener: GeminiListener): GeminiLink {
   let closed = false;
+  /** The marker's call of `finish` is still to come. */
   let finishes = false;
-  let calls = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
-  /** The words of the turn waiting for a tool's answer before it speaks. */
-  let awaitingAnswer: string | null = null;
+  /** The turn that called `finish` waits for the call's answer. */
+  let awaitingAnswer = false;
 
   const later = (ms: number, run: () => void) => {
     const timer = setTimeout(() => {
@@ -135,6 +153,11 @@ function standInSession(listener: GeminiListener): GeminiLink {
     if (read.ok && read.events.length > 0) listener.frame(read.events, read.kinds);
   };
 
+  const endTurn = () => {
+    emit({ serverContent: { generationComplete: true } });
+    emit({ serverContent: { turnComplete: true }, usageMetadata: usage });
+  };
+
   const speak = (words: string) => {
     const frames = replyMs / frameMs;
 
@@ -148,26 +171,22 @@ function standInSession(listener: GeminiListener): GeminiLink {
         },
       });
 
-    later(replyMs, () => {
-      emit({ serverContent: { generationComplete: true } });
-      emit({ serverContent: { turnComplete: true }, usageMetadata: usage });
-    });
+    later(replyMs, endTurn);
   };
 
   const answer = (text: string) => {
     const farewell = farewellRequest.exec(text)?.[1];
 
-    if (farewell !== undefined) return speak(farewell);
+    speak(farewell ?? standInReply);
+  };
 
-    if (finishes && calls === 0) {
-      calls += 1;
-      awaitingAnswer = standInReply;
-      emit({ toolCall: { functionCalls: [{ id: "stand-in-finish-1", name: "finish" }] } });
-
-      return;
-    }
-
-    speak(standInReply);
+  /** The participant answers the opening, and Gemini calls `finish` at their turn's end. */
+  const hearAnswer = () => {
+    emit({ voiceActivity: { type: "ACTIVITY_START" } });
+    emit({ serverContent: { inputTranscription: { text: standInAnswer } } });
+    emit({ voiceActivity: { type: "ACTIVITY_END" } });
+    awaitingAnswer = true;
+    emit({ toolCall: { functionCalls: [{ id: "stand-in-finish-1", name: "finish" }] } });
   };
 
   return {
@@ -176,7 +195,7 @@ function standInSession(listener: GeminiListener): GeminiLink {
       const read = decodeClientMessage(JSON.stringify(message));
 
       if (Option.isNone(read)) return true;
-      const { setup, clientContent, toolResponse } = read.value;
+      const { setup, clientContent, contextUpdate, toolResponse } = read.value;
 
       if (setup !== undefined) {
         finishes =
@@ -189,10 +208,16 @@ function standInSession(listener: GeminiListener): GeminiLink {
 
       if (text !== undefined) later(50, () => answer(text));
 
-      if (toolResponse !== undefined && awaitingAnswer !== null) {
-        const words = awaitingAnswer;
-        awaitingAnswer = null;
-        later(50, () => speak(words));
+      const given = contextUpdate?.tools.tools.flatMap((tool) => tool.functionDeclarations) ?? [];
+
+      if (finishes && given.some((tool) => tool.name === "finish")) {
+        finishes = false;
+        later(50, hearAnswer);
+      }
+
+      if (toolResponse !== undefined && awaitingAnswer) {
+        awaitingAnswer = false;
+        later(50, endTurn);
       }
 
       return true;

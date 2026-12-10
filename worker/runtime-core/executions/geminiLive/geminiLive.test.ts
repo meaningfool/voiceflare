@@ -19,8 +19,14 @@ import type { Interruption } from "../contract/interruption.ts";
 import { geminiLiveExecution } from "./performer.ts";
 import { heardText, type GeminiOutput } from "./state.ts";
 
-function run(interruption: Interruption = "not_allowed") {
-  const sim = onGeminiLive(providerLedDesign, withFarewell, interruption);
+/** Provider-led, offering no tools. */
+const toolless: typeof providerLedDesign = {
+  ...providerLedDesign,
+  view: (state, input) => ({ ...providerLedDesign.view(state, input), tools: [] }),
+};
+
+function run(interruption: Interruption = "not_allowed", design = providerLedDesign) {
+  const sim = onGeminiLive(design, withFarewell, interruption);
   const gemini = fakeGemini(sim, interruption);
 
   return { sim, gemini };
@@ -39,6 +45,10 @@ function opening(sim: GeminiSimulation, gemini: GeminiFake) {
   gemini.answer();
 }
 
+/** The tools each output was offered, as the pass checks a call against them (X4). */
+const offered = (sim: GeminiSimulation) =>
+  sim.run().memory.performer?.playback.outputs.map((output) => [output.outputId, output.offered]);
+
 const agentTurns = (sim: GeminiSimulation) =>
   sim.stored().record.transcript.filter((entry) => entry.role === "agent");
 
@@ -52,10 +62,12 @@ describe("Gemini Live", () => {
     ]);
   });
 
-  it("sets the session up with the first view, opens the participant's audio once live and asks for the opening", () => {
+  it("sets the session up with the first view's instructions as they are and no tools, opens the participant's audio once live and asks for the opening", () => {
     const { sim, gemini } = run();
 
-    expect(labels(sim)).toEqual(["setup 1 tools"]);
+    expect(sim.commands()).toEqual([
+      { op: "setup", setup: { instructions: "Sample instructions." } },
+    ]);
     goLiveOnGemini(sim, gemini);
 
     expect(sim.stored().lifecycle.phase).toBe("live");
@@ -69,7 +81,7 @@ describe("Gemini Live", () => {
     const { sim, gemini } = run();
     opening(sim, gemini);
 
-    expect(labels(sim, 3)).toEqual(["open reply-1 as turn 1", "end reply-1"]);
+    expect(labels(sim, 3)).toEqual(["open reply-1 as turn 1", "tools on: finish", "end reply-1"]);
     expect(sim.run().stored.lifecycle.phase).toBe("live");
     expect(agentTurns(sim)).toEqual([
       {
@@ -148,7 +160,7 @@ describe("Gemini Live", () => {
     gemini.speak();
     gemini.answer();
 
-    expect(labels(sim, before)).toEqual(["cancel reply-1"]);
+    expect(labels(sim, before)).toEqual(["cancel reply-1", "tools on: finish"]);
     expect(agentTurns(sim)).toEqual([
       {
         role: "agent",
@@ -162,8 +174,11 @@ describe("Gemini Live", () => {
 
   it("finish: the call is answered at once, the closing removes the tools and stops the audio, and the farewell is asked for once the reply in flight played", () => {
     const { sim, gemini } = run();
-    goLiveOnGemini(sim, gemini);
-    gemini.startTurn(false);
+    opening(sim, gemini);
+    sim.advance(2_000);
+    gemini.speak();
+    gemini.endSpeech("I am fine.");
+    gemini.startTurn(true);
     gemini.answer();
     const before = sim.commands().length;
     gemini.call("finish");
@@ -221,6 +236,155 @@ describe("Gemini Live", () => {
     sim.advance(15_000);
 
     expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
+  });
+});
+
+describe("Gemini Live's tools (#114)", () => {
+  it("are given once the opening's turn ended: the opening was offered none, the turns after it the view's", () => {
+    const { sim, gemini } = run();
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("Hello there.");
+    expect(labels(sim)).not.toContain("tools on: finish");
+
+    gemini.finish();
+    gemini.answer();
+    expect(sim.commands().filter((command) => command.op === "tools_on")).toEqual([
+      {
+        op: "tools_on",
+        tools: [{ name: "finish", description: withFarewell.finishToolDescription }],
+      },
+    ]);
+
+    sim.advance(1_000);
+    gemini.speak();
+    gemini.endSpeech("I am fine.");
+    gemini.startTurn(true);
+    gemini.produce("Good.");
+    gemini.finish();
+    gemini.answer();
+
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["turn-2", ["finish"]],
+    ]);
+    expect(labels(sim).filter((label) => label === "tools on: finish").length).toBe(1);
+  });
+
+  it("not allowed: speech that leaks over the opening does not bring them forward", () => {
+    const { sim, gemini } = run("not_allowed");
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("A long passage");
+    gemini.speak(true);
+    gemini.endSpeech("Wait, sorry.");
+    expect(labels(sim)).not.toContain("tools on: finish");
+
+    gemini.finish();
+    expect(labels(sim)).toContain("tools on: finish");
+  });
+
+  it("allowed: a participant who interrupts the opening is answered with them, and finish closes the Run", () => {
+    const { sim, gemini } = run("allowed");
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("A long passage");
+    gemini.speak();
+    gemini.endSpeech("I have to stop.");
+    gemini.answer();
+    gemini.startTurn(true);
+    gemini.answer();
+    gemini.call("finish");
+
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["turn-2", ["finish"]],
+    ]);
+    expect(sim.stored().lifecycle.phase).toBe("closing");
+  });
+
+  it.each(["allowed", "not_allowed"] as const)(
+    "%s: are given when Gemini cuts its opening on its own",
+    (interruption) => {
+      const { sim, gemini } = run(interruption);
+      goLiveOnGemini(sim, gemini);
+      gemini.startTurn(false);
+      gemini.answer();
+      gemini.produce("A long passage");
+      sim.raw({ type: "model.interrupted", turn: 1, at: sim.now() });
+
+      expect(labels(sim).slice(-2)).toEqual(["cancel reply-1", "tools on: finish"]);
+    },
+  );
+
+  it.each(["allowed", "not_allowed"] as const)(
+    "%s: when the participant speaks before the opening starts and Gemini answers them in its place, that answer has them, and its finish closes the Run",
+    (interruption) => {
+      const { sim, gemini } = run(interruption);
+      goLiveOnGemini(sim, gemini);
+      gemini.speak();
+      expect(labels(sim).at(-1)).toBe("tools on: finish");
+
+      gemini.endSpeech("I have to stop.");
+      gemini.answer();
+      gemini.startTurn(false);
+      gemini.answer();
+      gemini.call("finish");
+
+      expect(offered(sim)).toEqual([["reply-1", ["finish"]]]);
+      expect(sim.stored().lifecycle.phase).toBe("closing");
+    },
+  );
+
+  it("are never given when the view has none, and the closing then removes none", () => {
+    const { sim, gemini } = run("not_allowed", toolless);
+    opening(sim, gemini);
+    sim.advance(withFarewell.durationMs);
+
+    expect(sim.stored().lifecycle.phase).toBe("closing");
+    expect(
+      sim.commands().filter((command) => command.op === "tools_on" || command.op === "tools_off"),
+    ).toEqual([]);
+    expect(offered(sim)?.[0]).toEqual(["reply-1", []]);
+  });
+
+  it("are never given when the closing begins during the opening", () => {
+    const { sim, gemini } = run();
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("A long passage");
+    sim.advance(withFarewell.durationMs);
+    expect(sim.stored().lifecycle.phase).toBe("closing");
+
+    gemini.finish();
+    gemini.answer();
+    sim.advance(1_000);
+    gemini.answer();
+    gemini.startTurn(false);
+
+    expect(labels(sim).at(-1)).toBe("open run:closing as turn 2");
+    expect(
+      sim.commands().filter((command) => command.op === "tools_on" || command.op === "tools_off"),
+    ).toEqual([]);
+  });
+
+  it("are never given when Stop ends the Run during the opening", () => {
+    const { sim, gemini } = run("allowed");
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("A long passage");
+    sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+    gemini.finish();
+    gemini.answer();
+    sim.advance(5_000);
+
+    expect(sim.stored().lifecycle.end?.reason).toBe("participant_stopped");
+    expect(sim.commands().filter((command) => command.op === "tools_on")).toEqual([]);
   });
 });
 

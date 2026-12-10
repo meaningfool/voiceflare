@@ -171,6 +171,16 @@ it.effect(
 );
 
 it.effect(
+  "tools_follow_opening · Gemini Live · over generated histories on every design, Gemini gets its tools once, while live, never before the opening is over, and by the time speech that counts starts",
+  () => holdsOnGemini(geminiInvariants.tools_follow_opening),
+);
+
+it.effect(
+  "offered_finish_closes · Gemini Live · over generated histories on every design, a finish call while live from a turn the page plays closes the Run",
+  () => holdsOnGemini(geminiInvariants.offered_finish_closes),
+);
+
+it.effect(
   "interruption_enforcement · Invariant 8 · Gemini Live · over generated histories on every design, with interruption allowed and not: allowed, speech over the agent counts and clears the output playing; not allowed, the Runtime clears nothing for speech, and speech over Gemini's open turn is filed ignored and never heard by the Design",
   () => holdsOnGemini(geminiInvariants.interruption_enforcement),
 );

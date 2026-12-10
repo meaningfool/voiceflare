@@ -232,6 +232,35 @@ for with a call note, not a participant's turn. The live voice suite then passed
 `silenceDurationMs: 2000`, which stays the default
 ([report](https://github.com/meaningfool/voiceflare/pull/106#issuecomment-7589117879)).
 
+The call note did not hold every time, so a third decision replaced relying on it
+([#114](https://github.com/meaningfool/voiceflare/issues/114)): Gemini's setup offers no tools, and
+Runtime gives them with `contextUpdate` once the opening is over, so `finish` cannot be called during
+it. The instructions still reach `systemInstruction` as the caller wrote them. A standalone probe of `models/gemini-4-live` on 2026-12-10
+([research snapshot](../research/gemini-4-live-late-tools-probe-2026-12-10.md)), with the live
+suite's `finish` prompt, found:
+
+- **The defect is the offer, not the wording.** With the tools in the setup, Gemini called `finish`
+  during its opening in 7 of 16 openings, each time after it had started speaking.
+- **Adding tools works.** `{"contextUpdate": {"tools": {"tools": [{"functionDeclarations": […]}]}}}`
+  is accepted with `BLOCKING` and sends no reply of its own. Sent at the opening's `turnComplete`,
+  8 of 8 spoken calls then went through the answer, `finish`, the tools' removal and the farewell.
+  `finish` came 2.3 s after the speech ended, as with the tools in the setup. The unwrapped list
+  closes with `1007`.
+- **Mid-turn also works, but gains nothing.** Sent at the opening's first audio frame (12 runs) or at
+  `generationComplete` (1 run), it cut no audio, started no turn and did not change the next turn's
+  delay. `turnComplete` is kept: no turn is open then that could use the tools.
+- **Speech has to bring the tools too.** When the participant speaks before the opening starts, Gemini
+  drops it, sometimes without ever sending its turn: waiting for `turnComplete` alone left 2 of 8 such
+  calls with no tools and no reply. Giving the tools as that speech starts left none in 10, and
+  10 of 10 barge-ins on an opening being spoken reached `finish`.
+- **`toolConfig` does not exist here.** `functionCallingConfig` is refused with `1007` in `setup`, in
+  `contextUpdate` and in its `tools`.
+
+So the tools go out at the first of: the opening's turn ending, Gemini cutting it, or the participant
+starting to speak, other than over the agent under `not_allowed`. A Run that closes or ends first
+never gives them. Each output records as `offered` the tools the session had when its turn started:
+none for the opening.
+
 - **Boundary changes:** `Caller <-> Runtime` (catalog, default Start and `<10 min` cap,
   `ws-media-v1` `/attachment`, Stop), `Diagnostics Consumer <-> Runtime`, `User <-> Lab Web App`
   (select `Provider-led · Gemini Live` and `wsMediaClient/` live browser call),
