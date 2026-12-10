@@ -178,6 +178,13 @@ Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led c
    - Additions: optional second providers (Gradium STT/TTS, OpenAI Responses LLM) with
      voice/language validation, free stand-in providers (restoring a free path for the live voice
      E2E suite), and the Lab Cascade panel.
+   - See [m2-cascade-voice.md](m2-cascade-voice.md) for
+     [#107](https://github.com/meaningfool/voiceflare/issues/107)'s confirmed Cascade voice
+     boundary shape, three-PR slicing (`#108` -> `#109` -> `#110`, after `#91`), and refined
+     decisions (strict explicit `executionSettings` with uniform catalog discovery across every
+     execution, moving `reasoningEffort` into `executionSettings`, required decoupled BCP 47
+     language validation, and lean stand-ins scoped to `stack/` and `lab-smoke` rather than
+     `pnpm test:voice`).
 2. **Realtime in text (Layer 3 behavioral tests).**
    - First work unit: confirm a text-only OpenAI Realtime session (`output_modalities: ["text"]`)
      matches voice Realtime on tool calls (`finish`) and closing hand-off.
