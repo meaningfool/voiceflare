@@ -230,7 +230,13 @@ opened at the page. A second decision came from the first live run: Gemini's ope
 for with a call note, not a participant's turn. The live voice suite then passed 7 of 7 on
 `models/gemini-4-live` on `68d0668`, the 1.5 s hesitation included, with
 `silenceDurationMs: 2000`, which stays the default
-([report](https://github.com/meaningfool/voiceflare/pull/106#issuecomment-7589117879)).
+([report](https://github.com/meaningfool/voiceflare/pull/106#issuecomment-7589117879)). The call
+note alone did not hold every time: Gemini still sometimes took it for the participant's answer and
+called `finish` before its first question
+([#114](https://github.com/meaningfool/voiceflare/issues/114)). So the setup says it too: Gemini's
+system instruction is the caller's instructions, unchanged, then one line of Runtime's own saying
+that a bracketed call note comes from the system, is never the participant's answer, and is never
+answered with a tool call.
 
 - **Boundary changes:** `Caller <-> Runtime` (catalog, default Start and `<10 min` cap,
   `ws-media-v1` `/attachment`, Stop), `Diagnostics Consumer <-> Runtime`, `User <-> Lab Web App`

@@ -61,8 +61,22 @@ describe("Gemini Live", () => {
     expect(sim.stored().lifecycle.phase).toBe("live");
     expect(labels(sim, 1)).toEqual([
       "listen",
-      "prompt reply: [Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]",
+      "prompt reply: [Call note from the system, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]",
     ]);
+  });
+
+  it("sets the session up with the caller's instructions unchanged, then Runtime's line saying a call note is never an answer and no tool is called in reply to it (#114)", () => {
+    const { sim } = run();
+
+    expect(sim.commands()[0]).toEqual({
+      op: "setup",
+      setup: {
+        instructions: `Sample instructions.
+
+Call notes: a message in square brackets that starts with "Call note" comes from the system running this call, never from the participant. A call note is never the participant's answer to anything, and you never call a tool in reply to one. Do what the call note asks, then wait for the participant to speak.`,
+        tools: [expect.objectContaining({ name: "finish" })],
+      },
+    });
   });
 
   it("plays the opening as the output asked for, ends it once its turn ends, and files it played at the playhead's end", () => {

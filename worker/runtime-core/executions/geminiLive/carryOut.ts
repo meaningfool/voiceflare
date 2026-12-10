@@ -4,7 +4,8 @@
  * and runs the one procedure in progress as far as it can.
  *
  * - E0: the first view sets Gemini's session up: its instructions and its tools. Gemini's
- *   session keeps that view; the closing removes its tools.
+ *   session keeps that view; the closing removes its tools. Runtime's own rule on call notes
+ *   follows the view's instructions, which it leaves unchanged.
  * - Going live opens the participant's audio to Gemini; until then the driver drops it.
  * - X1, D8: Gemini starts the automatic reply at the turn's end, from the session it has.
  * - X2: a reply the Performer did not ask for may play only while live, with no procedure running
@@ -67,11 +68,27 @@ const replyStartMs = 10_000;
  * What asks Gemini for a reply of its own, from its instructions: the opening's words. Gemini has
  * no request for a reply without a turn of input, so this is a user turn of text, and it must not
  * read as the participant's: Gemini 4 Live took "Begin now, following your instructions." for the
- * participant's answer and called `finish` before it said its opening (#98). It says, as a note on
- * the call, that the participant has said nothing yet and that the agent speaks first.
+ * participant's answer and called `finish` before it said its opening (#98). It is a call note,
+ * which `callNoteRule` tells Gemini how to read: the participant has said nothing yet, and the
+ * agent speaks first.
  */
 const replyPrompt =
-  "[Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]";
+  "[Call note from the system, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]";
+
+/**
+ * Runtime's own line in Gemini's system instruction, after the caller's instructions: what a call
+ * note is. The call note's wording alone did not hold every time: Gemini 4 Live still sometimes took
+ * the opening's note for the participant's answer and called `finish` before its first question
+ * (#114). The setup now says it too, where Gemini reads its instructions, and names the one thing
+ * it must never do in reply to a call note: call a tool.
+ */
+const callNoteRule =
+  'Call notes: a message in square brackets that starts with "Call note" comes from the system running this call, never from the participant. A call note is never the participant\'s answer to anything, and you never call a tool in reply to one. Do what the call note asks, then wait for the participant to speak.';
+
+/** Gemini's system instruction: the caller's instructions, unchanged, then Runtime's rule. */
+function sessionInstructions(instructions: string): string {
+  return `${instructions}\n\n${callNoteRule}`;
+}
 
 /** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
 const closingStep = "closing";
@@ -110,7 +127,7 @@ function setUp(work: Work, view: View): Work {
     {
       op: "setup",
       setup: {
-        instructions: view.instructions,
+        instructions: sessionInstructions(view.instructions),
         tools: view.tools.map(({ name, description }) => ({ name, description })),
       },
     },
