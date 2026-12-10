@@ -160,6 +160,11 @@ Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led c
      provider keys its declared executions name, the stored Start's reply is a union by connection
      profile (`storedVersion` 10), and Lab's start answer is one variant per profile, `realtime-v1`
      or `ws-media-v1`.
+   - #81 splits the property-based oracle in `worker/runtime-core/run/histories/`: a shared runner
+     with the lifecycle's actions, the invariants every execution keeps, and one module per
+     execution with its world, its own actions, its coverage table and its own invariants, Realtime
+     first. `gemini-live` brings its own module
+     ([#91](https://github.com/meaningfool/voiceflare/issues/91)).
 
 1. **Cascade with voice (rebuilt clean for provider-led).**
    - Smallest working form: one default provider per part (Soniox STT/TTS + Cerebras LLM, pulling

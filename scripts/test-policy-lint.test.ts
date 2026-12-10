@@ -238,35 +238,55 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   [
     // The property-based oracle reads no execution internal: only the execution contract, an
     // execution's raw and command messages, its performer and test helpers. The test code bans
-    // stay.
-    "worker/runtime-core/run/histories.testing.ts",
+    // stay. Its modules live in its own folder: an execution's world, as Realtime's here, ...
+    "worker/runtime-core/run/histories/realtime.testing.ts",
     [
-      ['import type { Interruption } from "../executions/contract/interruption.ts";', []],
-      ['import type { RealtimeRaw } from "../executions/realtime/messages.ts";', []],
-      ['import { realtimePerformer } from "../executions/realtime/performer.ts";', []],
-      ['import { recorded } from "../executions/realtime/fakeDrivers.testing.ts";', []],
-      ['import { fakeOpenAi } from "./realtime.testing.ts";', []],
-      ['import { translate } from "../executions/realtime/translate.ts";', [imports]],
-      ['import { carryOut } from "../executions/realtime/carryOut.ts";', [imports]],
-      ['import type { RealtimeState } from "../executions/realtime/state.ts";', [imports]],
-      ['import { closingOf } from "../executions/realtime/closing.ts";', [imports]],
-      ['import { procedures } from "../executions/realtime/procedures.ts";', [imports]],
-      ['import { handleOf } from "../executions/realtime/handle.ts";', [imports]],
-      ['import { driver } from "../executions/realtime/driver.ts";', [imports]],
-      ['import { decode } from "../executions/realtime/driverMessages.ts";', [imports]],
+      ['import type { Interruption } from "../../executions/contract/interruption.ts";', []],
+      ['import type { RealtimeRaw } from "../../executions/realtime/messages.ts";', []],
+      ['import { realtimePerformer } from "../../executions/realtime/performer.ts";', []],
+      ['import { recorded } from "../../executions/realtime/fakeDrivers.testing.ts";', []],
+      ['import { fakeOpenAi } from "../realtime.testing.ts";', []],
+      ['import { record } from "./runner.testing.ts";', []],
+      ['import { translate } from "../../executions/realtime/translate.ts";', [imports]],
+      ['import { carryOut } from "../../executions/realtime/carryOut.ts";', [imports]],
+      ['import type { RealtimeState } from "../../executions/realtime/state.ts";', [imports]],
+      ['import { closingOf } from "../../executions/realtime/closing.ts";', [imports]],
+      ['import { procedures } from "../../executions/realtime/procedures.ts";', [imports]],
+      ['import { handleOf } from "../../executions/realtime/handle.ts";', [imports]],
+      ['import { driver } from "../../executions/realtime/driver.ts";', [imports]],
+      ['import { decode } from "../../executions/realtime/driverMessages.ts";', [imports]],
       ['import assert from "node:assert/strict";', [imports]],
-      ['import { runtimeRoutes } from "../../runtime/testing/runtimeRoutes.ts";', [imports]],
+      ['import { runtimeRoutes } from "../../../runtime/testing/runtimeRoutes.ts";', [imports]],
+    ],
+  ],
+  [
+    // ... the shared runner ...
+    "worker/runtime-core/run/histories/runner.testing.ts",
+    [
+      ['import type { Simulation } from "../simulation.testing.ts";', []],
+      ['import type { Execution } from "../../executions/contract/performer.ts";', []],
+      ['import { carryOut } from "../../executions/realtime/carryOut.ts";', [imports]],
+      ['import assert from "node:assert/strict";', [imports]],
+    ],
+  ],
+  [
+    // ... and the invariants every execution keeps.
+    "worker/runtime-core/run/histories/coreInvariants.testing.ts",
+    [
+      ['import { active } from "./runner.testing.ts";', []],
+      ['import type { RealtimeState } from "../../executions/realtime/state.ts";', [imports]],
+      ['import { runtimeRoutes } from "../../../runtime/testing/runtimeRoutes.ts";', [imports]],
     ],
   ],
   [
     "worker/runtime-core/run/histories.typecheck.ts",
     [
-      ['import type { RealtimeCoverage } from "./histories.testing.ts";', []],
+      ['import type { RealtimeCoverage } from "./histories/realtime.testing.ts";', []],
       ['import type { Procedure } from "../executions/realtime/procedures.ts";', [imports]],
     ],
   ],
   [
-    // The same in the oracle's own folder, where Milestone 2's histories may go.
+    // The same for the world of an execution Milestone 2 adds.
     "worker/runtime-core/run/histories/cascade.testing.ts",
     [
       ['import type { CascadeCommand } from "../../executions/cascade/messages.ts";', []],
