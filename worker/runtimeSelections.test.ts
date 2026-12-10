@@ -286,10 +286,14 @@ const labRealtimeSettings = {
   truncation: "disabled",
 };
 
-/**
- * Each execution's settings as an application sends them, those it refuses, and the key it needs:
- * Gemini Live takes none yet.
- */
+// Gemini Live takes its own settings, as Lab sends them, each one optional.
+const labGeminiLiveSettings = {
+  voice: "Charon",
+  endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+  silenceDurationMs: 1_500,
+};
+
+/** Each execution's settings as an application sends them, those it refuses, and the key it needs. */
 const executionCases: Readonly<
   Record<string, Readonly<{ accepted: object; refused: readonly object[]; key: string }>>
 > = {
@@ -302,8 +306,14 @@ const executionCases: Readonly<
     key: "OPENAI_API_KEY",
   },
   "gemini-live": {
-    accepted: {},
-    refused: [labRealtimeSettings, { voice: "Kore" }],
+    accepted: labGeminiLiveSettings,
+    refused: [
+      labRealtimeSettings,
+      { ...labGeminiLiveSettings, extra: true },
+      { ...labGeminiLiveSettings, voice: "marin" },
+      { ...labGeminiLiveSettings, silenceDurationMs: 200 },
+      { ...labGeminiLiveSettings, silenceDurationMs: 6_000 },
+    ],
     key: "GEMINI_API_KEY",
   },
 };
@@ -376,6 +386,24 @@ it("refuses a Gemini Live conversation that would not fit one Gemini session, be
       agentInput: { ...withoutFarewell, durationMs: 900_000 },
     }),
   ).toEqual({ value: null });
+});
+
+it("accepts Gemini Live's settings each on its own, the others at their defaults", async () => {
+  const selection = {
+    conversation: { id: "provider-led", version: 1 },
+    execution: { id: "gemini-live", version: 1 },
+  };
+  const agentInput = withoutFarewell;
+
+  for (const executionSettings of [
+    {},
+    { voice: "Leda" },
+    { endOfSpeechSensitivity: "END_SENSITIVITY_LOW" },
+    { silenceDurationMs: 300 },
+  ])
+    expect(await checkInput({ selection, agentInput, executionSettings })).toEqual({
+      value: null,
+    });
 });
 
 it("refuses a selection Runtime does not list, and a malformed check", async () => {

@@ -10,10 +10,14 @@ import { Schema } from "effect";
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const geminiLiveDiagnostics = Object.freeze({
-  /** The session opened: the model asked for and its resolved version, when Google names one. */
+  /**
+   * The session opened: the model asked for and its resolved version, when Google names one, and
+   * the voice and turn handling it was set up with.
+   */
   "gemini_live.session_opened": Schema.Struct({
     model: Schema.String,
     version: Schema.NullOr(Schema.String),
+    voiceName: Schema.String,
     activityHandling: Schema.String,
     endOfSpeechSensitivity: Schema.String,
     silenceDurationMs: count,

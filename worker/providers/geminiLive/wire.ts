@@ -22,12 +22,14 @@ import { Option, Schema } from "effect";
 export const geminiLiveEndpoint =
   "https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-/** The model, pinned: `gemini-4-live`, whose resolved version each Run records. */
-export const geminiLiveModel = "models/gemini-4-live";
+/** The model's name, pinned: `gemini-4-live`, as Lab records it. */
+export const geminiLiveModelName = "gemini-4-live";
+
+/** The model, pinned, as Gemini's setup names it, whose resolved version each Run records. */
+export const geminiLiveModel = `models/${geminiLiveModelName}`;
 
 /** Where the model's metadata, and its resolved `version`, is read. */
-export const geminiLiveModelUrl =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-live";
+export const geminiLiveModelUrl = `https://generativelanguage.googleapis.com/v1beta/${geminiLiveModel}`;
 
 /** The participant's audio as Gemini takes it. */
 const inputMimeType = "audio/pcm;rate=16000";

@@ -86,8 +86,11 @@ stops at the first failure:
    `runtime_failed`, delivered to Lab, and a Gemini Live Run over `ws-media-v1`: the page's media
    WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
    `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
-   attachment closes, and Lab's record of the agent's end; and Runtime refusing a Gemini Live
-   conversation that would outlast one Gemini session. They read a Run's state
+   attachment closes, and Lab's record of the agent's end; Gemini's session opened with the
+   Start's execution settings (its voice, end-of-speech sensitivity and silence), and Lab's record
+   of the model, `gemini-4-live`, with no output cap; and Runtime refusing, before any Run, a
+   Gemini Live conversation that would outlast one Gemini session and settings Gemini Live does
+   not take. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
@@ -244,8 +247,12 @@ Gemini Live on its stand-in at Google's edge, and checks that:
   Provider-led · Gemini Live, which the page selects;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
-- a whole Gemini Live call over `ws-media-v1`: the Run goes live, the agent's audio plays in the
-  page's playback element, End removes that playback at once, and the Run ends;
+- Gemini Live's settings panel replaces Realtime's: its voice, end-of-speech sensitivity and
+  silence duration, at their defaults;
+- a whole Gemini Live call over `ws-media-v1` with a voice and a silence duration the panel
+  changed, which the Start carries: the Run goes live, the agent's audio plays in the page's
+  playback element, End removes that playback at once, the Run ends, and Lab records it on
+  `gemini-4-live` with no output cap;
 - the page reports no error: no uncaught exception, no console error, no response with an error
   status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
   an event stream it closes, is no error.
@@ -282,7 +289,9 @@ binds only the provider keys the selected executions name.
 paid tier, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for
 WebRTC. Only the stack gets the keys; Playwright and the browser run without them. Cloud sessions
 without outbound UDP, such as Claude Code's cloud containers, cannot run Realtime locally: use the
-Voice workflow there.
+Voice workflow there. Gemini Live carries its audio over WebSockets, so such a session runs
+`VOICE_EXECUTION=gemini-live pnpm test:voice` with `GEMINI_API_KEY` in its environment, still paid
+and only with the maintainer's approval.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
 Runtime for the normal finish, which needs the model's `finish`, then a Runtime built with the

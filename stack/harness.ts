@@ -95,6 +95,8 @@ export const runState = (runtime: string, runId: string) =>
 
 const LabRun = Schema.Struct({
   endReason: Schema.NullOr(Schema.String),
+  executionModel: Schema.optional(Schema.String),
+  maxOutputTokens: Schema.optional(Schema.Union([Schema.Literal("inf"), Schema.Number])),
   terminalResult: Schema.optional(
     Schema.Struct({ outcome: Schema.String, reason: Schema.optional(Schema.String) }),
   ),

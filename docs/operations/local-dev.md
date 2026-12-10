@@ -62,7 +62,9 @@ A Realtime interview sends audio directly between your browser and OpenAI over W
 outbound UDP. A cloud session without it, such as a Claude Code cloud container, cannot make a
 Realtime call, neither in the Lab nor in the live voice suite; run the suite through the
 [Voice workflow](verification.md#the-voice-workflow) instead. A Gemini Live interview carries its
-audio over a WebSocket through Runtime, which needs no UDP. The keyless checks run there as
+audio over a WebSocket through Runtime, which needs no UDP, so such a session can make one, and
+can run the live voice suite on `gemini-live` with `GEMINI_API_KEY` in its environment: it is still
+paid, and runs only with the maintainer's approval. The keyless checks run there as
 anywhere else.
 
 ## Local state and resetting `.alchemy/`

@@ -133,6 +133,22 @@ describe("Lab D1 persistence", () => {
     await expect(runLab(database.d1, getLabStartRequest("lab_missing"))).resolves.toBeNull();
   });
 
+  it("retains a model with no output cap, as Gemini Live reports it, and keeps no cap", async () => {
+    const run = await runLab(database.d1, createLabRun());
+    await runLab(
+      database.d1,
+      recordLabRunSettings({
+        runId: run.runId,
+        settingsSummary: { model: "gemini-4-live", voice: "Puck", silenceDurationMs: 1_200 },
+      }),
+    );
+
+    const detail = await runLab(database.d1, getLabRun(run.runId));
+
+    expect(detail).toMatchObject({ executionModel: "gemini-4-live" });
+    expect(detail).not.toHaveProperty("maxOutputTokens");
+  });
+
   it("retains selected model and output cap, and keeps each turn as delivered, a repeat of it recognised and a changed field refused", async () => {
     const run = await runLab(database.d1, heldClock(1_700_000_000_000).provide(createLabRun()));
     await runLab(
