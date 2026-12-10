@@ -139,6 +139,9 @@ export function checkSelectionInput(
   if (checked === "catalog") return "conversation_selection_unavailable";
 
   if (checked === "input") return "invalid_conversation_input";
+
+  if (execution.selection.acceptsInput?.(check.agentInput) === false)
+    return "invalid_conversation_input";
   let needed: readonly string[];
 
   try {

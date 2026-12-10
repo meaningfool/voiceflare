@@ -14,11 +14,12 @@ Cloudflare account.
 - `pnpm test:lab-smoke` runs the keyless Lab smoke test in Chromium. Run it when you change the
   Lab page, a Worker or the stack.
 - The commit hook formats and lints the staged files. Do not bypass it.
-- `pnpm test:voice`, the live voice suite, is **paid**: each test is a real OpenAI Realtime call.
+- `pnpm test:voice`, the live voice suite, is **paid**: each test is a real OpenAI Realtime or
+  Gemini Live call.
   Do not run it, locally or on GitHub, without the maintainer's approval. It is for changes that
   can affect a live call, once reviewed. It runs through the Voice workflow (`voice.yml`), which
-  a maintainer starts by hand on a reviewed commit (`sha`) and an execution (`execution`,
-  `realtime` by default), optionally posting the report on a pull request (`pr`), with
+  a maintainer starts by hand on a reviewed commit (`sha`) and an execution (`execution`:
+  `realtime`, the default, `gemini-live` or `all`), optionally posting the report on a pull request (`pr`), with
   `known_gaps` adding the known gaps' tests. It cannot run locally without outbound UDP.
 
 The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every pull request into

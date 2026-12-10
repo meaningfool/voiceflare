@@ -14,6 +14,7 @@ import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 const shell = {
   PATH: "/usr/bin",
   [stageVariables.realtimeStandIn]: "true",
+  [stageVariables.geminiLiveStandIn]: "true",
   [stageVariables.startupBudgetMs]: "1",
 };
 
@@ -36,20 +37,27 @@ test("a stage whose caller sets no startup budget builds Lab and Runtime with no
 test("the harness's startup budget reaches Lab's and Runtime's builds alike", () => {
   const environment = localStageEnvironment(shell, "/checkout", {
     realtimeStandIn: true,
+    geminiLiveStandIn: true,
     startupBudgetMs: harnessStartupBudgetMs,
   });
 
   expect(stageSettings(environment)).toEqual({
     [stageVariables.realtimeStandIn]: "true",
+    [stageVariables.geminiLiveStandIn]: "true",
     [stageVariables.startupBudgetMs]: String(harnessStartupBudgetMs),
   });
   expect(startupBudgetDefines({ startupBudgetMs: harnessStartupBudgetMs })).toEqual({
     LOCAL_STARTUP_BUDGET_MS: String(harnessStartupBudgetMs),
   });
   expect(
-    runtimeDefines({ realtimeStandIn: true, startupBudgetMs: harnessStartupBudgetMs }),
+    runtimeDefines({
+      realtimeStandIn: true,
+      geminiLiveStandIn: true,
+      startupBudgetMs: harnessStartupBudgetMs,
+    }),
   ).toEqual({
     LOCAL_STARTUP_BUDGET_MS: String(harnessStartupBudgetMs),
     LOCAL_REALTIME_STAND_IN: "true",
+    LOCAL_GEMINI_LIVE_STAND_IN: "true",
   });
 });

@@ -382,6 +382,13 @@ export const effectEdges: readonly EffectEdge[] = [
     reason: "Realtime's side connection: its events re-enter the pass loop from native callbacks.",
   },
   {
+    file: "worker/runtime-core/host/executions/geminiLive.ts",
+    crossings: ["launch"],
+    reason:
+      "Gemini Live's two sockets, Gemini's session and the page's media attachment: their " +
+      "messages re-enter the pass loop from native callbacks, which read the host's clock.",
+  },
+  {
     file: "worker/runtime-core/host/alarm.ts",
     crossings: ["promise"],
     reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",

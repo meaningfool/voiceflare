@@ -3,6 +3,13 @@ import { Effect } from "effect";
 import { expect } from "vitest";
 import { coreInvariants } from "./histories/coreInvariants.testing.ts";
 import {
+  geminiCoverage,
+  geminiHistories,
+  geminiInvariants,
+  geminiPairings,
+  type GeminiObserved,
+} from "./histories/geminiLive.testing.ts";
+import {
   realtimeCoverage,
   realtimeHistories,
   realtimeInvariants,
@@ -120,5 +127,84 @@ it.effect(
       const fed = yield* fedOnRealtime(historiesWithout(realtimeHistories, "side_error"));
 
       expect(uncovered(realtimeCoverage, fed)).toEqual({ missing: ["side.error"], unexpected: [] });
+    }),
+);
+
+// Gemini Live: the core invariants every execution keeps, and Gemini Live's own.
+
+/**
+ * Checks the invariant over generated histories on every design Gemini Live runs, and fails with
+ * each pairing's shrunk counterexample.
+ */
+function holdsOnGemini(invariant: Invariant<GeminiObserved>, options = runs) {
+  return Effect.gen(function* () {
+    const found = yield* Effect.forEach(geminiPairings, (pairing) =>
+      falsify(geminiHistories, pairing, invariant, options),
+    );
+
+    expect(found.filter((failure) => failure !== null)).toEqual([]);
+  });
+}
+
+function fedOnGemini(generated = geminiHistories) {
+  return Effect.forEach(geminiPairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
+    Effect.map((fed) => fed.flatMap((variants) => [...variants])),
+  );
+}
+
+it.effect.each([
+  ["single_terminal_outcome", "Invariant 6"],
+  ["monotonic_phases", "Invariant 6"],
+  ["restart_ends_run", "Invariant 4"],
+  ["unique_typed_timers", "Invariant 7"],
+  ["write_before_commands", "Invariant 3"],
+  ["delivery_settles_within_limit", "Invariant 9"],
+  ["closing_rules_and_cap", "Invariant 6"],
+] as const)(
+  "%s · %s · Gemini Live · over generated histories on every design, the invariant every execution keeps holds",
+  ([name]) => holdsOnGemini(coreInvariants[name]),
+);
+
+it.effect(
+  "tool_calls_answered_before_prompt · Gemini Live · over generated histories on every design, every tool call while live or closing is answered before the next prompt",
+  () => holdsOnGemini(geminiInvariants.tool_calls_answered_before_prompt),
+);
+
+it.effect(
+  "interruption_enforcement · Invariant 8 · Gemini Live · over generated histories on every design, with interruption allowed and not: allowed, speech over the agent counts and clears the output playing; not allowed, the Runtime clears nothing for speech, and speech over Gemini's open turn is filed ignored and never heard by the Design",
+  () => holdsOnGemini(geminiInvariants.interruption_enforcement),
+);
+
+it.effect(
+  "provider_cut_recorded · Invariant 8 · Gemini Live · over generated histories on every design, a turn Gemini cuts on its own while live or closing is filed cut",
+  () => holdsOnGemini(geminiInvariants.provider_cut_recorded),
+);
+
+it.effect(
+  "played_at_playhead_end · Gemini Live · over generated histories on every design, the final output counts as played only once the page's playhead says its audio ended",
+  () => holdsOnGemini(geminiInvariants.played_at_playhead_end),
+);
+
+it.effect(
+  "the histories feed every message type the Gemini Live driver delivers at least once, over the seeded runs on every pairing",
+  () =>
+    Effect.gen(function* () {
+      expect(uncovered(geminiCoverage, yield* fedOnGemini())).toEqual({
+        missing: [],
+        unexpected: [],
+      });
+    }),
+);
+
+it.effect(
+  "Gemini Live histories without the action that feeds a message type leave that type unfed, which fails the coverage",
+  () =>
+    Effect.gen(function* () {
+      const fed = yield* fedOnGemini(historiesWithout(geminiHistories, "call"));
+
+      expect(uncovered(geminiCoverage, fed)).toEqual({
+        missing: ["model.tool_call"],
+        unexpected: [],
+      });
     }),
 );

@@ -842,3 +842,206 @@ export function judgeInterruption(
     },
   ];
 }
+
+/**
+ * The Run settled as the participant's Stop: Lab stored it ended so, and Runtime's result is
+ * completed for it with no warning but the ones `allowed`. Whether its transcript is complete is
+ * judged on its own.
+ */
+function stoppedByParticipant(settled: Settlement, allowed: readonly string[]): Check {
+  const { result, warnings } = settled;
+
+  const ok =
+    settled.labOutcome === "ended" &&
+    settled.labEndReason === "participant_stopped" &&
+    result?.outcome === "completed" &&
+    result.reason === "participant_stopped" &&
+    warnings !== null &&
+    warnings.every((warning) => allowed.includes(warning));
+
+  return {
+    ok,
+    finding: ok
+      ? `settled as participant_stopped: completed, ${warnings?.join(", ") || "no warning"}`
+      : `expected participant_stopped, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+  };
+}
+
+/**
+ * 2. Stop in the middle of the long answer, on an execution whose provider commits the
+ * participant's turn only once it heard its end, as Gemini Live does: Stop never waits for it.
+ * The microphone goes off with the click and the page goes silent at once (invariant 8), and the
+ * final input is truthful: the transcript keeps no more than was said, and either holds what was
+ * said before Stop or names the participant's words still pending.
+ */
+export function judgeStopUncommitted(
+  observed: Readonly<{
+    settled: Settlement;
+    clip: Clip;
+    cutoff: Readonly<{ atUnixMs: number | null; seconds: number | null }>;
+    click: Click;
+    playback: Playback;
+  }>,
+): Check[] {
+  const [, microphone, silenced] = judgeStop(observed);
+  const { settled, cutoff } = observed;
+  const spoken = spokenPrefix(observed.clip, cutoff.seconds ?? observed.clip.durationSeconds);
+  const expected = transcriptCharacters(spoken).length;
+
+  const heardText = counted(settled.turns)
+    .map((turn) => turn.text)
+    .join(" ");
+
+  const heard = transcriptCharacters(heardText).length;
+  const reasons = settled.result?.incompleteReasons ?? [];
+  const pending =
+    reasons.length > 0 && reasons.every((reason) => reason === "eligible_transcript_item_pending");
+  const complete = settled.result?.transcriptCompleteness === "complete";
+
+  const truthful: Check =
+    heard > expected * 1.05
+      ? {
+          ok: false,
+          finding: `transcript holds ${heard} characters, more than the ${expected} said before Stop`,
+        }
+      : complete
+        ? {
+            ok: expected > 0 && Math.abs(heard - expected) <= expected * 0.05,
+            finding: `transcript complete, keeping ${heard} characters of the ${expected} said before Stop (5% allowed)`,
+          }
+        : {
+            ok: pending,
+            finding: pending
+              ? `transcript keeps ${heard} of the ${expected} characters said before Stop, and names the words since the last committed turn pending`
+              : `transcript incomplete for ${reasons.join(", ") || "no named reason"}, not the participant's pending words`,
+          };
+
+  // Words still pending are the final input settling failed for, which Runtime warns of.
+  return [
+    stoppedByParticipant(settled, pending ? ["final_input_may_be_incomplete"] : []),
+    microphone ?? { ok: false, finding: "no microphone check" },
+    silenced ?? { ok: false, finding: "no playback check" },
+    truthful,
+  ];
+}
+
+/**
+ * 4. The participant speaks over the agent with interruption not allowed, on an execution whose
+ * provider owns the turn loop and discards speech over its own reply, as Gemini Live does under
+ * `NO_INTERRUPTION`: the answer leaks past the page's switch-off, Runtime cuts nothing, the agent
+ * keeps speaking, its reply is not cut, and the answer counts as no turn: Gemini discarded it, or
+ * Runtime kept its words marked ignored.
+ */
+export function judgeLeakDiscarded(
+  observed: Readonly<{
+    settled: Settlement;
+    answer: string;
+    clip: Readonly<{ startedAt: number; endedAt: number; cutoffSeconds: number | null }>;
+    activity: Activity;
+    observedUntil: number;
+    runtimeCommands: readonly RuntimeCommand[];
+    endAt: number;
+  }>,
+): Check[] {
+  const { settled, clip, activity } = observed;
+  const first = agent(settled.turns)[0];
+  const speaking = playedDuring(activity, clip.startedAt - 1_000, clip.startedAt);
+
+  const precondition: Check = {
+    ok: speaking && clip.cutoffSeconds === null,
+    finding: !speaking
+      ? "the agent was not speaking when the answer began"
+      : clip.cutoffSeconds !== null
+        ? `the page cut the microphone ${seconds(clip.cutoffSeconds * 1000)} into the answer`
+        : "the whole answer reached the call while the agent spoke",
+  };
+
+  const cuts = observed.runtimeCommands.filter(
+    (command) =>
+      command.command === "gemini.cancel_output" &&
+      command.atUnixMs >= clip.startedAt &&
+      command.atUnixMs < observed.endAt,
+  );
+
+  const paused = silenceStarting(activity, {
+    from: clip.startedAt,
+    to: clip.endedAt + 1_000,
+    minimumMs: 1_200,
+    observedUntil: observed.observedUntil,
+  });
+
+  const kept = paused === null && playedDuring(activity, clip.endedAt + 3_000);
+
+  const countedAnswer = counted(settled.turns).filter(
+    (turn) => wordRecall(observed.answer, turn.text) >= 0.5,
+  );
+
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    precondition,
+    cuts.length === 0
+      ? { ok: true, finding: "Runtime cut nothing during the leaked answer" }
+      : {
+          ok: false,
+          finding: `Runtime cut the agent under not_allowed: ${cuts.map((command) => command.id ?? command.command).join(", ")}`,
+        },
+    {
+      ok: kept && first !== undefined && !first.cut,
+      finding: !kept
+        ? "the agent's audio stopped during the leaked answer"
+        : first === undefined || first.cut
+          ? "the agent's reply is marked cut"
+          : "agent kept speaking through the leaked answer, its reply not cut",
+    },
+    countedAnswer.length === 0
+      ? { ok: true, finding: "the leaked answer counted as no turn" }
+      : {
+          ok: false,
+          finding: `the leaked answer counted as a turn: ${countedAnswer.map((turn) => quoted(turn.text)).join(", ")}`,
+        },
+  ];
+}
+
+/**
+ * 5. The participant's answer holds a 1.5 s hesitation, with interruption not allowed: the
+ * provider does not take the pause for the end of the turn, so the agent stays silent through the
+ * whole answer, and the answer counts as one turn.
+ */
+export function judgeHesitation(
+  observed: Readonly<{
+    settled: Settlement;
+    answer: string;
+    clip: Readonly<{ startedAt: number; endedAt: number; pauseFrom: number }>;
+    activity: Activity;
+  }>,
+): Check[] {
+  const { settled, clip } = observed;
+  const spokeDuring = playedDuring(observed.activity, clip.pauseFrom, clip.endedAt);
+
+  const whole = counted(settled.turns).find(
+    (turn) => wordRecall(observed.answer, turn.text) >= 0.75,
+  );
+
+  return [
+    settledCleanly(settled, "participant_stopped"),
+    spokeDuring
+      ? {
+          ok: false,
+          finding: `the agent spoke during the hesitation or the rest of the answer, from ${seconds(clip.pauseFrom - clip.startedAt)} into it`,
+        }
+      : {
+          ok: true,
+          finding: "the agent stayed silent through the hesitation and the whole answer",
+        },
+    whole === undefined
+      ? {
+          ok: false,
+          finding: `no turn holds the whole answer; heard ${
+            counted(settled.turns)
+              .map((turn) => quoted(turn.text))
+              .join(", ") || "nothing"
+          }`,
+        }
+      : { ok: true, finding: `the answer counted as one turn: ${quoted(whole.text)}` },
+  ];
+}

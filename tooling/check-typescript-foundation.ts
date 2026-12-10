@@ -65,13 +65,15 @@ export const typeScriptFoundation: TypeScriptFoundation = {
  */
 const productionProjects: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["tsconfig.browser.json", new Set<string>()],
-  // The build-gated Realtime stand-in: worker/runtimeLocalConfiguration.ts imports it and selects
-  // it only on a local build's LOCAL_REALTIME_STAND_IN constant. It builds on the test driver.
+  // The build-gated stand-ins: worker/runtimeLocalConfiguration.ts imports them and selects each
+  // only on a local build's constant, LOCAL_REALTIME_STAND_IN or LOCAL_GEMINI_LIVE_STAND_IN. The
+  // Realtime stand-in builds on its test driver.
   [
     "worker/tsconfig.runtime.json",
     new Set([
       "worker/providers/openaiRealtime/testing/standInDriver.ts",
       "worker/providers/openaiRealtime/testing/testDriver.ts",
+      "worker/providers/geminiLive/testing/standIn.ts",
     ]),
   ],
   ["worker/tsconfig.lab.json", new Set<string>()],

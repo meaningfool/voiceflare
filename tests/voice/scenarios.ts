@@ -3,14 +3,22 @@ import type { runtimeSecretNames } from "../../stack/environment.ts";
 
 /**
  * The executions the suite runs its scenarios on, by id: each one's combination in Runtime's
- * catalog, which Lab's page selects, and the provider keys its stack binds. Every scenario runs on
- * each selected execution.
+ * catalog, which Lab's page selects, the provider keys its stack binds, and whether Lab's page
+ * offers it an output cap, which a long passage lifts. Every shared scenario runs on each selected
+ * execution, and an execution's own scenarios on it alone.
  */
 export const executions = {
   realtime: {
     title: "Provider-led · Realtime",
     conversation: "provider-led-realtime",
     keys: ["OPENAI_API_KEY"],
+    outputCap: true,
+  },
+  "gemini-live": {
+    title: "Provider-led · Gemini Live",
+    conversation: "provider-led-gemini-live",
+    keys: ["GEMINI_API_KEY"],
+    outputCap: false,
   },
 } as const satisfies Readonly<
   Record<
@@ -19,6 +27,7 @@ export const executions = {
       title: string;
       conversation: string;
       keys: readonly (typeof runtimeSecretNames)[number][];
+      outputCap: boolean;
     }>
   >
 >;
@@ -28,7 +37,7 @@ export type ExecutionId = keyof typeof executions;
 export type Execution = (typeof executions)[ExecutionId];
 
 /** Every execution's id, in the suite's order. */
-const executionIds: readonly ExecutionId[] = ["realtime"];
+const executionIds: readonly ExecutionId[] = ["realtime", "gemini-live"];
 
 /**
  * What `VOICE_EXECUTION`, or the Voice workflow's `execution` input, may name, and the executions
@@ -36,6 +45,8 @@ const executionIds: readonly ExecutionId[] = ["realtime"];
  */
 const selections: ReadonlyMap<string, readonly ExecutionId[]> = new Map([
   ["realtime", ["realtime"]],
+  ["gemini-live", ["gemini-live"]],
+  ["all", executionIds],
 ]);
 
 /** The selection of a run that names none. */
@@ -74,10 +85,11 @@ export type RuntimeName = keyof typeof runtimes;
 export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 
 /**
- * The scenarios every execution shares, as the suite's tests: each test's id, title and Runtime,
- * and the issue of a known gap. Farewell-free closings are left to the property-based oracle
- * (worker/runtime-core/run/histories.test.ts), and the page's microphone switch-off to its unit
- * and keyless tests.
+ * The suite's scenarios, as its tests: each test's id, title and Runtime, the executions it runs
+ * on when not all, and the issue of a known gap. Six are shared; Gemini Live adds its check that a
+ * 1.5 s hesitation does not end the participant's turn. Farewell-free closings are left to the
+ * property-based oracle (worker/runtime-core/run/histories.test.ts), and the page's microphone
+ * switch-off to its unit and keyless tests.
  */
 export const scenarios = [
   {
@@ -106,10 +118,18 @@ export const scenarios = [
     title: "4. Interruption not allowed ignores leaked speech",
     runtime: "gate",
   },
+  {
+    id: "hesitation-not-allowed",
+    title: "5. A 1.5 s hesitation does not end the participant's turn, interruption not allowed",
+    runtime: "gate",
+    only: ["gemini-live"],
+  },
 ] as const satisfies readonly Readonly<{
   id: string;
   title: string;
   runtime: RuntimeName;
+  /** The executions it runs on, when not every one. */
+  only?: readonly ExecutionId[];
   /** The issue of a known gap: the test fails until it is fixed, so no default run includes it. */
   knownGap?: number;
 }>[];
@@ -120,6 +140,14 @@ export type ScenarioId = Scenario["id"];
 
 /** Whether `scenario` is a known gap, which runs only when asked for (`VOICE_KNOWN_GAPS=1`). */
 export const isKnownGap = (scenario: Scenario) => "knownGap" in scenario;
+
+/** Whether `scenario` runs on `execution`: every shared scenario does, an execution's own on it. */
+const runsOn = (execution: ExecutionId, scenario: Scenario) =>
+  !("only" in scenario) || (scenario.only as readonly ExecutionId[]).includes(execution);
+
+/** The scenarios `execution` runs, in the suite's order. */
+export const scenariosOf = (execution: ExecutionId) =>
+  scenarios.filter((scenario) => runsOn(execution, scenario));
 
 /**
  * A test's tags: its execution's, its scenario's Runtime's, which selects its Playwright project,

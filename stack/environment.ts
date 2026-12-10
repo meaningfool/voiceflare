@@ -11,7 +11,7 @@ export { stageVariables } from "./stageVariables.ts";
  * Runtime's provider keys, each optional; worker/localStageSecrets.test.ts keeps this list equal to
  * the keys the full Runtime's providers declare.
  */
-export const runtimeSecretNames = ["OPENAI_API_KEY"] as const;
+export const runtimeSecretNames = ["OPENAI_API_KEY", "GEMINI_API_KEY"] as const;
 
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
@@ -22,6 +22,12 @@ export type LocalStageOptions = Readonly<{
    * tests set it (stack/harness.setup.ts).
    */
   realtimeStandIn: boolean;
+  /**
+   * Build Runtime with the Gemini Live stand-in at Google's edge, which needs no key and calls no
+   * provider (worker/providers/geminiLive/testing/standIn.ts). Only the stack's harness tests and
+   * the Lab smoke test set it.
+   */
+  geminiLiveStandIn?: boolean;
   /** The voice Gate's test options (#1059), which only a test's Runtime has. */
   gate?: GateTestOptions;
   /**
@@ -56,6 +62,7 @@ type StartupBudgetDefines = Readonly<{ LOCAL_STARTUP_BUDGET_MS?: `${number}` }>;
 export type RuntimeDefines = StartupBudgetDefines &
   Readonly<{
     LOCAL_REALTIME_STAND_IN?: "true";
+    LOCAL_GEMINI_LIVE_STAND_IN?: "true";
     LOCAL_GATE_NO_TOOLS?: "true";
   }>;
 
@@ -91,6 +98,8 @@ export function localStageEnvironment(
 
   if (options.realtimeStandIn) local[stageVariables.realtimeStandIn] = "true";
 
+  if (options.geminiLiveStandIn === true) local[stageVariables.geminiLiveStandIn] = "true";
+
   if (options.gate?.noTools === true) local[stageVariables.gateNoTools] = "true";
 
   if (options.labPort !== undefined) local[stageVariables.labPort] = String(options.labPort);
@@ -124,6 +133,7 @@ export function startupBudgetDefines(
 export function runtimeDefines(
   configuration: Readonly<{
     realtimeStandIn: boolean;
+    geminiLiveStandIn?: boolean;
     gate?: GateTestOptions;
     startupBudgetMs?: number | undefined;
   }>,
@@ -131,6 +141,8 @@ export function runtimeDefines(
   const defines: Writable<RuntimeDefines> = { ...startupBudgetDefines(configuration) };
 
   if (configuration.realtimeStandIn) defines.LOCAL_REALTIME_STAND_IN = "true";
+
+  if (configuration.geminiLiveStandIn === true) defines.LOCAL_GEMINI_LIVE_STAND_IN = "true";
 
   if (configuration.gate?.noTools === true) defines.LOCAL_GATE_NO_TOOLS = "true";
 

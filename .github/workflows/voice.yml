@@ -1,8 +1,9 @@
 name: Voice
 
-# Paid live voice runs, with the repository secret OPENAI_API_KEY: the live voice suite,
-# `pnpm test:voice` (tests/voice/), on the execution the `execution` input selects, OpenAI
-# Realtime (`realtime`) by default. Started by hand only: there is no pull_request or
+# Paid live voice runs, with the repository secrets OPENAI_API_KEY and GEMINI_API_KEY: the live
+# voice suite, `pnpm test:voice` (tests/voice/), on the executions the `execution` input selects:
+# OpenAI Realtime (`realtime`, the default), Gemini Live (`gemini-live`), or both (`all`); the
+# suite binds only the keys the selected executions name. Started by hand only: there is no pull_request or
 # pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
 # Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
 # on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
@@ -24,6 +25,8 @@ on:
         type: choice
         options:
           - realtime
+          - gemini-live
+          - all
         required: false
         default: realtime
       known_gaps:
@@ -82,10 +85,11 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
 
-      # The only step that sees the key. The suite removes it from every text file it writes.
+      # The only step that sees the keys. The suite removes them from every text file it writes.
       - name: Run the live voice suite
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOICE_EXECUTION: ${{ inputs.execution }}
           VOICE_KNOWN_GAPS: ${{ inputs.known_gaps && '1' || '' }}
         run: pnpm test:voice
@@ -150,7 +154,7 @@ jobs:
             echo
             echo "Evidence: the run's \`voice-evidence\` artifact, kept 14 days."
           } > "$RUNNER_TEMP/comment.md"
-          if grep -Eq 'sk-[A-Za-z0-9_-]{16,}|ek_[A-Za-z0-9_-]{16,}' "$RUNNER_TEMP/comment.md"; then
+          if grep -Eq 'sk-[A-Za-z0-9_-]{16,}|ek_[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}' "$RUNNER_TEMP/comment.md"; then
             echo "::error::the report holds a key-shaped value; it is not posted"
             exit 1
           fi

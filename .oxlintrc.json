@@ -905,7 +905,8 @@
                   "**/*.testing.*",
                   "**/*.typecheck.ts",
                   "**/testing/**",
-                  "!./providers/openaiRealtime/testing/standInDriver.ts"
+                  "!./providers/openaiRealtime/testing/standInDriver.ts",
+                  "!./providers/geminiLive/testing/standIn.ts"
                 ],
                 "message": "A module imports no test code."
               },

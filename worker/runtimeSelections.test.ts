@@ -9,6 +9,7 @@ import {
   withoutFarewell,
 } from "./runtime-core/designs/api/inputSamples.testing.ts";
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
+import { hostedGeminiLiveOn } from "./runtime-core/host/executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./runtime-core/host/executions/realtime.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
@@ -23,7 +24,7 @@ import type { RuntimeStartExecution } from "./shared/contracts/runtimeStart.ts";
  */
 
 /** Runtime's credentials in its environment, as the tests set them. */
-type RuntimeCredentials = Readonly<{ OPENAI_API_KEY?: string }>;
+type RuntimeCredentials = Readonly<{ OPENAI_API_KEY?: string; GEMINI_API_KEY?: string }>;
 
 /**
  * One of Runtime's own operations, answered at once: `runSync` throws for an Effect that awaits
@@ -51,7 +52,7 @@ function runtimeWith(env: RuntimeCredentials) {
 }
 
 // Runtime's credentials when it has every one a registered provider declares.
-const allCredentials = { OPENAI_API_KEY: "sk-test" };
+const allCredentials = { OPENAI_API_KEY: "sk-test", GEMINI_API_KEY: "AIza-test" };
 
 /** Each execution's parts, with each registered provider and the credential it declares. */
 type DeclaredParts = readonly (readonly [
@@ -60,6 +61,7 @@ type DeclaredParts = readonly (readonly [
 ])[];
 
 const realtimeParts: DeclaredParts = [["model", [["openai", "OPENAI_API_KEY"]]]];
+const geminiParts: DeclaredParts = [["model", [["google", "GEMINI_API_KEY"]]]];
 
 /** The availability the catalog reports for these parts when Runtime holds these credentials. */
 function availabilityOf(parts: DeclaredParts, held: readonly string[]) {
@@ -77,6 +79,7 @@ function availabilityOf(parts: DeclaredParts, held: readonly string[]) {
 
 const everyKey = Object.keys(allCredentials);
 const realtimeAvailability = availabilityOf(realtimeParts, everyKey);
+const geminiAvailability = availabilityOf(geminiParts, everyKey);
 
 /** Runtime's catalog over RPC, which Runtime answers at once, as its own operation lists it. */
 async function discover(env: RuntimeCredentials = allCredentials) {
@@ -115,7 +118,16 @@ const realtimeWarnings = [
   "provider_observation_gap",
 ];
 
-it("discovers the one provider-led combination on Realtime without native acquisition", async () => {
+/** What Gemini Live reports: Google's tokens of each model turn, the turn's context included. */
+const geminiUsage = declared("speech_to_speech", "google", "token", [
+  "context_input_text",
+  "context_input_audio",
+  "output_text",
+  "output_audio",
+  "thoughts",
+]);
+
+it("discovers the provider-led combinations on Realtime and on Gemini Live without native acquisition", async () => {
   expect(await discover()).toEqual({
     selections: [
       {
@@ -132,6 +144,20 @@ it("discovers the one provider-led combination on Realtime without native acquis
         warnings: realtimeWarnings,
         availability: realtimeAvailability,
       },
+      {
+        id: "provider-led-gemini-live",
+        version: 1,
+        name: "Provider-led · Gemini Live",
+        selection: {
+          conversation: { id: "provider-led", version: 1 },
+          execution: { id: "gemini-live", version: 1 },
+        },
+        connectionProfiles: ["ws-media-v1"],
+        inputContract: "provider-led-input/v1",
+        usage: geminiUsage,
+        warnings: ["final_input_may_be_incomplete"],
+        availability: geminiAvailability,
+      },
     ],
   });
 });
@@ -144,15 +170,16 @@ it("discovers the one provider-led combination on Realtime without native acquis
 // credential it declares, a part needs one provider's, and the Realtime stand-in needs none. The
 // catalog names each key Runtime holds, never its value.
 it.each([
-  [{}, ["model"]],
-  [{ OPENAI_API_KEY: "" }, ["model"]],
-  [allCredentials, []],
+  [{}, [["model"], ["model"]]],
+  [{ OPENAI_API_KEY: "" }, [["model"], ["model"]]],
+  [{ GEMINI_API_KEY: "AIza-test" }, [["model"], []]],
+  [allCredentials, [[], []]],
 ])("reports which combinations can start with credentials %j", async (env, unservedParts) => {
   const catalog = await discover(env);
   const held = Object.entries(env).flatMap(([name, value]) => (value === "" ? [] : [name]));
-  const realtime = availabilityOf(realtimeParts, held);
   expect(catalog.selections.map(({ id, availability }) => [id, availability])).toEqual([
-    ["provider-led-realtime", realtime],
+    ["provider-led-realtime", availabilityOf(realtimeParts, held)],
+    ["provider-led-gemini-live", availabilityOf(geminiParts, held)],
   ]);
 
   const unserved = catalog.selections.map(({ availability }) =>
@@ -161,16 +188,17 @@ it.each([
       .map(({ part }) => part),
   );
 
-  expect(unserved).toEqual([unservedParts]);
-  expect(JSON.stringify(catalog)).not.toMatch(/sk-test/);
+  expect(unserved).toEqual(unservedParts);
+  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test/);
 });
 
-it("reports every combination on the Realtime stand-in as able to start without credentials", () => {
-  const onStandIn = [hostedRealtimeOn({ standIn: true })];
+it("reports every combination on the stand-ins as able to start without credentials", () => {
+  const onStandIn = [hostedRealtimeOn({ standIn: true }), hostedGeminiLiveOn({ standIn: true })];
 
   const runtime = declareRuntime({ "provider-led": onStandIn });
 
   expect(selectionCatalog(runtime, {}).selections.map(({ availability }) => availability)).toEqual([
+    { parts: [] },
     { parts: [] },
   ]);
 });
@@ -258,38 +286,97 @@ const labRealtimeSettings = {
   truncation: "disabled",
 };
 
+/**
+ * Each execution's settings as an application sends them, those it refuses, and the key it needs:
+ * Gemini Live takes none yet.
+ */
+const executionCases: Readonly<
+  Record<string, Readonly<{ accepted: object; refused: readonly object[]; key: string }>>
+> = {
+  realtime: {
+    accepted: labRealtimeSettings,
+    refused: [
+      { ...labRealtimeSettings, speed: 2 },
+      { ...labRealtimeSettings, extra: true },
+    ],
+    key: "OPENAI_API_KEY",
+  },
+  "gemini-live": {
+    accepted: {},
+    refused: [labRealtimeSettings, { voice: "Kore" }],
+    key: "GEMINI_API_KEY",
+  },
+};
+
+const caseOf = (execution: string) => {
+  const found = executionCases[execution];
+
+  if (found === undefined) throw new Error(`no settings case for ${execution}`);
+
+  return found;
+};
+
 it.each(entries)(
   "checks the Start's execution settings for catalog entry $id as its execution does at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
     const accepted = { value: null };
     const refused = { refused: { status: 400, error: "invalid_execution_settings" } };
+    const settings = caseOf(selection.execution.id);
     expect(
-      await checkInput({ selection, agentInput, executionSettings: labRealtimeSettings }),
+      await checkInput({ selection, agentInput, executionSettings: settings.accepted }),
     ).toEqual(accepted);
 
-    for (const executionSettings of [
-      { ...labRealtimeSettings, speed: 2 },
-      { ...labRealtimeSettings, extra: true },
-    ])
+    for (const executionSettings of settings.refused)
       expect(await checkInput({ selection, agentInput, executionSettings })).toEqual(refused);
     expect(await checkInput({ selection, agentInput }, {})).toEqual({
-      refused: { status: 400, error: "missing_credentials:OPENAI_API_KEY" },
+      refused: { status: 400, error: `missing_credentials:${settings.key}` },
     });
   },
 );
 
 it.each(entries)(
-  "refuses catalog entry $id when Runtime lacks OpenAI's key, as at start",
+  "refuses catalog entry $id when Runtime lacks its provider's key, as at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
-    const refusal = { refused: { status: 400, error: "missing_credentials:OPENAI_API_KEY" } };
-    expect(
-      await checkInput({ selection, agentInput }, { ...allCredentials, OPENAI_API_KEY: "" }),
-    ).toEqual(refusal);
+    const { key } = caseOf(selection.execution.id);
+    const refusal = { refused: { status: 400, error: `missing_credentials:${key}` } };
+    expect(await checkInput({ selection, agentInput }, { ...allCredentials, [key]: "" })).toEqual(
+      refusal,
+    );
     expect(await checkInput({ selection, agentInput }, {})).toEqual(refusal);
   },
 );
+
+it("refuses a Gemini Live conversation that would not fit one Gemini session, before any socket", async () => {
+  const selection = {
+    conversation: { id: "provider-led", version: 1 },
+    execution: { id: "gemini-live", version: 1 },
+  };
+  const refused = { refused: { status: 400, error: "invalid_conversation_input" } };
+
+  // Its duration and closing cap, 45 s when it names none, must stay under 10 minutes.
+  expect(
+    await checkInput({ selection, agentInput: { ...withoutFarewell, durationMs: 555_000 } }),
+  ).toEqual(refused);
+  expect(
+    await checkInput({ selection, agentInput: { ...withoutFarewell, durationMs: 554_999 } }),
+  ).toEqual({ value: null });
+  expect(
+    await checkInput({
+      selection,
+      agentInput: { ...withoutFarewell, durationMs: 540_000, maximumClosingDurationMs: 60_000 },
+    }),
+  ).toEqual(refused);
+
+  // Realtime has no such limit.
+  expect(
+    await checkInput({
+      selection: providerLedRealtimeSelection,
+      agentInput: { ...withoutFarewell, durationMs: 900_000 },
+    }),
+  ).toEqual({ value: null });
+});
 
 it("refuses a selection Runtime does not list, and a malformed check", async () => {
   const agentInput = withoutFarewell;

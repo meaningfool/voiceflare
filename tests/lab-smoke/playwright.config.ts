@@ -20,5 +20,15 @@ export default defineConfig({
     // Full Chromium, as the live voice suite's testkit runs it, not the headless shell: it loads
     // the page as a browser does, the favicon included (#65).
     channel: "chromium",
+    // A Gemini Live call on the stand-in: Chromium's fake microphone, granted, and playback that
+    // starts without a gesture of its own.
+    permissions: ["microphone"],
+    launchOptions: {
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+        "--autoplay-policy=no-user-gesture-required",
+      ],
+    },
   },
 });

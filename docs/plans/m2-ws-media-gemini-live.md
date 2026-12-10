@@ -220,6 +220,14 @@ battle-tested `worker/media/` `Media Session` in Slice 4 once real Gemini runs h
 
 ### Slice 2: Vertical `gemini-live` over `ws-media-v1` in Runtime and Lab (fixed defaults)
 
+Built in [#98](https://github.com/meaningfool/voiceflare/issues/98). One decision taken while
+building it: under `not_allowed`, the agent "speaks", for the commit that speech goes into, while
+Gemini's model turn is open, from its first message to its `turnComplete`. Gemini times its turn's
+end to playback at real time (#86) and discards speech during its turn under `NO_INTERRUPTION`, so
+speech it reports while its turn is open leaked over the agent and is filed ignored, while speech it
+reports once its turn closed starts the next turn. Gemini's reply to an ignored commit is never
+opened at the page. The live run on `models/gemini-4-live` is pending the maintainer's Voice run.
+
 - **Boundary changes:** `Caller <-> Runtime` (catalog, default Start and `<10 min` cap,
   `ws-media-v1` `/attachment`, Stop), `Diagnostics Consumer <-> Runtime`, `User <-> Lab Web App`
   (select `Provider-led · Gemini Live` and `wsMediaClient/` live browser call),
