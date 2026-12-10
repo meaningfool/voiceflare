@@ -957,3 +957,90 @@ test("D22 · Realtime · with speech buffered when Ending starts, OpenAI refusin
     ignored: true,
   });
 });
+
+test("Realtime · the closing's farewell asked for, then the side connection lost before its request went out: once the side connection reports the request unavailable, Ending's cancel of the farewell is done, as OpenAI can never create it, and Ending ends then, before its cutoff and with no drain timeout, whether the hang-up succeeds, fails, stays unknown or times out (#95)", () => {
+  const hangUps = ["ok", "failed", "uncertain", "timed_out"] as const;
+
+  const outcomes = hangUps.map((hangUp) => {
+    const sim = withFarewellRun();
+    const claims = claim(sim, label);
+    const openai = fakeOpenAi(sim);
+    firstAnswer(sim, openai);
+    expect(claims.commands()).toEqual(firstAnswerCommands);
+    expect(claims.writes()).toEqual(firstAnswerWrites);
+    // OpenAI's reply to the answer calls `finish`: the closing asks for its farewell once that
+    // reply has played, and OpenAI has not yet created it.
+    const reply = openai.latest();
+    openai.speak(reply, ["<last words>"]);
+    openai.call(reply, "finish");
+    openai.settle();
+    openai.finish(reply);
+    openai.play(reply);
+    expect(claims.commands()).toEqual([
+      "answer call-1",
+      "update closing.0: -, input closed",
+      `respond closing.5: ${closingInstruction}\n\nThank you. Goodbye.`,
+    ]);
+    expect(claims.writes()).toEqual([
+      "output_words_produced",
+      "tool_call",
+      "usage_reported",
+      "output_ended",
+    ]);
+    // The side connection closes before its driver sent the request: the call's loss reaches the
+    // Run first and ends it, and the request is reported unavailable after it.
+    openai.loseSide();
+    openai.answerHangUps(hangUp);
+    feed(sim, recorded.sideLost());
+    expect(sim.stored().lifecycle.phase).toBe("ending");
+    // The farewell, only asked for, sends no cancel: it waits for OpenAI to create it.
+    expect(claims.commands()).toEqual([
+      "update ending:settle_last_answer#1.turns: -, input closed",
+      "commit ending:settle_last_answer#1",
+      "clear input ending:discard_later_input#1",
+      "hang up call-1",
+    ]);
+    expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
+    const endingAt = sim.now();
+    const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
+    openai.settle();
+    expect(claims.commands()).toEqual([]);
+    // The farewell's request reported unsent settles the cancel; Ending's side commands, unsent
+    // too, settle the last answer and the discard, and the hang-up's answer the release.
+    expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 4));
+
+    return {
+      endedAfterMs: sim.now() - endingAt,
+      cutoffStillAhead: cutoffAt !== null && sim.now() < cutoffAt,
+      cancel: sim.stored().lifecycle.attempts.find(({ operation }) => operation === "cancel_reply"),
+      delivered: claims.deliveries(summary),
+    };
+  });
+
+  const release = {
+    ok: [],
+    failed: ["session_release_failed"],
+    uncertain: ["session_release_uncertain"],
+    timed_out: ["session_release_uncertain", "session_release_timed_out"],
+  };
+
+  // The cancel has one outcome: a hang-up that succeeds, which also answers the cancel of a reply
+  // OpenAI never created, finds it already done.
+  expect(outcomes).toEqual(
+    hangUps.map((hangUp) => ({
+      // No time passes: the request's unavailability answers the cancel at once.
+      endedAfterMs: 0,
+      cutoffStillAhead: true,
+      cancel: { operation: "cancel_reply", outputId: "run:closing", status: "done", attempts: 1 },
+      // The call lost once closing ends the closing as the agent asked, its farewell failed; the
+      // cancel leaves no warning of its own, and Ending no drain timeout.
+      delivered: [
+        {
+          outcome: "ended",
+          endReason: "agent_requested_end",
+          warnings: ["closing_response_failed", "provider_observation_gap", ...release[hangUp]],
+        },
+      ],
+    })),
+  );
+});

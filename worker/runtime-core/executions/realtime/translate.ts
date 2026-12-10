@@ -29,7 +29,8 @@
  * - An error event on the side connection without its close is no event: only its close is the
  *   call lost, and the connection goes on being read.
  * - Answers to Ending's operations become their outcomes; the call's end also settles the cancel
- *   of a reply OpenAI never created, which can no longer play. A provider error naming one of the
+ *   of a reply OpenAI never created, which can no longer play, and so does the side connection
+ *   reporting that reply's request unsent (#95). A provider error naming one of the
  *   running procedure's commands is a provider failure, and so is a `Wait` timer's expiry (X8,
  *   D26): a procedure's fails the Run; the one a held release sets for the last answer fails that
  *   settlement, timed out. Realtime sets no `PlaybackEnd` timer: OpenAI reports the output played.
@@ -88,6 +89,7 @@ import {
   lastAnswerWait,
   outputOf,
   outputOfItem,
+  outputOfRequest,
   outputOfResponse,
   pendingOfEvent,
   withOutput,
@@ -536,6 +538,7 @@ function created(state: RealtimeState, responseId: string, requestedBy: string |
     audio: "none",
     transcript: "",
     requestedBy,
+    requestEventId: null,
     items: [],
   };
 
@@ -571,9 +574,7 @@ function responseDone(
     generating: false,
   }));
 
-  const cancel = ended.pending.find(
-    (pending) => pending.operation === "cancel_reply" && pending.outputId === output.outputId,
-  );
+  const cancel = cancelOfReply(ended, output);
 
   if (cancel !== undefined) return [ended, [outcomeOf(cancel, "done", false, null, null)]];
 
@@ -810,17 +811,35 @@ function sideLost(state: RealtimeState): Translated {
  * A command the side driver could not send: the Ending operation it carried is uncertain, and a
  * running procedure that cannot reach OpenAI has failed. Settling the last answer with no speech
  * buffered sends only its session update, which stops automatic turns: that update going unsent
- * answers the settlement, whose awaited transcript only the side connection could carry.
+ * answers the settlement, whose awaited transcript only the side connection could carry. A reply
+ * whose request went unsent can never be created or heard: Ending's cancel of it, which waits for
+ * its creation, is done (#95).
  */
 function sideUnavailable(state: RealtimeState, eventId: string): Translated {
   const operation = pendingOfEvent(state, eventId);
 
   if (operation !== undefined) return [state, [uncertainOutcome(state, operation)]];
+  const neverCreated = cancelOfReply(state, outputOfRequest(state, eventId));
+
+  if (neverCreated !== undefined)
+    return [state, [outcomeOf(neverCreated, "done", false, null, null)]];
 
   if (state.running?.sent.includes(eventId) === true)
     return [state, [{ source: "driver", kind: "provider_failure", code: "side_unavailable" }]];
 
   return [state, []];
+}
+
+/** Ending's cancel of this reply, while it waits for its answer. */
+function cancelOfReply(
+  state: RealtimeState,
+  output: RealtimeOutput | null,
+): PendingOperation | undefined {
+  return output === null
+    ? undefined
+    : state.pending.find(
+        (pending) => pending.operation === "cancel_reply" && pending.outputId === output.outputId,
+      );
 }
 
 /**

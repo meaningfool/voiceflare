@@ -316,7 +316,8 @@ function applyDirective(
       const marked = markCut(stopped, output.outputId, true);
 
       // A reply only asked for is cancelled when OpenAI creates it (X2), which answers this; if
-      // the call ends first, it never plays, and the call's end answers it.
+      // the call ends first, or its request is reported unsent, it never plays, and that answers
+      // it (#95).
       return waiting(
         output.outputId,
         output.responseId === null
@@ -525,7 +526,7 @@ function perform(work: Work, step: Exclude<ProcedureStep, { kind: "await" }>, by
         ? work
         : owned(
             side(
-              requested(work, by.procedureId, by.procedureId, {
+              requested(work, by.procedureId, by.procedureId, eventId, {
                 step: view.stepLabel,
                 offered: work.state.applied?.offered ?? [],
               }),
@@ -540,7 +541,7 @@ function perform(work: Work, step: Exclude<ProcedureStep, { kind: "await" }>, by
     case "respond_closing":
       return owned(
         side(
-          requested(work, work.state.closingOutputId ?? by.procedureId, by.procedureId, {
+          requested(work, work.state.closingOutputId ?? by.procedureId, by.procedureId, eventId, {
             step: closingStep,
             offered: [],
           }),
@@ -668,12 +669,14 @@ function withRunning(work: Work, running: Procedure): Work {
 
 /**
  * A reply Carry out asks for is an output from then on, requested, with the identity, step and
- * tools it keeps once OpenAI creates it (the output stages every execution reports).
+ * tools it keeps once OpenAI creates it (the output stages every execution reports), and the
+ * event id of the request that asks for it.
  */
 function requested(
   work: Work,
   outputId: string,
   procedureId: string,
+  requestEventId: string,
   from: Readonly<{ step: string; offered: readonly string[] }>,
 ): Work {
   const output: RealtimeOutput = {
@@ -686,6 +689,7 @@ function requested(
     audio: "none",
     transcript: "",
     requestedBy: procedureId,
+    requestEventId,
     items: [],
   };
 

@@ -334,8 +334,6 @@ type AnswerLog = Readonly<{
   sentBy: readonly number[];
   /** Each command, as a short label. */
   labels: readonly string[];
-  /** The commands that ask for a reply, by their index. */
-  replyRequests: readonly number[];
   answered: readonly AnsweredCommand[];
   committed: readonly CommittedItem[];
   /** How many passes had run when OpenAI's side connection went, or null while it is up. */
@@ -649,9 +647,6 @@ function realtimeWorld<State, Input, Timer>(
     return {
       sentBy: [...Array.from({ length: atCreation }, () => -1), ...fromPasses],
       labels: sim.commands().map(label),
-      replyRequests: sim
-        .commands()
-        .flatMap((command, index) => (asksForReply(command) ? [index] : [])),
       answered: openai.answered(),
       committed: openai.committedItems(),
       sideGoneAfter: openai.sideGoneAfter(),
@@ -713,18 +708,7 @@ function owed(
   since: number,
 ): Readonly<{ commands: readonly number[]; transcripts: readonly string[] }> {
   const answered = new Set(
-    log.answered
-      .filter(({ afterPasses }) => afterPasses <= passes)
-      // Known gap, #95: Ending's cancel of a reply the Runtime asked for still waits for it after
-      // the side connection reports that it could not send the request, until the cutoff when the
-      // hang-up is refused (seed 1087 at 2000 runs: live; the reply calls `finish`, finishes,
-      // OpenAI answers; the side connection is lost once closing; hang-ups fail). Until #95 is
-      // fixed, such a request counts as unanswered, and only that condition goes unchecked.
-      .filter(
-        ({ command, answer }) =>
-          !(log.replyRequests.includes(command) && answer.includes("side.unavailable")),
-      )
-      .map(({ command }) => command),
+    log.answered.filter(({ afterPasses }) => afterPasses <= passes).map(({ command }) => command),
   );
   const sideUp = log.sideGoneAfter === null || log.sideGoneAfter > passes;
 
