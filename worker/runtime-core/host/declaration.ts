@@ -10,13 +10,16 @@
  * Implements: D11
  * I/O: none; the hosting each execution brings does its I/O.
  */
-import { Context, type Effect } from "effect";
-import type { RealtimeDriver } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
-import type { ConversationInputCheck } from "../../shared/contracts/conversationSelection.ts";
+import { Context, type Effect, type Scope } from "effect";
+import type {
+  ConversationInputCheck,
+  ProviderKeyName,
+} from "../../shared/contracts/conversationSelection.ts";
 import type { ConnectionSetup } from "../../shared/contracts/runtimeConnection.ts";
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { catalogLists, type Offer } from "../catalog.ts";
 import type { HostBackground } from "./background.ts";
+import type { ExecutionDiagnostics } from "./diagnosticCatalog.ts";
 import type { ExecutionHosting } from "./execution.ts";
 import type { HostedRun } from "./hostedRun.ts";
 import type { HostCredentials, HostGate, HostPlatform } from "./services.ts";
@@ -24,11 +27,12 @@ import type { RunStore } from "./store.ts";
 
 /**
  * One part of an execution, such as Realtime's model, with the providers it may run on and
- * the credential each needs: any one whose credential the Runtime holds can serve the part.
+ * the credential each needs, its provider key: any one whose credential the Runtime holds can
+ * serve the part.
  */
 type ExecutionPart = Readonly<{
   part: string;
-  providers: readonly Readonly<{ provider: string; credential: string }>[];
+  providers: readonly Readonly<{ provider: string; credential: ProviderKeyName }>[];
 }>;
 
 /** An execution's entry in the Runtime's catalog, at its first version. */
@@ -50,17 +54,27 @@ export type ExecutionSelection = Readonly<{
   ): readonly string[];
 }>;
 
-/** The host's services an execution's part is made from. */
+/**
+ * The host's services an execution's part is made from, every execution's alike, and the
+ * Durable Object's scope, in which the part builds the services it brings itself, such as its
+ * drivers, for the object's life.
+ */
 type HostServices =
   | HostPlatform
   | HostBackground
   | RunStore
   | HostCredentials
-  | RealtimeDriver
-  | HostGate;
+  | HostGate
+  | Scope.Scope;
 
-/** Makes a Run on an execution's part of the host, whatever its driver messages and commands. */
-type RunOn = <Raw, Command>(hosting: ExecutionHosting<Raw, Command>) => Effect.Effect<HostedRun>;
+/**
+ * Makes a Run on an execution's part of the host, whatever its driver messages and commands,
+ * with the diagnostic kinds the execution declares itself (`diagnosticCatalog.ts`).
+ */
+type RunOn = <Raw, Command, Own extends ExecutionDiagnostics>(
+  hosting: ExecutionHosting<Raw, Command, Own>,
+  diagnostics: Own,
+) => Effect.Effect<HostedRun>;
 
 /** An execution as a Runtime's entry plugs it into the host. */
 export type HostedExecution = Readonly<{
@@ -68,8 +82,15 @@ export type HostedExecution = Readonly<{
   /** Whether it runs on stand-ins, which need no credential: only a local or test Runtime's. */
   standIns: boolean;
   /**
-   * Its part of the host, made once for the Durable Object from the host's services: given how
-   * the host makes a Run on a part, the Run on this one.
+   * Whether its part stores a provider call before the Run's Start is decoded (`StoredCall`): a
+   * restart then releases that call through this part even when the stored Start no longer
+   * decodes (invariant 4).
+   */
+  storesCalls: boolean;
+  /**
+   * Its part of the host, made once for the Durable Object from the host's services, with the
+   * services it brings itself, such as its drivers: given how the host makes a Run on a part, the
+   * Run on this one.
    */
   hosting: Effect.Effect<(on: RunOn) => Effect.Effect<HostedRun>, never, HostServices>;
 }>;

@@ -1,10 +1,12 @@
+import type { ProviderKeys } from "../shared/contracts/conversationSelection.ts";
 import type { ExecutionCredentials } from "./nativeContracts.ts";
 
 /**
- * The providers' keys Runtime reads, each as text: OpenAI's, the only one, once Runtime's Worker or
- * Run controller read it from its Secrets Store binding (`worker/runtimeHost.ts`).
+ * The providers' keys Runtime reads, each as text, such as `OPENAI_API_KEY`: the keys its
+ * declared executions name, once Runtime's Worker or Run controller read them from their bindings
+ * (`worker/runtimeHost.ts`).
  */
-export type RuntimeKeys = Readonly<{ OPENAI_API_KEY?: string | undefined }>;
+export type RuntimeKeys = ProviderKeys;
 
 /** Runtime's credentials of these names from its keys; an unset one is absent. */
 export function readRuntimeCredentials(

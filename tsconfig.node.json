@@ -20,6 +20,7 @@
     "worker/shared/contracts/runtimeTerminalResult.ts",
     "worker/shared/contracts/conversationRecords.ts",
     "worker/shared/contracts/providerLedInput.ts",
+    "worker/shared/contracts/runtimeConnection.ts",
     "worker/shared/structs.ts",
     "worker/runtime/nodeContentContracts.ts",
     "worker/providers/openaiRealtime/diagnostics.ts",

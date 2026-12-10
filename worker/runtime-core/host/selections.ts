@@ -14,6 +14,7 @@
  * Implements: D11
  */
 import {
+  type ProviderKeyName,
   type ConversationCatalog,
   type ConversationInputCheck,
   type ConversationSelection,
@@ -59,7 +60,7 @@ function combinationOf(
 }
 
 /** Every credential a declared execution's parts name: those the Runtime reads. */
-export function hostCredentialNames(declaration: RuntimeDeclaration): readonly string[] {
+export function hostCredentialNames(declaration: RuntimeDeclaration): readonly ProviderKeyName[] {
   return [
     ...new Set(
       declaration.executions.flatMap(({ selection }) =>

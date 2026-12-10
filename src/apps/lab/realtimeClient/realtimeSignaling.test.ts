@@ -189,6 +189,16 @@ describe("Realtime signaling helpers", () => {
       reply: { sdp: "answer" },
       diagnostics: { sessionId: "rtc_123" },
     },
+    // Another profile's accepted connection, which Lab's API declares: WebSocket media's formats.
+    {
+      reply: {
+        formats: {
+          input: { encoding: "pcm16le", sampleRateHz: 16_000, channels: 1 },
+          output: { encoding: "pcm16le", sampleRateHz: 24_000, channels: 1 },
+        },
+      },
+      diagnostics: { sessionId: "rtc_123" },
+    },
   ])(
     "rejects JSON that cannot drive the native browser while retaining Lab run identity",
     async (reply) => {

@@ -21,7 +21,9 @@
  * hang-up, which the alarm also waits for. Once the Run's session is no longer needed, a side
  * connection still being opened stops trying.
  *
- * A local build may host Realtime on the stand-in at OpenAI's edge
+ * The part brings its own driver, OpenAI's unless the Runtime's entry gives another, and declares
+ * its own diagnostic kinds (`realtimeDiagnostics`); it applies the voice Gate's options at OpenAI's
+ * edge (`realtimeGate.ts`). A local build may host Realtime on the stand-in at OpenAI's edge
  * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which needs no key: the Start is
  * then not refused for OpenAI's missing key, and the driver it reaches is the stand-in.
  *
@@ -29,13 +31,17 @@
  * Implements: R12, D19, E6
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
-import { Effect, Fiber, Schema, type Context } from "effect";
+import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import {
   decodeConversationOffer,
   realtimeConnectionSetup,
 } from "../../providers/openaiRealtime/connection.ts";
 import { realtimeCredentials } from "../../providers/openaiRealtime/credentials.ts";
-import { RealtimeDriver } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+import {
+  openAiRealtimeDriver,
+  RealtimeDriver,
+  type RealtimeDriverLayer,
+} from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
   decodeRealtimeSessionSettings,
   prepareRealtimeSettings,
@@ -45,7 +51,10 @@ import {
 } from "../../providers/openaiRealtime/preparedModelSession.ts";
 import { realtimeUsageDeclarations } from "../../providers/openaiRealtime/usage.ts";
 import { realtimeResultWarnings } from "../../providers/openaiRealtime/warnings.ts";
-import type { ProviderEventFields } from "../../providers/openaiRealtime/diagnostics.ts";
+import {
+  executionDiagnostics,
+  type ProviderEventFields,
+} from "../../providers/openaiRealtime/diagnostics.ts";
 import { missingCredentialsRefusal } from "../../shared/contracts/conversationSelection.ts";
 import {
   connectionPayloadSchema,
@@ -68,6 +77,7 @@ import { timerAt } from "../lifecycle/lifecycle.ts";
 import type { UnclosedFragments } from "./hostDiagnostics.ts";
 import { HostBackground } from "./background.ts";
 import { withDeclaredUsage } from "./declaredUsage.ts";
+import { executionDiagnostic } from "./diagnosticCatalog.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "./errors.ts";
 import type { Phase } from "../lifecycle/phases.ts";
 import type { ExecutionSelection, HostedExecution } from "./declaration.ts";
@@ -79,7 +89,9 @@ import {
   type StartFailure,
   type ToolCallSource,
 } from "./execution.ts";
-import { HostCredentials, HostGate, openRealtime, type RealtimeGate } from "./services.ts";
+import { openRealtime, realtimeGate, type RealtimeGate } from "./realtimeGate.ts";
+import { HostCredentials, HostGate } from "./services.ts";
+import type { StoredStart } from "./storedState.ts";
 import { RunStore, type RunStoreService } from "./store.ts";
 
 type RealtimeHostServices = Readonly<{
@@ -211,10 +223,26 @@ function closes(open: OpenMessage, event: ProviderEventFields): boolean {
   );
 }
 
+/** The diagnostic kinds Realtime's part records beside the host's (`diagnosticCatalog.ts`). */
+const realtimeDiagnostics = {
+  "realtime.provider_event_observed": executionDiagnostic(
+    "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
+    executionDiagnostics["realtime.provider_event_observed"],
+  ),
+  "realtime.close_finished": executionDiagnostic(
+    "The OpenAI call's hang-up answered.",
+    executionDiagnostics["realtime.close_finished"],
+  ),
+};
+
+/** OpenAI's key, the one credential Realtime's model needs. */
+const [openAiKeyName] = realtimeCredentials;
+
 function realtimeHost(
   services: RealtimeHostServices,
-): ExecutionHosting<RealtimeRaw, RealtimeCommand> {
+): ExecutionHosting<RealtimeRaw, RealtimeCommand, typeof realtimeDiagnostics> {
   const { background, store, credentials } = services;
+  const openAiKey = () => credentials.credential(openAiKeyName);
   const runSync = Effect.runSyncWith(services.runtime);
 
   const withDriver = <A>(effect: Effect.Effect<A, never, RealtimeDriver>) =>
@@ -382,7 +410,7 @@ function realtimeHost(
         );
 
         const answer = yield* withDriver(
-          hangUpCall({ apiKey: credentials.openAiKey ?? "", callId: target, timeoutMs }),
+          hangUpCall({ apiKey: openAiKey() ?? "", callId: target, timeoutMs }),
         );
 
         if (answer.type === "call.hung_up")
@@ -436,7 +464,7 @@ function realtimeHost(
             }),
           });
 
-          if (credentials.openAiKey === null && !services.standIn)
+          if (openAiKey() === null && !services.standIn)
             return yield* refuse(
               new Unavailable({ code: missingCredentialsRefusal(realtimeCredentials) }),
             );
@@ -460,11 +488,11 @@ function realtimeHost(
               acceptance: "accepted",
             });
           const settings = decodeRealtimeSessionSettings(kept.settings);
-          const apiKey = credentials.openAiKey ?? "";
+          const apiKey = openAiKey() ?? "";
           const gated = services.gate();
 
           if (gated !== null) {
-            gate = gated.realtime();
+            gate = realtimeGate(gated.options);
             context.record("gate.test_options", yield* now, gated.record);
           }
 
@@ -549,13 +577,16 @@ function realtimeHost(
           };
 
           // The answer is kept with its diagnostics, which a repeated exchange answers with too.
-          const answered = { ...kept, reply: { sdp: reply.answerSdp, diagnostics } };
+          const answered: StoredStart = {
+            ...kept,
+            reply: { profile: realtimeConnectionProfile, sdp: reply.answerSdp, diagnostics },
+          };
           store.keepStart(answered);
 
           return { reply: { sdp: reply.answerSdp }, diagnostics, kept: answered };
         }),
       replay: (kept) =>
-        kept.reply === null
+        kept.reply?.profile !== realtimeConnectionProfile
           ? null
           : {
               reply: { sdp: kept.reply.sdp },
@@ -640,7 +671,7 @@ function realtimeHost(
           callId = readHandle(handle)?.callId ?? call?.callId ?? null;
         }),
       releaseLate: (call) =>
-        credentials.openAiKey === null && !services.standIn
+        openAiKey() === null && !services.standIn
           ? Effect.void
           : Effect.asVoid(background.awaited(hangUp(call.callId))),
     };
@@ -652,9 +683,7 @@ const realtimeSelection: ExecutionSelection = {
   id: "realtime",
   name: "Realtime",
   connections: [realtimeConnectionSetup],
-  parts: [
-    { part: "model", providers: [{ provider: "openai", credential: realtimeCredentials[0] }] },
-  ],
+  parts: [{ part: "model", providers: [{ provider: "openai", credential: openAiKeyName }] }],
   usage: realtimeUsageDeclarations,
   warnings: realtimeResultWarnings,
   runCredentials: (_conversation, requested) => {
@@ -666,25 +695,35 @@ const realtimeSelection: ExecutionSelection = {
 
 /**
  * Realtime, as a Runtime's entry plugs it into the host: on OpenAI, or on the stand-in at OpenAI's
- * edge, which needs no key and which only a local build's entry provides as the host's driver
- * (`worker/runtime.local.ts`).
+ * edge, which needs no key and which only a local build's entry gives as its driver
+ * (`worker/runtime.local.ts`). A test gives the driver it scripts. The driver is built once, in the
+ * Durable Object's scope.
  */
-export function hostedRealtimeOn(options: Readonly<{ standIn: boolean }>): HostedExecution {
+export function hostedRealtimeOn(
+  options: Readonly<{ standIn: boolean; driver?: RealtimeDriverLayer }>,
+): HostedExecution {
   return {
     selection: realtimeSelection,
     standIns: options.standIn,
+    // OpenAI's call is created, and stored, before its Start is answered and kept.
+    storesCalls: true,
     hosting: Effect.gen(function* () {
+      const driver = Context.get(
+        yield* Layer.build(options.driver ?? openAiRealtimeDriver()),
+        RealtimeDriver,
+      );
+
       const hosting = realtimeHost({
         background: yield* HostBackground,
         store: yield* RunStore,
         credentials: yield* HostCredentials,
-        driver: yield* RealtimeDriver,
+        driver,
         gate: yield* HostGate,
         standIn: options.standIn,
         runtime: yield* Effect.context<never>(),
       });
 
-      return (on) => on(hosting);
+      return (on) => on(hosting, realtimeDiagnostics);
     }),
   };
 }

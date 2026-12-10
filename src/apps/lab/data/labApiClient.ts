@@ -236,8 +236,14 @@ const decodeRunStartAnswer = HttpApiClient.decodeResponse(LabApi, {
   endpoint: "startRun",
 });
 
-/** An accepted connection, as Lab's API declares a start's answer. */
+/** An accepted connection, as Lab's API declares a start's answer: one per connection profile. */
 type RunStartReply = Effect.Success<ReturnType<typeof decodeRunStartAnswer>>;
+
+/** Whether an accepted connection is `realtime-v1`'s: OpenAI's answer to the page's offer. */
+export const isRealtimeStartReply = (
+  reply: RunStartReply,
+): reply is Extract<RunStartReply, Readonly<{ reply: Readonly<{ sdp: string }> }>> =>
+  "sdp" in reply.reply;
 
 /** Why a start's accepted answer cannot be used: its body could not be read, or is not the API's. */
 type RunStartReplyFailure = "unreadable" | "invalid";

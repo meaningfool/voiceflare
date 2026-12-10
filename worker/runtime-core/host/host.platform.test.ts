@@ -1290,7 +1290,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":9', '"version":99'));
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":10', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1319,7 +1319,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
     for (const table of ["run_start", "run_lifecycle"])
-      await rewriteRows(runId, table, (row) => row.replace('"version":9', '"version":8'));
+      await rewriteRows(runId, table, (row) => row.replace('"version":10', '"version":9'));
 
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({
@@ -1334,7 +1334,7 @@ describe("E6 · Realtime · restarts and storage", () => {
       ({ type }) => type === "run.stored_state_undecodable",
     );
 
-    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "8" });
+    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "9" });
     // Without its Start, the Run's receiver is unknown: nothing is delivered.
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);

@@ -33,3 +33,12 @@ export const envelopeField = () =>
     // @ts-expect-error A payload declares no envelope field.
     visitId: null,
   });
+
+// D15 · the catalog declares no execution's kind: Realtime's are its part's own
+export const executionKind = () =>
+  // @ts-expect-error A part that declares no kind of its own cannot record Realtime's.
+  context.record("realtime.close_finished", 0, {
+    source: "realtime_execution",
+    provider: "openai_realtime",
+    result: "succeeded",
+  });

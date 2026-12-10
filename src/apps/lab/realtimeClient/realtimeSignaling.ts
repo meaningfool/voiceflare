@@ -11,6 +11,7 @@ import type { LabInterviewInput } from "../data/conversationPresets";
 import type { InterviewPromptProvenance } from "../data/interviewPrompt";
 import {
   callLab,
+  isRealtimeStartReply,
   labApiUrls,
   labRunOf,
   requestLab,
@@ -228,9 +229,10 @@ export async function signalRealtimeCall({
 
   const reply = Result.isSuccess(decoded) ? decoded.success : null;
 
+  // Only a `realtime-v1` reply, OpenAI's answer to the offer, answers this Start.
   if (
     reply === null ||
-    !("diagnostics" in reply) ||
+    !isRealtimeStartReply(reply) ||
     reply.runId !== runIdentity.runId ||
     reply.exchangeId !== exchangeId
   ) {

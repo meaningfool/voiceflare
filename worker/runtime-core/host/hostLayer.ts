@@ -15,10 +15,6 @@
  * I/O: the Durable Object's RPC methods, its media upgrade and its alarm.
  */
 import { Clock, Context, Effect, Exit, Layer, Scope } from "effect";
-import {
-  openAiRealtimeDriver,
-  type RealtimeDriverLayer,
-} from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { RunAlarm } from "./alarm.ts";
 import { HostBackground } from "./background.ts";
 import { HostExecutions, type RuntimeDeclaration } from "./declaration.ts";
@@ -35,11 +31,13 @@ import {
   type HostEnvironment,
   type HostState,
 } from "./services.ts";
+import { hostCredentialNames } from "./selections.ts";
 import { RunStore } from "./store.ts";
 
 /**
  * The Layers a Runtime's entry or a test may replace; each other one is production's. Only a
- * local build replaces the Gate (`gate.ts`), and only a test the others.
+ * local build replaces the Gate (`gate.ts`), and only a test the others. An execution's own
+ * services, such as its drivers, come with the execution the entry declares (`declaration.ts`).
  */
 export type HostLayers = Partial<
   Readonly<{
@@ -49,7 +47,6 @@ export type HostLayers = Partial<
      * its reader.
      */
     diagnosticLog: Layer.Layer<RunDiagnosticLog, never, HostPlatform>;
-    driver: RealtimeDriverLayer;
     delivery: Layer.Layer<HostDelivery, never, HostPlatform>;
     catalog: Layer.Layer<HostCatalog>;
     gate: Layer.Layer<HostGate>;
@@ -65,7 +62,8 @@ export const localHostLayers: HostLayers = { diagnosticLog: RunDiagnosticLog.rea
 
 /**
  * The host's Layer, from the Durable Object's state and environment, serving the combinations the
- * Runtime's entry declares on the executions it plugs in (`declaration.ts`).
+ * Runtime's entry declares on the executions it plugs in (`declaration.ts`), with the provider
+ * credentials those executions name, and each execution's own services, which its part builds.
  */
 export function hostLayer(
   ctx: HostState,
@@ -79,7 +77,7 @@ export function hostLayer(
     layers.store ?? RunStore.layer,
     RunAlarm.layer,
     layers.delivery ?? HostDelivery.layer,
-    HostCredentials.layer,
+    HostCredentials.reading(hostCredentialNames(declaration)),
   ).pipe(
     Layer.provideMerge(HostBackground.layer),
     Layer.provideMerge(layers.diagnosticLog ?? RunDiagnosticLog.layer),
@@ -96,7 +94,6 @@ export function hostLayer(
         Layer.succeed(HostExecutions, declaration.executions),
         layers.catalog ?? HostCatalog.offering(declaration.offers),
         layers.gate ?? HostGate.none,
-        layers.driver ?? openAiRealtimeDriver(),
       ),
     ),
   );
