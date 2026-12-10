@@ -153,8 +153,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { phases } from "../../lifecycle/phases.ts";', [imports]],
       ['import { startRealtime } from "./driver.ts";', [imports]],
       ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', [imports]],
+      // Nor its part of the host: host/ imports executions/, never the other way.
+      ['import { hostedRealtimeOn } from "../../host/executions/realtime.ts";', [imports]],
       ["export const carryOut = [translate, otherState, phases];", []],
-      ["export const more = [startRealtime, connect];", []],
+      ["export const more = [startRealtime, connect, hostedRealtimeOn];", []],
       ["export type Carried = Events;", []],
     ],
   ],
@@ -192,6 +194,37 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
+    // An execution's part of the host, one folder down, keeps host/'s rules.
+    "worker/runtime-core/host/executions/realtime.ts",
+    [
+      ['import { store } from "../store.ts";', []],
+      ['import { realtimeGate } from "./realtimeGate.ts";', []],
+      ['import { lifecycle } from "../../lifecycle/lifecycle.ts";', []],
+      ['import { hangUpCall } from "../../executions/realtime/driver.ts";', []],
+      ['import { design } from "../../designs/api/design.ts";', []],
+      ['import { deliver } from "../../../runtimeHostDelivery.ts";', []],
+      ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', []],
+      ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
+      ['import { controller } from "../../../runtimeController.ts";', [imports]],
+      ['import { otherDesign } from "../../designs/other/design.ts";', [imports]],
+      ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
+      [
+        'import { fakeDrivers } from "../../executions/realtime/fakeDrivers.testing.ts";',
+        [imports],
+      ],
+      ["export let calls = 0;", []],
+      [
+        "export const realtime = [store, realtimeGate, lifecycle, hangUpCall, design, deliver];",
+        [],
+      ],
+      [
+        "export const more = [connect, decodeStart, controller, otherDesign, held, fakeDrivers];",
+        [],
+      ],
+      ["export const now = () => Date.now();", []],
+    ],
+  ],
+  [
     "worker/runtime-core/run/pass.test.ts",
     [
       // Tests may import any piece and keep state.
@@ -204,6 +237,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   // there, and passes in host/, the execution drivers, the core's tests and outside the core.
   ["worker/runtime-core/lifecycle/effects.ts", fencedPropertyLines([properties])],
   ["worker/runtime-core/host/effects.ts", fencedPropertyLines([])],
+  ["worker/runtime-core/host/executions/realtimeEffects.ts", fencedPropertyLines([])],
   ["worker/runtime-core/executions/realtime/driverEffects.ts", fencedPropertyLines([])],
   ["worker/runtime-core/run/effects.test.ts", fencedPropertyLines([])],
   ["worker/lab/labEffects.ts", fencedPropertyLines([])],

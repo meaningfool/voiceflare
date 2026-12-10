@@ -19,13 +19,6 @@ export const longPassage = `${shortPassage} On the second day, the program turne
 const question =
   'Begin with: "Welcome. What did you think of the talks?" Then wait for the answer.';
 
-/** Finishing on its own without a farewell: the closing message is the model's, in its last reply. */
-export const finishWithoutFarewellPrompt = `${preamble}
-
-${question}
-
-After the participant's answer, say the closing message "Thank you. Goodbye." and call finish in the same response. Do not ask anything else.`;
-
 /** Finishing on its own with a farewell: Runtime then says the farewell. */
 export const finishWithFarewellPrompt = `${preamble}
 

@@ -377,7 +377,7 @@ export const effectEdges: readonly EffectEdge[] = [
       "launched on the host's runtime.",
   },
   {
-    file: "worker/runtime-core/host/realtimeHost.ts",
+    file: "worker/runtime-core/host/executions/realtime.ts",
     crossings: ["launch"],
     reason: "Realtime's side connection: its events re-enter the pass loop from native callbacks.",
   },

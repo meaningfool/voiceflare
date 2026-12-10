@@ -25,7 +25,7 @@ import type { LabMethods } from "../../shared/contracts/lab.ts";
 import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
 import { declareRuntime } from "./declaration.ts";
 import { hostLayer } from "./hostLayer.ts";
-import { hostedRealtimeOn } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./executions/realtime.ts";
 import type { HostEnvironment } from "./services.ts";
 
 /** The composition's environment: Runtime's, Lab's binding, and the test process's `PROVIDER`. */

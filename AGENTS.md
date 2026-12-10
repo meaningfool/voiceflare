@@ -17,9 +17,9 @@ Cloudflare account.
 - `pnpm test:voice`, the live voice suite, is **paid**: each test is a real OpenAI Realtime call.
   Do not run it, locally or on GitHub, without the maintainer's approval. It is for changes that
   can affect a live call, once reviewed. It runs through the Voice workflow (`voice.yml`), which
-  a maintainer starts by hand on a reviewed commit (`sha`), optionally posting the report on a
-  pull request (`pr`), with `known_gaps` adding the known gaps' tests. It cannot run locally
-  without outbound UDP.
+  a maintainer starts by hand on a reviewed commit (`sha`) and an execution (`execution`,
+  `realtime` by default), optionally posting the report on a pull request (`pr`), with
+  `known_gaps` adding the known gaps' tests. It cannot run locally without outbound UDP.
 
 The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every pull request into
 `main`. [Verification](docs/operations/verification.md) says what each check covers;

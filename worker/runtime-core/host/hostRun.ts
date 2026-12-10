@@ -1,10 +1,11 @@
 /**
  * The host's one Run, on the execution its Start chose among those the Runtime's entry plugs in
  * (`declaration.ts`): a Start runs on the execution that accepts its connection profile, such as
- * Realtime's `realtime-v1` (`realtimeHost.ts`), and on the first execution the entry declares
- * when none does, whose part refuses it with `connection_profile_unavailable`; a Run found in
- * storage runs on the execution its stored Start names, and one whose Start no longer decodes on
- * the execution that stores a call before its Start is decoded, which releases that call. The Run
+ * Realtime's `realtime-v1` (`executions/realtime.ts`), and on the first execution the entry
+ * declares when none does, whose part refuses it with `connection_profile_unavailable`; a Run
+ * found in storage runs on the execution its stored Start names, and one whose Start no longer
+ * decodes on the execution that stores a call before its Start is decoded, which releases that
+ * call. The Run
  * itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query

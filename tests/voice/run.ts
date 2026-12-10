@@ -1,10 +1,11 @@
-// `pnpm test:voice`: the paid live voice suite (./voice.pw.ts) on OpenAI Realtime. It builds Lab's
-// page, then runs the stack (alchemy.run.ts) under `alchemy dev` once per Runtime the scenarios
-// need (./scenarios.ts), one after the other on stages of their own, with OpenAI's key, and runs
-// that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound UDP.
-// It then writes test-results/voice/report.md, each scenario's result and finding, and removes
-// the key from every text file under test-results/voice. Arguments go to Playwright. A known gap's
-// test runs only with VOICE_KNOWN_GAPS=1.
+// `pnpm test:voice`: the paid live voice suite (./voice.pw.ts) on the executions `VOICE_EXECUTION`
+// selects (./scenarios.ts), OpenAI Realtime, `realtime`, when it names none. It builds Lab's page,
+// then runs the stack (alchemy.run.ts) under `alchemy dev` once per Runtime the scenarios need,
+// one after the other on stages of their own, with the selected executions' provider keys, and
+// runs that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound
+// UDP. It then writes test-results/voice/report.md, each execution's scenarios with their result
+// and finding, and removes the keys from every text file under test-results/voice. Arguments go to
+// Playwright. A known gap's test runs only with VOICE_KNOWN_GAPS=1.
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,16 +15,33 @@ import { freePort } from "../freePort.ts";
 import { readDevVars, savedKeys } from "../../scripts/dev/providerKeys.ts";
 import { runtimeSecretNames } from "../../stack/environment.ts";
 import { formatReport, readResults, redact, redactFiles } from "./report.ts";
-import { isKnownGap, runtimeNames, runtimes, scenarios, type RuntimeName } from "./scenarios.ts";
+import {
+  executions,
+  isKnownGap,
+  runtimeNames,
+  runtimes,
+  scenarios,
+  selectExecutions,
+  type RuntimeName,
+} from "./scenarios.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const output = join(root, "test-results/voice");
 const owned = new OwnedProcesses(root);
 
-/** OpenAI's key: the environment's, else the one `pnpm dev` saved in `.dev.vars`. */
-const openAiKey =
-  process.env.OPENAI_API_KEY ||
-  savedKeys(readDevVars(root), ["OPENAI_API_KEY"]).get("OPENAI_API_KEY");
+/** The executions the run selects; an unknown name fails before anything starts. */
+const selected = selectExecutions(process.env.VOICE_EXECUTION);
+
+/** The provider keys the selected executions name. */
+const keyNames = [...new Set(selected.flatMap((execution) => executions[execution].keys))];
+
+/**
+ * Each key: the environment's, else the one `pnpm dev` saved in `.dev.vars`; empty when neither
+ * has it.
+ */
+const saved = savedKeys(readDevVars(root), keyNames);
+const keys = new Map(keyNames.map((name) => [name, process.env[name] || saved.get(name) || ""]));
+const missing = keyNames.filter((name) => keys.get(name) === "");
 
 /** Whether the known gaps' tests run too (./playwright.config.ts). */
 const knownGaps = process.env.VOICE_KNOWN_GAPS === "1";
@@ -36,12 +54,12 @@ const keyless = Object.fromEntries(
 );
 
 /** Runs `name`'s scenarios on a stack of their own, which is stopped after them. */
-async function runOn(name: RuntimeName, labPort: number, key: string): Promise<number> {
+async function runOn(name: RuntimeName, labPort: number): Promise<number> {
   const stack = await startStack(owned, `voice-${name}`, {
     realtimeStandIn: false,
     ...runtimes[name],
     labPort,
-    secrets: { OPENAI_API_KEY: key },
+    secrets: Object.fromEntries(keys),
   });
 
   try {
@@ -71,8 +89,10 @@ runOwning(owned, async () => {
   const notRun = new Map<RuntimeName, string>();
   let code = 0;
 
-  if (openAiKey === undefined || openAiKey === "") {
-    for (const name of runtimeNames) notRun.set(name, "OPENAI_API_KEY is not set");
+  if (missing.length > 0) {
+    const reason = `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set`;
+
+    for (const name of runtimeNames) notRun.set(name, reason);
     code = 1;
   } else {
     const labPort = await freePort();
@@ -82,7 +102,7 @@ runOwning(owned, async () => {
       let exit = 1;
 
       try {
-        exit = await runOn(name, labPort, openAiKey);
+        exit = await runOn(name, labPort);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         notRun.set(name, `the ${name} Runtime did not run: ${reason}`);
@@ -97,10 +117,10 @@ runOwning(owned, async () => {
     }
   }
 
-  const secrets = openAiKey === undefined ? [] : [openAiKey];
+  const secrets = [...keys.values()].filter((key) => key !== "");
 
   const report = redact(
-    formatReport(await readResults(join(output, "results")), (id) => {
+    formatReport(await readResults(join(output, "results")), selected, (_execution, id) => {
       const scenario = scenarios.find((candidate) => candidate.id === id);
       const reason = scenario === undefined ? undefined : notRun.get(scenario.runtime);
 

@@ -767,6 +767,50 @@
       }
     },
     {
+      "files": ["worker/runtime-core/host/executions/**"],
+      "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^\\.\\./\\.\\./designs/(?:[^a]|a[^p]|ap[^i]|api[^/])",
+                "message": "Only catalog.ts imports individual designs."
+              },
+              {
+                "group": [
+                  "../../../**",
+                  "!../../../shared/**",
+                  "!../../../providers/**",
+                  "!../../../runtimeHostDelivery.ts",
+                  "!../../../runtime/runtimeDelivery.ts",
+                  "!../../../runtime/applicationCallbacks.ts",
+                  "../../../shared/**/*.test.*",
+                  "../../../shared/**/*.testing.*",
+                  "../../../shared/**/*.typecheck.ts",
+                  "../../../shared/**/testing/**",
+                  "../../../providers/**/*.test.*",
+                  "../../../providers/**/*.testing.*",
+                  "../../../providers/**/*.typecheck.ts",
+                  "../../../providers/**/testing/**"
+                ],
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
+              },
+              {
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
+                "message": "A module imports no test code."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "worker/runtime.ts",
         "worker/runtime.*.ts",

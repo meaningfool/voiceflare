@@ -121,6 +121,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
     also import the provider connections and Runtime's delivery code;
+  - `host/` keeps generic hosting at its top level, and each execution's part of the host in
+    `host/executions/`, such as Realtime's `realtime.ts`, under the same rules, in an override of
+    its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
+    way;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;
@@ -247,23 +251,28 @@ included, with two jobs in parallel on Node 24. Neither gets a secret.
 
 ## Live voice suite
 
-`pnpm test:voice` runs real conversations on OpenAI Realtime through the Lab page and Runtime, in
-the Chromium of [@meaningfool/browser-audio-testkit](https://github.com/meaningfool/browser-audio-testkit),
+`pnpm test:voice` runs real conversations through the Lab page and Runtime, in the Chromium of
+[@meaningfool/browser-audio-testkit](https://github.com/meaningfool/browser-audio-testkit),
 which plays recorded answers into the page's microphone and measures what the page sends and
-plays. **It is paid**: every test is a Realtime call on the key's account.
+plays. **It is paid**: every test is a provider call on the key's account.
 
-It needs `OPENAI_API_KEY`, from the environment or else from `.dev.vars`, and outbound UDP for
-WebRTC. Only the stack gets the key; Playwright and the browser run without it. Cloud sessions
+It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution registry
+(`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, is the only
+one, and the default when `VOICE_EXECUTION` is unset or empty. Any other name fails before
+anything starts. Every scenario runs on each selected execution, and the run binds only the
+provider keys the selected executions name.
+
+`realtime` needs `OPENAI_API_KEY`, from the environment or else from `.dev.vars`, and outbound UDP
+for WebRTC. Only the stack gets the key; Playwright and the browser run without it. Cloud sessions
 without outbound UDP, such as Claude Code's cloud containers, cannot run Realtime locally: use the
 Voice workflow there.
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
-Runtime for the normal finishes, which need the model's `finish`, then a Runtime built
-with the voice Gate's no-tools option, so that no model decision ends the other scenarios. Nine
-tests cover four scenarios, each on Provider-led · Realtime:
+Runtime for the normal finish, which needs the model's `finish`, then a Runtime built with the
+voice Gate's no-tools option, so that no model decision ends the other scenarios. Six scenarios
+cover four behaviors, on each selected execution:
 
-1. Normal finish after one answer: without a farewell, then with one, which is spoken word for
-   word.
+1. Normal finish after one answer, with a farewell, which is spoken word for word.
 2. The participant presses End:
    - in the middle of a long answer: the microphone goes off with the click, no agent audio plays
      after it, and the words said before End are kept;
@@ -274,17 +283,20 @@ tests cover four scenarios, each on Provider-led · Realtime:
      judged: OpenAI streams a reply's text faster than the page plays it, so the transcript can
      hold words, up to the whole passage, that never played before End.
 3. A one-minute time limit is reached while the agent reads a long passage: its words finish, then
-   the farewell plays when the run sets one, and nothing does when it sets none.
+   the farewell plays.
 4. The participant answers over the agent. With interruption `allowed`, the answer cuts the agent
-   and counts. With `not_allowed`, the page switches its microphone off while the agent speaks:
-   the answer never reaches the call (OpenAI hears no speech, and the transcript holds none),
-   Runtime cancels and clears none of the agent's reply, and the reply plays in full, its audio
-   uninterrupted and its turn not cut. Still with `not_allowed`, the test then makes the
-   microphone leak past the switch-off: the answer reaches the call (OpenAI hears it) and counts
-   as no turn, the transcript keeping its words marked ignored. If OpenAI cleared or truncated
-   the agent's audio on hearing it, as Realtime WebRTC does even with `interrupt_response` off,
-   the transcript marks the agent's reply cut; if it did not, the reply plays through, not cut
+   and counts. With `not_allowed`, the test makes the microphone leak past the page's switch-off:
+   the answer reaches the call (OpenAI hears it) and counts as no turn, the transcript keeping its
+   words marked ignored. If OpenAI cleared or truncated the agent's audio on hearing it, as
+   Realtime WebRTC does even with `interrupt_response` off, the transcript marks the agent's reply
+   cut; if it did not, the reply plays through, not cut
    ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
+
+The suite leaves the rest to cheaper layers
+([#97](https://github.com/meaningfool/voiceflare/issues/97)): closings without a farewell, at the
+agent's finish or at the time limit, to the property-based oracle
+(`worker/runtime-core/run/histories.test.ts`), and the page's microphone switch-off under
+`not_allowed` to the unit and keyless tests.
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. As in
@@ -294,11 +306,12 @@ console error, and the method, URL and status of a response or failed request. T
 agent's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
 (`tests/voice/audio/`) are synthetic speech.
 
-Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`. The run writes
-`test-results/voice/report.md`, each scenario's result and finding, and keeps each test's
-`evidence.json` and the page's recorded audio. It removes the key from every text file it writes.
-`pnpm check` and the Checks workflow run the suite's judgments and report without a key, never
-the suite itself.
+Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`; each test is also
+tagged with its execution, such as `@realtime`. The run writes `test-results/voice/report.md`,
+each selected execution's scenarios with their result and finding, and keeps each test's
+`evidence.json` and the page's recorded audio. It removes the keys from every text file it writes.
+`pnpm check` and the Checks workflow run the suite's judgments, its execution selector and its
+report without a key, never the suite itself.
 
 ### The Voice workflow
 
@@ -309,9 +322,14 @@ names a reviewed commit. Its inputs:
 
 - `sha`: the full 40-character SHA of the reviewed commit to test; empty tests the branch the run
   starts on.
-- `pr`: a pull request number; the run posts its result, commit, run link and report table on that
-  pull request.
+- `pr`: a pull request number; the run posts its result, commit, execution, run link and report
+  table on that pull request.
+- `execution`: the execution whose scenarios run, passed to the suite as `VOICE_EXECUTION`;
+  `realtime` by default, and the only choice today.
 - `known_gaps`: also run the known gaps' tests (off by default).
+
+The workflow file is read from the branch the run starts on, while `sha` only picks the commit it
+checks out: start it on a branch whose `voice.yml` offers the `execution` you want.
 
 Only the suite's step sees the key. The job that posts on the pull request checks nothing out,
 never sees the key, and refuses to post anything key-shaped. Runs go one at a time. Each keeps its
@@ -330,4 +348,4 @@ and so does the workflow's `known_gaps` input. To run the known gaps alone:
 There is none today. The last one,
 [#10](https://github.com/meaningfool/voiceflare/issues/10)'s leaked-speech test, "4. Interruption
 not allowed ignores leaked speech", is in the default run since #10's fix, so the default run has
-all nine tests.
+all six scenarios.

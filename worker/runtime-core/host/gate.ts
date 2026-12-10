@@ -8,8 +8,8 @@
  * - `noTools`: no tools and no tool choice; the instructions are unchanged.
  *
  * Each execution applies the option at its own provider's edge, as Realtime's part does
- * (`realtimeGate.ts`): the Run and its execution see a provider that offers no tools, as the
- * provider would.
+ * (`executions/realtimeGate.ts`): the Run and its execution see a provider that offers no tools,
+ * as the provider would.
  *
  * Piece: host
  * Implements: none

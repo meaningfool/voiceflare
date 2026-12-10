@@ -36,7 +36,7 @@ import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { gateLayer } from "./gate.ts";
 import { hostLayer } from "./hostLayer.ts";
-import { hostedRealtimeOn } from "./realtimeHost.ts";
+import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, HostGate, type HostEnvironment } from "./services.ts";
 import { RunStore } from "./store.ts";
 

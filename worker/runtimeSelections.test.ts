@@ -9,7 +9,7 @@ import {
   withoutFarewell,
 } from "./runtime-core/designs/api/inputSamples.testing.ts";
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
-import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
+import { hostedRealtimeOn } from "./runtime-core/host/executions/realtime.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
