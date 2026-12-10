@@ -5,21 +5,23 @@
  * answered before the next reply, OpenAI's own interruption and cuts (Invariant 8), and an
  * Ending that runs to its cutoff only while OpenAI still owes it something.
  *
- * The world delivers what OpenAI could: a reply's words only while it is being produced, its
- * audio played only once it has been produced, a call only from a reply still being produced,
- * nothing on the side connection before the call connects or once that connection is lost, and
- * nothing from the lost session after a restart. OpenAI also acts on its own: it adds a reply's
- * audio item to its response, ends a reply without completing it, fails a transcription, raises
- * an error on the side connection without closing it, and, as its WebRTC call does even with
- * `interrupt_response` off, cuts the reply playing when it hears speech (#10). Once the side
- * connection is lost, every command still to be answered on it comes back unavailable, as the
- * side driver reports a command it cannot send. OpenAI answers the same way all along a history:
- * its call answers every hang-up the same way (most hang up, others refuse, leave it unknown or
- * time out, as the call driver reports them), and one history in six refuses every session
- * update that closes OpenAI's input with an error. Every message type the Realtime drivers
- * deliver is in a coverage table the compiler holds to `RealtimeRaw`
- * (`../histories.typecheck.ts`), with what feeds it, and the histories must feed each of its
- * variants at least once.
+ * The world delivers what OpenAI could: a reply's words only while it is being produced, its audio
+ * played only once it has been produced, a call only from a reply still being produced, nothing on
+ * the side connection before the call connects or once that connection is lost, and nothing from
+ * the lost session after a restart. A command reaches OpenAI when the history has it answer, except
+ * that by a turn's end every output clear sent before has reached it, since a clear clears whatever
+ * plays when it arrives and a turn takes longer than a command's way; and speech a commit already
+ * took goes on as a new item, as OpenAI commits each item once. OpenAI also acts on its own: it
+ * adds a reply's audio item to its response, ends a reply without completing it, fails a
+ * transcription, raises an error on the side connection without closing it, and, as its WebRTC call
+ * does even with `interrupt_response` off, cuts the reply playing when it hears speech (#10). Once
+ * the side connection is lost, every command still to be answered on it comes back unavailable, as
+ * the side driver reports a command it cannot send. OpenAI answers the same way all along a
+ * history: its call answers every hang-up the same way (most hang up, others refuse, leave it
+ * unknown or time out, as the call driver reports them), and one history in six refuses every
+ * session update that closes OpenAI's input with an error. Every message type the Realtime drivers
+ * deliver is in a coverage table the compiler holds to `RealtimeRaw` (`../histories.typecheck.ts`),
+ * with what feeds it, and the histories must feed each of its variants at least once.
  *
  * Every design runs with interruption not allowed, and one also with it allowed, so Invariant 8
  * is checked both ways. Inputs are the Runtime's own samples, whose wording no model receives,
@@ -581,8 +583,20 @@ function realtimeWorld<State, Input, Timer>(
         return;
       case "turn_end": {
         if (!sideOpen()) return;
-        const itemId = speaking ?? startSpeech();
+        let itemId = speaking ?? startSpeech();
         speaking = null;
+        // The participant stops a while after they started, longer than a command takes to reach
+        // OpenAI: the output clears sent until then, which clear whatever plays when they arrive,
+        // have arrived, so none clears a reply OpenAI starts at this end.
+        openai.receiveClears();
+
+        // Speech the Runtime's commit already took is over: the participant speaking on is a new
+        // item, as OpenAI commits each item once.
+        if (openai.committedItems().some((item) => item.itemId === itemId)) {
+          itemId = startSpeech();
+          openai.receiveClears();
+        }
+
         const sentBefore = sim.commands().length;
         const replies = openai.states().length;
         const live = phase() === "live";

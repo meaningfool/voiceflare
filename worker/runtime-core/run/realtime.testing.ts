@@ -1,19 +1,21 @@
 /**
  * Test support: Runs on the Realtime execution through the simulated host, fed with the Realtime
- * drivers' message sequences, and a fake OpenAI that answers the Performer's commands the way
- * the side connection does: it acknowledges session updates and keeps the session they set,
- * creates the replies asked for, starts a reply on its own at a turn's end when the session's
- * turn detection creates responses, cuts what plays when the participant starts speaking only
- * when that turn detection interrupts responses, cancels, clears, commits and hangs up. Once its
- * side connection is gone, as after a restart, the side driver answers every command it is
- * given as unavailable; the call is still hung up. Replies record the instructions and tools they started
- * from. A test can also have it do what OpenAI does on its own: add a reply's audio item to its
- * response, end a reply without completing it, fail a transcription, and cut the reply playing
- * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10), refuse
- * a commit, a session update or every update that closes its input, and answer hang-ups as
- * refused, unknown or timed out. It keeps, as a witness, which commands it answered and when, the
- * items it committed and when their transcripts came, and when its side connection went.
- * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
+ * drivers' message sequences, and a fake OpenAI that answers the Performer's commands the way the
+ * side connection does: it acknowledges session updates and keeps the session they set, creates the
+ * replies asked for, starts a reply on its own at a turn's end when the session's turn detection
+ * creates responses, cuts what plays when the participant starts speaking only when that turn
+ * detection interrupts responses, cancels, clears what plays when a clear reaches it, commits each
+ * item once and hangs up. It answers the commands when a test has it answer, or has the output
+ * clears sent so far reach it. Once its side connection is gone, as after a restart, the side
+ * driver answers every command it is given as unavailable; the call is still hung up. Replies
+ * record the instructions and tools they started from. A test can also have it do what OpenAI does
+ * on its own: add a reply's audio item to its response, end a reply without completing it, fail a
+ * transcription, and cut the reply playing when it hears speech, as its WebRTC call does even with
+ * `interrupt_response` off (#10), refuse a commit, a session update or every update that closes its
+ * input, and answer hang-ups as refused, unknown or timed out. It keeps, as a witness, which
+ * commands it answered and when, the items it committed and when their transcripts came, and when
+ * its side connection went. Inputs are the Runtime's own samples, whose wording no model receives,
+ * or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -220,6 +222,11 @@ export interface OpenAiFake {
   /** Answers rounds until the Performer sends nothing more. */
   settle(): void;
   /**
+   * The output clears sent so far reach OpenAI, with what was sent before them: each is answered,
+   * in order, and clears whatever plays then.
+   */
+  receiveClears(): void;
+  /**
    * The participant starts speaking: what plays is cut when turn detection is on. A commit of the
    * speech is transcribed as `words`, or never when they are null.
    */
@@ -246,7 +253,7 @@ export interface OpenAiFake {
   bufferWithoutSpeech(): string;
   /**
    * The participant stops: the item is committed and a reply may start; its transcript follows,
-   * or arrives later when the text is null.
+   * or arrives later when the text is null. An item already committed is never committed again.
    */
   endTurn(itemId: string, text: string | null): void;
   /** An item's transcript arrives. */
@@ -504,21 +511,35 @@ export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
     }
   };
 
+  /** Answers each command sent since the last answer, in order, until the `until`th. */
+  const answerUntil = (until: number) => {
+    const from = answeredUpTo;
+    const commands = sim.commands().slice(from, until);
+    answeredUpTo = Math.max(from, until);
+
+    for (const [offset, command] of commands.entries()) {
+      const afterPasses = sim.passes().length;
+      const answer: RealtimeRaw["type"][] = [];
+      given = answer;
+      answerOne(command);
+      given = null;
+      answered.push({ command: from + offset, afterPasses, answer });
+    }
+  };
+
   const fake: OpenAiFake = {
     answer() {
-      const from = answeredUpTo;
-      const until = sim.commands().length;
-      const commands = sim.commands().slice(from, until);
-      answeredUpTo = until;
+      answerUntil(sim.commands().length);
+    },
+    receiveClears() {
+      const lastClear = sim
+        .commands()
+        .findLastIndex(
+          (command) =>
+            command.driver === "side" && command.event.type === "output_audio_buffer.clear",
+        );
 
-      for (const [offset, command] of commands.entries()) {
-        const afterPasses = sim.passes().length;
-        const answer: RealtimeRaw["type"][] = [];
-        given = answer;
-        answerOne(command);
-        given = null;
-        answered.push({ command: from + offset, afterPasses, answer });
-      }
+      answerUntil(lastClear + 1);
     },
     settle() {
       for (let round = 0; round < 32 && answeredUpTo < sim.commands().length; round += 1)
@@ -567,6 +588,9 @@ export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
       return itemId;
     },
     endTurn(itemId, text) {
+      // OpenAI commits each item once: speech a commit already took goes on as a new item.
+      if (committedItems.some((item) => item.itemId === itemId))
+        throw new Error(`OpenAI already committed ${itemId}`);
       buffered = null;
       committing(itemId);
       feed(sim, recorded.turnCommitted(itemId));
