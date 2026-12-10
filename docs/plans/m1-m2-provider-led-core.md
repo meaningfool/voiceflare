@@ -144,8 +144,8 @@ default run.
 
 ## Milestone 2: Provider-led everywhere
 
-Goal: fill out the remaining provider-led execution and channel cells (WebSocket speech-to-speech,
-Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led concepts.
+Goal: fill out the remaining provider-led voice executions (WebSocket speech-to-speech and Cascade
+voice) and cross-execution turn timing diagnostics cleanly without adding runtime-led concepts.
 
 0. **Shared WebSocket media (`ws-media-v1`) and Gemini 4 Live (decided in [#89](https://github.com/meaningfool/voiceflare/issues/89)).**
    - Once the EventPulse M1 port-back gate opens and prerequisites
@@ -185,23 +185,32 @@ Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led c
      execution, moving `reasoningEffort` into `executionSettings`, required decoupled BCP 47
      language validation, and lean stand-ins scoped to `stack/` and `lab-smoke` rather than
      `pnpm test:voice`).
-2. **Realtime in text (Layer 3 behavioral tests).**
-   - First work unit: confirm a text-only OpenAI Realtime session (`output_modalities: ["text"]`)
-     matches voice Realtime on tool calls (`finish`) and closing hand-off.
-   - Build an in-process text driver driven by Vitest with scripted participant turns.
-3. **Cascade in text (Layer 3 behavioral tests).**
-   - Cascade's model half without STT or TTS, driven in-process by Vitest with scripted
-     participant turns.
-4. **Turn timing diagnostics.**
-   - Record turn-end to first-output (first audio on voice, first text on text) on every execution
-     to compare Realtime and Cascade latency directly.
+2. **Text channels (dropped from M2 on 2026-12-10).**
+   - **Realtime and Gemini Live text (dropped):** retrofitting text onto audio-coupled speech-to-speech
+     executions adds significant complexity to test a different turn path and modality than live
+     voice, and runtime-led does not live on them.
+   - **Cascade text (deferred to runtime-led):** provider-led prompt evals need no Runtime
+     machinery and stay simpler outside VoiceFlare. Cascade text simulation (`text-v1`) moves to
+     [runtime-led-direction.md](runtime-led-direction.md), where multi-node designs and decision
+     models will actually shape and exercise it.
+3. **Turn timing diagnostics.**
+   - Record turn-end to first audio output on every voice execution (`realtime`, `gemini-live`, and
+     `cascade`) to compare speech-to-speech and Cascade latency directly.
+   - See [m2-turn-timing.md](m2-turn-timing.md) for
+     [#117](https://github.com/meaningfool/voiceflare/issues/117)'s confirmed boundary shape and
+     refined single-PR specification (`run.turn_timing` and `run.summary` rollup via a host-level
+     `firstAudioOutput` hook, plus one-line latency summaries in `tests/voice/report.ts`, with Lab
+     and pure `runtime-core` untouched).
 
 **Explicitly out of M2 (deferred until runtime-led needs them):**
 
-- Simulated LLM participant personas (scripted Vitest turns are sufficient for provider-led).
+- Text channels (`text-v1` on Cascade) and simulated LLM participant personas (revisit when
+  runtime-led designs and decision models exist to exercise them).
 - Browser typing UI in the Lab for text channels.
 - Dedicated capstone projects for M1 or M2 (one realistic Lab preset is enough).
 
-**M2 exit gate:** `pnpm check` passes, keyless Lab smoke test passes, Layer 3 scripted text tests
-pass on both Realtime and Cascade, and the four-scenario voice suite passes on Cascade stand-ins
-plus one approved paid run on real Cascade providers.
+**M2 exit gate:** `pnpm check` passes (including `pnpm test:stack` across `realtime`, `gemini-live`,
+and `cascade` stand-ins), keyless `pnpm test:lab-smoke` passes (Realtime missing-key state,
+keyless `ws-media-v1` call on Gemini Live stand-in, and Cascade catalog-driven settings plus
+missing-credential state), turn timing diagnostics record latency across all three executions, and
+one approved paid live voice run (`voice.yml`) passes on `realtime`, `gemini-live`, and `cascade`.

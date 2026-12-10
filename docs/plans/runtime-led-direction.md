@@ -53,3 +53,5 @@ None of the following are settled yet:
 - **Tools that return data** (parameters, receipts, and behavior across both modes).
 - **Context management** for long Cascade runs and **Record extensions** for structured
   outcomes/collected data.
+- **Text simulation on Cascade (`text-v1`)** for evaluating multi-node flows and decision models
+  without STT or TTS (deferred from M2; OpenAI Realtime and Gemini Live stay voice-only).
