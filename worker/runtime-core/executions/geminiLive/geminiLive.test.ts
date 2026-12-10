@@ -61,7 +61,7 @@ describe("Gemini Live", () => {
     expect(sim.stored().lifecycle.phase).toBe("live");
     expect(labels(sim, 1)).toEqual([
       "listen",
-      "prompt reply: Begin now, following your instructions.",
+      "prompt reply: [Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]",
     ]);
   });
 

@@ -63,8 +63,15 @@ export type Work = Readonly<{
 /** How long Gemini may take to start the reply a procedure asked for (X8). */
 const replyStartMs = 10_000;
 
-/** What asks Gemini for a reply of its own, from its instructions: the opening's words. */
-const replyPrompt = "Begin now, following your instructions.";
+/**
+ * What asks Gemini for a reply of its own, from its instructions: the opening's words. Gemini has
+ * no request for a reply without a turn of input, so this is a user turn of text, and it must not
+ * read as the participant's: Gemini 4 Live took "Begin now, following your instructions." for the
+ * participant's answer and called `finish` before it said its opening (#98). It says, as a note on
+ * the call, that the participant has said nothing yet and that the agent speaks first.
+ */
+const replyPrompt =
+  "[Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]";
 
 /** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
 const closingStep = "closing";
