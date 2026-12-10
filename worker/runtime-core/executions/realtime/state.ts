@@ -65,6 +65,11 @@ export type RealtimeOutput = Readonly<{
   transcript: string;
   /** The procedure that asked for it, or null for a reply OpenAI started on its own. */
   requestedBy: string | null;
+  /**
+   * The event id of the `response.create` that asked for it, so that the side connection
+   * reporting that request unsent names it; null for a reply OpenAI started on its own.
+   */
+  requestEventId: string | null;
   /** The items of OpenAI's response, as it added them: the one it truncates names its output. */
   items: readonly string[];
 }>;
@@ -295,6 +300,18 @@ export function outputOfResponse(state: RealtimeState, responseId: string): Real
 /** The output whose response OpenAI added this item to, if any. */
 export function outputOfItem(state: RealtimeState, itemId: string): RealtimeOutput | null {
   return state.outputs.find((output) => output.items.includes(itemId)) ?? null;
+}
+
+/**
+ * The reply whose request went out under this event id and that OpenAI has not created, if any:
+ * once that request is reported unsent, OpenAI can never create it.
+ */
+export function outputOfRequest(state: RealtimeState, eventId: string): RealtimeOutput | null {
+  return (
+    state.outputs.find(
+      (output) => output.requestEventId === eventId && output.responseId === null,
+    ) ?? null
+  );
 }
 
 /** The reply a procedure asked for that OpenAI has not created yet, if any. */
