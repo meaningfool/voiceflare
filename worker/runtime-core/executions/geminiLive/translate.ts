@@ -180,7 +180,10 @@ function translateRaw(state: GeminiLiveState, raw: GeminiLiveRaw): Translated {
       if (output === null || !inFlight(output)) return [state, []];
 
       return [
-        withOutput(state, output.outputId, (current) => ({ ...current, generating: false })),
+        withOutput({ ...state, openingOver: true }, output.outputId, (current) => ({
+          ...current,
+          generating: false,
+        })),
         [
           {
             source: "driver",
@@ -224,7 +227,13 @@ function speechStarted(state: GeminiLiveState): Translated {
   const ignored = state.settings.interruption === "not_allowed" && state.outputs.some(speaking);
 
   return [
-    { ...state, inputs, heard: { commitId, ignored, text: null } },
+    {
+      ...state,
+      inputs,
+      heard: { commitId, ignored, text: null },
+      // Gemini may drop an opening spoken over before it starts, and never send its turn (#114).
+      openingOver: state.openingOver || !ignored,
+    },
     [
       started,
       {
@@ -307,8 +316,10 @@ function textEvent(commitId: string, step: string, text: string, ignored: boolea
 
 /**
  * Gemini started a model turn. The reply Carry out asked for, while one awaits its turn, is it;
- * any other is a reply Gemini started on its own, from the view it has, with the tools it was
- * last given (X1, X4). Its usage will be reported with its end.
+ * any other is a reply Gemini started on its own, from the view it has (X1). Either way its turn
+ * has the tools the session has as it starts (X4), not as it was asked for: when the participant
+ * speaks before the opening starts, Gemini may drop it and answer them in its place, by then with
+ * its tools (#114). Its usage will be reported with its end.
  */
 function modelTurn(state: GeminiLiveState, turn: number): Translated {
   if (outputOfTurn(state, turn) !== null) return [state, []];
@@ -326,7 +337,12 @@ function modelTurn(state: GeminiLiveState, turn: number): Translated {
 
   if (awaited !== undefined)
     return [
-      withOutput(state, awaited.outputId, (current) => ({ ...current, turn, generating: true })),
+      withOutput(state, awaited.outputId, (current) => ({
+        ...current,
+        turn,
+        offered: state.offered,
+        generating: true,
+      })),
       [
         expected,
         {
@@ -342,7 +358,7 @@ function modelTurn(state: GeminiLiveState, turn: number): Translated {
     outputId: turnOutputId(turn),
     turn,
     step: currentStep(state),
-    offered: state.toolsOff ? [] : (state.view?.tools.map(({ name }) => name) ?? []),
+    offered: state.offered,
     stage: "requested",
     generating: true,
     opened: false,
@@ -418,9 +434,11 @@ function turnComplete(
     output: output === null ? null : { outputId: output.outputId, outputTokens: raw.outputTokens },
   };
 
-  if (output === null) return [state, [usage]];
+  const over: GeminiLiveState = { ...state, openingOver: true };
 
-  const ended = withOutput(state, output.outputId, (current) => ({
+  if (output === null) return [over, [usage]];
+
+  const ended = withOutput(over, output.outputId, (current) => ({
     ...current,
     generating: false,
     audioMs: Math.max(current.audioMs, raw.audioMs),

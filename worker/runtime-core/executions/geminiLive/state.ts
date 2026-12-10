@@ -30,6 +30,7 @@ export type GeminiOutput = Readonly<{
   /** Gemini's model turn, as the driver numbers them; null while the reply is only asked for. */
   turn: number | null;
   step: string;
+  /** The tools Gemini's session had when its turn started; none while it is only asked for. */
   offered: readonly string[];
   stage: OutputStage;
   /** Gemini's turn is open: started, and no `turnComplete` yet. */
@@ -81,8 +82,13 @@ export type GeminiLiveState = Readonly<{
   view: View | null;
   /** The setup was sent with the first view (E0). */
   setUp: boolean;
-  /** The session's tools were removed: the closing's or Ending's. */
-  toolsOff: boolean;
+  /**
+   * The opening is over, so Gemini may have its tools: Gemini's first turn ended or was cut, or the
+   * participant spoke, other than over the agent in a Run that does not allow it (#114).
+   */
+  openingOver: boolean;
+  /** The tools Gemini's session has: none until the opening is over, and none once closing. */
+  offered: readonly string[];
   outputs: readonly GeminiOutput[];
   commits: readonly Commit[];
   /** How many commits were named: the next is `input-<n + 1>`. */
@@ -114,7 +120,8 @@ export function initialState(settings: GeminiLiveSettings): GeminiLiveState {
     sessionId: null,
     view: null,
     setUp: false,
-    toolsOff: false,
+    openingOver: false,
+    offered: [],
     outputs: [],
     commits: [],
     inputs: 0,

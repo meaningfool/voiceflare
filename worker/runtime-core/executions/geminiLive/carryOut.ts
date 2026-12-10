@@ -3,8 +3,12 @@
  * reacts to the pass's event, adopts the Design's view, applies the moves, then the directives,
  * and runs the one procedure in progress as far as it can.
  *
- * - E0: the first view sets Gemini's session up: its instructions and its tools. Gemini's
- *   session keeps that view; the closing removes its tools.
+ * - E0: the first view sets Gemini's session up with its instructions, as they are, and no tools.
+ *   Gemini's session keeps that view.
+ * - The view's tools are given once the opening is over (`openingOver`, `state.ts`), while the Run
+ *   is live and its input open: offered from the setup, Gemini 4 Live sometimes called `finish`
+ *   during its opening, whatever the opening's request said (#114). The closing removes them; a
+ *   Run that closes or ends before then never gives them.
  * - Going live opens the participant's audio to Gemini; until then the driver drops it.
  * - X1, D8: Gemini starts the automatic reply at the turn's end, from the session it has.
  * - X2: a reply the Performer did not ask for may play only while live, with no procedure running
@@ -68,7 +72,9 @@ const replyStartMs = 10_000;
  * no request for a reply without a turn of input, so this is a user turn of text, and it must not
  * read as the participant's: Gemini 4 Live took "Begin now, following your instructions." for the
  * participant's answer and called `finish` before it said its opening (#98). It says, as a note on
- * the call, that the participant has said nothing yet and that the agent speaks first.
+ * the call, that the participant has said nothing yet and that the agent speaks first. The wording
+ * alone does not hold every time: what keeps `finish` out of the opening is that Gemini does not
+ * have it yet (`toolsOn`, #114).
  */
 const replyPrompt =
   "[Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]";
@@ -100,19 +106,16 @@ export function carryOut(state: GeminiLiveState, input: CarryOutInput): Work {
     moved,
   );
 
-  return timePlayback(runProcedures(directed, input.phase, input.now));
+  return timePlayback(runProcedures(toolsOn(directed, input.phase), input.phase, input.now));
 }
 
-/** E0: Gemini's session is set up with the first view. */
+/** E0: Gemini's session is set up with the first view's instructions, and no tools yet. */
 function setUp(work: Work, view: View): Work {
   return send(
     { ...work, state: { ...work.state, view, setUp: true } },
     {
       op: "setup",
-      setup: {
-        instructions: view.instructions,
-        tools: view.tools.map(({ name, description }) => ({ name, description })),
-      },
+      setup: { instructions: view.instructions },
     },
   );
 }
@@ -305,10 +308,26 @@ function stopListening(work: Work): Work {
     : work;
 }
 
-function toolsOff(work: Work): Work {
-  return work.state.toolsOff || !work.state.setUp
+/**
+ * Gemini's session gets the view's tools, once, when the opening is over. Run after the pass's
+ * directives, so a pass that closes input gives none, and before its procedures, so that a reply
+ * asked for next has them.
+ */
+function toolsOn(work: Work, phase: CarryOutInput["phase"]): Work {
+  const { view, offered, openingOver, inputClosed } = work.state;
+
+  if (phase !== "live" || inputClosed || !openingOver || offered.length > 0) return work;
+  const tools = view?.tools.map(({ name, description }) => ({ name, description })) ?? [];
+
+  return tools.length === 0
     ? work
-    : send(withState(work, { toolsOff: true }), { op: "tools_off" });
+    : send(withState(work, { offered: tools.map(({ name }) => name) }), { op: "tools_on", tools });
+}
+
+function toolsOff(work: Work): Work {
+  return work.state.offered.length === 0
+    ? work
+    : send(withState(work, { offered: [] }), { op: "tools_off" });
 }
 
 // Procedures: one at a time.
@@ -388,39 +407,30 @@ function ask(work: Work, procedure: Procedure): Work {
 
   if (view === null) return next;
 
-  return send(
-    requested(next, procedure.procedureId, procedure.procedureId, {
-      step: view.stepLabel,
-      offered: next.state.toolsOff ? [] : view.tools.map(({ name }) => name),
-    }),
-    { op: "prompt", text: replyPrompt, purpose: "reply" },
-  );
+  return send(requested(next, procedure.procedureId, procedure.procedureId, view.stepLabel), {
+    op: "prompt",
+    text: replyPrompt,
+    purpose: "reply",
+  });
 }
 
 function askFarewell(work: Work, farewell: Farewell): Work {
   if (farewell.kind === "none") return work;
 
-  return send(
-    requested(work, work.state.closingOutputId ?? "closing", "closing", {
-      step: closingStep,
-      offered: [],
-    }),
-    { op: "prompt", text: farewellPrompt(farewell.text), purpose: "farewell" },
-  );
+  return send(requested(work, work.state.closingOutputId ?? "closing", "closing", closingStep), {
+    op: "prompt",
+    text: farewellPrompt(farewell.text),
+    purpose: "farewell",
+  });
 }
 
 /** A reply Carry out asks for is an output from then on, requested, until Gemini starts it. */
-function requested(
-  work: Work,
-  outputId: string,
-  procedureId: string,
-  from: Readonly<{ step: string; offered: readonly string[] }>,
-): Work {
+function requested(work: Work, outputId: string, procedureId: string, step: string): Work {
   const output: GeminiOutput = {
     outputId,
     turn: null,
-    step: from.step,
-    offered: from.offered,
+    step,
+    offered: [],
     stage: "requested",
     generating: false,
     opened: false,

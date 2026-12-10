@@ -23,11 +23,8 @@
  */
 import type { UsageReading } from "../contract/usage.ts";
 
-/** The session a Run's first view sets up: Gemini's instructions and tools. */
-export type SessionSetup = Readonly<{
-  instructions: string;
-  tools: readonly Readonly<{ name: string; description: string }>[];
-}>;
+/** The session a Run's first view sets up: Gemini's instructions. Its tools follow (`tools_on`). */
+export type SessionSetup = Readonly<{ instructions: string }>;
 
 export type GeminiLiveCommand =
   /** Opens Gemini's session with the first view's setup (E0). */
@@ -36,6 +33,11 @@ export type GeminiLiveCommand =
   | Readonly<{ op: "listen"; on: boolean }>
   /** A user turn of text that Gemini answers: the opening's, or the farewell's request. */
   | Readonly<{ op: "prompt"; text: string; purpose: "reply" | "farewell" }>
+  /** Gives Gemini's session the view's tools, once the opening is over; never an empty list. */
+  | Readonly<{
+      op: "tools_on";
+      tools: readonly Readonly<{ name: string; description: string }>[];
+    }>
   /** Removes every tool from Gemini's session, mid-call. */
   | Readonly<{ op: "tools_off" }>
   /** A tool call's fixed answer. */

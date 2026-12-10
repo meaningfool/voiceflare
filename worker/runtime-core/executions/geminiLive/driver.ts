@@ -34,6 +34,7 @@ import {
   setupMessage,
   toolResponseMessage,
   toolsOffMessage,
+  toolsOnMessage,
   type GeminiEvent,
   type GeminiSetupRequest,
   type GeminiTurnSettings,
@@ -257,7 +258,6 @@ export function geminiLiveDriver(
     open: (setup, settings, apiKey, deadlineAt) => {
       const request: GeminiSetupRequest = {
         instructions: setup.instructions,
-        tools: setup.tools,
         voiceName: settings.voiceName,
         languageCode: settings.languageCode,
         turns: settings.turns,
@@ -308,6 +308,9 @@ export function geminiLiveDriver(
           return;
         case "prompt":
           send(promptMessage(command.text));
+          return;
+        case "tools_on":
+          send(toolsOnMessage(command.tools));
           return;
         case "tools_off":
           send(toolsOffMessage);

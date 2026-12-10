@@ -44,13 +44,19 @@ export type GeminiTurnSettings = Readonly<{
 /** What a Run's setup asks of Gemini. */
 export type GeminiSetupRequest = Readonly<{
   instructions: string;
-  tools: readonly Readonly<{ name: string; description: string }>[];
   voiceName: string;
   languageCode: "en-US" | "fr-FR";
   turns: GeminiTurnSettings;
 }>;
 
 type Text = Readonly<{ text: string }>;
+
+/** A tool as Gemini's session is given it. */
+type GeminiTool = Readonly<{ name: string; description: string }>;
+
+type ToolDeclarations = Readonly<{
+  functionDeclarations: readonly Readonly<GeminiTool & { behavior: "BLOCKING" }>[];
+}>;
 
 /** The messages the execution sends Gemini. */
 export type GeminiClientMessage =
@@ -66,14 +72,6 @@ export type GeminiClientMessage =
           thinkingConfig: Readonly<{ thinkingLevel: "MINIMAL" }>;
         }>;
         systemInstruction: Readonly<{ parts: readonly [Text] }>;
-        /** Absent when no tool is offered. */
-        tools?: readonly Readonly<{
-          functionDeclarations: readonly Readonly<{
-            name: string;
-            description: string;
-            behavior: "BLOCKING";
-          }>[];
-        }>[];
         realtimeInputConfig: Readonly<{
           automaticActivityDetection: Readonly<{
             endOfSpeechSensitivity: string;
@@ -92,8 +90,10 @@ export type GeminiClientMessage =
         turnComplete: true;
       }>;
     }>
-  /** Removes every tool mid-call: the list is wrapped, `{tools: []}` closes with `1007`. */
-  | Readonly<{ contextUpdate: Readonly<{ tools: Readonly<{ tools: readonly [] }> }> }>
+  /** Replaces the session's tools mid-call: the list is wrapped, `{tools: []}` closes with `1007`. */
+  | Readonly<{
+      contextUpdate: Readonly<{ tools: Readonly<{ tools: readonly ToolDeclarations[] }> }>;
+    }>
   | Readonly<{
       toolResponse: Readonly<{
         functionResponses: readonly Readonly<{
@@ -104,7 +104,11 @@ export type GeminiClientMessage =
       }>;
     }>;
 
-/** The setup message: model, voice, language, thinking, tools, turn handling, transcripts. */
+/**
+ * The setup message: model, voice, language, thinking, turn handling, transcripts. It offers no
+ * tools: they are given once the opening is over (`toolsOnMessage`), so that Gemini cannot call one
+ * during it (#114).
+ */
 export function setupMessage(request: GeminiSetupRequest): GeminiClientMessage {
   return {
     setup: {
@@ -118,19 +122,6 @@ export function setupMessage(request: GeminiSetupRequest): GeminiClientMessage {
         thinkingConfig: { thinkingLevel: "MINIMAL" },
       },
       systemInstruction: { parts: [{ text: request.instructions }] },
-      ...(request.tools.length === 0
-        ? {}
-        : {
-            tools: [
-              {
-                functionDeclarations: request.tools.map(({ name, description }) => ({
-                  name,
-                  description,
-                  behavior: "BLOCKING" as const,
-                })),
-              },
-            ],
-          }),
       realtimeInputConfig: {
         automaticActivityDetection: {
           endOfSpeechSensitivity: request.turns.endOfSpeechSensitivity,
@@ -152,6 +143,17 @@ export function audioMessage(pcm: Uint8Array): GeminiClientMessage {
 /** A user turn of text that completes the turn: the model answers it, cutting a reply in flight. */
 export function promptMessage(text: string): GeminiClientMessage {
   return { clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: true } };
+}
+
+/** Gives the session its tools, mid-call: Gemini sends no reply to it, and starts no turn. */
+export function toolsOnMessage(tools: readonly GeminiTool[]): GeminiClientMessage {
+  const functionDeclarations = tools.map(({ name, description }) => ({
+    name,
+    description,
+    behavior: "BLOCKING" as const,
+  }));
+
+  return { contextUpdate: { tools: { tools: [{ functionDeclarations }] } } };
 }
 
 /** Removes every tool from the session, mid-call. */

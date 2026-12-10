@@ -113,9 +113,7 @@ function driven() {
     () => "session-1",
   );
 
-  Effect.runSync(
-    driver.open({ instructions: "<i>", tools: [] }, settings, "key", Number.MAX_SAFE_INTEGER),
-  );
+  Effect.runSync(driver.open({ instructions: "<i>" }, settings, "key", Number.MAX_SAFE_INTEGER));
 
   return {
     driver,
@@ -151,6 +149,29 @@ describe("Gemini Live's driver", () => {
     attachment.frame(new ArrayBuffer(640));
     expect(provider.sent.slice(1).map((message) => Object.keys(message))).toEqual([
       ["realtimeInput"],
+    ]);
+  });
+
+  it("gives Gemini the tools, and removes them, when told to", () => {
+    const { driver, provider } = driven();
+    driver.command({ op: "tools_on", tools: [{ name: "finish", description: "<finish>" }] });
+    driver.command({ op: "tools_off" });
+
+    expect(provider.sent.slice(1)).toEqual([
+      {
+        contextUpdate: {
+          tools: {
+            tools: [
+              {
+                functionDeclarations: [
+                  { name: "finish", description: "<finish>", behavior: "BLOCKING" },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      { contextUpdate: { tools: { tools: [] } } },
     ]);
   });
 

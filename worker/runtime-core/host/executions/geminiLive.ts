@@ -24,8 +24,8 @@
  * - A Gemini session lost before the Run ends, a `goAway` included, is a provider failure.
  *
  * The part brings its own connection, Google's unless the Runtime's entry gives another, and
- * declares its own diagnostic kinds. It applies the voice Gate's `noTools` at Gemini's edge: the
- * setup offers no tools. A local build may host Gemini Live on the stand-in at Google's edge
+ * declares its own diagnostic kinds. It applies the voice Gate's `noTools` at Gemini's edge: Gemini
+ * is never given the tools (`geminiLiveGate.ts`). A local build may host Gemini Live on the stand-in at Google's edge
  * (`worker/providers/geminiLive/testing/standIn.ts`), which needs no key.
  *
  * Piece: host
@@ -62,6 +62,7 @@ import {
 import { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 import type { RuntimeLanguage } from "../../../shared/contracts/runtimeStart.ts";
 import { wsMediaFormats } from "../../../shared/contracts/wsMedia.ts";
+import type { GateTestOptions } from "../../../shared/contracts/gateTestOptions.ts";
 import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import { geminiLiveDriver } from "../../executions/geminiLive/driver.ts";
@@ -81,6 +82,7 @@ import {
 import { HostCredentials, HostGate } from "../services.ts";
 import type { StoredStart } from "../storedState.ts";
 import { RunStore, type RunStoreService } from "../store.ts";
+import { reachesGemini } from "./geminiLiveGate.ts";
 
 /** Gemini Live's catalog id. */
 const executionId = "gemini-live";
@@ -238,6 +240,8 @@ function geminiLiveHost(
 
   return (context) => {
     let sessionId: string | null = null;
+    /** The voice Gate's options the Run applies, from its Start. */
+    let gateOptions: GateTestOptions | null = null;
 
     const driver = geminiLiveDriver(
       services.connection,
@@ -323,14 +327,14 @@ function geminiLiveHost(
           const apiKey = geminiKey() ?? "";
           const gated = services.gate();
 
-          if (gated !== null) context.record("gate.test_options", yield* now, gated.record);
-
-          const offered =
-            gated?.options.noTools === true ? { ...setup.setup, tools: [] } : setup.setup;
+          if (gated !== null) {
+            gateOptions = gated.options;
+            context.record("gate.test_options", yield* now, gated.record);
+          }
 
           yield* context.startup({ stage: "providerRequested", at: yield* now });
 
-          const opening = yield* driver.open(offered, settings, apiKey, kept.startupExpiresAt);
+          const opening = yield* driver.open(setup.setup, settings, apiKey, kept.startupExpiresAt);
 
           if (!opening.ok) {
             yield* context.startup({
@@ -393,7 +397,10 @@ function geminiLiveHost(
                 kept.reply.diagnostics,
               ),
             },
-      command: (sent) => Effect.sync(() => driver.command(sent)),
+      command: (sent) =>
+        Effect.sync(() => {
+          if (reachesGemini(sent, gateOptions)) driver.command(sent);
+        }),
       providerMessage: (raw) =>
         raw.type === "session.ready" || raw.type === "ending.answered"
           ? null

@@ -7,6 +7,7 @@ import {
   setupMessage,
   toolResponseMessage,
   toolsOffMessage,
+  toolsOnMessage,
 } from "./wire.ts";
 
 /** A server message as Gemini frames it: binary UTF-8 JSON. */
@@ -83,11 +84,10 @@ describe("Gemini Live's server frames", () => {
 });
 
 describe("Gemini Live's client messages", () => {
-  it("set the session up with the pinned model, thinking, voice, language, BLOCKING tools and turn handling", () => {
+  it("set the session up with the pinned model, thinking, voice, language and turn handling, the instructions as they are and no tools", () => {
     expect(
       setupMessage({
         instructions: "<instructions>",
-        tools: [{ name: "finish", description: "<finish>" }],
         voiceName: "Kore",
         languageCode: "fr-FR",
         turns: {
@@ -108,13 +108,6 @@ describe("Gemini Live's client messages", () => {
           thinkingConfig: { thinkingLevel: "MINIMAL" },
         },
         systemInstruction: { parts: [{ text: "<instructions>" }] },
-        tools: [
-          {
-            functionDeclarations: [
-              { name: "finish", description: "<finish>", behavior: "BLOCKING" },
-            ],
-          },
-        ],
         realtimeInputConfig: {
           automaticActivityDetection: {
             endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
@@ -124,6 +117,22 @@ describe("Gemini Live's client messages", () => {
         },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
+      },
+    });
+  });
+
+  it("give the tools mid-call as BLOCKING declarations in the wrapped list", () => {
+    expect(toolsOnMessage([{ name: "finish", description: "<finish>" }])).toEqual({
+      contextUpdate: {
+        tools: {
+          tools: [
+            {
+              functionDeclarations: [
+                { name: "finish", description: "<finish>", behavior: "BLOCKING" },
+              ],
+            },
+          ],
+        },
       },
     });
   });

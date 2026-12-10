@@ -2,12 +2,12 @@
  * Test support: Gemini Live's world for the property-based oracle (`runner.testing.ts`). Its
  * histories feed what the Gemini Live driver delivers, through the fake Gemini driver
  * (`../geminiLive.testing.ts`), and its own invariants judge what only Gemini Live has: tool calls
- * answered before the next prompt, interruption enforced over Gemini's own turn handling
+ * answered before the next prompt, the tools given once the opening is over, interruption enforced over Gemini's own turn handling
  * (Invariant 8), Gemini's own cuts recorded, and an output heard as played only once the page's
  * playhead says it played.
  *
  * The world delivers what Gemini could: a turn's words and audio only while the turn is open, a
- * tool call only from an open turn, speech only while the page's audio reaches Gemini, and nothing
+ * tool call only from an open turn that started with the session's tools, speech only while the page's audio reaches Gemini, and nothing
  * once the session is lost or the Runtime restarted. Gemini also acts on its own: it starts a
  * reply when it hears a turn end, interrupts its own reply when its session lets speech interrupt,
  * and, as a leak the Runtime must still handle, reports speech during its own turn under
@@ -76,7 +76,7 @@ type GeminiAction =
   | Readonly<{ kind: "speech"; leak: boolean }>
   /** Gemini takes the participant's turn as ended, with its words or none. */
   | Readonly<{ kind: "turn_end"; words: boolean }>
-  /** The open turn calls a tool. */
+  /** A turn that has the session's tools calls one. */
   | Readonly<{ kind: "call"; tool: ToolName }>
   /** Gemini cuts its open turn on its own. */
   | Readonly<{ kind: "interrupt" }>
@@ -142,8 +142,23 @@ export const geminiCoverage: GeminiCoverage = {
   "ending.answered": { fedBy: "the driver's answer to every Ending operation" },
 };
 
-/** A tool call Gemini made, after how many commands, and the phase it found. */
-type CallSeen = Readonly<{ callId: string; sentBefore: number; phase: Phase }>;
+/** A tool call Gemini made, after how many commands, and the phase it found and left. */
+type CallSeen = Readonly<{
+  callId: string;
+  tool: ToolName;
+  sentBefore: number;
+  phase: Phase;
+  after: Phase;
+  /** The page played the turn that made it, and neither side had cut it. */
+  heard: boolean;
+}>;
+
+/** The Runtime gave Gemini's session its tools, as the world saw it then. */
+type ToolsGiven = Readonly<{
+  phase: Phase;
+  /** Gemini had ended or cut a turn, or reported speech that counts. */
+  openingOver: boolean;
+}>;
 
 /** Speech Gemini reported, as the world saw it then. */
 type SpeechSeen = Readonly<{
@@ -156,6 +171,8 @@ type SpeechSeen = Readonly<{
   playing: string | null;
   /** Whether the Runtime cleared the agent's output as the speech started. */
   stopped: boolean;
+  /** Whether the Runtime had given the tools once it heard the speech start. */
+  tools: boolean;
 }>;
 
 /** A turn Gemini cut on its own, when, and whether the Runtime had cleared it first. */
@@ -163,6 +180,7 @@ type CutSeen = ProviderCutSeen & Readonly<{ phase: Phase }>;
 
 export type GeminiObserved = Readonly<{
   calls: readonly CallSeen[];
+  given: readonly ToolsGiven[];
   speech: readonly SpeechSeen[];
   cuts: readonly CutSeen[];
   setting: Interruption;
@@ -178,12 +196,29 @@ function geminiWorld<State, Input, Timer>(
 ): World<GeminiLiveCommand, GeminiAction, GeminiObserved> {
   const simulated = onGeminiLive(design, input, interruption);
   const fed = new Set<string>();
+  const given: ToolsGiven[] = [];
+  let openingOver = false;
+
+  const timesGiven = () =>
+    simulated.commands().filter((command) => command.op === "tools_on").length;
+
+  /** Whether Gemini's message ends the opening: a turn's end or cut, or speech that counts. */
+  const endsOpening = ({ type }: GeminiLiveRaw) =>
+    type === "model.turn_complete" ||
+    type === "model.interrupted" ||
+    (type === "input.started" && (interruption === "allowed" || gemini.open() === null));
 
   const sim: GeminiSimulation = {
     ...simulated,
     raw(...messages) {
-      for (const message of messages) fed.add(message.type);
+      for (const message of messages) {
+        fed.add(message.type);
+        openingOver ||= endsOpening(message);
+      }
+
       simulated.raw(...messages);
+
+      while (given.length < timesGiven()) given.push({ phase: phase(), openingOver });
     },
   };
 
@@ -246,6 +281,7 @@ function geminiWorld<State, Input, Timer>(
             .commands()
             .slice(sent)
             .some((command) => command.op === "cancel_output"),
+          tools: timesGiven() > 0,
         });
 
         // Gemini cut its own turn on hearing it, its session interrupting.
@@ -262,11 +298,38 @@ function geminiWorld<State, Input, Timer>(
       case "turn_end":
         return gemini.endSpeech(action.words ? "<answer>" : null);
       case "call": {
+        // A call waits for a turn that has the tools: Gemini gets what the Runtime sent and starts
+        // the turn it owes; if that one, or the one open, has none, it ends it and starts another.
+        if (gemini.listening()) {
+          gemini.answer();
+          gemini.startTurn(false);
+
+          if (gemini.open()?.tools !== true) {
+            gemini.finish();
+            gemini.answer();
+
+            if (gemini.startTurn(false) === null) gemini.startTurn(true);
+          }
+
+          gemini.answer();
+        }
+
         const before = phase();
         const sent = sim.commands().length;
+        const turn = gemini.open();
+        const opened = turn?.opened ?? null;
+        const heard = opened !== null && turn?.interrupted === false && !cleared(opened);
         const callId = gemini.call(action.tool);
 
-        if (callId !== null) calls.push({ callId, sentBefore: sent, phase: before });
+        if (callId !== null)
+          calls.push({
+            callId,
+            tool: action.tool,
+            sentBefore: sent,
+            phase: before,
+            after: phase(),
+            heard,
+          });
 
         return;
       }
@@ -320,11 +383,16 @@ function geminiWorld<State, Input, Timer>(
       sim.restart(downtimeMs);
     },
     speaks: (command) => command.op === "prompt",
-    stops: (command) => command.op === "cancel_output",
+    // Once Gemini cut a turn on its own, the Runtime clears what the page has left of it: that
+    // command cuts nothing Gemini had not.
+    stops: (command) =>
+      command.op === "cancel_output" &&
+      !cuts.some(({ replyId, runtimeFirst }) => !runtimeFirst && replyId === command.outputId),
     providerCuts: () => cuts,
     fed: () => [...fed],
     observed: () => ({
       calls,
+      given,
       speech,
       cuts,
       setting: interruption,
@@ -363,6 +431,44 @@ export const geminiInvariants = {
           : `${call.callId}, made while ${call.phase}, was not answered before the next prompt`;
       });
     },
+  },
+
+  /**
+   * Gemini's session gets its tools once, while live, and never before the opening is over: Gemini
+   * ended or cut a turn, or the participant spoke, other than over an agent they may not interrupt.
+   * Once such speech starts, it has them, whether or not the opening ever started (#114).
+   */
+  tools_follow_opening: {
+    check: (trace) => {
+      const { given, speech, setting } = trace.observed;
+
+      if (given.length > 1) return `the tools were given ${String(given.length)} times`;
+
+      const early = firstFailure(given, ({ phase, openingOver }) =>
+        phase === "live" && openingOver
+          ? null
+          : `the tools were given while ${phase}, the opening ${openingOver ? "over" : "not over"}`,
+      );
+
+      return (
+        early ??
+        firstFailure(speech, ({ commitId, phase, over, tools: had }) =>
+          phase !== "live" || had || (over && setting === "not_allowed")
+            ? null
+            : `${commitId} started while live, yet Gemini had no tools to answer it with`,
+        )
+      );
+    },
+  },
+
+  /** A `finish` call while live, from a turn the page plays, closes the Run: it was offered. */
+  offered_finish_closes: {
+    check: (trace) =>
+      firstFailure(trace.observed.calls, ({ callId, tool, phase, after, heard }) =>
+        tool === "finish" && phase === "live" && heard && after === "live"
+          ? `${callId}, a finish call from a turn that had the tool, left the Run live`
+          : null,
+      ),
   },
 
   /**

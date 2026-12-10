@@ -246,7 +246,7 @@ export const coreInvariants = {
       const cutByProvider = (stored: Stored, outputId: string) =>
         trace.providerCuts.some(
           ({ replyId, runtimeFirst }) =>
-            !runtimeFirst && replyEntry(stored, replyId)?.outputId === outputId,
+            !runtimeFirst && (replyEntry(stored, replyId)?.outputId ?? replyId) === outputId,
         );
 
       let asked = 0;

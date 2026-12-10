@@ -250,7 +250,7 @@ type Host<Command> = Pick<
 
 /** A reply the provider cut on its own, as it says. */
 export type ProviderCutSeen = Readonly<{
-  /** The reply's id, as the Record's replies name it. */
+  /** The reply's id, as the Record's replies name it, or its output's if the provider gives none. */
   replyId: string;
   /** Whether the Runtime had already asked to cancel the reply or clear what played. */
   runtimeFirst: boolean;

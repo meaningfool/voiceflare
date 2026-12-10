@@ -108,8 +108,9 @@ stops at the first failure:
    (`worker/providers/geminiLive/testing/standIn.ts`): it answers in Gemini's own frames, which
    the real reader reads, setting up the session, answering each user turn of text with a short
    quiet tone and its transcript, ahead of real time as Gemini sends it, speaking a farewell
-   request's sentence, and, when the instructions hold `[stand-in:finish]`, calling `finish` first.
-   It hears no participant. The harness and the Lab smoke test select it, through the build
+   request's sentence, and, when the instructions hold `[stand-in:finish]`, hearing one answer and
+   calling `finish` once Runtime has given it that tool, after the opening. It hears no other
+   participant. The harness and the Lab smoke test select it, through the build
    constant `LOCAL_GEMINI_LIVE_STAND_IN`; `pnpm dev` and the live voice suite never do.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
