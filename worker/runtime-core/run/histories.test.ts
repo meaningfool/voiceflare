@@ -21,13 +21,19 @@ import {
 const runs = { runs: 100, seed: 1087 };
 
 /**
+ * The fuzz runs for Ending's cutoff, which about one history in thirty reaches, fewer of them with
+ * every operation answered: five times as many histories are checked.
+ */
+const cutoffRuns = { ...runs, runs: 500 };
+
+/**
  * Checks the invariant over generated histories on every design Realtime runs, and fails with
  * each pairing's shrunk counterexample. Runs are seeded, so a failure reproduces.
  */
-function holdsOnRealtime(invariant: Invariant<RealtimeObserved>) {
+function holdsOnRealtime(invariant: Invariant<RealtimeObserved>, options = runs) {
   return Effect.gen(function* () {
     const found = yield* Effect.forEach(realtimePairings, (pairing) =>
-      falsify(realtimeHistories, pairing, invariant, runs),
+      falsify(realtimeHistories, pairing, invariant, options),
     );
 
     expect(found.filter((failure) => failure !== null)).toEqual([]);
@@ -84,6 +90,11 @@ it.effect(
 it.effect(
   "provider_cut_recorded · Invariant 8 · Realtime · over generated histories on every design, when OpenAI cuts the reply playing on its own while live or closing, as its WebRTC call does on hearing speech, the Record marks that reply cut with the text it had produced by then",
   () => holdsOnRealtime(realtimeInvariants.provider_cut_recorded),
+);
+
+it.effect(
+  "ending_waits_only_for_openai · Realtime · over generated histories on every design, an Ending that runs to its 10 s cutoff still waited then for an answer OpenAI had not given to a command sent since the Runtime last started, or for a transcript it could still deliver",
+  () => holdsOnRealtime(realtimeInvariants.ending_waits_only_for_openai, cutoffRuns),
 );
 
 it.effect(
