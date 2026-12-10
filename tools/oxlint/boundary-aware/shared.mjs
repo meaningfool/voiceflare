@@ -243,7 +243,7 @@ function isPropertyName(identifier) {
   );
 }
 
-// Effect Schema decodes (alchemy-migration plan, decision 3a): raw data becomes an owned value
+// Effect Schema decodes: raw data becomes an owned value
 // once, at a trust boundary, through an Effect Schema `decodeUnknown*` call. The rules know Effect
 // Schema only by its imports from `effect` or `effect/Schema`, so another schema language, or a
 // lookalike `Schema` from any other module, is not a decode.
