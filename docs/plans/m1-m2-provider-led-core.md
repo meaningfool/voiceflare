@@ -155,6 +155,11 @@ Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led c
      consumer, following [ws-media-v1.md](ws-media-v1.md).
    - Cascade voice below then plugs into the same `ws-media-v1` media layer instead of rebuilding a
      Cascade-specific media contract. Phonic 1.1 stays parked until data retention is settled.
+   - #67 decouples the shared host from Realtime: each execution brings its own drivers and
+     diagnostic kinds and applies the voice Gate's options at its own edge, the host reads the
+     provider keys its declared executions name, the stored Start's reply is a union by connection
+     profile (`storedVersion` 10), and Lab's start answer is one variant per profile, `realtime-v1`
+     or `ws-media-v1`.
 
 1. **Cascade with voice (rebuilt clean for provider-led).**
    - Smallest working form: one default provider per part (Soniox STT/TTS + Cerebras LLM, pulling
