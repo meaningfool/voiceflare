@@ -16,6 +16,7 @@ import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticP
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
+import type { Execution, ExecutionId } from "./scenarios.ts";
 
 /** Lab's origin, which serves the page, and Runtime's, as the runner (./run.ts) gives them. */
 export function origins(): Readonly<{ lab: string; runtime: string }> {
@@ -65,7 +66,8 @@ export async function loadClip(
 
 /** How a test sets up Lab's page before Start. Anything not named keeps Lab's default. */
 export type RunPlan = Readonly<{
-  conversation: "provider-led-realtime";
+  /** The execution's combination in Runtime's catalog (./scenarios.ts). */
+  conversation: Execution["conversation"];
   /** The agent's instructions (./prompts.ts), in place of Lab's saved prompt. */
   instructions: string;
   /** The `finish` tool's description, in place of Lab's default. */
@@ -484,6 +486,7 @@ export async function readSettlement(runId: string) {
 
 /** What a test keeps of its Run, filled as it goes, so that a failure still leaves what it saw. */
 export type Evidence = {
+  execution: ExecutionId;
   scenario: string;
   /**
    * What the page reported going wrong, in order, each with its source: uncaught exceptions,

@@ -1,4 +1,61 @@
 import type { GateTestOptions } from "../../worker/shared/contracts/gateTestOptions.ts";
+import type { runtimeSecretNames } from "../../stack/environment.ts";
+
+/**
+ * The executions the suite runs its scenarios on, by id: each one's combination in Runtime's
+ * catalog, which Lab's page selects, and the provider keys its stack binds. Every scenario runs on
+ * each selected execution.
+ */
+export const executions = {
+  realtime: {
+    title: "Provider-led · Realtime",
+    conversation: "provider-led-realtime",
+    keys: ["OPENAI_API_KEY"],
+  },
+} as const satisfies Readonly<
+  Record<
+    string,
+    Readonly<{
+      title: string;
+      conversation: string;
+      keys: readonly (typeof runtimeSecretNames)[number][];
+    }>
+  >
+>;
+
+export type ExecutionId = keyof typeof executions;
+
+export type Execution = (typeof executions)[ExecutionId];
+
+/** Every execution's id, in the suite's order. */
+const executionIds: readonly ExecutionId[] = ["realtime"];
+
+/**
+ * What `VOICE_EXECUTION`, or the Voice workflow's `execution` input, may name, and the executions
+ * each name selects.
+ */
+const selections: ReadonlyMap<string, readonly ExecutionId[]> = new Map([
+  ["realtime", ["realtime"]],
+]);
+
+/** The selection of a run that names none. */
+const defaultSelection = "realtime";
+
+/**
+ * The executions `selector` selects, in the suite's order: `VOICE_EXECUTION`'s value, the default
+ * when unset or empty. Any other name fails, naming the ones there are.
+ */
+export function selectExecutions(selector: string | undefined): readonly ExecutionId[] {
+  const name = selector === undefined || selector === "" ? defaultSelection : selector;
+  const selected = selections.get(name);
+
+  if (selected === undefined)
+    throw new Error(
+      `VOICE_EXECUTION names no execution: "${name}". Name one of ${[...selections.keys()].join(", ")}.`,
+    );
+
+  return selected;
+}
 
 /**
  * The Runtimes the suite runs on, one stack after the other. `tools` is an ordinary Runtime: a
@@ -17,15 +74,12 @@ export type RuntimeName = keyof typeof runtimes;
 export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 
 /**
- * The four scenarios of #5, the second with #65's Stop while the agent speaks, as the suite's
- * tests: each test's id, title and Runtime, and the issue of a known gap.
+ * The scenarios every execution shares, as the suite's tests: each test's id, title and Runtime,
+ * and the issue of a known gap. Farewell-free closings are left to the property-based oracle
+ * (worker/runtime-core/run/histories.test.ts), and the page's microphone switch-off to its unit
+ * and keyless tests.
  */
 export const scenarios = [
-  {
-    id: "finish-without-farewell",
-    title: "1. Normal finish without a farewell",
-    runtime: "tools",
-  },
   {
     id: "finish-with-farewell",
     title: "1. Normal finish with a farewell",
@@ -38,11 +92,6 @@ export const scenarios = [
     runtime: "gate",
   },
   {
-    id: "time-limit-without-farewell",
-    title: "3. Time limit without a farewell",
-    runtime: "gate",
-  },
-  {
     id: "time-limit-with-farewell",
     title: "3. Time limit with a farewell",
     runtime: "gate",
@@ -50,11 +99,6 @@ export const scenarios = [
   {
     id: "interruption-allowed",
     title: "4. Interruption allowed cuts the agent",
-    runtime: "gate",
-  },
-  {
-    id: "interruption-not-allowed",
-    title: "4. Interruption not allowed keeps the microphone off while the agent speaks",
     runtime: "gate",
   },
   {
@@ -78,15 +122,22 @@ export type ScenarioId = Scenario["id"];
 export const isKnownGap = (scenario: Scenario) => "knownGap" in scenario;
 
 /**
- * A scenario's tags: its Runtime's, which selects its Playwright project, its own, and
- * `@known-gap` for a known gap, which the default run leaves out.
+ * A test's tags: its execution's, its scenario's Runtime's, which selects its Playwright project,
+ * its scenario's own, and `@known-gap` for a known gap, which the default run leaves out.
  */
-export const scenarioTags = (scenario: Scenario) => [
+export const scenarioTags = (execution: ExecutionId, scenario: Scenario) => [
+  `@${execution}`,
   `@${scenario.runtime}`,
   `@${scenario.id}`,
   ...(isKnownGap(scenario) ? ["@known-gap"] : []),
 ];
 
-/** The scenario a test's tags name, if any. */
-export const scenarioOfTags = (tags: readonly string[]): Scenario | undefined =>
-  scenarios.find((scenario) => tags.includes(`@${scenario.id}`));
+/** The execution and the scenario a test's tags name, if any. */
+export function scenarioOfTags(
+  tags: readonly string[],
+): Readonly<{ execution: ExecutionId; scenario: Scenario }> | undefined {
+  const execution = executionIds.find((id) => tags.includes(`@${id}`));
+  const scenario = scenarios.find((candidate) => tags.includes(`@${candidate.id}`));
+
+  return execution === undefined || scenario === undefined ? undefined : { execution, scenario };
+}

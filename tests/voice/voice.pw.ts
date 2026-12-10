@@ -5,7 +5,6 @@ import {
   findingOf,
   judgeFinish,
   judgeInterruption,
-  judgeMicrophoneOff,
   judgeStop,
   judgeStopWhileSpeaking,
   judgeTimeLimit,
@@ -36,7 +35,6 @@ import {
 import {
   farewellFinishDescription,
   finishWithFarewellPrompt,
-  finishWithoutFarewellPrompt,
   longAnswerPrompt,
   longPassage,
   passagePrompt,
@@ -44,57 +42,78 @@ import {
   suiteFarewell,
 } from "./prompts.ts";
 import { watchPageErrors } from "../pageErrors.ts";
-import { scenarios, scenarioTags, type Scenario, type ScenarioId } from "./scenarios.ts";
+import {
+  executions,
+  scenarios,
+  scenarioTags,
+  selectExecutions,
+  type Execution,
+  type ExecutionId,
+  type Scenario,
+  type ScenarioId,
+} from "./scenarios.ts";
 
-// The live voice suite: the four scenarios of #5 (./scenarios.ts), each test a real conversation on
-// OpenAI Realtime through Lab's page and Runtime, as `pnpm test:voice` runs them (./run.ts). The
-// participant's microphone plays recorded answers (./audio); each test checks what the page heard
-// and played and what Lab and Runtime recorded (./checks.ts), and keeps its evidence: evidence.json
-// and the page's audio.
+// The live voice suite: the shared scenarios (./scenarios.ts) on each execution `VOICE_EXECUTION`
+// selects, each test a real conversation through Lab's page and Runtime, as `pnpm test:voice` runs
+// them (./run.ts). The participant's microphone plays recorded answers (./audio); each test checks
+// what the page heard and played and what Lab and Runtime recorded (./checks.ts), and keeps its
+// evidence: evidence.json and the page's audio.
 // A known gap's test (./scenarios.ts) runs only with VOICE_KNOWN_GAPS=1 (./playwright.config.ts).
 
 test.use({ voiceBrowserOptions: { origin: origins().lab, captureInput: "microphone" } });
 
-type Context = Readonly<{ session: VoiceBrowserSession; evidence: Evidence; scenario: Scenario }>;
+type Context = Readonly<{
+  session: VoiceBrowserSession;
+  evidence: Evidence;
+  execution: Execution;
+  scenario: Scenario;
+}>;
+
+/** What a scenario does on an execution, and the checks it ends with. */
+type ScenarioRun = (context: Context) => Promise<Check[]>;
 
 /**
- * Declares the scenario's test: its checks' finding is annotated, then every check must pass. As in
- * the Lab smoke test, the page must report no error, even when the Run still ends: no uncaught
- * exception, no console error, no response with an error status and no failed request, each named
- * with its source in the finding and the evidence (../pageErrors.ts).
+ * Declares the scenario's test on `execution`: its checks' finding is annotated, then every check
+ * must pass. As in the Lab smoke test, the page must report no error, even when the Run still
+ * ends: no uncaught exception, no console error, no response with an error status and no failed
+ * request, each named with its source in the finding and the evidence (../pageErrors.ts).
  */
-function scenario(id: ScenarioId, run: (context: Context) => Promise<Check[]>): void {
-  const declared = scenarios.find((candidate) => candidate.id === id);
+function declareScenario(execution: ExecutionId, declared: Scenario, run: ScenarioRun): void {
+  test(
+    declared.title,
+    { tag: scenarioTags(execution, declared) },
+    async ({ voiceBrowser }, testInfo) => {
+      const page = watchPageErrors(voiceBrowser.page);
+      const evidence: Evidence = {
+        execution,
+        scenario: declared.id,
+        pageErrors: page.errors,
+        cancelledRequests: page.cancelled,
+      };
 
-  if (declared === undefined) throw new Error(`No scenario ${id}`);
+      try {
+        const context: Context = {
+          session: voiceBrowser,
+          evidence,
+          execution: executions[execution],
+          scenario: declared,
+        };
+        const checks = [...(await run(context)), pageErrorsCheck(page.errors)];
+        evidence.checks = checks;
+        testInfo.annotations.push({ type: "finding", description: findingOf(checks) });
+        expect(checks.filter((check) => !check.ok).map((check) => check.finding)).toEqual([]);
+      } finally {
+        // A test that failed before the Run ended still keeps what the page saw.
+        if (!("browser" in evidence)) {
+          evidence.browser = await voiceBrowser.readState().catch(String);
+          evidence.timeline = await readTimeline(voiceBrowser.page).catch(String);
+        }
 
-  test(declared.title, { tag: scenarioTags(declared) }, async ({ voiceBrowser }, testInfo) => {
-    const page = watchPageErrors(voiceBrowser.page);
-    const evidence: Evidence = {
-      scenario: id,
-      pageErrors: page.errors,
-      cancelledRequests: page.cancelled,
-    };
-
-    try {
-      const checks = [
-        ...(await run({ session: voiceBrowser, evidence, scenario: declared })),
-        pageErrorsCheck(page.errors),
-      ];
-      evidence.checks = checks;
-      testInfo.annotations.push({ type: "finding", description: findingOf(checks) });
-      expect(checks.filter((check) => !check.ok).map((check) => check.finding)).toEqual([]);
-    } finally {
-      // A test that failed before the Run ended still keeps what the page saw.
-      if (!("browser" in evidence)) {
-        evidence.browser = await voiceBrowser.readState().catch(String);
-        evidence.timeline = await readTimeline(voiceBrowser.page).catch(String);
+        evidence.recording = await voiceBrowser.stopRecording().catch(String);
+        await writeEvidence(testInfo.outputPath("evidence.json"), evidence);
       }
-
-      evidence.recording = await voiceBrowser.stopRecording().catch(String);
-      await writeEvidence(testInfo.outputPath("evidence.json"), evidence);
-    }
-  });
+    },
+  );
 }
 
 /** Starts the Run as `plan` set the page up, recording the page's audio from then on. */
@@ -137,31 +156,21 @@ async function conclude({ session, evidence, scenario: declared }: Context, runI
   };
 }
 
-/** Every scenario runs on the one combination, provider-led on Realtime. */
-const conversation = "provider-led-realtime";
-
-/** Whether a run closes with a farewell. */
-type Closing = "without-farewell" | "with-farewell";
-
-/** A run with a farewell sets it, and a `finish` description that leaves the farewell to it. */
-const closingPlan = (closing: Closing) =>
-  closing === "with-farewell"
-    ? { farewell: suiteFarewell, finishToolDescription: farewellFinishDescription }
-    : {};
+/** The suite's farewell, and a `finish` description that leaves the closing words to it. */
+const withFarewell = { farewell: suiteFarewell, finishToolDescription: farewellFinishDescription };
 
 /**
- * 1. The agent asks one question; after the answer it finishes on its own: without a
- * farewell with its last reply, with one with the run's farewell.
+ * 1. The agent asks one question; after the answer it finishes on its own, and the run's farewell
+ * closes the conversation.
  */
-const normalFinish = (closing: Closing) => async (context: Context) => {
+const finishWithFarewell: ScenarioRun = async (context) => {
   const { session } = context;
   const answer = await loadClip("normal-answer");
 
   const plan: RunPlan = {
-    conversation,
-    instructions:
-      closing === "with-farewell" ? finishWithFarewellPrompt : finishWithoutFarewellPrompt,
-    ...closingPlan(closing),
+    conversation: context.execution.conversation,
+    instructions: finishWithFarewellPrompt,
+    ...withFarewell,
   };
 
   const farewell = await prepareRun(session, plan);
@@ -181,15 +190,12 @@ const normalFinish = (closing: Closing) => async (context: Context) => {
   });
 };
 
-scenario("finish-without-farewell", normalFinish("without-farewell"));
-scenario("finish-with-farewell", normalFinish("with-farewell"));
-
 /**
  * 2. The participant presses End in the middle of the long answer's twelfth phrase: the page
  * goes silent at once, and what was said before End is kept. Interruption is allowed, so that a
  * reply in a pause of the answer cannot switch the microphone off before End.
  */
-scenario("stop-mid-speech", async (context) => {
+const stopMidSpeech: ScenarioRun = async (context) => {
   const { session } = context;
   const answer = await loadClip("long-answer");
   const phrase = answer.segments[11];
@@ -197,7 +203,7 @@ scenario("stop-mid-speech", async (context) => {
   if (phrase === undefined) throw new Error("The long answer has no twelfth phrase");
   const stopAt = (phrase.startSeconds + phrase.endSeconds) / 2;
   const plan: RunPlan = {
-    conversation,
+    conversation: context.execution.conversation,
     instructions: longAnswerPrompt,
     interruption: "allowed",
   };
@@ -227,18 +233,18 @@ scenario("stop-mid-speech", async (context) => {
       lastAudioAt: run.browser.incoming.lastNonzeroAtUnixMs,
     },
   });
-});
+};
 
 /**
  * 2. The participant presses End while the agent reads a half-minute passage, four seconds in: the
  * page goes silent within the click (invariant 8), and the Run settles as the participant's Stop.
- * The Record's text of the passage is not judged: OpenAI streams it ahead of the audio.
+ * The Record's text of the passage is not judged: the provider streams it ahead of the audio.
  */
-scenario("stop-while-agent-speaks", async (context) => {
+const stopWhileAgentSpeaks: ScenarioRun = async (context) => {
   const { session } = context;
 
   const plan: RunPlan = {
-    conversation,
+    conversation: context.execution.conversation,
     instructions: passagePrompt(shortPassage),
     unlimitedOutput: true,
   };
@@ -259,24 +265,24 @@ scenario("stop-while-agent-speaks", async (context) => {
       lastAudioAt: run.browser.incoming.lastNonzeroAtUnixMs,
     },
   });
-});
+};
 
 /**
  * 3. A one-minute conversation whose agent opens with a passage of well over a minute: the
- * time limit is reached while it speaks, its words finish, then the farewell plays, if any.
+ * time limit is reached while it speaks, its words finish, then the farewell plays.
  */
-const timeLimit = (closing: Closing) => async (context: Context) => {
+const timeLimitWithFarewell: ScenarioRun = async (context) => {
   const { session } = context;
   const limitMs = 60_000;
   const maximumClosingSeconds = 90;
 
   const plan: RunPlan = {
-    conversation,
+    conversation: context.execution.conversation,
     instructions: passagePrompt(longPassage),
     maxDurationMs: limitMs,
     unlimitedOutput: true,
     maximumClosingSeconds,
-    ...closingPlan(closing),
+    ...withFarewell,
   };
 
   const farewell = await prepareRun(session, plan);
@@ -298,9 +304,6 @@ const timeLimit = (closing: Closing) => async (context: Context) => {
   });
 };
 
-scenario("time-limit-without-farewell", timeLimit("without-farewell"));
-scenario("time-limit-with-farewell", timeLimit("with-farewell"));
-
 /**
  * 4. The participant answers four seconds into a half-minute passage, then presses End once the
  * agent is done. With `leak`, the page's switch-off of its microphone never reaches the
@@ -315,7 +318,7 @@ async function answerOverPassage(
   const answer = await loadClip("normal-answer");
 
   const plan: RunPlan = {
-    conversation,
+    conversation: context.execution.conversation,
     instructions: passagePrompt(shortPassage),
     interruption,
     unlimitedOutput: true,
@@ -347,7 +350,7 @@ async function answerOverPassage(
 }
 
 /** Allowed, the answer cuts the agent and counts. */
-scenario("interruption-allowed", async (context) => {
+const interruptionAllowed: ScenarioRun = async (context) => {
   const { answer, clip, click, run, activity } = await answerOverPassage(context, "allowed");
 
   return judgeInterruption({
@@ -361,37 +364,14 @@ scenario("interruption-allowed", async (context) => {
     runtimeCommands: runtimeCommandsOf(run.diagnostics),
     endAt: click.startedAt,
   });
-});
-
-/**
- * Not allowed, the page switches its microphone off while the agent speaks: the answer never
- * reaches the call, and the agent's reply plays in full.
- */
-scenario("interruption-not-allowed", async (context) => {
-  const { clip, click, run, activity } = await answerOverPassage(context, "not_allowed");
-
-  return judgeMicrophoneOff({
-    settled: run.settled,
-    clip,
-    microphone: {
-      transitions: run.browser.trackTransitions,
-      firstSentAt: run.browser.microphone.firstNonzeroAtUnixMs,
-      lastSentAt: run.browser.microphone.lastNonzeroAtUnixMs,
-    },
-    providerEvents: providerEventsOf(run.diagnostics),
-    runtimeCommands: runtimeCommandsOf(run.diagnostics),
-    endAt: click.startedAt,
-    activity,
-    observedUntil: run.observedUntil,
-  });
-});
+};
 
 /**
  * Not allowed, speech that leaks past the page's switch-off reaches the call and counts as no
  * turn (#10). OpenAI's WebRTC call may clear the agent's audio when it hears the speech:
  * then the Record marks the reply cut; otherwise the reply plays through, not cut.
  */
-scenario("leaked-speech-ignored", async (context) => {
+const leakedSpeechIgnored: ScenarioRun = async (context) => {
   const { answer, clip, click, run, activity } = await answerOverPassage(context, "not_allowed", {
     leak: true,
   });
@@ -407,4 +387,20 @@ scenario("leaked-speech-ignored", async (context) => {
     runtimeCommands: runtimeCommandsOf(run.diagnostics),
     endAt: click.startedAt,
   });
-});
+};
+
+/** Each scenario's run: the compiler holds the table to the scenarios (./scenarios.ts). */
+const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
+  "finish-with-farewell": finishWithFarewell,
+  "stop-mid-speech": stopMidSpeech,
+  "stop-while-agent-speaks": stopWhileAgentSpeaks,
+  "time-limit-with-farewell": timeLimitWithFarewell,
+  "interruption-allowed": interruptionAllowed,
+  "leaked-speech-ignored": leakedSpeechIgnored,
+};
+
+for (const execution of selectExecutions(process.env.VOICE_EXECUTION))
+  test.describe(executions[execution].title, () => {
+    for (const declared of scenarios)
+      declareScenario(execution, declared, scenarioRuns[declared.id]);
+  });

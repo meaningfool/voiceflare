@@ -2,10 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { formatReport, redactFiles, type ScenarioResult } from "./report.ts";
+import { formatReport, readResults, redactFiles, type ScenarioResult } from "./report.ts";
 
 // The Voice workflow uploads the suite's evidence and posts its report on a public pull request:
-// neither may carry OpenAI's key, and the report must show every scenario, run or not.
+// neither may carry OpenAI's key, and the report must show every scenario of each selected
+// execution, run or not.
 
 const folders: string[] = [];
 
@@ -41,46 +42,64 @@ describe("the evidence of a run", () => {
 });
 
 describe("the report", () => {
-  it("lists every scenario in order, with a reason for each that did not run; with no known gap, all count", () => {
-    const results = new Map<string, ScenarioResult>([
-      [
-        "stop-mid-speech",
-        {
-          id: "stop-mid-speech",
-          status: "failed",
-          finding: "settled as a|b\nthen more",
-          durationMs: 90_000,
-        },
-      ],
-      [
-        "interruption-allowed",
-        { id: "interruption-allowed", status: "passed", finding: "cut", durationMs: 12_000 },
-      ],
-      [
-        "leaked-speech-ignored",
-        {
-          id: "leaked-speech-ignored",
-          status: "failed",
-          finding: "audio stopped",
-          durationMs: 12_000,
-        },
-      ],
-    ]);
+  it("lists every scenario of the selected execution in order, with a reason for each that did not run; with no known gap, all count", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "voice-results-"));
+    folders.push(folder);
+    const results: readonly ScenarioResult[] = [
+      {
+        execution: "realtime",
+        id: "stop-mid-speech",
+        status: "failed",
+        finding: "settled as a|b\nthen more",
+        durationMs: 90_000,
+      },
+      {
+        execution: "realtime",
+        id: "interruption-allowed",
+        status: "passed",
+        finding: "cut",
+        durationMs: 12_000,
+      },
+      {
+        execution: "realtime",
+        id: "leaked-speech-ignored",
+        status: "failed",
+        finding: "audio stopped",
+        durationMs: 12_000,
+      },
+      // Another execution's result counts for none of the selected execution's scenarios.
+      {
+        execution: "elsewhere",
+        id: "finish-with-farewell",
+        status: "passed",
+        finding: "finished",
+        durationMs: 30_000,
+      },
+    ];
 
-    expect(formatReport(results, (id) => `no result for ${id}`)).toBe(
+    for (const result of results)
+      await writeFile(
+        join(folder, `${result.execution}-${result.id}.json`),
+        `${JSON.stringify(result)}\n`,
+      );
+
+    const report = formatReport(
+      await readResults(folder),
+      ["realtime"],
+      (execution, id) => `no result for ${id} on ${execution}`,
+    );
+
+    expect(report).toBe(
       [
-        "### Live voice suite: 1 of 9 scenarios passed",
+        "### Live voice suite on `realtime`: 1 of 6 scenarios passed",
         "",
         "| Scenario | Result | Finding |",
         "| --- | --- | --- |",
-        "| 1. Normal finish without a farewell | not run | no result for finish-without-farewell |",
-        "| 1. Normal finish with a farewell | not run | no result for finish-with-farewell |",
+        "| 1. Normal finish with a farewell | not run | no result for finish-with-farewell on realtime |",
         "| 2. Participant Stop mid-speech | **failed** (1.5 min) | settled as a\\|b then more |",
-        "| 2. Participant Stop while the agent speaks | not run | no result for stop-while-agent-speaks |",
-        "| 3. Time limit without a farewell | not run | no result for time-limit-without-farewell |",
-        "| 3. Time limit with a farewell | not run | no result for time-limit-with-farewell |",
+        "| 2. Participant Stop while the agent speaks | not run | no result for stop-while-agent-speaks on realtime |",
+        "| 3. Time limit with a farewell | not run | no result for time-limit-with-farewell on realtime |",
         "| 4. Interruption allowed cuts the agent | passed (0.2 min) | cut |",
-        "| 4. Interruption not allowed keeps the microphone off while the agent speaks | not run | no result for interruption-not-allowed |",
         "| 4. Interruption not allowed ignores leaked speech | **failed** (0.2 min) | audio stopped |",
         "",
       ].join("\n"),

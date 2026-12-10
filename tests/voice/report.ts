@@ -5,17 +5,27 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Schema } from "effect";
-import { isKnownGap, scenarios, type Scenario, type ScenarioId } from "./scenarios.ts";
+import {
+  isKnownGap,
+  scenarios,
+  type ExecutionId,
+  type Scenario,
+  type ScenarioId,
+} from "./scenarios.ts";
 
 const ScenarioResult = Schema.Struct({
+  execution: Schema.String,
   id: Schema.String,
   status: Schema.Literals(["passed", "failed", "timedOut", "skipped", "interrupted"]),
   finding: Schema.String,
   durationMs: Schema.Finite,
 });
 
-/** A scenario's result: Playwright's status for its test, and its finding. */
+/** A scenario's result on an execution: Playwright's status for its test, and its finding. */
 export type ScenarioResult = typeof ScenarioResult.Type;
+
+/** Where a scenario's result on an execution is kept among a run's results. */
+const resultKey = (execution: string, id: string) => `${execution}/${id}`;
 
 const decodeScenarioResult = Schema.decodeUnknownSync(Schema.fromJsonString(ScenarioResult));
 
@@ -34,19 +44,31 @@ const cell = (text: string) =>
 const header = ["| Scenario | Result | Finding |", "| --- | --- | --- |"];
 
 /**
- * The report: one row per scenario, in the suite's order, with its result and finding, and the
- * known gaps apart, outside the count. A scenario without a result did not run, for the reason
- * `notRun` gives, if any.
+ * The report: for each execution the run selected, in the suite's order, one row per scenario
+ * with its result and finding, and the known gaps apart, outside the count. A scenario without a
+ * result did not run, for the reason `notRun` gives, if any.
  */
 export function formatReport(
   results: ReadonlyMap<string, ScenarioResult>,
-  notRun: (id: ScenarioId) => string,
+  selected: readonly ExecutionId[],
+  notRun: (execution: ExecutionId, id: ScenarioId) => string,
 ): string {
+  return selected.map((execution) => formatExecution(results, execution, notRun)).join("\n");
+}
+
+/** The report's part for one execution. */
+function formatExecution(
+  results: ReadonlyMap<string, ScenarioResult>,
+  execution: ExecutionId,
+  notRun: (execution: ExecutionId, id: ScenarioId) => string,
+): string {
+  const resultOf = (scenario: Scenario) => results.get(resultKey(execution, scenario.id));
+
   const row = (scenario: Scenario) => {
-    const result = results.get(scenario.id);
+    const result = resultOf(scenario);
 
     if (result === undefined)
-      return `| ${scenario.title} | not run | ${cell(notRun(scenario.id))} |`;
+      return `| ${scenario.title} | not run | ${cell(notRun(execution, scenario.id))} |`;
 
     const minutes = (result.durationMs / 60_000).toFixed(1);
 
@@ -55,10 +77,10 @@ export function formatReport(
 
   const checked = scenarios.filter((scenario) => !isKnownGap(scenario));
   const gaps = scenarios.filter(isKnownGap);
-  const passed = checked.filter((scenario) => results.get(scenario.id)?.status === "passed");
+  const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
   return [
-    `### Live voice suite: ${passed.length} of ${checked.length} scenarios passed`,
+    `### Live voice suite on \`${execution}\`: ${passed.length} of ${checked.length} scenarios passed`,
     "",
     ...header,
     ...checked.map(row),
@@ -109,14 +131,14 @@ export async function redactFiles(directory: string, secrets: readonly string[])
   }
 }
 
-/** The results the reporter wrote to `directory`, by scenario id. */
+/** The results the reporter wrote to `directory`, by execution and scenario. */
 export async function readResults(directory: string): Promise<Map<string, ScenarioResult>> {
   const results = new Map<string, ScenarioResult>();
   const names = await readdir(directory).catch(() => []);
 
   for (const name of names.filter((candidate) => candidate.endsWith(".json"))) {
     const result = decodeScenarioResult(await readFile(join(directory, name), "utf8"));
-    results.set(result.id, result);
+    results.set(resultKey(result.execution, result.id), result);
   }
 
   return results;
