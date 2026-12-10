@@ -36,27 +36,182 @@ export function realtimeExecutionPanel(props: RealtimeSettingsProps): LabExecuti
 }
 
 /**
- * The Gemini Live panel: its settings are fixed in this version, so it names them and offers
- * nothing to change. It shares the page's ids with the Realtime panel, so the same controls keep
- * the same names whichever execution is selected.
+ * The Gemini Live panel, holding Gemini Live's settings: the voice and how Gemini's voice activity
+ * detection ends the participant's turn. The model and its thinking are pinned, and the shared
+ * language and interruption controls stay the page's. It shares the page's ids with the Realtime
+ * panel, so the same controls keep the same names whichever execution is selected.
  */
-export function geminiLiveExecutionPanel(): LabExecutionPanel {
+export function geminiLiveExecutionPanel(props: GeminiLiveSettingsProps): LabExecutionPanel {
   return {
     heading: "Interview",
     label: "Live Interview",
     idPrefix: "live",
-    settings: (
-      <Field className="run-setting-field">
-        <FieldLabel>Gemini Live</FieldLabel>
-        <p className="run-setting-note" data-testid="gemini-live-settings">
-          gemini-4-live, voice Kore, minimal thinking; a conversation and its closing last under 10
-          minutes together.
-        </p>
-      </Field>
-    ),
+    settings: <GeminiLiveSettings {...props} />,
     savedPrompts: true,
     liveFacts: "settings",
   };
+}
+
+/** Gemini Live's settings, as the Start carries them (`worker/providers/geminiLive/settings.ts`). */
+type LabGeminiLiveSettings = Readonly<{
+  voice: (typeof geminiLiveVoices)[number];
+  endOfSpeechSensitivity: (typeof endOfSpeechSensitivities)[number]["value"];
+  silenceDurationMs: number;
+}>;
+
+/** The Gemini Live panel's values. */
+export type GeminiLiveRunSettings = Readonly<{
+  settings: LabGeminiLiveSettings;
+  /** The silence duration as typed, which may not yet be a valid duration. */
+  silenceDurationInput: string;
+}>;
+
+/** Gemini Live's defaults, which Runtime also takes for a Start that names no settings. */
+export function createGeminiLiveRunSettings(): GeminiLiveRunSettings {
+  return {
+    settings: {
+      voice: "Kore",
+      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+      silenceDurationMs: 2_000,
+    },
+    silenceDurationInput: "2000",
+  };
+}
+
+/** One edit of a Gemini Live panel control, which `applyGeminiLiveSettingsChange` applies. */
+export type GeminiLiveSettingsChange = Readonly<{
+  setting: "voice" | "endOfSpeechSensitivity" | "silenceDurationMs";
+  value: string;
+}>;
+
+const geminiLiveVoices = [
+  "Aoede",
+  "Charon",
+  "Fenrir",
+  "Kore",
+  "Leda",
+  "Orus",
+  "Puck",
+  "Zephyr",
+] as const;
+
+const endOfSpeechSensitivities = [
+  { label: "Low", value: "END_SENSITIVITY_LOW" },
+  { label: "High", value: "END_SENSITIVITY_HIGH" },
+] as const;
+
+const silenceDurationBoundsMs = { minimum: 300, maximum: 5_000, step: 100 } as const;
+
+/** The panel's values after one edit; a value outside a control's options changes nothing. */
+export function applyGeminiLiveSettingsChange(
+  current: GeminiLiveRunSettings,
+  change: GeminiLiveSettingsChange,
+): GeminiLiveRunSettings {
+  const withSetting = (next: Partial<LabGeminiLiveSettings>): GeminiLiveRunSettings => ({
+    ...current,
+    settings: { ...current.settings, ...next },
+  });
+
+  switch (change.setting) {
+    case "voice": {
+      const voice = choose(geminiLiveVoices, change.value);
+
+      return voice === undefined ? current : withSetting({ voice });
+    }
+
+    case "endOfSpeechSensitivity": {
+      const endOfSpeechSensitivity = choose(
+        endOfSpeechSensitivities.map(({ value }) => value),
+        change.value,
+      );
+
+      return endOfSpeechSensitivity === undefined
+        ? current
+        : withSetting({ endOfSpeechSensitivity });
+    }
+
+    case "silenceDurationMs": {
+      const parsed = Number(change.value);
+
+      return isValidSilenceDurationInput(change.value)
+        ? { ...withSetting({ silenceDurationMs: parsed }), silenceDurationInput: change.value }
+        : { ...current, silenceDurationInput: change.value };
+    }
+  }
+}
+
+/** Whether the Gemini Live panel lets a run start: its silence duration must be valid as typed. */
+export function geminiLiveSettingsReady({ silenceDurationInput }: GeminiLiveRunSettings): boolean {
+  return isValidSilenceDurationInput(silenceDurationInput);
+}
+
+function isValidSilenceDurationInput(value: string): boolean {
+  const parsed = Number(value);
+
+  return (
+    value.trim().length > 0 &&
+    Number.isInteger(parsed) &&
+    parsed >= silenceDurationBoundsMs.minimum &&
+    parsed <= silenceDurationBoundsMs.maximum
+  );
+}
+
+export type GeminiLiveSettingsProps = Readonly<{
+  values: GeminiLiveRunSettings;
+  /** Locks the settings while a run starts, is live or ends: its session keeps those it opened with. */
+  disabled: boolean;
+  onChange: (change: GeminiLiveSettingsChange) => void;
+}>;
+
+function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsProps) {
+  const { settings, silenceDurationInput } = values;
+  const silenceValid = isValidSilenceDurationInput(silenceDurationInput);
+
+  return (
+    <>
+      <Field className="run-setting-field">
+        <FieldLabel>Model</FieldLabel>
+        <p className="run-setting-note">
+          gemini-4-live, minimal thinking; a conversation and its closing last under 10 minutes
+          together.
+        </p>
+      </Field>
+      <LabSelectField
+        disabled={disabled}
+        label="Voice"
+        name="geminiVoice"
+        onValueChange={(value) => onChange({ setting: "voice", value })}
+        options={geminiLiveVoices.map((voice) => ({ label: voice, value: voice }))}
+        value={settings.voice}
+      />
+      <LabSelectField
+        disabled={disabled}
+        label="End-of-speech sensitivity"
+        name="endOfSpeechSensitivity"
+        onValueChange={(value) => onChange({ setting: "endOfSpeechSensitivity", value })}
+        options={endOfSpeechSensitivities}
+        value={settings.endOfSpeechSensitivity}
+      />
+      <Field className="run-setting-field">
+        <FieldLabel htmlFor="gemini-silence-duration">Silence duration (ms)</FieldLabel>
+        <input
+          id="gemini-silence-duration"
+          aria-invalid={!silenceValid}
+          className="live-number-input"
+          type="number"
+          disabled={disabled}
+          min={silenceDurationBoundsMs.minimum}
+          max={silenceDurationBoundsMs.maximum}
+          step={silenceDurationBoundsMs.step}
+          value={silenceDurationInput}
+          onChange={(event) =>
+            onChange({ setting: "silenceDurationMs", value: event.currentTarget.value })
+          }
+        />
+        {silenceValid ? null : <p role="alert">Enter a whole number from 300 to 5000.</p>}
+      </Field>
+    </>
+  );
 }
 
 /** The Realtime panel's values. */

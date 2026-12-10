@@ -226,7 +226,11 @@ Gemini's model turn is open, from its first message to its `turnComplete`. Gemin
 end to playback at real time (#86) and discards speech during its turn under `NO_INTERRUPTION`, so
 speech it reports while its turn is open leaked over the agent and is filed ignored, while speech it
 reports once its turn closed starts the next turn. Gemini's reply to an ignored commit is never
-opened at the page. The live run on `models/gemini-4-live` is pending the maintainer's Voice run.
+opened at the page. A second decision came from the first live run: Gemini's opening is asked
+for with a call note, not a participant's turn. The live voice suite then passed 7 of 7 on
+`models/gemini-4-live` on `68d0668`, the 1.5 s hesitation included, with
+`silenceDurationMs: 2000`, which stays the default
+([report](https://github.com/meaningfool/voiceflare/pull/106#issuecomment-7589117879)).
 
 - **Boundary changes:** `Caller <-> Runtime` (catalog, default Start and `<10 min` cap,
   `ws-media-v1` `/attachment`, Stop), `Diagnostics Consumer <-> Runtime`, `User <-> Lab Web App`
@@ -291,6 +295,12 @@ opened at the page. The live run on `models/gemini-4-live` is pending the mainta
     (`storesCalls: false`, no resumption handle).
 
 ### Slice 3: Gemini execution settings in Runtime and Lab
+
+Built in [#99](https://github.com/meaningfool/voiceflare/issues/99). One decision taken while
+building it: each setting is optional, and one a Start leaves out takes its default, so a Start
+that names none, or names `{}` as #98 allowed, still takes them all. Gemini Live's Start reply
+reports its settings in its diagnostics' `settingsSummary`, as Realtime's does, which is where Lab
+reads `executionModel` from.
 
 - **Boundary changes:** `Caller <-> Runtime` (`gemini-live` `executionSettings` validation on
   `checkConversationInput` and `Start`); `User <-> Lab Web App` (Gemini settings panel in

@@ -1,8 +1,10 @@
 // A Gemini Live Run over `ws-media-v1` on the stack's local stage, run by Alchemy's harness as
 // `alchemy dev` runs it, on the stand-in at Google's edge (stack/harness.setup.ts): Lab starts the
-// Run, the page's media WebSocket reaches the Run through Lab, the agent's audio arrives as binary
-// frames between its control messages, the agent finishes, the farewell plays, the attachment is
-// told how the media ends before it closes, and Lab records the result.
+// Run with Gemini Live's execution settings, Gemini's session opens with them, the page's media
+// WebSocket reaches the Run through Lab, the agent's audio arrives as binary frames between its
+// control messages, the agent finishes, the farewell plays, the attachment is told how the media
+// ends before it closes, and Lab records the result and the model. Settings Gemini Live does not
+// take are refused before any Run.
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -14,6 +16,7 @@ import {
   jsonBody,
   labRun,
   postJson,
+  request,
   runState,
   until,
 } from "./harness.ts";
@@ -31,8 +34,19 @@ const finishMarker = "[stand-in:finish]";
 
 const farewell = "Thank you, goodbye.";
 
+/** Gemini Live's settings, as Lab's panel sends them, none at its default. */
+const chosenSettings = {
+  voice: "Puck",
+  endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+  silenceDurationMs: 1_200,
+};
+
 /** A `ws-media-v1` Start through Lab, as the page sends it. */
-const startGeminiRun = (lab: string, durationMs = 60_000) =>
+const startGeminiRun = (
+  lab: string,
+  durationMs = 60_000,
+  executionSettings: object = chosenSettings,
+) =>
   Effect.gen(function* () {
     const attemptId = crypto.randomUUID();
 
@@ -51,6 +65,7 @@ const startGeminiRun = (lab: string, durationMs = 60_000) =>
         durationMs,
         farewell,
       },
+      executionSettings,
     });
 
     return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };
@@ -67,6 +82,29 @@ const Reply = Schema.Struct({
 });
 
 const Refusal = Schema.Struct({ error: Schema.String });
+
+/** Runtime's records of a Run, each payload as JSON text. */
+const Diagnostics = Schema.Struct({
+  records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
+});
+
+/** What Runtime records of the session Gemini opened: its model, voice and turn handling. */
+const SessionOpened = Schema.Struct({
+  model: Schema.String,
+  voiceName: Schema.String,
+  endOfSpeechSensitivity: Schema.String,
+  silenceDurationMs: Schema.Number,
+});
+
+/** The session Gemini opened for the Run, once Runtime recorded it. */
+const sessionOpened = (runtime: string, runId: string) =>
+  Effect.gen(function* () {
+    const read = yield* request(`${runtime}/_runtime/controllers/${runId}/diagnostics`);
+    const { records } = yield* jsonBody(Diagnostics)(read.body);
+    const opened = records.find((record) => record.kind === "gemini_live.session_opened");
+
+    return opened === undefined ? undefined : yield* jsonBody(SessionOpened)(opened.payload);
+  }).pipe(Effect.orDie);
 
 /** What the page's attachment heard: control messages as text, audio frames by their size. */
 type Heard = { messages: (string | number)[]; closed: boolean };
@@ -96,7 +134,7 @@ const attach = (lab: string, runId: string) =>
   );
 
 test(
-  "a Gemini Live Run on the stand-in goes live over ws-media-v1, plays its audio, finishes with its farewell and leaves its result in Lab",
+  "a Gemini Live Run on the stand-in opens Gemini's session with its settings, goes live over ws-media-v1, plays its audio, finishes with its farewell and leaves its result and model in Lab",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
     const { started, runId } = yield* startGeminiRun(lab);
@@ -137,8 +175,39 @@ test(
     expect(heard.messages.filter((message) => typeof message === "number").length).toBeGreaterThan(
       0,
     );
+    // Gemini's session opened with the Start's settings, and Lab keeps the model, with no cap.
+    expect(
+      yield* until(sessionOpened(runtime, runId), (opened) => opened !== undefined, "10 seconds"),
+    ).toEqual({
+      model: "models/gemini-4-live",
+      voiceName: "Puck",
+      endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+      silenceDurationMs: 1_200,
+    });
+    expect(stored?.executionModel).toBe("gemini-4-live");
+    expect(stored).not.toHaveProperty("maxOutputTokens");
   }),
   60_000,
+);
+
+test(
+  "a Gemini Live Start with settings Gemini Live does not take is refused before any Run, with Runtime's code",
+  Effect.gen(function* () {
+    const { lab } = yield* urls;
+
+    for (const executionSettings of [
+      { ...chosenSettings, model: "gemini-4-live" },
+      { ...chosenSettings, silenceDurationMs: 6_000 },
+    ]) {
+      const { started } = yield* startGeminiRun(lab, 60_000, executionSettings);
+
+      expect(started.status).toBe(400);
+      expect(yield* jsonBody(Refusal)(started.body)).toEqual({
+        error: "invalid_execution_settings",
+      });
+    }
+  }),
+  30_000,
 );
 
 test(

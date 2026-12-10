@@ -6,8 +6,8 @@ import { watchPageErrors } from "../pageErrors.ts";
 // edge (./run.ts). The page boots and reads Runtime's catalog through Lab: Runtime lists
 // Provider-led on Realtime, disabled for OpenAI's key, which the stage does not set, and
 // Provider-led on Gemini Live, which its stand-in needs no key for. The page shows the provider-led
-// setup form, its farewell optional, and holds a whole Gemini Live call over `ws-media-v1` in
-// Chromium, with its fake microphone. The stack's harness tests run a Realtime Run end to end, on
+// setup form, its farewell optional, and Gemini Live's settings panel, and holds a whole Gemini
+// Live call over `ws-media-v1` in Chromium, with its fake microphone and the settings chosen. The stack's harness tests run a Realtime Run end to end, on
 // the stand-in at OpenAI's edge (stack/).
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
@@ -66,16 +66,43 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as unavail
   );
 });
 
-test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in: the agent's audio plays, End silences the page at once, and Lab records the Run ended", async ({
+test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with the settings its panel chose: the agent's audio plays, End silences the page at once, and Lab records the Run ended on gemini-4-live", async ({
   page,
 }) => {
   await page.goto("/");
   await page.locator('[data-lab-run-setting="conversationSelection"]').click();
   await page.locator(`[data-lab-setting-option="${geminiLive.id}"]`).click();
-  await expect(page.getByTestId("gemini-live-settings")).toBeVisible();
+
+  // Gemini Live's panel replaces Realtime's: its voice, end-of-speech sensitivity and silence.
+  const voice = page.locator('[data-lab-run-setting="geminiVoice"]');
+  await expect(voice).toHaveText("Kore");
+  await expect(page.locator('[data-lab-run-setting="endOfSpeechSensitivity"]')).toHaveText("Low");
+  await expect(page.locator('[data-lab-run-setting="realtimeModel"]')).toHaveCount(0);
+  const silence = page.getByLabel("Silence duration (ms)");
+  await expect(silence).toHaveValue("2000");
+
+  await voice.click();
+  await page.locator('[data-lab-setting-option="Puck"]').click();
+  await expect(voice).toHaveText("Puck");
+  await silence.fill("1200");
 
   const surface = page.getByTestId("lab-interview");
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/_api/runtime/runs",
+  );
   await page.getByTestId("lab-start-interview").click();
+  const start = await started;
+  expect(start.status()).toBe(200);
+  expect(start.request().postDataJSON()).toMatchObject({
+    executionSettings: {
+      voice: "Puck",
+      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+      silenceDurationMs: 1_200,
+    },
+  });
+  const runId = (await start.headerValue("X-Lab-Run-Id")) ?? "";
   await expect(surface).toHaveAttribute("data-runtime-phase", "live", { timeout: 30_000 });
 
   // The opening plays in the page: its playback element, fed by the agent's audio.
@@ -95,4 +122,11 @@ test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in: the a
   await page.getByTestId("lab-finish-interview").click();
   await expect(playback).toHaveCount(0);
   await expect(surface).toHaveAttribute("data-runtime-phase", "ended", { timeout: 30_000 });
+
+  // Lab keeps the model Runtime's Start reported, with no output cap.
+  const stored = await page.request.get(`/_api/runs/${encodeURIComponent(runId)}`);
+  expect(stored.status()).toBe(200);
+  const run: unknown = await stored.json();
+  expect(run).toMatchObject({ runId, executionModel: "gemini-4-live" });
+  expect(run).not.toHaveProperty("maxOutputTokens");
 });

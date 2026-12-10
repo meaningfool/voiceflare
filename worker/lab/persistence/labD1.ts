@@ -407,7 +407,8 @@ export const getLabStartRequest = (runId: string): LabStatements<LabStartRequest
 
 /**
  * Keeps the model and output cap the Run's provider confirmed, which the run page shows with its
- * usage per reply, from the settings summary of Runtime's Start reply.
+ * usage per reply, from the settings summary of Runtime's Start reply. An execution that sets no
+ * output cap, such as Gemini Live, reports its model alone, and the Run keeps no cap.
  */
 export const recordLabRunSettings = ({
   runId,
@@ -420,11 +421,11 @@ export const recordLabRunSettings = ({
   const cap = settingsSummary.maxOutputTokens;
 
   return typeof model === "string" &&
-    (cap === "inf" || (typeof cap === "number" && Number.isSafeInteger(cap)))
+    (cap === undefined || cap === "inf" || (typeof cap === "number" && Number.isSafeInteger(cap)))
     ? Effect.asVoid(
         write(
           `UPDATE lab_runs SET execution_model = ?, max_output_tokens = ? WHERE run_id = ? RETURNING run_id`,
-          [model, String(cap), runId],
+          [model, cap === undefined ? null : String(cap), runId],
         ),
       )
     : Effect.void;

@@ -29,6 +29,7 @@ import {
   mountInterviewLab,
 } from "./InterviewLab";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
+import type { LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
 import type {
   CombinationAvailability,
   ConversationCatalog,
@@ -1152,13 +1153,34 @@ describe("Interview Lab editors and execution panels", () => {
   const other = catalogEntry("other", "provider-led-input/v1");
   const combinations = [providerLed];
 
+  /** Provider-led on Gemini Live, as Runtime lists it holding Google's key. */
+  const geminiLive = {
+    id: "provider-led-gemini-live",
+    version: 1,
+    name: "Provider-led · Gemini Live",
+    selection: {
+      conversation: { id: "provider-led", version: 1 },
+      execution: { id: "gemini-live", version: 1 },
+    },
+    connectionProfiles: ["ws-media-v1"],
+    inputContract: "provider-led-input/v1",
+    usage: [],
+    warnings: [],
+    availability: { parts: [part("model", [["google", "GEMINI_API_KEY"]], ["google"])] },
+  };
+
   async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = createPageRoot();
     const realtime = createControllableLabRealtimeClient();
+    const wsMedia =
+      createControllableLabRealtimeClient<
+        Parameters<LabWsMediaClient["start"]>[0]["runtimeConfig"]
+      >();
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
       labRealtimeClient: realtime.runtime,
+      labWsMediaClient: wsMedia.runtime,
       liveInterviewPrompts: createLabPromptOptions(),
       labConversationStore: { list: async () => ({ selections }) },
     });
@@ -1170,6 +1192,7 @@ describe("Interview Lab editors and execution panels", () => {
     return {
       root,
       realtime,
+      wsMedia,
       startButton,
       /** The combinations the page offers, as its list shows them. */
       offered: () => settingOptions(root, "conversationSelection"),
@@ -1376,6 +1399,78 @@ describe("Interview Lab editors and execution panels", () => {
         maxOutputTokens: 512,
       },
     });
+  });
+
+  it("shows the Gemini Live panel in place of Realtime's when Gemini Live is selected, and starts each run with its settings as they are at Start", async () => {
+    const page = await mountCombinations([providerLed, geminiLive]);
+
+    await page.choose("provider-led-gemini-live");
+    // The shared controls stay; Realtime's give way to Gemini Live's own.
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "geminiVoice",
+      "endOfSpeechSensitivity",
+    ]);
+    expect(page.root.querySelector("#output-token-cap")).toBeNull();
+    expect(settingShown(page.root, "geminiVoice")).toBe("Kore");
+    expect(settingShown(page.root, "endOfSpeechSensitivity")).toBe("Low");
+    const silence = () => textField(page.root, "#gemini-silence-duration");
+    expect(silence().value).toBe("2000");
+
+    // Untouched, the panel starts with Gemini Live's defaults.
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig).toMatchObject({
+      selection: geminiLive.selection,
+      interruption: "not_allowed",
+      language: "en",
+      executionSettings: {
+        voice: "Kore",
+        endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+        silenceDurationMs: 2_000,
+      },
+    });
+    // A Run keeps the settings it opened with: they are locked until it ends.
+    expect(settingTrigger(page.root, "geminiVoice").disabled).toBe(true);
+    expect(settingTrigger(page.root, "endOfSpeechSensitivity").disabled).toBe(true);
+    expect(silence().disabled).toBe(true);
+    await runInAct(() =>
+      page.wsMedia.emitStatus({
+        phase: "ended",
+        label: "Ended",
+        detail: "Done.",
+        endStatus: "ended",
+      }),
+    );
+    expect(settingTrigger(page.root, "geminiVoice").disabled).toBe(false);
+
+    await chooseSetting(page.root, "geminiVoice", "Puck");
+    await chooseSetting(page.root, "endOfSpeechSensitivity", "END_SENSITIVITY_HIGH");
+    expect(settingShown(page.root, "endOfSpeechSensitivity")).toBe("High");
+    // A silence outside 300 to 5000 ms, or not whole, keeps the run from starting.
+    for (const invalid of ["250", "5100", "1200.5", ""]) {
+      await page.fill("#gemini-silence-duration", invalid);
+      expect(page.startButton().disabled).toBe(true);
+      expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+        "Enter a whole number from 300 to 5000.",
+      );
+    }
+
+    await page.fill("#gemini-silence-duration", "1200");
+    expect(page.startButton().disabled).toBe(false);
+    await chooseSetting(page.root, "interruption", "allowed");
+    await page.start();
+    expect(page.wsMedia.startRequests[1]?.runtimeConfig).toMatchObject({
+      interruption: "allowed",
+      executionSettings: {
+        voice: "Puck",
+        endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+        silenceDurationMs: 1_200,
+      },
+    });
+    expect(page.realtime.startRequests).toEqual([]);
   });
 
   it("shows the credential a Start was refused for", async () => {

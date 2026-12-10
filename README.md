@@ -50,8 +50,10 @@ The Lab's "Conversation and execution" list has two combinations, one per provid
 - **Provider-led · Realtime**: the interviewer, OpenAI Realtime's one speech-to-speech model, leads
   the interview from its instructions, with audio going directly between your browser and OpenAI.
 - **Provider-led · Gemini Live**: the interviewer is Google's Gemini 4 Live (`gemini-4-live`), with
-  the voice Kore and fixed settings, and audio going between your browser and Runtime over one
-  WebSocket (`ws-media-v1`), which Runtime relays to Gemini. A conversation and its closing last
+  minimal thinking, and audio going between your browser and Runtime over one WebSocket
+  (`ws-media-v1`), which Runtime relays to Gemini. Its settings panel chooses the voice (Kore by
+  default) and when Gemini takes the participant's turn as ended: its end-of-speech sensitivity
+  and the silence it waits for (low and 2000 ms by default). A conversation and its closing last
   under 10 minutes together: Runtime refuses a longer one before it starts.
 
 Either ends the interview by calling its `finish` tool. One form sets the interview up:

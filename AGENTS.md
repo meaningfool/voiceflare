@@ -20,7 +20,10 @@ Cloudflare account.
   can affect a live call, once reviewed. It runs through the Voice workflow (`voice.yml`), which
   a maintainer starts by hand on a reviewed commit (`sha`) and an execution (`execution`:
   `realtime`, the default, `gemini-live` or `all`), optionally posting the report on a pull request (`pr`), with
-  `known_gaps` adding the known gaps' tests. It cannot run locally without outbound UDP.
+  `known_gaps` adding the known gaps' tests. `realtime` cannot run locally without outbound UDP,
+  which WebRTC needs. `gemini-live` runs over WebSockets, so
+  `VOICE_EXECUTION=gemini-live pnpm test:voice` also runs in a cloud session with
+  `GEMINI_API_KEY` in its environment: still paid, and still only with the maintainer's approval.
 
 The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every pull request into
 `main`. [Verification](docs/operations/verification.md) says what each check covers;

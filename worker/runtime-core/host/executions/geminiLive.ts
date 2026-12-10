@@ -1,17 +1,19 @@
 /**
  * Gemini Live's part of the host: a Start with the `ws-media-v1` profile prepares Gemini Live's
- * fixed settings, refuses a Run that would not fit one Gemini session, then opens Gemini's session
+ * settings, refuses a Run that would not fit one Gemini session, then opens Gemini's session
  * with the first view's setup once the Run exists, and answers with the formats the page sends and
  * plays. The page then attaches its media WebSocket (`/attachment`), once; the driver carries the
  * audio between the two sockets and turns everything else Gemini says into the inbox's messages
  * (`executions/geminiLive/driver.ts`).
  *
- * - Settings are fixed in this slice: `models/gemini-4-live`, `MINIMAL` thinking, `finish` as
- *   `BLOCKING`, the voice `Kore`, Gemini's language pinned from the Start's (`en` as `en-US`, `fr`
- *   as `fr-FR`), and voice activity detection with low end-of-speech sensitivity and 2 s of
- *   silence, so a hesitation does not end a turn. Interruption allowed interrupts Gemini's reply
- *   when it hears speech; not allowed, it does not (`NO_INTERRUPTION`). A Start that names
- *   execution settings is refused: there are none to set yet.
+ * - The model and its thinking stay pinned: `models/gemini-4-live`, `MINIMAL` thinking, `finish`
+ *   as `BLOCKING`, and Gemini's language from the Start's (`en` as `en-US`, `fr` as `fr-FR`). The
+ *   Start's execution settings choose the voice and the voice activity detection's end-of-speech
+ *   sensitivity and silence; each one left out takes its default, the voice `Kore`, low
+ *   sensitivity and 2 s of silence, so a hesitation does not end a turn
+ *   (`providers/geminiLive/settings.ts`). Settings Gemini Live does not take are refused before
+ *   any socket opens. Interruption allowed interrupts Gemini's reply when it hears speech; not
+ *   allowed, it does not (`NO_INTERRUPTION`).
  * - Runtime is the one authority for the length of a Run on Gemini: a conversation whose duration
  *   and closing cap together reach 10 minutes is refused, as the input it is, before any socket
  *   opens: one Gemini session carries the whole Run, closing included, and socket swaps are not
@@ -41,11 +43,16 @@ import {
   geminiLiveResultWarnings,
   geminiLiveUsageDeclarations,
 } from "../../../providers/geminiLive/usage.ts";
-import { geminiLiveModel, type GeminiTurnSettings } from "../../../providers/geminiLive/wire.ts";
 import {
-  missingCredentialsRefusal,
-  type ConversationInputCheck,
-} from "../../../shared/contracts/conversationSelection.ts";
+  resolveGeminiLiveExecutionSettings,
+  type GeminiLiveExecutionSettings,
+} from "../../../providers/geminiLive/settings.ts";
+import {
+  geminiLiveModel,
+  geminiLiveModelName,
+  type GeminiTurnSettings,
+} from "../../../providers/geminiLive/wire.ts";
+import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
 import {
   connectionPayloadSchema,
   wsMediaConnectionProfile,
@@ -85,18 +92,11 @@ const [geminiKeyName] = geminiLiveCredentials;
  */
 const geminiLiveSessionLimitMs = 600_000;
 
-/** The voice every Run speaks with, fixed in this slice. */
-const voiceName = "Kore";
-
 /** Gemini's language code for the Start's language. */
 const languageCodes: Readonly<Record<RuntimeLanguage, "en-US" | "fr-FR">> = {
   en: "en-US",
   fr: "fr-FR",
 };
-
-/** Voice activity detection: a 1.5 s hesitation must not end the participant's turn. */
-const endOfSpeechSensitivity = "END_SENSITIVITY_LOW";
-const silenceDurationMs = 2_000;
 
 /** A Run's prepared settings, as its Start keeps them. */
 const GeminiLiveSettings = Schema.Struct({
@@ -116,15 +116,30 @@ const decodeSettings = Schema.decodeUnknownSync(GeminiLiveSettings, { onExcessPr
 function prepareSettings(
   language: RuntimeLanguage,
   interruption: Interruption,
+  chosen: GeminiLiveExecutionSettings,
 ): GeminiLiveSettings {
   const turns: GeminiTurnSettings = {
     activityHandling:
       interruption === "allowed" ? "START_OF_ACTIVITY_INTERRUPTS" : "NO_INTERRUPTION",
-    endOfSpeechSensitivity,
-    silenceDurationMs,
+    endOfSpeechSensitivity: chosen.endOfSpeechSensitivity,
+    silenceDurationMs: chosen.silenceDurationMs,
   };
 
-  return { voiceName, languageCode: languageCodes[language], turns };
+  return { voiceName: chosen.voice, languageCode: languageCodes[language], turns };
+}
+
+/**
+ * What the Start's reply reports of the settings Gemini's session was set up with, which Lab keeps
+ * for the run page: the model, with no output cap, since Gemini Live sets none.
+ */
+function summarizeSettings(settings: GeminiLiveSettings) {
+  return {
+    model: geminiLiveModelName,
+    thinkingLevel: "MINIMAL",
+    voice: settings.voiceName,
+    endOfSpeechSensitivity: settings.turns.endOfSpeechSensitivity,
+    silenceDurationMs: settings.turns.silenceDurationMs,
+  };
 }
 
 /** An empty JSON object: what a Start may give where Gemini Live reads nothing. */
@@ -133,10 +148,6 @@ const isEmptyObject = (value: Schema.Json | undefined) =>
   value !== null &&
   !Array.isArray(value) &&
   Object.keys(value).length === 0;
-
-/** Execution settings a Start may name: none in this slice, or an empty object. */
-const acceptsSettings = (requested: ConversationInputCheck["executionSettings"]) =>
-  requested === undefined || isEmptyObject(requested);
 
 /** What the session limit reads of a conversation's input: its duration and its closing cap. */
 const Durations = Schema.Struct({
@@ -179,7 +190,7 @@ function executionOf(interruption: Interruption) {
 /** The diagnostic kinds Gemini Live's part records beside the host's (`diagnosticCatalog.ts`). */
 const ownDiagnostics = {
   "gemini_live.session_opened": executionDiagnostic(
-    "Gemini's session opened: the model asked for, its resolved version when Google names one, and the turn handling it was set up with.",
+    "Gemini's session opened: the model asked for, its resolved version when Google names one, and the voice and turn handling it was set up with.",
     geminiLiveDiagnostics["gemini_live.session_opened"],
   ),
   "gemini_live.session_lost": executionDiagnostic(
@@ -270,7 +281,9 @@ function geminiLiveHost(
               new RequestConflict({ code: "conversation_selection_unavailable" }),
             );
 
-          if (!acceptsSettings(request.executionSettings))
+          const chosen = resolveGeminiLiveExecutionSettings(request.executionSettings);
+
+          if (chosen === null)
             return yield* refuse(new RequestInvalid({ code: "invalid_execution_settings" }));
 
           if (!fitsOneSession(request.execution.agentInput))
@@ -286,7 +299,7 @@ function geminiLiveHost(
           const interruption = interruptionOf(request);
 
           return {
-            settings: prepareSettings(languageOf(request), interruption),
+            settings: prepareSettings(languageOf(request), interruption, chosen),
             execution: executionOf(interruption),
           };
         }),
@@ -348,6 +361,7 @@ function geminiLiveHost(
                   context.record("gemini_live.session_opened", at, {
                     model: geminiLiveModel,
                     version,
+                    voiceName: settings.voiceName,
                     activityHandling: settings.turns.activityHandling,
                     endOfSpeechSensitivity: settings.turns.endOfSpeechSensitivity,
                     silenceDurationMs: settings.turns.silenceDurationMs,
@@ -358,7 +372,7 @@ function geminiLiveHost(
             ),
           );
 
-          const diagnostics = { sessionId };
+          const diagnostics = { sessionId, settingsSummary: summarizeSettings(settings) };
 
           const answered: StoredStart = {
             ...kept,
@@ -440,7 +454,8 @@ const geminiLiveSelection: ExecutionSelection = {
   usage: geminiLiveUsageDeclarations,
   warnings: geminiLiveResultWarnings,
   runCredentials: (_conversation, requested) => {
-    if (!acceptsSettings(requested)) throw new Error("invalid_execution_settings");
+    if (resolveGeminiLiveExecutionSettings(requested) === null)
+      throw new Error("invalid_execution_settings");
 
     return geminiLiveCredentials;
   },

@@ -35,11 +35,16 @@ import {
   type LiveInterviewPromptState,
 } from "./conversationEditors";
 import {
+  applyGeminiLiveSettingsChange,
   applyRealtimeSettingsChange,
+  createGeminiLiveRunSettings,
   createRealtimeRunSettings,
   geminiLiveExecutionPanel,
+  geminiLiveSettingsReady,
   realtimeExecutionPanel,
   realtimeSettingsReady,
+  type GeminiLiveRunSettings,
+  type GeminiLiveSettingsChange,
   type LabExecutionPanel,
   type RealtimeRunSettings,
   type RealtimeSettingsChange,
@@ -47,8 +52,7 @@ import {
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
 import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
 import { wsMediaConnectionProfile } from "../../../worker/shared/contracts/runtimeConnection.ts";
-import type { LabInterviewClient } from "./interviewClient";
-import { LabStartRefused } from "./wsMediaClient/labWsMediaClient";
+import { LabStartRefused, type LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
 
@@ -78,6 +82,8 @@ type AppState = {
   selectedLanguage: LabLanguage;
   /** The Realtime panel's values. */
   realtime: RealtimeRunSettings;
+  /** The Gemini Live panel's values. */
+  geminiLive: GeminiLiveRunSettings;
   livePrompt: LiveInterviewPromptState;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
@@ -94,7 +100,7 @@ export type InterviewLabDependencies = {
   labRunStore: LabRunStore | null;
   labRealtimeClient: LabRealtimeClient | null;
   /** The client of the executions whose audio travels over `ws-media-v1`, such as Gemini Live. */
-  labWsMediaClient?: LabInterviewClient | null;
+  labWsMediaClient?: LabWsMediaClient | null;
   liveInterviewPrompts?: readonly LabPromptOption[];
   labPromptStore?: LabPromptStore | null;
   labConversationStore?: LabConversationStore | null;
@@ -149,6 +155,7 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedInterruption: "not_allowed",
     selectedLanguage: "en",
     realtime: createRealtimeRunSettings(),
+    geminiLive: createGeminiLiveRunSettings(),
     livePrompt: createLivePromptState(selectedPrompt),
     conversationOptions: [],
     selectedConversationId: null,
@@ -633,6 +640,10 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     setState({ realtime: applyRealtimeSettingsChange(state.realtime, change) });
   }
 
+  function changeGeminiLiveSettings(change: GeminiLiveSettingsChange): void {
+    setState({ geminiLive: applyGeminiLiveSettingsChange(state.geminiLive, change) });
+  }
+
   function selectedOption(): LabConversationOption | undefined {
     return state.conversationOptions.find((option) => option.id === state.selectedConversationId);
   }
@@ -670,11 +681,23 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
   function selectedExecution(): LabSelectedExecution {
     if (selectedOption()?.connectionProfiles?.includes(wsMediaConnectionProfile) === true) {
       const wsClient = dependencies.labWsMediaClient ?? null;
+      const executionSettings = { ...state.geminiLive.settings };
 
       return {
-        panel: geminiLiveExecutionPanel(),
-        ready: true,
-        start: wsClient === null ? null : (request) => wsClient.start(request),
+        panel: geminiLiveExecutionPanel({
+          values: state.geminiLive,
+          disabled: areRunSettingsDisabled(),
+          onChange: changeGeminiLiveSettings,
+        }),
+        ready: geminiLiveSettingsReady(state.geminiLive),
+        start:
+          wsClient === null
+            ? null
+            : (request) =>
+                wsClient.start({
+                  ...request,
+                  runtimeConfig: { ...request.runtimeConfig, executionSettings },
+                }),
       };
     }
 

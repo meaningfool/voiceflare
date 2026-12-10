@@ -65,8 +65,18 @@ export class LabStartRefused extends Error {
   }
 }
 
+/**
+ * A `ws-media-v1` client's interview: the shared config and the selected execution's settings,
+ * such as Gemini Live's, which the Start carries as they are and Runtime checks.
+ */
+type LabWsMediaClientConfig = LabInterviewConfig & {
+  executionSettings?: Readonly<Record<string, string | number>>;
+};
+
+export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig>;
+
 /** Lab's client for `ws-media-v1` Runs. */
-export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabInterviewClient {
+export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsMediaClient {
   return {
     async start(request) {
       const attempt = new WsMediaParticipation(options, request);
@@ -97,7 +107,7 @@ async function startWsMediaRun(
     attemptId: string;
     exchangeId: string;
     signal: AbortSignal;
-    config: LabInterviewConfig;
+    config: LabWsMediaClientConfig;
     agentInput: ConnectionPayload;
     promptProvenance: LabInterviewStartRequest["promptProvenance"];
     onRunAllocated: (identity: LabInterviewRunIdentity) => void;
@@ -116,6 +126,9 @@ async function startWsMediaRun(
       selection: config.selection,
       agentInput: input.agentInput,
       ...(input.promptProvenance === undefined ? {} : { promptProvenance: input.promptProvenance }),
+      ...(config.executionSettings === undefined
+        ? {}
+        : { executionSettings: { ...config.executionSettings } }),
       interruption: config.interruption,
       language: config.language,
     },
@@ -185,7 +198,7 @@ class WsMediaParticipation implements LabInterviewSession {
   private readonly attemptId = crypto.randomUUID();
   private readonly exchangeId = crypto.randomUUID();
   private readonly options: LabWsMediaClientOptions;
-  private readonly request: LabInterviewStartRequest;
+  private readonly request: LabInterviewStartRequest<LabWsMediaClientConfig>;
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private startupBound: ReturnType<typeof setTimeout> | null = null;
@@ -207,7 +220,10 @@ class WsMediaParticipation implements LabInterviewSession {
     turnCount: 0,
   };
 
-  constructor(options: LabWsMediaClientOptions, request: LabInterviewStartRequest) {
+  constructor(
+    options: LabWsMediaClientOptions,
+    request: LabInterviewStartRequest<LabWsMediaClientConfig>,
+  ) {
     this.options = options;
     this.request = { ...request, runtimeConfig: { ...request.runtimeConfig } };
     this.startupDeadline = Date.now() + 35_000;
