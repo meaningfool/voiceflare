@@ -1,6 +1,8 @@
 # Shared WebSocket media for speech-to-speech and Cascade (`ws-media-v1`)
 
-> **Status: approved design note (decisions locked 2026-12-09).** This is the design note from
+> **Status: approved design note (decisions locked 2026-12-09; input-gate and transport-split
+> decisions updated 2026-12-10 in [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md)).** This
+> is the design note from
 > [#88](https://github.com/meaningfool/voiceflare/issues/88), under
 > [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built yet. It folds in
 > the findings of the Gemini 4 Live probe
@@ -9,10 +11,15 @@
 > ([#87](https://github.com/meaningfool/voiceflare/issues/87),
 > [research note](../research/phonic-1-1-websocket-probe-2026-12-08.md)), summed up under
 > [provider findings](#provider-findings), an architecture review of 2026-12-09 with its
-> follow-up Gemini checks, and the [locked decisions](#decisions-locked-2026-12-09) below. It feeds
-> [#67](https://github.com/meaningfool/voiceflare/issues/67),
-> [#81](https://github.com/meaningfool/voiceflare/issues/81), and the first M2 shaping slice
-> (`ws-media-v1` + `gemini-live`) once the EventPulse port-back gate opens.
+> follow-up Gemini checks, and the [locked decisions](#decisions-locked-2026-12-09) below.
+>
+> **Update 2026-12-10 (from `#91` shaping and refinement in
+> [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md)):** The per-turn DO input gate (`drop` /
+> `silence`, 150 to 200 ms reopen cushion, keepalive timer) and the speculative multi-transport SFU
+> wrapper are dropped from `#91`. `worker/media/` only drops incoming PCM before `live`;
+> `gemini-live` relies on Gemini's native `activityHandling: "NO_INTERRUPTION"`, browser mic mute
+> as best-effort protection, and Runtime Invariant 8 phantom-turn suppression; Cascade will enforce
+> `not_allowed` directly in its own execution.
 
 ## What this settles
 

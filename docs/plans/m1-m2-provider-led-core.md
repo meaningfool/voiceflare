@@ -165,6 +165,10 @@ Cascade voice, Realtime text, Cascade text) cleanly without adding runtime-led c
      execution with its world, its own actions, its coverage table and its own invariants, Realtime
      first. `gemini-live` brings its own module
      ([#91](https://github.com/meaningfool/voiceflare/issues/91)).
+   - See [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md) for `#91`'s confirmed boundary
+     shape, four-PR slicing (`#97` -> `#98` -> `#99` -> `#100`), and refined decisions (including
+     dropping the per-turn DO input gate in favor of Gemini's native `NO_INTERRUPTION` plus browser
+     mic mute and Runtime phantom-turn suppression).
 
 1. **Cascade with voice (rebuilt clean for provider-led).**
    - Smallest working form: one default provider per part (Soniox STT/TTS + Cerebras LLM, pulling
