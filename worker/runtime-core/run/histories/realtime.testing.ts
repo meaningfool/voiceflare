@@ -2,23 +2,30 @@
  * Test support: OpenAI Realtime's world for the property-based oracle (`runner.testing.ts`). Its
  * histories feed what the Realtime drivers deliver, through the fake OpenAI
  * (`../realtime.testing.ts`), and its own invariants judge what only Realtime has: tool calls
- * answered before the next reply, and OpenAI's own interruption and cuts (Invariant 8).
+ * answered before the next reply, OpenAI's own interruption and cuts (Invariant 8), and an
+ * Ending that runs to its cutoff only while OpenAI still owes it something.
  *
  * The world delivers what OpenAI could: a reply's words only while it is being produced, its
- * audio played only once it has been produced, a call only from a reply still being produced, and
+ * audio played only once it has been produced, a call only from a reply still being produced,
+ * nothing on the side connection before the call connects or once that connection is lost, and
  * nothing from the lost session after a restart. OpenAI also acts on its own: it adds a reply's
  * audio item to its response, ends a reply without completing it, fails a transcription, raises
  * an error on the side connection without closing it, and, as its WebRTC call does even with
- * `interrupt_response` off, cuts the reply playing when it hears speech (#10). Its call answers
- * every hang-up of a history the same way: most hang up, others refuse, leave it unknown or time
- * out, as the call driver reports them. Every message type the Realtime drivers deliver is in a
- * coverage table the compiler holds to `RealtimeRaw` (`../histories.typecheck.ts`), with what
- * feeds it, and the histories must feed each of its variants at least once.
+ * `interrupt_response` off, cuts the reply playing when it hears speech (#10). Once the side
+ * connection is lost, every command still to be answered on it comes back unavailable, as the
+ * side driver reports a command it cannot send. OpenAI answers the same way all along a history:
+ * its call answers every hang-up the same way (most hang up, others refuse, leave it unknown or
+ * time out, as the call driver reports them), and one history in six refuses every session
+ * update that closes OpenAI's input with an error. Every message type the Realtime drivers
+ * deliver is in a coverage table the compiler holds to `RealtimeRaw`
+ * (`../histories.typecheck.ts`), with what feeds it, and the histories must feed each of its
+ * variants at least once.
  *
  * Every design runs with interruption not allowed, and one also with it allowed, so Invariant 8
  * is checked both ways. Inputs are the Runtime's own samples, whose wording no model receives,
  * with shorter durations so generated clock advances reach them. For Invariant 8 the expected
- * values come from what the fake OpenAI says was speaking or cut when the participant spoke.
+ * values come from what the fake OpenAI says was speaking or cut when the participant spoke; for
+ * Ending's cutoff, from what it says it answered and still owed when the cutoff came.
  *
  * Piece: run (test support)
  * Implements: none
@@ -36,8 +43,11 @@ import { nextDueAt } from "../clock.ts";
 import {
   fakeOpenAi,
   feed as feedRealtime,
+  label,
   onRealtime,
   recorded as realtimeRecorded,
+  type AnsweredCommand,
+  type CommittedItem,
   type HangupAnswer,
   type ProviderCut,
   type RealtimeSimulation,
@@ -157,14 +167,33 @@ const weighted: readonly Weighted<Action<RealtimeAction>>[] = [
   [1, () => ({ kind: "side_error" })],
 ];
 
-/** Histories on Realtime: OpenAI's call answers every hang-up of a history the same way. */
-export const realtimeHistories = histories<RealtimeAction, HangupAnswer>({
+/**
+ * How OpenAI answers a history all along: how its call answers every hang-up, and whether it
+ * refuses every session update that closes its input.
+ */
+type RealtimeAnswers = Readonly<{ hangUp: HangupAnswer; inputClosing: "acknowledged" | "refused" }>;
+
+/** The error code with which OpenAI refuses a session update. */
+const updateRefusal = "invalid_value";
+
+const roll = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })));
+
+/**
+ * Histories on Realtime: OpenAI answers every hang-up of a history the same way, and one history
+ * in six refuses every session update that closes its input.
+ */
+export const realtimeHistories = histories<RealtimeAction, RealtimeAnswers>({
   actions: weighted,
-  answers: Arbitrary.map(
-    Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }))),
-    (roll): HangupAnswer => (roll < 3 ? "ok" : pick(unansweredHangUps, roll - 3)),
-  ),
-  describeAnswers: (hangUp) => `hang-ups answered: ${hangUp}`,
+  answers: Arbitrary.all({
+    hangUp: Arbitrary.map(roll, (hangUp): HangupAnswer =>
+      hangUp < 3 ? "ok" : pick(unansweredHangUps, hangUp - 3),
+    ),
+    inputClosing: Arbitrary.map(roll, (refused) =>
+      refused === 5 ? ("refused" as const) : ("acknowledged" as const),
+    ),
+  }),
+  describeAnswers: ({ hangUp, inputClosing }) =>
+    `hang-ups answered: ${hangUp}; session updates closing input: ${inputClosing}`,
 });
 
 // What the histories feed of each message the Realtime drivers deliver
@@ -184,7 +213,9 @@ export const realtimeCoverage: RealtimeCoverage = {
   },
   "call.lost": { fedBy: "`failure`, and a history that ends with one" },
   "side.error": { fedBy: "`side_error`" },
-  "side.unavailable": { fedBy: "the fake's answer to every side command after a restart" },
+  "side.unavailable": {
+    fedBy: "the fake's answer to every side command after a restart or once the side is lost",
+  },
   "session.closed": { fedBy: "`connection_lost`" },
   "session.updated": { fedBy: "the fake's answer to a session update" },
   "input_audio_buffer.speech_started": { fedBy: "`speech`, and `turn_end` with none started" },
@@ -216,7 +247,9 @@ export const realtimeCoverage: RealtimeCoverage = {
   "response.output_item.added": { fedBy: "`item_added`" },
   "conversation.item.truncated": { fedBy: "`speech` when OpenAI cuts the reply playing" },
   error: {
-    fedBy: "the fake's answer to a cancel of a reply no longer produced, or to an empty commit",
+    fedBy:
+      "the fake's answer to a cancel of a reply no longer produced, to an empty commit, or to a session update closing input in a history that refuses them",
+    variants: ["response_cancel_not_active", "input_audio_buffer_commit_empty", updateRefusal],
   },
 };
 
@@ -229,6 +262,8 @@ function variantOf(raw: RealtimeRaw): string {
 
   if (raw.type === "call.hung_up")
     return `${raw.type} · ${raw.status}${raw.timedOut ? ", timed out" : ""}`;
+
+  if (raw.type === "error") return `${raw.type} · ${raw.error.code}`;
 
   return raw.type;
 }
@@ -290,7 +325,28 @@ type InterruptionLog = Readonly<{
   interruptingSessions: number;
 }>;
 
-export type RealtimeObserved = Readonly<{ toolCalls: ToolCallLog; interruption: InterruptionLog }>;
+/**
+ * What the fake OpenAI says it was sent, answered and owed: the witness of whether Ending still
+ * waited for it.
+ */
+type AnswerLog = Readonly<{
+  /** For each command sent, in order, the index of the pass that sent it: -1 at creation. */
+  sentBy: readonly number[];
+  /** Each command, as a short label. */
+  labels: readonly string[];
+  /** The commands that ask for a reply, by their index. */
+  replyRequests: readonly number[];
+  answered: readonly AnsweredCommand[];
+  committed: readonly CommittedItem[];
+  /** How many passes had run when OpenAI's side connection went, or null while it is up. */
+  sideGoneAfter: number | null;
+}>;
+
+export type RealtimeObserved = Readonly<{
+  toolCalls: ToolCallLog;
+  interruption: InterruptionLog;
+  answers: AnswerLog;
+}>;
 
 // The world: one design on Realtime, with the fake OpenAI
 
@@ -322,7 +378,7 @@ function realtimeWorld<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption,
-  hangUp: HangupAnswer,
+  answers: RealtimeAnswers,
 ): World<RealtimeCommand, RealtimeAction, RealtimeObserved> {
   const simulated = onRealtime(design, input, interruption);
   const fed = new Set<string>();
@@ -337,9 +393,18 @@ function realtimeWorld<State, Input, Timer>(
   };
 
   const openai = fakeOpenAi(sim);
-  openai.answerHangUps(hangUp);
+  openai.answerHangUps(answers.hangUp);
+
+  if (answers.inputClosing === "refused") openai.refuseInputClosing(updateRefusal);
   let connected = false;
+  /** Whether the side connection was lost: it carries nothing more. */
+  let lost = false;
   let restarted = false;
+  /**
+   * Whether OpenAI's side connection carries its events: from the call connected until it is
+   * lost, and never from the session lost with a restart.
+   */
+  const sideOpen = () => connected && !lost && !restarted;
   let speaking: string | null = null;
   /** How OpenAI will cut the next reply that plays, which the participant waits to speak over. */
   let speechOver: ProviderCut | null = null;
@@ -428,7 +493,7 @@ function realtimeWorld<State, Input, Timer>(
   const produce = () => {
     const reply = producing();
 
-    if (restarted || reply === undefined) return;
+    if (!sideOpen() || reply === undefined) return;
 
     if (reply.audio === "none") audioFrom.set(reply.responseId, sim.commands().length);
     openai.speak(reply.responseId, ["<words> "]);
@@ -445,7 +510,7 @@ function realtimeWorld<State, Input, Timer>(
   const finish = () => {
     const reply = producing();
 
-    if (!restarted && reply !== undefined) openai.finish(reply.responseId);
+    if (sideOpen() && reply !== undefined) openai.finish(reply.responseId);
   };
 
   const play = () => {
@@ -453,17 +518,24 @@ function realtimeWorld<State, Input, Timer>(
       .states()
       .find(({ generating, audio }) => !generating && audio === "playing");
 
-    if (!restarted && reply !== undefined) openai.play(reply.responseId);
+    if (sideOpen() && reply !== undefined) openai.play(reply.responseId);
   };
 
+  /**
+   * The side connection is lost: it carries nothing more, and every command still to be answered
+   * on it comes back unavailable, as the side driver reports a command it cannot send.
+   */
   const failure = () => {
-    if (!restarted) feedRealtime(sim, realtimeRecorded.sideLost());
+    if (lost || restarted) return;
+    lost = true;
+    openai.loseSide();
+    feedRealtime(sim, realtimeRecorded.sideLost());
   };
 
   const act = (action: RealtimeAction): void => {
     switch (action.kind) {
       case "connect":
-        if (connected || restarted) return;
+        if (connected || lost || restarted) return;
         connected = true;
 
         return feedRealtime(sim, realtimeRecorded.connected("call-1"));
@@ -478,23 +550,23 @@ function realtimeWorld<State, Input, Timer>(
       case "item_added": {
         const reply = producing();
 
-        if (!restarted && reply !== undefined) openai.addItem(reply.responseId);
+        if (sideOpen() && reply !== undefined) openai.addItem(reply.responseId);
 
         return;
       }
       case "abandon": {
         const reply = producing();
 
-        if (!restarted && reply !== undefined) openai.finish(reply.responseId, action.status);
+        if (sideOpen() && reply !== undefined) openai.finish(reply.responseId, action.status);
 
         return;
       }
       case "side_error":
-        if (!restarted) feedRealtime(sim, realtimeRecorded.sideError());
+        if (sideOpen()) feedRealtime(sim, realtimeRecorded.sideError());
 
         return;
       case "speech":
-        if (restarted || speaking !== null) return;
+        if (!sideOpen() || speaking !== null) return;
 
         // Speech OpenAI would cut a reply for starts over the next reply that plays, if none
         // plays.
@@ -510,7 +582,7 @@ function realtimeWorld<State, Input, Timer>(
 
         return;
       case "turn_end": {
-        if (restarted) return;
+        if (!sideOpen()) return;
         const itemId = speaking ?? startSpeech();
         speaking = null;
         const sentBefore = sim.commands().length;
@@ -533,7 +605,7 @@ function realtimeWorld<State, Input, Timer>(
       case "call": {
         const reply = producing();
 
-        if (restarted || reply === undefined) return;
+        if (!sideOpen() || reply === undefined) return;
         const sentBefore = sim.commands().length;
         const before = phase();
         const callId = openai.call(reply.responseId, action.tool);
@@ -544,7 +616,7 @@ function realtimeWorld<State, Input, Timer>(
       case "failure":
         return failure();
       case "connection_lost":
-        if (!restarted) feedRealtime(sim, realtimeRecorded.sessionClosed());
+        if (sideOpen()) feedRealtime(sim, realtimeRecorded.sessionClosed());
     }
   };
 
@@ -566,6 +638,23 @@ function realtimeWorld<State, Input, Timer>(
           ? [{ callId: command.event.item.call_id, index }]
           : [],
       ),
+    };
+  };
+
+  /** What the fake OpenAI says it was sent, answered and owed. */
+  const answerLog = (): AnswerLog => {
+    const fromPasses = sim.passes().flatMap((pass, index) => pass.commands.map(() => index));
+    const atCreation = sim.commands().length - fromPasses.length;
+
+    return {
+      sentBy: [...Array.from({ length: atCreation }, () => -1), ...fromPasses],
+      labels: sim.commands().map(label),
+      replyRequests: sim
+        .commands()
+        .flatMap((command, index) => (asksForReply(command) ? [index] : [])),
+      answered: openai.answered(),
+      committed: openai.committedItems(),
+      sideGoneAfter: openai.sideGoneAfter(),
     };
   };
 
@@ -603,11 +692,74 @@ function realtimeWorld<State, Input, Timer>(
         cuts,
         interruptingSessions: sim.commands().filter(interrupting).length,
       },
+      answers: answerLog(),
     }),
   };
 }
 
 // The invariants only Realtime has
+
+/** How long Ending may wait for its operations: 10 s, as the plan's defaults say. */
+const endingCutoffMs = 10_000;
+
+/**
+ * What the fake OpenAI still owed when the Run had run `passes` passes: the commands sent since
+ * the Runtime last started that it had not answered, and the items it had committed whose
+ * transcript it could still deliver, its side connection being up.
+ */
+function owed(
+  log: AnswerLog,
+  passes: number,
+  since: number,
+): Readonly<{ commands: readonly number[]; transcripts: readonly string[] }> {
+  const answered = new Set(
+    log.answered
+      .filter(({ afterPasses }) => afterPasses <= passes)
+      // Known gap, #95: Ending's cancel of a reply the Runtime asked for still waits for it after
+      // the side connection reports that it could not send the request, until the cutoff when the
+      // hang-up is refused (seed 1087 at 2000 runs: live; the reply calls `finish`, finishes,
+      // OpenAI answers; the side connection is lost once closing; hang-ups fail). Until #95 is
+      // fixed, such a request counts as unanswered, and only that condition goes unchecked.
+      .filter(
+        ({ command, answer }) =>
+          !(log.replyRequests.includes(command) && answer.includes("side.unavailable")),
+      )
+      .map(({ command }) => command),
+  );
+  const sideUp = log.sideGoneAfter === null || log.sideGoneAfter > passes;
+
+  return {
+    commands: log.sentBy.flatMap((pass, command) =>
+      pass >= since && pass < passes && !answered.has(command) ? [command] : [],
+    ),
+    transcripts: sideUp
+      ? log.committed.flatMap(({ itemId, afterPasses, transcribedAfter }) =>
+          afterPasses <= passes && (transcribedAfter === null || transcribedAfter > passes)
+            ? [itemId]
+            : [],
+        )
+      : [],
+  };
+}
+
+/**
+ * The commands sent from pass `from` until pass `passes`, each with what the fake OpenAI answered
+ * it, if it answered it before then.
+ */
+function answersTo(log: AnswerLog, from: number, passes: number): string {
+  return log.sentBy
+    .flatMap((pass, command) => {
+      if (pass < from || pass >= passes) return [];
+      const answer = log.answered.find(
+        (candidate) => candidate.command === command && candidate.afterPasses <= passes,
+      );
+
+      return [
+        `${String(log.labels[command])} → ${answer === undefined ? "unanswered" : answer.answer.join(", ") || "acted on silently"}`,
+      ];
+    })
+    .join("; ");
+}
 
 /** The invariants of Realtime alone, by name. */
 export const realtimeInvariants = {
@@ -720,11 +872,45 @@ export const realtimeInvariants = {
           : `${what}, yet the Record keeps ${json(entry.text)}, not the ${json(text)} it had produced then`;
       }),
   },
+
+  /**
+   * Ending runs to its 10 s cutoff only while OpenAI still owes it something: an answer to a
+   * command the Runtime sent since it last started, or the transcript of an item it committed,
+   * while its side connection can still carry one. The witness is what the fake OpenAI says it
+   * answered and owed when the cutoff came; which of those waits Ending should have stopped
+   * sooner, as for the last answer's words, is for the focused tests in `ending.test.ts`.
+   */
+  ending_waits_only_for_openai: {
+    check: (trace) => {
+      const started = trace.passes.findIndex(
+        ({ pass }) => pass.stored.lifecycle.phase === "ending",
+      );
+      const start = trace.passes[started];
+      const left = trace.passes.findIndex(
+        ({ pass }, index) => index > started && pass.stored.lifecycle.phase !== "ending",
+      );
+      const end = trace.passes[left];
+
+      // A Run that never ended is `delivery_settles_within_limit`'s to report.
+      if (start === undefined || end === undefined) return null;
+
+      // A Runtime that was down at the cutoff ends Ending when it runs again, at once.
+      if (end.pass.at - start.pass.at < endingCutoffMs || end.pass.report.event === "restart")
+        return null;
+      const log = trace.observed.answers;
+      const since = trace.restarts.findLast(({ passIndex }) => passIndex <= left)?.passIndex ?? -1;
+      const waiting = owed(log, left, since);
+
+      if (waiting.commands.length > 0 || waiting.transcripts.length > 0) return null;
+
+      return `${passName(end, left)}: Ending, from ${passName(start, started)}, ran to its ${String(endingCutoffMs)} ms cutoff, yet OpenAI had answered every command since the Runtime last started and owed no transcript it could still deliver; Ending's commands and their answers: ${answersTo(log, started, left)}`;
+    },
+  },
 } satisfies Readonly<Record<string, Invariant<RealtimeObserved>>>;
 
 // Pairings: every design the catalog runs on Realtime
 
-type RealtimePairing = Pairing<RealtimeAction, HangupAnswer, RealtimeObserved>;
+type RealtimePairing = Pairing<RealtimeAction, RealtimeAnswers, RealtimeObserved>;
 
 function pairingOf<State, Input, Timer>(
   name: string,

@@ -10,7 +10,9 @@
  * from. A test can also have it do what OpenAI does on its own: add a reply's audio item to its
  * response, end a reply without completing it, fail a transcription, and cut the reply playing
  * when it hears speech, as its WebRTC call does even with `interrupt_response` off (#10), refuse
- * a commit or a session update, and answer hang-ups as refused, unknown or timed out.
+ * a commit, a session update or every update that closes its input, and answer hang-ups as
+ * refused, unknown or timed out. It keeps, as a witness, which commands it answered and when, the
+ * items it committed and when their transcripts came, and when its side connection went.
  * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
@@ -194,6 +196,24 @@ const hangupAnswers: Readonly<Record<HangupAnswer, readonly RealtimeRaw[]>> = {
   timed_out: recorded.hungUp("uncertain", true),
 };
 
+/** A command the fake answered: its index among those sent, when, and what it answered. */
+export type AnsweredCommand = Readonly<{
+  command: number;
+  /** How many passes the Run had run when the fake answered it. */
+  afterPasses: number;
+  /** The types of the messages its answer fed the Run: none for a command acted on silently. */
+  answer: readonly RealtimeRaw["type"][];
+}>;
+
+/** A participant item the fake committed, and when its transcript came, in the Run's passes. */
+export type CommittedItem = Readonly<{
+  itemId: string;
+  /** How many passes the Run had run when the fake committed it. */
+  afterPasses: number;
+  /** How many passes had run when its transcript arrived or failed; null while neither has. */
+  transcribedAfter: number | null;
+}>;
+
 export interface OpenAiFake {
   /** Answers each command sent since the last answer, in order: one round. */
   answer(): void;
@@ -211,6 +231,11 @@ export interface OpenAiFake {
    * stays as it was.
    */
   refuseUpdate(eventId: string, code: string): void;
+  /**
+   * OpenAI refuses, from now on, every session update that closes its input (turns turn
+   * detection off) with this error code: the session stays as it was.
+   */
+  refuseInputClosing(code: string): void;
   /** OpenAI's call answers every hang-up from now on this way; each hangs up by default. */
   answerHangUps(answer: HangupAnswer): void;
   /**
@@ -275,10 +300,27 @@ export interface OpenAiFake {
   interrupts(): boolean;
   /** The input items removed from OpenAI's conversation, in order. */
   deleted(): readonly string[];
+  /** The commands it answered, in the order it answered them; a forgotten one never is. */
+  answered(): readonly AnsweredCommand[];
+  /** The participant items it committed, in order, and when their transcripts came. */
+  committedItems(): readonly CommittedItem[];
+  /** How many passes the Run had run when its side connection went, or null while it is up. */
+  sideGoneAfter(): number | null;
 }
 
-export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
-  let answered = 0;
+export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
+  /** What the fake has fed the Run as its answer to the command at hand, while it answers one. */
+  let given: RealtimeRaw["type"][] | null = null;
+
+  const sim: RealtimeSimulation = {
+    ...host,
+    raw(...messages) {
+      given?.push(...messages.map(({ type }) => type));
+      host.raw(...messages);
+    },
+  };
+
+  let answeredUpTo = 0;
   let instructions = "";
   let tools: readonly string[] = [];
   let automatic = false;
@@ -291,10 +333,28 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
   let withoutSpeech: Readonly<{ itemId: string; words: null }> | null = null;
   let commitRefusal: string | null = null;
   const updateRefusals = new Map<string, string>();
+  let inputClosingRefusal: string | null = null;
   let hangupAnswer: HangupAnswer = "ok";
   const replies: FakeReply[] = [];
   const unanswered = new Set<string>();
   const deleted: string[] = [];
+  const answered: AnsweredCommand[] = [];
+  const committedItems: CommittedItem[] = [];
+  let sideGoneAfter: number | null = null;
+
+  const committing = (itemId: string) => {
+    committedItems.push({ itemId, afterPasses: sim.passes().length, transcribedAfter: null });
+  };
+
+  const transcribing = (itemId: string) => {
+    const index = committedItems.findIndex(
+      (item) => item.itemId === itemId && item.transcribedAfter === null,
+    );
+    const item = committedItems[index];
+
+    if (item !== undefined)
+      committedItems[index] = { ...item, transcribedAfter: sim.passes().length };
+  };
 
   const replyOf = (responseId: string): FakeReply => {
     const found = replies.find((candidate) => candidate.responseId === responseId);
@@ -342,9 +402,11 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
 
     switch (event.type) {
       case "session.update": {
-        const refusal = updateRefusals.get(event.event_id);
+        const closesInput = event.session.audio.input.turn_detection === null;
+        const refusal =
+          updateRefusals.get(event.event_id) ?? (closesInput ? inputClosingRefusal : null);
 
-        if (refusal !== undefined) {
+        if (refusal !== null) {
           feed(sim, recorded.providerError(event.event_id, refusal));
 
           return;
@@ -413,6 +475,9 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
 
         buffered = null;
         withoutSpeech = null;
+        committing(speech.itemId);
+
+        if (speech.words !== null) transcribing(speech.itemId);
         feed(
           sim,
           recorded.committed(speech.itemId),
@@ -441,20 +506,32 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
 
   const fake: OpenAiFake = {
     answer() {
+      const from = answeredUpTo;
       const until = sim.commands().length;
-      const commands = sim.commands().slice(answered, until);
-      answered = until;
+      const commands = sim.commands().slice(from, until);
+      answeredUpTo = until;
 
-      for (const command of commands) answerOne(command);
+      for (const [offset, command] of commands.entries()) {
+        const afterPasses = sim.passes().length;
+        const answer: RealtimeRaw["type"][] = [];
+        given = answer;
+        answerOne(command);
+        given = null;
+        answered.push({ command: from + offset, afterPasses, answer });
+      }
     },
     settle() {
-      for (let round = 0; round < 32 && answered < sim.commands().length; round += 1) fake.answer();
+      for (let round = 0; round < 32 && answeredUpTo < sim.commands().length; round += 1)
+        fake.answer();
     },
     refuseCommit(code) {
       commitRefusal = code;
     },
     refuseUpdate(eventId, code) {
       updateRefusals.set(eventId, code);
+    },
+    refuseInputClosing(code) {
+      inputClosingRefusal = code;
     },
     answerHangUps(answer) {
       hangupAnswer = answer;
@@ -491,6 +568,7 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
     },
     endTurn(itemId, text) {
       buffered = null;
+      committing(itemId);
       feed(sim, recorded.turnCommitted(itemId));
 
       if (turnsOn && automatic) create(null, null);
@@ -498,9 +576,11 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
       if (text !== null) fake.transcribe(itemId, text);
     },
     transcribe(itemId, text) {
+      transcribing(itemId);
       feed(sim, recorded.transcribed(itemId, text));
     },
     failTranscription(itemId) {
+      transcribing(itemId);
       feed(sim, recorded.transcriptionFailed(itemId));
     },
     turn(text) {
@@ -601,13 +681,17 @@ export function fakeOpenAi(sim: RealtimeSimulation): OpenAiFake {
       return last.responseId;
     },
     loseSide() {
+      if (!sideGone) sideGoneAfter = sim.passes().length;
       sideGone = true;
     },
     forget() {
-      answered = sim.commands().length;
+      answeredUpTo = sim.commands().length;
     },
     interrupts: () => interrupting,
     deleted: () => [...deleted],
+    answered: () => [...answered],
+    committedItems: () => [...committedItems],
+    sideGoneAfter: () => sideGoneAfter,
   };
 
   return fake;
