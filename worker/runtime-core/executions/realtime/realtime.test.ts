@@ -284,11 +284,12 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
   const final = provider.latest();
   provider.call(final, "next_question");
   feed(closing, recorded.responseCreated("resp-handoff", null));
+  // Its audio is not cleared: the reply the closing waits for is still produced, and a clear would
+  // cut it if it played by the time the clear reached OpenAI.
   expect(closingClaims.commands()).toEqual([
     "answer call-2",
     "update closing.0: -, input closed",
     "cancel resp-handoff",
-    "clear output clear.resp-handoff",
   ]);
   expect(closingClaims.writes()).toEqual([...turnWrites, "tool_call", "usage_reported"]);
   provider.finish(final);
@@ -315,6 +316,47 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
     ),
     false,
   );
+});
+
+test("Realtime · a reply the Runtime did not ask for is cancelled without clearing the audio while the reply the Run waits for is still produced: once that reply's audio starts, the clear would cut it", () => {
+  // The last `next_question` closes while its reply is still produced, with no audio yet.
+  const closing = stepped();
+  const openai = fakeOpenAi(closing);
+  openingPlayed(closing, openai);
+  openai.turn("<answer>");
+  const second = openai.latest();
+  openai.call(second, "next_question");
+  openai.finish(second);
+  openai.settle();
+  openai.reply(openai.latest(), ["<last question>"]);
+  openai.turn("<last answer>");
+  const final = openai.latest();
+  const sent = closing.commands().length;
+  openai.call(final, "next_question");
+  feed(closing, recorded.responseCreated("resp-handoff", null));
+  expect(labelsSince(closing, sent)).toEqual([
+    "answer call-2",
+    "update closing.0: -, input closed",
+    "cancel resp-handoff",
+  ]);
+
+  // The final reply's audio starts before OpenAI handles what the Runtime sent.
+  openai.speak(final, ["<last words>"]);
+  openai.settle();
+  openai.finish(final);
+  openai.play(final);
+
+  expect(
+    closing
+      .stored()
+      .record.transcript.filter((entry) => entry.role === "agent")
+      .map((entry) => [entry.text, entry.cut]),
+  ).toEqual([
+    ["<question>", false],
+    ["", false],
+    ["<last question>", false],
+    ["<last words>", false],
+  ]);
 });
 
 /** The passes of a participant commit's two events, and whether the Design heard each. */

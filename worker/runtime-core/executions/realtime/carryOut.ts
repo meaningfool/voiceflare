@@ -12,6 +12,9 @@
  *   running other than one waiting for that reply; any other is cancelled before it is heard, and
  *   so is one of a procedure the closing or Ending abandoned, or one already cut. This is what
  *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
+ *   A reply cancelled before its audio started has it cleared only while no other output to be
+ *   heard plays or is still produced: `output_audio_buffer.clear` clears whatever plays when it
+ *   reaches OpenAI, and another output's audio may start before then.
  * - X3, D9: every turn detection keeps `interrupt_response` off: OpenAI
  *   cancels no reply when the participant starts speaking, and the Run's interruption setting
  *   decides. When it allows interruption, speech over the agent has Carry out cut the
@@ -738,7 +741,8 @@ function cutOutput(work: Work, outputId: string): Work {
 
 /**
  * Cancels what OpenAI still produces of an output and clears its audio, when it plays or is
- * about to: `output_audio_buffer.clear` clears whatever plays, so never another output's.
+ * about to: `output_audio_buffer.clear` clears whatever plays when it reaches OpenAI, so never
+ * while another output plays or may start playing before then.
  */
 function cancel(work: Work, output: RealtimeOutput, why: "cut" | "unexpected"): Work {
   const responseId = output.responseId;
@@ -762,11 +766,16 @@ function stopResponse(
       })
     : work;
 
-  const otherPlaying = work.state.outputs.some(
-    (other) => other.outputId !== output.outputId && inFlight(other) && other.audio === "playing",
+  // Another output still to be heard plays, or OpenAI still produces it and its audio may start
+  // before the clear reaches OpenAI.
+  const otherAudible = work.state.outputs.some(
+    (other) =>
+      other.outputId !== output.outputId &&
+      inFlight(other) &&
+      (other.audio === "playing" || (other.audio === "none" && other.generating)),
   );
 
-  const audible = output.audio === "playing" || (output.audio === "none" && !otherPlaying);
+  const audible = output.audio === "playing" || (output.audio === "none" && !otherAudible);
 
   return audible
     ? side(cancelled, { type: "output_audio_buffer.clear", event_id: `clear.${responseId}` })
