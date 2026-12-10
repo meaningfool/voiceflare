@@ -97,7 +97,21 @@ freezes a file. The one left is the `node:assert` quarantine's 18 test modules i
 ## The property-based oracle
 
 `worker/runtime-core/run/histories.test.ts` checks the runtime invariants over histories that
-`effect/Arbitrary` generates (`histories.testing.ts`), seeded so that a failure reproduces.
+`effect/Arbitrary` generates, seeded so that a failure reproduces and shrunk to a counterexample
+when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
+
+- `runner.testing.ts`, the shared runner: it holds the lifecycle's actions, which every execution
+  has (audio ready, Stop, presence, a clock advance, a restart, a delivery outcome), runs a
+  history in an execution's world, keeps its trace and falsifies an invariant over it;
+- `coreInvariants.testing.ts`, the invariants every execution keeps, which import nothing of
+  any execution;
+- one module per execution, `realtime.testing.ts` for OpenAI Realtime: its world, with its fake
+  provider and its own actions (`Action<ExecAction>`), which feed only what its drivers deliver,
+  its coverage table, the invariants only it has, and the designs it runs.
+
+An execution added in M2 brings its own module, with its world, its coverage table and its
+compile-time check of that table (`histories.typecheck.ts` holds Realtime's), and the core
+invariants are checked on it too.
 
 - The expected values come from the plan and the invariants, and from what the fake OpenAI says
   happened, never from the core under test.
@@ -109,8 +123,9 @@ freezes a file. The one left is the `node:assert` quarantine's 18 test modules i
   but the execution contract, an execution's raw and command messages (`messages.ts`), its
   performer and its test helpers ([verification](verification.md#pnpm-check)).
 - New invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of
-  the [runtime invariants](../invariants.md). They do not use the `D*`, `R*` and `X*`
-  identifiers of the retired EventPulse target design that older checks still carry.
+  the [runtime invariants](../invariants.md), as the oracle's do (`restart_ends_run` cites
+  Invariant 4). They do not use the `D*`, `R*` and `X*` identifiers of the retired EventPulse
+  target design that older checks still carry.
 - Every message type the Realtime drivers deliver (`RealtimeRaw`) has an entry in its coverage
   table, which the compiler holds to the type, saying which action or answer feeds it, or why no
   history does. A test fails when the seeded runs feed none of a variant the table expects. A
