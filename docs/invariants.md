@@ -68,7 +68,8 @@ needed:
 
 - Closing never cuts words in flight, 2 s post-playout margin, 45 s default closing cap, and the
   current deadline values (30 s connect, 15 s audio ready, 15 s presence grace, 10 s Ending cutoff,
-  5 s Realtime ack wait, 30 s delivery retry window).
+  5 s Realtime ack wait, 10 s Gemini Live reply-start wait, 30 s delivery retry window), and Gemini
+  Live's single-session limit of under 10 minutes for a conversation and its closing together.
 - The five end reasons (`agent_requested_end`, `timebox_reached`, `participant_stopped`,
   `participant_disconnected`, `runtime_failed`).
 - Keeping internal runtime warnings in diagnostics rather than the delivered application result.

@@ -52,6 +52,11 @@ export type ExecutionSelection = Readonly<{
     conversation: string,
     requested: ConversationInputCheck["executionSettings"],
   ): readonly string[];
+  /**
+   * Whether the execution can carry a conversation of this input, beyond what the design's
+   * contract checks, such as Gemini Live's single-session limit; every input when absent.
+   */
+  acceptsInput?: (agentInput: ConversationInputCheck["agentInput"]) => boolean;
 }>;
 
 /**

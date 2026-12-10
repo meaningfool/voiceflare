@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { scenarioOfTags, scenarios, scenarioTags, selectExecutions } from "./scenarios.ts";
+import {
+  scenarioOfTags,
+  scenarios,
+  scenariosOf,
+  scenarioTags,
+  selectExecutions,
+} from "./scenarios.ts";
 
 // A paid run spends its calls on the executions `VOICE_EXECUTION` selects, and its report and
 // evidence name each test's execution: a wrong selection would spend them on another, or on none.
@@ -13,25 +19,36 @@ describe("the execution selector", () => {
     expect(selectExecutions(selector)).toEqual(["realtime"]);
   });
 
-  it.each(["gemini-live", "all", "Realtime", "toString"])(
+  it("selects Gemini Live alone, or every execution in the suite's order", () => {
+    expect(selectExecutions("gemini-live")).toEqual(["gemini-live"]);
+    expect(selectExecutions("all")).toEqual(["realtime", "gemini-live"]);
+  });
+
+  it.each(["Gemini", "Realtime", "toString"])(
     "refuses %s, naming the executions there are",
     (selector) => {
       expect(() => selectExecutions(selector)).toThrow(
-        `VOICE_EXECUTION names no execution: "${selector}". Name one of realtime.`,
+        `VOICE_EXECUTION names no execution: "${selector}". Name one of realtime, gemini-live, all.`,
       );
     },
   );
 });
 
 describe("the scenarios", () => {
-  it("are the six every execution shares", () => {
-    expect(scenarios.map((scenario) => scenario.id)).toEqual([
-      "finish-with-farewell",
-      "stop-mid-speech",
-      "stop-while-agent-speaks",
-      "time-limit-with-farewell",
-      "interruption-allowed",
-      "leaked-speech-ignored",
+  const shared = [
+    "finish-with-farewell",
+    "stop-mid-speech",
+    "stop-while-agent-speaks",
+    "time-limit-with-farewell",
+    "interruption-allowed",
+    "leaked-speech-ignored",
+  ];
+
+  it("are the six every execution shares, and Gemini Live's hesitation check on it alone", () => {
+    expect(scenariosOf("realtime").map((scenario) => scenario.id)).toEqual(shared);
+    expect(scenariosOf("gemini-live").map((scenario) => scenario.id)).toEqual([
+      ...shared,
+      "hesitation-not-allowed",
     ]);
   });
 

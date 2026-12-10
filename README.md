@@ -17,11 +17,13 @@ This is a first version. The engine's core will be replaced in a later version.
 - Node 24 or later. The local commands run TypeScript files with Node directly.
 - pnpm 10. `package.json` names the version; `corepack enable` provides it.
 - A browser with a microphone, for interviews.
-- An OpenAI key, `OPENAI_API_KEY`, for real interviews. Without it the Lab runs, but it cannot
-  start an interview.
+- A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, or a Google
+  AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live. Without one, the Lab runs, but
+  it cannot start an interview on that provider.
 
-Every interview runs on OpenAI Realtime and calls OpenAI with your key, at your account's prices.
-No Cloudflare account is needed.
+Every interview calls its provider with your key, at your account's prices. Google AI Studio's free
+tier may use the input it receives: real participants' interviews on Gemini Live need its paid
+tier. No Cloudflare account is needed.
 
 ## Run the Lab
 
@@ -32,7 +34,8 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for `OPENAI_API_KEY` if it has not saved it yet; press Enter to skip it. Then it
+`pnpm dev` first asks for `OPENAI_API_KEY` and `GEMINI_API_KEY` if it has not saved them yet; press
+Enter to skip one. Then it
 starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
 and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
 address. Ctrl-C stops it.
@@ -42,10 +45,16 @@ the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has one combination, **Provider-led · Realtime**: the
-interviewer, OpenAI Realtime's one speech-to-speech model, leads the interview from its
-instructions, with audio going directly between your browser and OpenAI. It ends the interview by
-calling its `finish` tool. One form sets the interview up:
+The Lab's "Conversation and execution" list has two combinations, one per provider:
+
+- **Provider-led · Realtime**: the interviewer, OpenAI Realtime's one speech-to-speech model, leads
+  the interview from its instructions, with audio going directly between your browser and OpenAI.
+- **Provider-led · Gemini Live**: the interviewer is Google's Gemini 4 Live (`gemini-4-live`), with
+  the voice Kore and fixed settings, and audio going between your browser and Runtime over one
+  WebSocket (`ws-media-v1`), which Runtime relays to Gemini. A conversation and its closing last
+  under 10 minutes together: Runtime refuses a longer one before it starts.
+
+Either ends the interview by calling its `finish` tool. One form sets the interview up:
 
 - the instructions, from the Lab's prompt library;
 - the `finish` tool's description;
@@ -53,7 +62,7 @@ calling its `finish` tool. One form sets the interview up:
   is spoken once the interview ends;
 - the duration, and the closing's maximum duration.
 
-Without the key, the combination is disabled and names it: "Provider-led · Realtime (missing
+Without its key, a combination is disabled and names it, as "Provider-led · Realtime (missing
 OPENAI_API_KEY)". With the key set:
 
 1. Fill in the form, starting from the texts it shows, which you can change.
@@ -70,9 +79,10 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 - `pnpm check` runs every keyless check: the format, lint, structure, dead-code and type checks,
   the Lab build, the unit tests and the stack tests. It needs no provider key and no Cloudflare
   account.
-- `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key and checks that it lists the
-  combinations as missing their key.
-- `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime. It is paid.
+- `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
+  Realtime as missing its key, and holds a whole Gemini Live call on a stand-in for Google.
+- `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live or
+  both. It is paid.
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. A maintainer
 starts the Voice workflow by hand, on a reviewed commit, to run the third.
@@ -84,7 +94,8 @@ suite runs.
 - `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
   database and the local stages.
 - `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the runtime core in
-  `worker/runtime-core/`, with the providers' clients in `worker/providers/`.
+  `worker/runtime-core/`, with the providers' clients in `worker/providers/` and the `ws-media-v1`
+  wire in `worker/shared/contracts/wsMedia.ts`.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
   stores what they deliver. Its database schema is in `worker/migrations/`.
 - `src/apps/lab/`: the Lab page.

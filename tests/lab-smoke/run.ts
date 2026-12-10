@@ -1,7 +1,9 @@
 // `pnpm test:lab-smoke`: builds Lab's page, runs the stack (alchemy.run.ts) under `alchemy dev` on
-// a stage of its own as `pnpm dev` runs it, with no stand-in and no provider key, and runs the Lab
-// smoke test (./lab-smoke.pw.ts) against it in Chromium. Nothing reaches a provider or Cloudflare: the
-// stage's environment holds no provider key and no Cloudflare credential (stack/environment.ts).
+// a stage of its own as `pnpm dev` runs it, with no provider key and the Gemini Live stand-in at
+// Google's edge alone, and runs the Lab smoke test (./lab-smoke.pw.ts) against it in Chromium.
+// Nothing reaches a provider or Cloudflare: the stage's environment holds no provider key and no
+// Cloudflare credential (stack/environment.ts), and Realtime runs on OpenAI's API, which the
+// missing key keeps the page from starting.
 // Arguments go to Playwright.
 import { fileURLToPath } from "node:url";
 import { buildLabPage, startStack } from "../../scripts/dev/lab.ts";
@@ -17,6 +19,7 @@ runOwning(owned, async () => {
 
   const { urls, exited } = await startStack(owned, "lab-smoke", {
     realtimeStandIn: false,
+    geminiLiveStandIn: true,
     labPort,
   });
 

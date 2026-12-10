@@ -37,6 +37,7 @@ import {
 import {
   applyRealtimeSettingsChange,
   createRealtimeRunSettings,
+  geminiLiveExecutionPanel,
   realtimeExecutionPanel,
   realtimeSettingsReady,
   type LabExecutionPanel,
@@ -45,6 +46,9 @@ import {
 } from "./executionPanels";
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
 import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
+import { wsMediaConnectionProfile } from "../../../worker/shared/contracts/runtimeConnection.ts";
+import type { LabInterviewClient } from "./interviewClient";
+import { LabStartRefused } from "./wsMediaClient/labWsMediaClient";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
 
@@ -89,6 +93,8 @@ export type InterviewLabDependencies = {
   appRoot: HTMLElement;
   labRunStore: LabRunStore | null;
   labRealtimeClient: LabRealtimeClient | null;
+  /** The client of the executions whose audio travels over `ws-media-v1`, such as Gemini Live. */
+  labWsMediaClient?: LabInterviewClient | null;
   liveInterviewPrompts?: readonly LabPromptOption[];
   labPromptStore?: LabPromptStore | null;
   labConversationStore?: LabConversationStore | null;
@@ -188,7 +194,11 @@ function createSetupFailedRuntimeStatus(error?: SetupFailureInput): LabInterview
 
   const message = error instanceof Error ? error.message : error;
 
-  if (message !== undefined && isMissingCredentialsRefusal(message)) status.startRefusal = message;
+  if (
+    message !== undefined &&
+    (isMissingCredentialsRefusal(message) || error instanceof LabStartRefused)
+  )
+    status.startRefusal = message;
 
   return status;
 }
@@ -199,8 +209,12 @@ function getSetupFailureDetail(error?: SetupFailureInput): string {
     : "The Interview did not reach a usable live state. Runtime diagnostics are available outside normal Lab review.";
 }
 
-/** The page's account of a Start Runtime refused because it lacks a chosen provider's key. */
+/**
+ * The page's account of a Start Runtime refused: because it lacks a chosen provider's key, or
+ * with the refusal it answered, such as input the selected combination cannot carry.
+ */
 function describeStartRefusal(refusal: string): string {
+  if (!isMissingCredentialsRefusal(refusal)) return `Runtime refused the Start: ${refusal}.`;
   const names = refusal.slice("missing_credentials:".length).split(",").join(", ");
 
   return `Runtime refused the Start (${refusal}): it lacks ${names}, which the chosen providers need.`;
@@ -654,6 +668,16 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
   }
 
   function selectedExecution(): LabSelectedExecution {
+    if (selectedOption()?.connectionProfiles?.includes(wsMediaConnectionProfile) === true) {
+      const wsClient = dependencies.labWsMediaClient ?? null;
+
+      return {
+        panel: geminiLiveExecutionPanel(),
+        ready: true,
+        start: wsClient === null ? null : (request) => wsClient.start(request),
+      };
+    }
+
     const client = labRealtimeClient;
     const realtimeSettings = { ...state.realtime.settings };
 

@@ -64,6 +64,74 @@ export async function loadClip(
   return { ...clip, path: fileURLToPath(new URL(`./audio/${id}.wav`, import.meta.url)) };
 }
 
+/** How long the hesitation in the answer of `hesitationClip` lasts. */
+const hesitationSeconds = 1.5;
+
+/**
+ * An answer with a 1.5 s hesitation in its middle: the long answer's first two phrases, 1.5 s of
+ * silence between them, written as a WAV at `path`. Answers its text, where the hesitation starts
+ * and how long the answer lasts.
+ */
+export async function hesitationClip(
+  path: string,
+): Promise<
+  Readonly<{ path: string; text: string; pauseFromSeconds: number; durationSeconds: number }>
+> {
+  const source = await loadClip("long-answer");
+  const [first, second] = source.segments;
+
+  if (first === undefined || second === undefined)
+    throw new Error("The long answer has fewer than two phrases");
+  const wav = new Uint8Array(await readFile(source.path));
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  let offset = 12;
+  let rate = 0;
+  let data: Uint8Array | null = null;
+
+  // A RIFF WAV's chunks: the format's sample rate, and the PCM16 mono data.
+  while (offset + 8 <= wav.byteLength) {
+    const id = String.fromCharCode(...wav.subarray(offset, offset + 4));
+    const size = view.getUint32(offset + 4, true);
+
+    if (id === "fmt ") rate = view.getUint32(offset + 12, true);
+
+    if (id === "data") data = wav.subarray(offset + 8, offset + 8 + size);
+    offset += 8 + size + (size % 2);
+  }
+
+  if (data === null || rate === 0) throw new Error("The long answer is no PCM WAV");
+  const bytesAt = (seconds: number) => Math.round(seconds * rate) * 2;
+  const silence = new Uint8Array(bytesAt(hesitationSeconds));
+
+  const pcm = Buffer.concat([
+    data.subarray(0, bytesAt(first.endSeconds)),
+    silence,
+    data.subarray(bytesAt(second.startSeconds), bytesAt(second.endSeconds)),
+  ]);
+
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + pcm.byteLength, 4);
+  header.write("WAVEfmt ", 8, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(pcm.byteLength, 40);
+  await writeFile(path, Buffer.concat([header, pcm]));
+
+  return {
+    path,
+    text: `${first.text} ${second.text}`,
+    pauseFromSeconds: first.endSeconds,
+    durationSeconds: pcm.byteLength / 2 / rate,
+  };
+}
+
 /** How a test sets up Lab's page before Start. Anything not named keeps Lab's default. */
 export type RunPlan = Readonly<{
   /** The execution's combination in Runtime's catalog (./scenarios.ts). */

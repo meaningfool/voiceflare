@@ -1,0 +1,42 @@
+/**
+ * What a Gemini Live Run records of its provider and its media, beside the host's records: none
+ * holds a participant's words or a prompt's text.
+ *
+ * Piece: providers/geminiLive
+ * Implements: none
+ */
+import { Schema } from "effect";
+
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const geminiLiveDiagnostics = Object.freeze({
+  /** The session opened: the model asked for and its resolved version, when Google names one. */
+  "gemini_live.session_opened": Schema.Struct({
+    model: Schema.String,
+    version: Schema.NullOr(Schema.String),
+    activityHandling: Schema.String,
+    endOfSpeechSensitivity: Schema.String,
+    silenceDurationMs: count,
+    languageCode: Schema.String,
+  }),
+  /** The session could not open, or ended without the Run asking. */
+  "gemini_live.session_lost": Schema.Struct({ code: Schema.String, reason: Schema.String }),
+  /** One of Gemini's server messages, without its content: its top-level kinds and what it held. */
+  "gemini_live.provider_message": Schema.Struct({
+    kinds: Schema.Array(Schema.String),
+    events: Schema.Array(Schema.String),
+    turn: Schema.NullOr(count),
+  }),
+  /** The page reported an output played: how far after the playhead's end it said so. */
+  "gemini_live.output_played": Schema.Struct({
+    outputId: Schema.String,
+    driftMs: Schema.NullOr(Schema.Finite),
+  }),
+  /** One model turn's account: its audio and the page frames it carried. */
+  "gemini_live.turn_audio": Schema.Struct({
+    turn: count,
+    audioMs: Schema.Finite,
+    chunkCount: count,
+    outputId: Schema.NullOr(Schema.String),
+  }),
+});

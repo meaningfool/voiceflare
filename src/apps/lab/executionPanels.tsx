@@ -35,6 +35,30 @@ export function realtimeExecutionPanel(props: RealtimeSettingsProps): LabExecuti
   };
 }
 
+/**
+ * The Gemini Live panel: its settings are fixed in this version, so it names them and offers
+ * nothing to change. It shares the page's ids with the Realtime panel, so the same controls keep
+ * the same names whichever execution is selected.
+ */
+export function geminiLiveExecutionPanel(): LabExecutionPanel {
+  return {
+    heading: "Interview",
+    label: "Live Interview",
+    idPrefix: "live",
+    settings: (
+      <Field className="run-setting-field">
+        <FieldLabel>Gemini Live</FieldLabel>
+        <p className="run-setting-note" data-testid="gemini-live-settings">
+          gemini-4-live, voice Kore, minimal thinking; a conversation and its closing last under 10
+          minutes together.
+        </p>
+      </Field>
+    ),
+    savedPrompts: true,
+    liveFacts: "settings",
+  };
+}
+
 /** The Realtime panel's values. */
 export type RealtimeRunSettings = Readonly<{
   settings: LabRealtimeSettings;

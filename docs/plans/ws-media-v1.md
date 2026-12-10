@@ -4,7 +4,10 @@
 > decisions updated 2026-12-10 in [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md)).** This
 > is the design note from
 > [#88](https://github.com/meaningfool/voiceflare/issues/88), under
-> [#89](https://github.com/meaningfool/voiceflare/issues/89). Nothing here is built yet. It folds in
+> [#89](https://github.com/meaningfool/voiceflare/issues/89). The wire contract
+> (`worker/shared/contracts/wsMedia.ts`), the page's client (`src/apps/lab/wsMediaClient/`) and
+> Gemini Live over it, with its media handling concrete inside `gemini-live`, landed with
+> [#98](https://github.com/meaningfool/voiceflare/issues/98); the lean `worker/media/` follows. It folds in
 > the findings of the Gemini 4 Live probe
 > ([#86](https://github.com/meaningfool/voiceflare/issues/86),
 > [research note](../research/gemini-4-live-ws-probe-2026-12-08.md)) and the Phonic 1.1 probe

@@ -2,6 +2,7 @@ import { createLabConversationStore } from "./data/conversationCatalog";
 import "./styles.css";
 
 import { createOpenAiLabRealtimeClient } from "./realtimeClient/openAiLabRealtimeClient";
+import { createLabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
 import { readBrowserConfig } from "./data/browserConfig";
 import { createWorkerLabRunStore } from "./data/labRunStore";
 import { mountInterviewLab } from "./InterviewLab";
@@ -26,6 +27,10 @@ export function mountConfiguredInterviewLab(appRoot: HTMLElement): void {
     appRoot,
     labRunStore,
     labRealtimeClient,
+    labWsMediaClient:
+      labRunStore === null || browserConfig.labWorkerUrl === null
+        ? null
+        : createLabWsMediaClient({ labWorkerUrl: browserConfig.labWorkerUrl }),
     labConversationStore:
       browserConfig.labWorkerUrl === null
         ? null

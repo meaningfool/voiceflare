@@ -6,7 +6,7 @@ stages and their state. What each check covers is in [verification](verification
 ## Setup
 
 The README's [What you need](../../README.md#what-you-need) lists the prerequisites: Node 24,
-pnpm 10, a browser with a microphone and an OpenAI key. Two more points:
+pnpm 10, a browser with a microphone and a provider key. Two more points:
 
 - **Node 24 for every command.** CI runs on Node 24 too. With an older default `node`, put Node 24
   first on your `PATH` for every `pnpm` command, the commit hook included.
@@ -19,24 +19,26 @@ to approve.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 
-Real interviews need OpenAI's key, `OPENAI_API_KEY`, the only provider key Runtime reads: it reads
-the keys its declared executions name, which `runtimeSecretNames` in `stack/environment.ts` lists.
+Real interviews need a provider's key: OpenAI's, `OPENAI_API_KEY`, for Realtime, and Google AI
+Studio's, `GEMINI_API_KEY`, for Gemini Live, on its paid tier, since the free tier may use the input
+it receives. These are the provider keys Runtime reads: it reads the keys its declared executions
+name, which `runtimeSecretNames` in `stack/environment.ts` lists.
 
-`pnpm dev` first asks for `OPENAI_API_KEY` if it has not saved it yet. Type or paste it, or press
-Enter to skip it; input is hidden. It is saved in `.dev.vars`, which git ignores; never commit it.
-A skipped key is not asked for again. Runtime reads its key only from `.dev.vars`, not from your
-shell's environment.
+`pnpm dev` first asks for each key it has not saved yet. Type or paste it, or press Enter to skip
+it; input is hidden. It is saved in `.dev.vars`, which git ignores; never commit it. A skipped key
+is not asked for again. Runtime reads its keys only from `.dev.vars`, not from your shell's
+environment.
 
-`pnpm keys` changes the saved key; `pnpm keys OPENAI_API_KEY` does the same. Press Enter to keep
-it as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
+`pnpm keys` changes the saved keys; `pnpm keys OPENAI_API_KEY` changes that one. Press Enter to
+keep a key as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
 
 Cascade, the execution that also read `SONIOX_API_KEY`, `GRADIUM_API_KEY` and `CEREBRAS_API_KEY`,
 is retired. Those keys stay in `.dev.vars` as they are, untouched on disk: neither `pnpm dev` nor
 `pnpm keys` asks for, binds or removes them. Delete their lines yourself if you no longer want
 them.
 
-The live voice suite is the one exception: `pnpm test:voice` takes `OPENAI_API_KEY` from the
-environment first, and from `.dev.vars` otherwise.
+The live voice suite is the one exception: `pnpm test:voice` takes the keys of the executions it
+runs from the environment first, and from `.dev.vars` otherwise.
 
 ## Running the stack: `pnpm dev`
 
@@ -59,7 +61,8 @@ Alchemy runs only locally here:
 A Realtime interview sends audio directly between your browser and OpenAI over WebRTC, which needs
 outbound UDP. A cloud session without it, such as a Claude Code cloud container, cannot make a
 Realtime call, neither in the Lab nor in the live voice suite; run the suite through the
-[Voice workflow](verification.md#the-voice-workflow) instead. The keyless checks run there as
+[Voice workflow](verification.md#the-voice-workflow) instead. A Gemini Live interview carries its
+audio over a WebSocket through Runtime, which needs no UDP. The keyless checks run there as
 anywhere else.
 
 ## Local state and resetting `.alchemy/`

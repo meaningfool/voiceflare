@@ -105,9 +105,10 @@ when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
   history in an execution's world, keeps its trace and falsifies an invariant over it;
 - `coreInvariants.testing.ts`, the invariants every execution keeps, which import nothing of
   any execution;
-- one module per execution, `realtime.testing.ts` for OpenAI Realtime: its world, with its fake
-  provider and its own actions (`Action<ExecAction>`), which feed only what its drivers deliver,
-  its coverage table, the invariants only it has, and the designs it runs.
+- one module per execution, `realtime.testing.ts` for OpenAI Realtime and `geminiLive.testing.ts`
+  for Gemini Live: its world, with its fake provider and its own actions (`Action<ExecAction>`),
+  which feed only what its drivers deliver, its coverage table, the invariants only it has, and the
+  designs it runs.
 
 An execution added in M2 brings its own module, with its world, its coverage table and its
 compile-time check of that table (`histories.typecheck.ts` holds Realtime's), and the core

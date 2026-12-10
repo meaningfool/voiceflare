@@ -1,0 +1,328 @@
+/**
+ * Test support: Runs on the Gemini Live execution through the simulated host, with a fake Gemini
+ * Live driver that answers the Performer's commands as the real driver and Gemini's session do
+ * together: it opens a model turn for each user turn of text it is sent, streams the turn's
+ * transcript and audio, plays an opened turn's audio on the page's playhead, ends the turn, answers
+ * every Ending operation at once, and closes on the release. It also does what Gemini does on its
+ * own: start a reply at the end of a participant's turn, hear speech, interrupt its own reply when
+ * its session interrupts, call a tool, and lose its session. As a witness it keeps every model
+ * turn, whether its session interrupts, when the participant spoke and whether a turn was open
+ * then. Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
+ *
+ * Piece: run (test support)
+ * Implements: none
+ */
+import type { DesignInput } from "../catalog.ts";
+import type { Design } from "../designs/api/design.ts";
+import type { Interruption } from "../executions/contract/interruption.ts";
+import type { GeminiLiveCommand, GeminiLiveRaw } from "../executions/geminiLive/messages.ts";
+import { geminiLiveExecution } from "../executions/geminiLive/performer.ts";
+import { simulate, type Simulation } from "./simulation.testing.ts";
+
+export type GeminiSimulation = Simulation<GeminiLiveRaw, GeminiLiveCommand>;
+
+export function onGeminiLive<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
+  input: DesignInput,
+  interruption: Interruption = "not_allowed",
+): GeminiSimulation {
+  return simulate({ design, execution: geminiLiveExecution({ interruption }), input, now: 0 });
+}
+
+/** One model turn as the fake Gemini says it went. */
+type FakeTurn = {
+  readonly turn: number;
+  /** Whether a user turn of text asked for it: a reply Gemini did not start on its own. */
+  readonly requested: boolean;
+  generating: boolean;
+  /** The output the page plays it as; null while Carry out has not opened it. */
+  opened: string | null;
+  cancelled: boolean;
+  words: string[];
+  audioMs: number;
+  /** When its audio ends playing on the page, once it has some. */
+  endsAt: number | null;
+  /** Whether Gemini cut it on its own. */
+  interrupted: boolean;
+};
+
+/** How long each produced fragment of a reply lasts. */
+const fragmentMs = 1_000;
+
+export interface GeminiFake {
+  /** Answers every command sent since it last answered. */
+  answer(): void;
+  /** The session became ready: setup completed and the page attached. */
+  ready(): void;
+  /** Gemini starts the turn it owes, a user turn's or one of its own, if none is open. */
+  startTurn(own: boolean): FakeTurn | null;
+  /** The open turn gets words and a second of audio. */
+  produce(words?: string): void;
+  /** The open turn ends. */
+  finish(): void;
+  /** The open turn calls a tool; returns the call's id. */
+  call(name: string): string | null;
+  /**
+   * The participant starts speaking. Gemini hears it only while the page's audio reaches it; under
+   * `NO_INTERRUPTION` it discards speech during its own turn, unless `leak` has it report it.
+   * With `START_OF_ACTIVITY_INTERRUPTS` it interrupts the turn open.
+   */
+  speak(leak?: boolean): boolean;
+  /** Gemini takes the participant's turn as ended, with its words, or none when null. */
+  endSpeech(words: string | null): void;
+  /** Gemini's session ends without the Run asking. */
+  lose(): void;
+  /** The commands sent so far were lost with the Runtime: none is answered. */
+  forget(): void;
+  /** Gemini's turns, in order. */
+  turns(): readonly FakeTurn[];
+  open(): FakeTurn | null;
+  /** Whether the session interrupts a reply when it hears speech. */
+  interrupts(): boolean;
+  listening(): boolean;
+  closed(): boolean;
+  /** Tool calls not yet answered. */
+  unanswered(): readonly string[];
+  /** Calls answered, in order, by command index. */
+  answers(): readonly Readonly<{ callId: string; index: number }>[];
+  speaking(): boolean;
+}
+
+export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): GeminiFake {
+  let answeredUpTo = 0;
+  let owed = 0;
+  let listening = false;
+  let closed = false;
+  let isReady = false;
+  let speechHeard = false;
+  let calls = 0;
+  let playhead = 0;
+  const turns: FakeTurn[] = [];
+  const unanswered = new Set<string>();
+  const answers: { callId: string; index: number }[] = [];
+
+  const feed = (...raws: readonly GeminiLiveRaw[]) => {
+    if (closed) return;
+    sim.raw(...raws);
+  };
+
+  const open = () => turns.find((turn) => turn.generating) ?? null;
+
+  const turnOf = (number: number) => turns.find((turn) => turn.turn === number) ?? null;
+
+  const finishTurn = (turn: FakeTurn) => {
+    turn.generating = false;
+    feed({
+      type: "model.turn_complete",
+      turn: turn.turn,
+      audioMs: turn.audioMs,
+      playbackEndsAt: turn.opened !== null && !turn.cancelled ? turn.endsAt : null,
+      usage: { status: "valid", observations: [] },
+      outputTokens: 1,
+    });
+  };
+
+  const answerOne = (command: GeminiLiveCommand, index: number) => {
+    switch (command.op) {
+      case "setup":
+        return;
+      case "listen":
+        listening = command.on;
+
+        return;
+      case "prompt": {
+        // A user turn cuts the turn open, then Gemini answers it.
+        const current = open();
+
+        if (current !== null) {
+          current.interrupted = true;
+          feed({ type: "model.interrupted", turn: current.turn, at: sim.now() });
+          finishTurn(current);
+        }
+
+        owed += 1;
+
+        return;
+      }
+
+      case "tools_off":
+        return;
+      case "tool_answer":
+        unanswered.delete(command.callId);
+        answers.push({ callId: command.callId, index });
+
+        return;
+      case "open_output": {
+        const turn = turnOf(command.turn);
+
+        if (turn !== null) turn.opened = command.outputId;
+
+        return;
+      }
+
+      case "end_output":
+        return;
+      case "cancel_output": {
+        const turn = turns.find((candidate) => candidate.opened === command.outputId);
+
+        if (turn !== undefined) {
+          turn.cancelled = true;
+          playhead = Math.min(playhead, sim.now());
+        }
+
+        return;
+      }
+
+      case "ending":
+        if (command.operation === "release_session") listening = false;
+        feed({ type: "ending.answered", directiveId: command.directiveId });
+
+        if (command.operation === "release_session") closed = true;
+    }
+  };
+
+  return {
+    answer() {
+      for (let round = 0; round < 32; round += 1) {
+        const commands = sim.commands();
+
+        if (answeredUpTo >= commands.length) return;
+        const index = answeredUpTo;
+        const command = commands[index];
+        answeredUpTo += 1;
+
+        if (command !== undefined) answerOne(command, index);
+      }
+    },
+    ready() {
+      if (isReady || closed) return;
+      isReady = true;
+      feed({ type: "session.ready", sessionId: "gemini-session-1" });
+    },
+    startTurn(own) {
+      if (closed || open() !== null || (!own && owed === 0)) return null;
+      const requested = !own && owed > 0;
+
+      if (requested) owed -= 1;
+      const turn: FakeTurn = {
+        turn: turns.length + 1,
+        requested,
+        generating: true,
+        opened: null,
+        cancelled: false,
+        words: [],
+        audioMs: 0,
+        endsAt: null,
+        interrupted: false,
+      };
+      turns.push(turn);
+      feed({ type: "model.turn", turn: turn.turn });
+
+      return turn;
+    },
+    produce(words = "<words>") {
+      const turn = open();
+
+      if (turn === null || closed) return;
+      const text = turn.words.length === 0 ? words : ` ${words}`;
+      turn.words.push(words);
+      feed({ type: "model.transcript", turn: turn.turn, text, audioMs: turn.audioMs });
+      turn.audioMs += fragmentMs;
+
+      if (turn.opened === null || turn.cancelled) return;
+      const startsAt = Math.max(playhead, sim.now());
+
+      if (turn.endsAt === null) feed({ type: "model.audio", turn: turn.turn, startsAt });
+      playhead = startsAt + fragmentMs;
+      turn.endsAt = playhead;
+    },
+    finish() {
+      const turn = open();
+
+      if (turn !== null && !closed) finishTurn(turn);
+    },
+    call(name) {
+      const turn = open();
+
+      if (turn === null || closed) return null;
+      calls += 1;
+      const callId = `call-${String(calls)}`;
+      unanswered.add(callId);
+      feed({ type: "model.tool_call", turn: turn.turn, callId, name });
+
+      return callId;
+    },
+    speak(leak = false) {
+      if (closed || !listening || speechHeard) return false;
+      const turn = open();
+
+      if (turn !== null && interruption === "not_allowed" && !leak) return false;
+      speechHeard = true;
+      feed({ type: "input.started" });
+
+      if (turn !== null && interruption === "allowed" && open() === turn) {
+        turn.interrupted = true;
+        feed({ type: "model.interrupted", turn: turn.turn, at: sim.now() });
+        finishTurn(turn);
+      }
+
+      return true;
+    },
+    endSpeech(words) {
+      if (closed || !speechHeard) return;
+      speechHeard = false;
+      feed({ type: "input.ended" });
+
+      if (words !== null) feed({ type: "input.transcript", text: words });
+    },
+    lose() {
+      if (closed) return;
+      feed({ type: "session.lost", code: "gemini_closed_1011" });
+      closed = true;
+    },
+    forget() {
+      answeredUpTo = sim.commands().length;
+      closed = true;
+    },
+    turns: () => turns,
+    open,
+    interrupts: () => interruption === "allowed",
+    listening: () => listening,
+    closed: () => closed,
+    unanswered: () => [...unanswered],
+    answers: () => answers,
+    speaking: () => speechHeard,
+  };
+}
+
+/** The session is ready, browser audio is ready, and Gemini answers: the Run goes live. */
+export function goLiveOnGemini(sim: GeminiSimulation, gemini: GeminiFake): void {
+  gemini.answer();
+  gemini.ready();
+  sim.send({ source: "browser", kind: "browser_audio_ready" });
+  gemini.answer();
+}
+
+/** A command as a short label: easier to read than whole commands. */
+export function geminiLabel(command: GeminiLiveCommand): string {
+  switch (command.op) {
+    case "setup":
+      return `setup ${String(command.setup.tools.length)} tools`;
+    case "listen":
+      return command.on ? "listen" : "stop listening";
+    case "prompt":
+      return `prompt ${command.purpose}: ${command.text}`;
+    case "tools_off":
+      return "tools off";
+    case "tool_answer":
+      return `answer ${command.callId}`;
+    case "open_output":
+      return `open ${command.outputId} as turn ${String(command.turn)}`;
+    case "end_output":
+      return `end ${command.outputId}`;
+    case "cancel_output":
+      return `cancel ${command.outputId}`;
+    case "ending":
+      return `ending ${command.operation}${command.outputId === null ? "" : ` ${command.outputId}`}`;
+  }
+}

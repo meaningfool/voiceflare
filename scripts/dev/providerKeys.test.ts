@@ -54,11 +54,11 @@ describe("saved provider keys", () => {
     );
   });
 
-  it("asks for OpenAI's key alone and leaves a retired provider's key on disk, unread", () => {
+  it("asks for OpenAI's and Google's keys and leaves a retired provider's key on disk, unread", () => {
     const root = project();
     writeFileSync(join(root, devVarsFile), "SONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY=csk-1\n");
 
-    expect(providerKeyNames).toEqual(["OPENAI_API_KEY"]);
+    expect(providerKeyNames).toEqual(["OPENAI_API_KEY", "GEMINI_API_KEY"]);
     expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(new Map());
     writeDevVars(root, withKeys(readDevVars(root), new Map([["OPENAI_API_KEY", "sk-1"]])));
 

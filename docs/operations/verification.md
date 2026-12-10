@@ -8,7 +8,7 @@ ratchet or the property-based oracle fires is in the [testing policy](testing-po
 | ---------------- | --------------------- | ---------------- | ---- | ------------------------------------- |
 | Keyless checks   | `pnpm check`          | none             | free | every pull request into `main`        |
 | Lab smoke test   | `pnpm test:lab-smoke` | none             | free | every pull request into `main`        |
-| Live voice suite | `pnpm test:voice`     | `OPENAI_API_KEY` | paid | started by hand, on a reviewed commit |
+| Live voice suite | `pnpm test:voice`     | each execution's | paid | started by hand, on a reviewed commit |
 
 ## `pnpm check`
 
@@ -28,7 +28,7 @@ stops at the first failure:
      `worker/tsconfig.lab.json`, resolve no test code, neither as a file they include nor as one
      those files import. Test code is test and spec files, `*.testing.*` helpers, `testing/`
      folders and the test folders, such as `src/test/` and `tests/`. Runtime's project is the one
-     exception: it holds the build-gated Realtime stand-in (described under `pnpm test:stack`
+     exception: it holds the build-gated stand-ins (described under `pnpm test:stack`
      below) and the test driver it builds on.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
    `@effect/tsgo` ships and says why each one it turns off is off; Runtime and Lab Worker code
@@ -79,11 +79,15 @@ stops at the first failure:
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
-   on a stand-in for OpenAI Realtime, and checks Lab-to-Runtime health, the prompt library, a
-   Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused Start
-   recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required stop,
-   with Runtime's result, `failed_to_start`, stored in Lab, and a restart's recovery as
-   `runtime_failed`, delivered to Lab. They read a Run's state
+   on stand-ins for OpenAI Realtime and Gemini Live, and checks Lab-to-Runtime health, the prompt
+   library, a Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused
+   Start recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required
+   stop, with Runtime's result, `failed_to_start`, stored in Lab, a restart's recovery as
+   `runtime_failed`, delivered to Lab, and a Gemini Live Run over `ws-media-v1`: the page's media
+   WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
+   `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
+   attachment closes, and Lab's record of the agent's end; and Runtime refusing a Gemini Live
+   conversation that would outlast one Gemini session. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
@@ -95,6 +99,14 @@ stops at the first failure:
    Everything above it, from the engine to Lab, runs as in a real Run. Only the harness selects
    it, through the build constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`,
    the Lab smoke test and the live voice suite never do.
+
+   The Gemini Live stand-in sits at Google's edge alone
+   (`worker/providers/geminiLive/testing/standIn.ts`): it answers in Gemini's own frames, which
+   the real reader reads, setting up the session, answering each user turn of text with a short
+   quiet tone and its transcript, ahead of real time as Gemini sends it, speaking a farewell
+   request's sentence, and, when the instructions hold `[stand-in:finish]`, calling `finish` first.
+   It hears no participant. The harness and the Lab smoke test select it, through the build
+   constant `LOCAL_GEMINI_LIVE_STAND_IN`; `pnpm dev` and the live voice suite never do.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
@@ -122,7 +134,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
     also import the provider connections and Runtime's delivery code;
   - `host/` keeps generic hosting at its top level, and each execution's part of the host in
-    `host/executions/`, such as Realtime's `realtime.ts`, under the same rules, in an override of
+    `host/executions/`, such as Realtime's `realtime.ts` and Gemini Live's `geminiLive.ts`, under
+    the same rules, in an override of
     its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
     way;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
@@ -131,7 +144,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
 - no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
-  build-gated Realtime stand-in, which `worker/runtimeLocalConfiguration.ts` alone imports.
+  build-gated stand-ins, Realtime's and Gemini Live's, which `worker/runtimeLocalConfiguration.ts`
+  alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
   imports pass and which fail, and what the fence refuses in the core and allows outside it;
@@ -221,22 +235,23 @@ staged files. Do not bypass it.
 
 `pnpm test:lab-smoke` runs the Lab in Chromium with Playwright: the full browser, as the live voice
 suite's testkit runs it, rather than Playwright's headless shell, so that the page loads as in a
-browser, its favicon request included. It builds the Lab page, starts
-Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no stand-in and no
-provider key, and checks that:
+browser, its favicon request included, with its fake microphone granted. It builds the Lab page,
+starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no provider key and
+Gemini Live on its stand-in at Google's edge, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
-- the catalog lists only the one combination, Provider-led · Realtime, disabled as
-  `(missing OPENAI_API_KEY)`;
+- the catalog lists Provider-led · Realtime, disabled as `(missing OPENAI_API_KEY)`, and
+  Provider-led · Gemini Live, which the page selects;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
-- the page blocks Start;
+- a whole Gemini Live call over `ws-media-v1`: the Run goes live, the agent's audio plays in the
+  page's playback element, End removes that playback at once, and the Run ends;
 - the page reports no error: no uncaught exception, no console error, no response with an error
   status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
   an event stream it closes, is no error.
 
-It starts no Run: the stack tests run a Realtime Run end to end on the stand-in, and the live
-voice suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
+It starts no Realtime Run: the stack tests run one end to end on the stand-in, and the live voice
+suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 
 ## Checks on GitHub
@@ -257,13 +272,15 @@ which plays recorded answers into the page's microphone and measures what the pa
 plays. **It is paid**: every test is a provider call on the key's account.
 
 It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution registry
-(`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, is the only
-one, and the default when `VOICE_EXECUTION` is unset or empty. Any other name fails before
-anything starts. Every scenario runs on each selected execution, and the run binds only the
-provider keys the selected executions name.
+(`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, the default
+when `VOICE_EXECUTION` is unset or empty; `gemini-live`, Provider-led · Gemini Live on
+`models/gemini-4-live`; or `all`, both. Any other name fails before anything starts. Every shared
+scenario runs on each selected execution, an execution's own scenarios on it alone, and the run
+binds only the provider keys the selected executions name.
 
-`realtime` needs `OPENAI_API_KEY`, from the environment or else from `.dev.vars`, and outbound UDP
-for WebRTC. Only the stack gets the key; Playwright and the browser run without it. Cloud sessions
+`realtime` needs `OPENAI_API_KEY` and `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
+paid tier, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for
+WebRTC. Only the stack gets the keys; Playwright and the browser run without them. Cloud sessions
 without outbound UDP, such as Claude Code's cloud containers, cannot run Realtime locally: use the
 Voice workflow there.
 
@@ -286,11 +303,23 @@ cover four behaviors, on each selected execution:
    the farewell plays.
 4. The participant answers over the agent. With interruption `allowed`, the answer cuts the agent
    and counts. With `not_allowed`, the test makes the microphone leak past the page's switch-off:
-   the answer reaches the call (OpenAI hears it) and counts as no turn, the transcript keeping its
-   words marked ignored. If OpenAI cleared or truncated the agent's audio on hearing it, as
-   Realtime WebRTC does even with `interrupt_response` off, the transcript marks the agent's reply
-   cut; if it did not, the reply plays through, not cut
-   ([#10](https://github.com/meaningfool/voiceflare/issues/10)).
+   the answer reaches the call and counts as no turn. On Realtime, OpenAI hears it and the
+   transcript keeps its words marked ignored; if OpenAI cleared or truncated the agent's audio on
+   hearing it, as Realtime WebRTC does even with `interrupt_response` off, the transcript marks the
+   agent's reply cut; if it did not, the reply plays through, not cut
+   ([#10](https://github.com/meaningfool/voiceflare/issues/10)). On Gemini Live, Gemini's
+   `NO_INTERRUPTION` discards speech over its own reply: Runtime cuts nothing, the reply plays
+   through, not cut, and the answer counts as no turn.
+
+On Gemini Live, Stop in the middle of a long answer never waits for Gemini to commit the turn: its
+check is the microphone off with the click, no agent audio after it, and a truthful final input,
+the transcript holding no more than was said and naming the words since the last committed turn
+pending. Gemini Live adds one scenario of its own:
+
+5. The participant's answer holds a 1.5 s hesitation, with interruption `not_allowed`: Gemini's
+   voice detection (low end-of-speech sensitivity, 2 s of silence) does not take the pause for the
+   end of the turn, the agent stays silent through the whole answer, and the answer counts as one
+   turn.
 
 The suite leaves the rest to cheaper layers
 ([#97](https://github.com/meaningfool/voiceflare/issues/97)): closings without a farewell, at the
@@ -316,7 +345,7 @@ report without a key, never the suite itself.
 ### The Voice workflow
 
 The Voice workflow (`.github/workflows/voice.yml`) runs `pnpm test:voice` with the repository's
-`OPENAI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
+`OPENAI_API_KEY` and `GEMINI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
 nor read the key. A maintainer starts it by hand (`workflow_dispatch`) on a reviewed branch, or
 names a reviewed commit. Its inputs:
 
@@ -324,19 +353,19 @@ names a reviewed commit. Its inputs:
   starts on.
 - `pr`: a pull request number; the run posts its result, commit, execution, run link and report
   table on that pull request.
-- `execution`: the execution whose scenarios run, passed to the suite as `VOICE_EXECUTION`;
-  `realtime` by default, and the only choice today.
+- `execution`: the executions whose scenarios run, passed to the suite as `VOICE_EXECUTION`:
+  `realtime` by default, `gemini-live`, or `all`.
 - `known_gaps`: also run the known gaps' tests (off by default).
 
 The workflow file is read from the branch the run starts on, while `sha` only picks the commit it
 checks out: start it on a branch whose `voice.yml` offers the `execution` you want.
 
-Only the suite's step sees the key. The job that posts on the pull request checks nothing out,
-never sees the key, and refuses to post anything key-shaped. Runs go one at a time. Each keeps its
+Only the suite's step sees the keys. The job that posts on the pull request checks nothing out,
+never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. Runs go one at a time. Each keeps its
 evidence as the `voice-evidence` artifact for 14 days.
 
-Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio
-and Realtime client, once the change is reviewed, and only with the maintainer's approval.
+Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio,
+its Realtime client or its `ws-media-v1` client, once the change is reviewed, and only with the maintainer's approval.
 
 ### Known gaps
 

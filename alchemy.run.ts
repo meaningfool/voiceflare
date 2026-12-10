@@ -38,6 +38,7 @@ const startupBudgetMs = Config.option(Config.Int(stageVariables.startupBudgetMs)
 const localDefines = Effect.gen(function* () {
   return runtimeDefines({
     realtimeStandIn: yield* flag(stageVariables.realtimeStandIn),
+    geminiLiveStandIn: yield* flag(stageVariables.geminiLiveStandIn),
     gate: { noTools: yield* flag(stageVariables.gateNoTools) },
     startupBudgetMs: yield* startupBudgetMs,
   });

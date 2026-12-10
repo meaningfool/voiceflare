@@ -1,6 +1,6 @@
 /**
  * The catalog: which design may run on which execution, found by the input contract the Lab or
- * an application sends; it lists one design, provider-led, on Realtime. It is the only module
+ * an application sends; it lists one design, provider-led, on Realtime and on Gemini Live. It is the only module
  * that imports individual designs. Starting a Run through it refuses an execution the design is
  * not listed for, before the design's contract checks the input (D11).
  *
@@ -44,7 +44,7 @@ function entry<State, Input, Timer>(
  * Each design with the executions it runs on: the executions the catalog knows are those its
  * entries name, and a new execution is listed here, by name, beside the designs it runs.
  */
-const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime"])];
+const catalog: readonly CatalogEntry[] = [entry(providerLedDesign, ["realtime", "gemini-live"])];
 
 /** The designs by input contract, for the check that starts nothing. */
 const inputSchemas: ReadonlyMap<string, Schema.Decoder<unknown>> = new Map(

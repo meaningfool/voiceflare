@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { formatReport, readResults, redactFiles, type ScenarioResult } from "./report.ts";
 
 // The Voice workflow uploads the suite's evidence and posts its report on a public pull request:
-// neither may carry OpenAI's key, and the report must show every scenario of each selected
+// neither may carry OpenAI's or Google's key, and the report must show every scenario of each selected
 // execution, run or not.
 
 const folders: string[] = [];
@@ -25,7 +25,7 @@ describe("the evidence of a run", () => {
     await writeFile(join(nested, "evidence.json"), `{"error":"bad key ${key}"}`);
     await writeFile(
       join(folder, "report.md"),
-      "client secret ek_0123456789abcdefghijkl in a finding",
+      "client secret ek_0123456789abcdefghijkl and Google key AIzaSyA0123456789abcdefghijklmnop in a finding",
     );
     await writeFile(join(nested, "capture.webm"), key);
 
@@ -35,7 +35,7 @@ describe("the evidence of a run", () => {
       '{"error":"bad key [redacted]"}',
     );
     expect(await readFile(join(folder, "report.md"), "utf8")).toBe(
-      "client secret [redacted] in a finding",
+      "client secret [redacted] and Google key [redacted] in a finding",
     );
     expect(await readFile(join(nested, "capture.webm"), "utf8")).toBe(key);
   });
