@@ -5,11 +5,11 @@
  *
  * Piece: host
  * Implements: none
- * I/O: none; Realtime's part sends what it returns (`realtimeHost.ts`).
+ * I/O: none; Realtime's part sends what it returns (`realtime.ts`).
  */
-import type { PreparedModelSession } from "../../providers/openaiRealtime/preparedModelSession.ts";
-import type { GateTestOptions } from "../../shared/contracts/gateTestOptions.ts";
-import type { ClientEvent } from "../executions/realtime/messages.ts";
+import type { PreparedModelSession } from "../../../providers/openaiRealtime/preparedModelSession.ts";
+import type { GateTestOptions } from "../../../shared/contracts/gateTestOptions.ts";
+import type { ClientEvent } from "../../executions/realtime/messages.ts";
 
 /** What the Realtime edge does with each client message under a Run's Gate options. */
 export type RealtimeGate = Readonly<{

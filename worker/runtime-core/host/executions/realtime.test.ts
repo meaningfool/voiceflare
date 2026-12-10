@@ -8,21 +8,21 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
+import type { ProviderWebSocket } from "../../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
   realtimeTestDriver,
   type ProviderSocketEvent,
-} from "../../providers/openaiRealtime/testing/testDriver.ts";
-import { providerSuccess } from "../../runtime/providerOutcomes.ts";
-import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
-import { declareRuntime } from "./declaration.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
-import { hostLayer, openHost } from "./hostLayer.ts";
-import { hostedRealtimeOn } from "./realtimeHost.ts";
-import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
-import { memoryHostState } from "./memoryState.testing.ts";
-import { HostDelivery } from "./services.ts";
-import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
+} from "../../../providers/openaiRealtime/testing/testDriver.ts";
+import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
+import { createProviderLedInput } from "../../../runtime/testing/providerLedSamples.ts";
+import { declareRuntime } from "../declaration.ts";
+import { RunDiagnosticLog } from "../diagnosticLog.ts";
+import { hostLayer, openHost } from "../hostLayer.ts";
+import { hostedRealtimeOn } from "./realtime.ts";
+import type { RuntimeStartRequest } from "../../../shared/contracts/runtimeStart.ts";
+import { memoryHostState } from "../memoryState.testing.ts";
+import { HostDelivery } from "../services.ts";
+import { storingDelivery } from "../../../runtime/testing/storingDelivery.ts";
 
 /** The host's clock at the Start: decades from the platform's, so the two never agree. */
 const startedAt = Date.UTC(2040, 0, 1);

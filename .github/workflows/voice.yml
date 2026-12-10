@@ -1,7 +1,8 @@
 name: Voice
 
-# Paid live voice runs on OpenAI Realtime, with the repository secret OPENAI_API_KEY: the live voice
-# suite, `pnpm test:voice` (tests/voice/). Started by hand only: there is no pull_request or
+# Paid live voice runs, with the repository secret OPENAI_API_KEY: the live voice suite,
+# `pnpm test:voice` (tests/voice/), on the execution the `execution` input selects, OpenAI
+# Realtime (`realtime`) by default. Started by hand only: there is no pull_request or
 # pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
 # Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
 # on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
@@ -18,6 +19,13 @@ on:
         description: Number of the pull request to post the results on (empty for none)
         required: false
         default: ""
+      execution:
+        description: The execution whose scenarios run (tests/voice/scenarios.ts)
+        type: choice
+        options:
+          - realtime
+        required: false
+        default: realtime
       known_gaps:
         description: Also run the known gaps' tests, which fail until their issues are fixed
         type: boolean
@@ -78,6 +86,7 @@ jobs:
       - name: Run the live voice suite
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          VOICE_EXECUTION: ${{ inputs.execution }}
           VOICE_KNOWN_GAPS: ${{ inputs.known_gaps && '1' || '' }}
         run: pnpm test:voice
 
@@ -120,6 +129,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha || github.sha }}
+          EXECUTION: ${{ inputs.execution }}
           RESULT: ${{ needs.voice.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -130,7 +140,7 @@ jobs:
           {
             echo "## Voice run: $RESULT"
             echo
-            echo "Commit \`$SHA\`, [run]($RUN_URL)."
+            echo "Commit \`$SHA\`, execution \`$EXECUTION\`, [run]($RUN_URL)."
             echo
             if [ -f voice-evidence/report.md ]; then
               cat voice-evidence/report.md

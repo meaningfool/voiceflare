@@ -7,7 +7,7 @@
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { gateLayer } from "./runtime-core/host/gate.ts";
 import { localHostLayers, type HostLayers } from "./runtime-core/host/hostLayer.ts";
-import { hostedRealtimeOn } from "./runtime-core/host/realtimeHost.ts";
+import { hostedRealtimeOn } from "./runtime-core/host/executions/realtime.ts";
 import { localRuntimeConfiguration } from "./runtimeLocalConfiguration.ts";
 
 const { realtimeStandIn, gateTestOptions } = localRuntimeConfiguration;
