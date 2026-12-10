@@ -1,31 +1,30 @@
 /**
- * Gemini Live's driver: the Run's two sockets and the media between them, concrete to Gemini Live
- * for now (`docs/plans/m2-ws-media-gemini-live.md`).
+ * Gemini Live's driver: Gemini's session and the page's media between them
+ * (`docs/plans/m2-ws-media-gemini-live.md`).
  *
  * - Gemini's session (`worker/providers/geminiLive/connection.ts`) opens with the first view's
  *   setup. Its frames become the driver's messages (`messages.ts`), in arrival order (R1); each
  *   frame is decoded once.
- * - The page's attachment (`ws-media-v1`, `worker/shared/contracts/wsMedia.ts`) is one WebSocket
- *   per Run, accepted once. Its binary frames are the participant's 16 kHz PCM: they go to Gemini
- *   only once the Run is live (`listen`), and are dropped before. Its text frames are the page's
- *   `output.played`, a diagnostic only: it never ends a wait.
+ * - The page's attachment is the Run's media session (`worker/media/mediaSession.ts`): the
+ *   participant's audio it hands over goes to Gemini once the Run is live (`listen`), and no longer
+ *   once input closed; the page's `output.played` it reports is a diagnostic only.
  * - Gemini numbers nothing, so the driver numbers its model turns: a turn opens with the first
  *   thing Gemini sends of it and closes with its `turnComplete`. A turn's audio goes to the page
- *   only in the output Carry out opened for it (`open_output`); outputs never overlap. Each frame
- *   written plays from `max(playhead, written at)` for its own length: the playhead the turn's end
- *   reports, which Carry out times the output's `PlaybackEnd` by. A cancelled output's later
- *   audio is dropped, and the playhead stops at the cut.
+ *   only in the output Carry out opened for it (`open_output`); outputs never overlap. The media
+ *   session's playhead says where each frame plays, and the turn's end reports where its audio
+ *   ends, which Carry out times the output's `PlaybackEnd` by. A cancelled output's later audio is
+ *   dropped, and the playhead stops at the cut.
  * - The session is ready once Gemini's setup completed and the page attached, whichever comes
  *   last: before both, no audio can flow.
- * - Ending's operations are the driver's own work, answered at once. The release sends the page
- *   `media.ending` with how the media ends, then closes the attachment, and closes Gemini's
- *   session at once: Stop never waits for Gemini.
+ * - Ending's operations are the driver's own work, answered at once. The release closes the media
+ *   session, which tells the page how the media ends, and closes Gemini's session at once: Stop
+ *   never waits for Gemini.
  *
  * Drivers decide nothing and never sequence (R9).
  *
  * Piece: executions/geminiLive
  * Implements: R1, R9
- * I/O: Gemini Live's session and the page's media attachment.
+ * I/O: Gemini Live's session, and the page's media attachment through the media session.
  */
 import { Effect } from "effect";
 import { geminiOutputTokens, geminiTurnUsage } from "../../../providers/geminiLive/usage.ts";
@@ -45,29 +44,11 @@ import type {
   GeminiLiveConnection,
   GeminiOpening,
 } from "../../../providers/geminiLive/connection.ts";
+import { mediaSession, type AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { RuntimeEndingStrategy } from "../../../shared/contracts/runtimeEnding.ts";
-import {
-  mediaEnding,
-  objectControlText,
-  pcm16DurationMs,
-  readPageControl,
-  wsMediaOutputFormat,
-  type WsMediaObjectControl,
-} from "../../../shared/contracts/wsMedia.ts";
+import { pcm16DurationMs, wsMediaOutputFormat } from "../../../shared/contracts/wsMedia.ts";
 import type { UsageReading } from "../contract/usage.ts";
 import type { GeminiLiveCommand, GeminiLiveRaw, SessionSetup } from "./messages.ts";
-
-/** The page's attachment, as far as the driver uses it: a server-side WebSocket, accepted. */
-export type AttachmentSocket = {
-  binaryType: string;
-  readonly readyState: number;
-  accept(): void;
-  send(data: string | ArrayBuffer): void;
-  close(code?: number, reason?: string): void;
-  addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
-  addEventListener(type: "close", listener: () => void): void;
-  addEventListener(type: "error", listener: () => void): void;
-};
 
 /** What the driver tells the Run, and reads of it. */
 export type DriverPort = Readonly<{
@@ -89,12 +70,8 @@ export type DriverPort = Readonly<{
   observeLost: (code: string, reason: string) => void;
 }>;
 
-/** The output whose audio the page plays now. */
-type Slot = {
-  outputId: string;
-  turn: number;
-  chunkCount: number;
-};
+/** The output whose audio the page plays now, and the turn it plays. */
+type Playing = Readonly<{ outputId: string; turn: number }>;
 
 export type GeminiLiveDriver = Readonly<{
   /** Opens Gemini's session with the setup, bounded by `deadlineAt`. */
@@ -123,9 +100,10 @@ export function geminiLiveDriver(
   sessionId: () => string,
 ): GeminiLiveDriver {
   let link: GeminiLink | null = null;
-  let attachment: AttachmentSocket | null = null;
+  let attached = false;
   let setupComplete = false;
   let ready = false;
+  /** Whether the participant's audio goes to Gemini once the media session hands it over. */
   let listening = false;
   let closed = false;
 
@@ -136,25 +114,23 @@ export function geminiLiveDriver(
   /** Whether the turn's audio was written to the page. */
   let turnWritten = false;
   let turnChunks = 0;
-  let playhead = 0;
-  let slot: Slot | null = null;
-  /** Outputs the page was told of and not cancelled: a cancel still clears them. */
-  const shown = new Set<string>();
-  /** When each output's audio ends playing, by the playhead, for the page's `output.played`. */
-  const endsAt = new Map<string, number>();
+  /** Where the turn's audio written ends playing, by the playhead. */
+  let turnEndsAt = 0;
+  let playing: Playing | null = null;
 
-  const toPage = (control: WsMediaObjectControl) => {
-    if (attachment === null) return;
+  const send = (message: Parameters<GeminiLink["send"]>[0]) => link?.send(message) ?? false;
 
-    try {
-      attachment.send(objectControlText(control));
-    } catch {
-      // A page that went has nothing more to hear.
-    }
-  };
+  const media = mediaSession({
+    now: port.now,
+    // Once input closed, the participant's audio is dropped.
+    input: (pcm) => {
+      if (listening && !closed) send(audioMessage(pcm));
+    },
+    played: port.observePlayed,
+  });
 
   const becomeReady = () => {
-    if (ready || !setupComplete || attachment === null) return;
+    if (ready || !setupComplete || !attached) return;
     ready = true;
     port.deliver({ type: "session.ready", sessionId: sessionId() });
   };
@@ -170,34 +146,25 @@ export function geminiLiveDriver(
   };
 
   const writeAudio = (pcm: Uint8Array) => {
-    const durationMs = pcm16DurationMs(pcm.byteLength, wsMediaOutputFormat.sampleRateHz);
-    turnAudioMs += durationMs;
-    const current = slot;
+    turnAudioMs += pcm16DurationMs(pcm.byteLength, wsMediaOutputFormat.sampleRateHz);
 
-    if (current === null || current.turn !== turn || attachment === null) return;
-    const now = port.now();
-    const startsAt = Math.max(playhead, now);
-    playhead = startsAt + durationMs;
-    current.chunkCount += 1;
+    if (playing === null || playing.turn !== turn) return;
+    const written = media.sendAudio(playing.outputId, pcm);
+
+    if (written === null) return;
     turnChunks += 1;
-    endsAt.set(current.outputId, playhead);
-
-    try {
-      attachment.send(pcm.slice().buffer);
-    } catch {
-      // A page that went has nothing more to hear.
-    }
+    turnEndsAt = written.endsAt;
 
     if (!turnWritten) {
       turnWritten = true;
-      port.deliver({ type: "model.audio", turn, startsAt });
+      port.deliver({ type: "model.audio", turn, startsAt: written.startsAt });
     }
   };
 
   const completeTurn = (usage: GeminiUsage | null) => {
     if (!turnOpen) openTurn();
     turnOpen = false;
-    const current = slot !== null && slot.turn === turn ? slot : null;
+    const current = playing !== null && playing.turn === turn ? playing : null;
     port.observeTurn(turn, turnAudioMs, turnChunks, current?.outputId ?? null);
 
     const reading: UsageReading =
@@ -209,7 +176,7 @@ export function geminiLiveDriver(
       type: "model.turn_complete",
       turn,
       audioMs: turnAudioMs,
-      playbackEndsAt: turnWritten ? playhead : null,
+      playbackEndsAt: turnWritten ? turnEndsAt : null,
       usage: reading,
       outputTokens: geminiOutputTokens(usage),
     });
@@ -271,30 +238,18 @@ export function geminiLiveDriver(
     }
   };
 
-  const send = (message: Parameters<GeminiLink["send"]>[0]) => link?.send(message) ?? false;
-
-  const cancel = (outputId: string) => {
-    if (slot?.outputId === outputId) slot = null;
-
-    if (!shown.delete(outputId)) return;
-    // The page clears it at once; what was left of it never plays.
-    playhead = Math.min(playhead, port.now());
-    toPage({ type: "output.cancelled", outputId });
+  /** The output no longer plays its turn's audio: it ended, or it was cut. */
+  const settle = (outputId: string) => {
+    if (playing?.outputId === outputId) playing = null;
   };
 
-  const release = () => {
+  /** Both sockets close; the page hears how the media ends when the Run released it. */
+  const shut = (strategy?: RuntimeEndingStrategy) => {
     if (closed) return;
     closed = true;
     listening = false;
-    slot = null;
-    toPage(mediaEnding(port.strategy()));
-
-    try {
-      attachment?.close(1000, "run_ended");
-    } catch {
-      // A page that went has nothing more to hear.
-    }
-
+    playing = null;
+    media.close(strategy);
     link?.close();
   };
 
@@ -335,33 +290,8 @@ export function geminiLiveDriver(
       );
     },
     attach: (socket) => {
-      if (attachment !== null || closed) return false;
-      // Before `accept()`: workerd hands binary frames over as `Blob` otherwise.
-      socket.binaryType = "arraybuffer";
-      socket.accept();
-      attachment = socket;
-      socket.addEventListener("message", (event) => {
-        if (closed) return;
-        const data: unknown = event.data;
-
-        if (typeof data === "string") {
-          const control = readPageControl(data);
-
-          if (control !== null) {
-            const end = endsAt.get(control.outputId);
-            port.observePlayed(control.outputId, end === undefined ? null : port.now() - end);
-          }
-
-          return;
-        }
-
-        // Before the Run is live, and once input closed, the participant's audio is dropped.
-        if (!listening || !(data instanceof ArrayBuffer)) return;
-        send(audioMessage(new Uint8Array(data)));
-      });
-      socket.addEventListener("close", () => {
-        listening = false;
-      });
+      if (closed || !media.attach(socket)) return false;
+      attached = true;
       becomeReady();
 
       return true;
@@ -372,6 +302,9 @@ export function geminiLiveDriver(
           return;
         case "listen":
           listening = command.on && !closed;
+
+          if (listening) media.markLive();
+
           return;
         case "prompt":
           send(promptMessage(command.text));
@@ -383,45 +316,26 @@ export function geminiLiveDriver(
           send(toolResponseMessage(command.callId, command.name));
           return;
         case "open_output":
-          slot = { outputId: command.outputId, turn: command.turn, chunkCount: 0 };
-          shown.add(command.outputId);
-          toPage({ type: "output.started", outputId: command.outputId });
-          return;
-        case "end_output": {
-          const chunkCount = slot?.outputId === command.outputId ? slot.chunkCount : 0;
-
-          if (slot?.outputId === command.outputId) slot = null;
-
-          if (shown.has(command.outputId))
-            toPage({ type: "output.ended", outputId: command.outputId, chunkCount });
+          if (media.openOutput(command.outputId))
+            playing = { outputId: command.outputId, turn: command.turn };
 
           return;
-        }
-
+        case "end_output":
+          settle(command.outputId);
+          media.endOutput(command.outputId);
+          return;
         case "cancel_output":
-          cancel(command.outputId);
+          settle(command.outputId);
+          media.cancelOutput(command.outputId);
           return;
         case "ending":
           if (command.operation === "discard_later_input") listening = false;
 
-          if (command.operation === "release_session") release();
+          if (command.operation === "release_session") shut(port.strategy());
           port.queue({ type: "ending.answered", directiveId: command.directiveId });
           return;
       }
     },
-    close: () => {
-      if (closed) return;
-      closed = true;
-      listening = false;
-      slot = null;
-
-      try {
-        attachment?.close(1000, "run_ended");
-      } catch {
-        // A page that went has nothing more to hear.
-      }
-
-      link?.close();
-    },
+    close: () => shut(),
   };
 }

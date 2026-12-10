@@ -1,6 +1,6 @@
 /**
  * Gemini Live's driver between its two sockets: the page's attachment, a server-side WebSocket in
- * memory, and Gemini's session, through a connection in memory that hands the driver Gemini's
+ * memory that the driver's media session holds, and Gemini's session, through a connection in memory that hands the driver Gemini's
  * events and keeps what the driver sends. The clock is the test's.
  */
 import { Effect } from "effect";
@@ -9,7 +9,8 @@ import type { GeminiLiveConnection } from "../../../providers/geminiLive/connect
 
 type GeminiListener = Parameters<GeminiLiveConnection["open"]>[0]["listener"];
 import type { GeminiClientMessage, GeminiEvent } from "../../../providers/geminiLive/wire.ts";
-import { geminiLiveDriver, type AttachmentSocket } from "./driver.ts";
+import type { AttachmentSocket } from "../../../media/mediaSession.ts";
+import { geminiLiveDriver } from "./driver.ts";
 import type { GeminiLiveRaw } from "./messages.ts";
 
 type Listener = (event: MessageEvent) => void;
@@ -22,7 +23,6 @@ function page() {
 
   const socket: AttachmentSocket = {
     binaryType: "blob",
-    readyState: 1,
     accept: () => undefined,
     send: (data) => {
       sent.push(typeof data === "string" ? data : data.byteLength);
@@ -30,8 +30,8 @@ function page() {
     close: (code) => {
       closedWith = code ?? null;
     },
-    addEventListener: (type: string, listener: Listener | (() => void)) => {
-      if (type === "message") onMessage = listener;
+    addEventListener: (_type, listener) => {
+      onMessage = listener;
     },
   };
 
@@ -185,6 +185,28 @@ describe("Gemini Live's driver", () => {
     // The page got the output's start and its second frame: the first came before it opened.
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.started", outputId: "reply-1" }),
+      48_000,
+    ]);
+  });
+
+  it("plays the next turn's output after a turn that ended with no audio, as a finish call's does", () => {
+    const { driver, provider, attachment, delivered } = driven();
+    driver.attach(attachment.socket);
+    provider.events({ kind: "tool_call", id: "call-1", name: "finish" });
+    driver.command({ op: "open_output", outputId: "turn-1", turn: 1 });
+    provider.events({ kind: "turn_complete", usage: null });
+    provider.events({ kind: "audio", pcm: second() });
+    driver.command({ op: "open_output", outputId: "closing", turn: 2 });
+    provider.events({ kind: "audio", pcm: second() });
+    provider.events({ kind: "turn_complete", usage: null });
+
+    expect(delivered.filter((raw) => raw.type === "model.turn_complete")).toEqual([
+      expect.objectContaining({ turn: 1, playbackEndsAt: null }),
+      expect.objectContaining({ turn: 2, audioMs: 2_000, playbackEndsAt: 11_000 }),
+    ]);
+    expect(attachment.sent).toEqual([
+      JSON.stringify({ type: "output.started", outputId: "turn-1" }),
+      JSON.stringify({ type: "output.started", outputId: "closing" }),
       48_000,
     ]);
   });

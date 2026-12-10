@@ -153,6 +153,7 @@ describe("Runtime and Lab Worker clock reads that lint does not see", () => {
 
     const owners = [
       "worker/providers/openaiRealtime/probe.ts",
+      "worker/media/probe.ts",
       "worker/runtime-core/host/probe.ts",
       "worker/runtime/probe.ts",
       "worker/runtimeProbe.ts",
@@ -163,6 +164,7 @@ describe("Runtime and Lab Worker clock reads that lint does not see", () => {
     for (const file of owners) await write(root, file, source);
     await write(root, "worker/providers/openaiRealtime/probe.test.ts", source);
     await write(root, "worker/providers/openaiRealtime/testing/probe.ts", source);
+    await write(root, "worker/media/probe.test.ts", source);
     await write(root, "worker/runtime-core/host/probe.worker.testing.ts", source);
     await write(root, "worker/lab/testing/probe.ts", source);
     await write(root, "worker/shared/probe.ts", source);

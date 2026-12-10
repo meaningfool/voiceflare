@@ -326,6 +326,14 @@ reads `executionModel` from.
 
 ### Slice 4: Enabling slice to extract lean `worker/media/` `Media Session`
 
+Built in [#100](https://github.com/meaningfool/voiceflare/issues/100), as
+`worker/media/mediaSession.ts`. One decision taken while building it: an output that holds the
+slot with audio written refuses the next until it is ended, cancelled or failed, but an output
+given no audio is followed by the next at once. Carry out never settles an opened output whose
+turn brought no audio, such as the turn of a `finish` call Gemini makes before speaking, and the
+farewell's output follows it; it has no frame that could interleave, and the page settles it when
+the next output starts, as it did before the extraction.
+
 - **Boundary changes:** Internal Level 2 `Execution <-> Media Session` (NEW, established by
   extracting concrete `ws-media-v1` DO media handling from `gemini-live` into `worker/media/` and
   routing `gemini-live` through it).

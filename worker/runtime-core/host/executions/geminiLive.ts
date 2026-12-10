@@ -2,8 +2,9 @@
  * Gemini Live's part of the host: a Start with the `ws-media-v1` profile prepares Gemini Live's
  * settings, refuses a Run that would not fit one Gemini session, then opens Gemini's session
  * with the first view's setup once the Run exists, and answers with the formats the page sends and
- * plays. The page then attaches its media WebSocket (`/attachment`), once; the driver carries the
- * audio between the two sockets and turns everything else Gemini says into the inbox's messages
+ * plays. The page then attaches its media WebSocket (`/attachment`), once, to the Run's media
+ * session (`worker/media/mediaSession.ts`); the driver carries the audio between it and Gemini's
+ * session and turns everything else Gemini says into the inbox's messages
  * (`executions/geminiLive/driver.ts`).
  *
  * - The model and its thinking stay pinned: `models/gemini-4-live`, `MINIMAL` thinking, `finish`
@@ -61,8 +62,9 @@ import {
 import { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 import type { RuntimeLanguage } from "../../../shared/contracts/runtimeStart.ts";
 import { wsMediaFormats } from "../../../shared/contracts/wsMedia.ts";
+import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
-import { geminiLiveDriver, type AttachmentSocket } from "../../executions/geminiLive/driver.ts";
+import { geminiLiveDriver } from "../../executions/geminiLive/driver.ts";
 import type { GeminiLiveCommand, GeminiLiveRaw } from "../../executions/geminiLive/messages.ts";
 import { geminiLiveExecution } from "../../executions/geminiLive/performer.ts";
 import { HostBackground } from "../background.ts";

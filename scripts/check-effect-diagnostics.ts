@@ -184,12 +184,14 @@ function productionWorkerFiles(root: string): string[] {
 }
 
 // Runtime and Lab Worker code, as the lint policy's override for their Effect rules names it: the
-// runtime core, Runtime's own modules and entries, the providers, and the Lab Worker's modules and
-// entries (`worker/runtime-core/**`, `worker/runtime/**`, `worker/runtime*.ts`,
-// `worker/providers/**`, `worker/lab/**`, `worker/lab*.ts`). Shared contracts and browser code
-// are not part of it.
+// runtime core, Runtime's own modules and entries, the media session, the providers, and the Lab
+// Worker's modules and entries (`worker/runtime-core/**`, `worker/runtime/**`, `worker/runtime*.ts`,
+// `worker/media/**`, `worker/providers/**`, `worker/lab/**`, `worker/lab*.ts`). Shared contracts
+// and browser code are not part of it.
 const runtimeOwner = (relative: string): boolean =>
-  /^worker\/(?:(?:runtime-core|runtime|providers|lab)\/|(?:runtime|lab)[^/]*\.ts$)/u.test(relative);
+  /^worker\/(?:(?:runtime-core|runtime|media|providers|lab)\/|(?:runtime|lab)[^/]*\.ts$)/u.test(
+    relative,
+  );
 
 /**
  * The declaration a node sits in: `Class.member` inside a class, otherwise the outermost
