@@ -19,6 +19,7 @@
   ],
   "include": [
     "runtime-core/**/*.ts",
+    "media/**/*.ts",
     "providers/**/*.ts",
     "generated/runtime.d.ts",
     "runtime.ts",
@@ -45,6 +46,7 @@
     "runtime-core/**/*.test.ts",
     "runtime-core/**/*.testing.ts",
     "runtime-core/**/*.typecheck.ts",
+    "media/**/*.test.ts",
     "providers/**/*.test.ts",
     "providers/**/*.testing.ts",
     "providers/**/testing/**/*.ts",

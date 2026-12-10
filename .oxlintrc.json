@@ -695,6 +695,7 @@
                   "../../../**",
                   "!../../../shared/**",
                   "!../../../providers/**",
+                  "!../../../media/**",
                   "!../../../runtimeHostDelivery.ts",
                   "!../../../runtime/runtimeDelivery.ts",
                   "!../../../runtime/applicationCallbacks.ts",
@@ -705,9 +706,13 @@
                   "../../../providers/**/*.test.*",
                   "../../../providers/**/*.testing.*",
                   "../../../providers/**/*.typecheck.ts",
-                  "../../../providers/**/testing/**"
+                  "../../../providers/**/testing/**",
+                  "../../../media/**/*.test.*",
+                  "../../../media/**/*.testing.*",
+                  "../../../media/**/*.typecheck.ts",
+                  "../../../media/**/testing/**"
                 ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -739,6 +744,7 @@
                   "../../**",
                   "!../../shared/**",
                   "!../../providers/**",
+                  "!../../media/**",
                   "!../../runtimeHostDelivery.ts",
                   "!../../runtime/runtimeDelivery.ts",
                   "!../../runtime/applicationCallbacks.ts",
@@ -749,9 +755,13 @@
                   "../../providers/**/*.test.*",
                   "../../providers/**/*.testing.*",
                   "../../providers/**/*.typecheck.ts",
-                  "../../providers/**/testing/**"
+                  "../../providers/**/testing/**",
+                  "../../media/**/*.test.*",
+                  "../../media/**/*.testing.*",
+                  "../../media/**/*.typecheck.ts",
+                  "../../media/**/testing/**"
                 ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -783,6 +793,7 @@
                   "../../../**",
                   "!../../../shared/**",
                   "!../../../providers/**",
+                  "!../../../media/**",
                   "!../../../runtimeHostDelivery.ts",
                   "!../../../runtime/runtimeDelivery.ts",
                   "!../../../runtime/applicationCallbacks.ts",
@@ -793,9 +804,13 @@
                   "../../../providers/**/*.test.*",
                   "../../../providers/**/*.testing.*",
                   "../../../providers/**/*.typecheck.ts",
-                  "../../../providers/**/testing/**"
+                  "../../../providers/**/testing/**",
+                  "../../../media/**/*.test.*",
+                  "../../../media/**/*.testing.*",
+                  "../../../media/**/*.typecheck.ts",
+                  "../../../media/**/testing/**"
                 ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections and delivery code, never their test code."
+                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -924,6 +939,7 @@
         "worker/runtime-core/**",
         "worker/lab*.ts",
         "worker/lab/**",
+        "worker/media/**",
         "worker/providers/**",
         "worker/runtime*.ts",
         "worker/runtime/**"

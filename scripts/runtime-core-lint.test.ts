@@ -82,12 +82,14 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       // From outside, the core imports types from worker/shared/ and the lifecycle numbers only.
       ['import { withDeadline } from "../../shared/deadline.ts";', [imports]],
       ['import type { LabRun } from "../../lab/labRuns.ts";', [imports]],
+      // Nor the media session, whose sockets are I/O: only host/ and the drivers reach it.
+      ['import type { AttachmentSocket } from "../../media/mediaSession.ts";', [imports]],
       ['import { fakeClock } from "../run/clock.testing.ts";', [imports]],
       ["export let passes = 0;", [state]],
       ["export const now = () => Date.now();", [globals]],
       ["export const all = [Effect, phases, margin, providerLed, store, hangUpCall];", []],
       ["export const more = [Schema, env, withDeadline, fakeClock];", []],
-      ["export type Types = Callback | LabRun;", []],
+      ["export type Types = Callback | LabRun | AttachmentSocket;", []],
     ],
   ],
   [
@@ -105,7 +107,8 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { carryOut } from "../executions/realtime/carryOut.ts";', []],
       // Only catalog.ts imports individual designs.
       ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
-      ["export const pass = [design, lifecycle, carryOut, otherDesign];", []],
+      ['import { mediaSession } from "../../media/mediaSession.ts";', [imports]],
+      ["export const pass = [design, lifecycle, carryOut, otherDesign, mediaSession];", []],
     ],
   ],
   [
@@ -115,7 +118,8 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import type { RuntimeStart } from "../shared/contracts/runtimeStart.ts";', []],
       ['import { decodeStart } from "../shared/contracts/runtimeStart.ts";', [imports]],
       ['import { hostLayer } from "./host/hostLayer.ts";', [imports]],
-      ["export const catalog = [providerLed, decodeStart, hostLayer];", []],
+      ['import { mediaSession } from "../media/mediaSession.ts";', [imports]],
+      ["export const catalog = [providerLed, decodeStart, hostLayer, mediaSession];", []],
       ["export type Start = RuntimeStart;", []],
     ],
   ],
@@ -128,7 +132,11 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { realtimeExecution } from "../../executions/realtime/performer.ts";', [imports]],
       ['import { Effect } from "effect";', [imports]],
       ['import type { RuntimeStart } from "../../../shared/contracts/runtimeStart.ts";', [imports]],
-      ["export const providerLed = [proposal, otherDesign, realtimeExecution, Effect];", []],
+      ['import { mediaSession } from "../../../media/mediaSession.ts";', [imports]],
+      [
+        "export const providerLed = [proposal, otherDesign, realtimeExecution, Effect, mediaSession];",
+        [],
+      ],
       ["export type Start = RuntimeStart;", []],
     ],
   ],
@@ -155,8 +163,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', [imports]],
       // Nor its part of the host: host/ imports executions/, never the other way.
       ['import { hostedRealtimeOn } from "../../host/executions/realtime.ts";', [imports]],
+      // Nor the media session: only its driver reaches the page's media.
+      ['import { mediaSession } from "../../../media/mediaSession.ts";', [imports]],
       ["export const carryOut = [translate, otherState, phases];", []],
-      ["export const more = [startRealtime, connect, hostedRealtimeOn];", []],
+      ["export const more = [startRealtime, connect, hostedRealtimeOn, mediaSession];", []],
       ["export type Carried = Events;", []],
     ],
   ],
@@ -171,11 +181,15 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       // Nor their test code.
       ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
       ['import { testD1 } from "../../../shared/testing/d1.ts";', [imports]],
+      // A driver reaches the page's media through the media session, never its test code.
+      ['import { mediaSession } from "../../../media/mediaSession.ts";', []],
+      ['import { page } from "../../../media/mediaSession.test.ts";', [imports]],
+      ['import { socket } from "../../../media/testing/socket.ts";', [imports]],
       // The fence leaves the drivers their clock and module state.
       ["export let sockets = 0;", []],
       ["export const later = () => setTimeout(() => undefined, 1);", []],
       ["export const startRealtime = [connect, decodeStart, carryOut, otherState, lab];", []],
-      ["export const tested = [held, testD1];", []],
+      ["export const tested = [held, testD1, mediaSession, page, socket];", []],
     ],
   ],
   [
@@ -188,9 +202,12 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { controller } from "../../runtimeController.ts";', [imports]],
       ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
       ['import { fakeDrivers } from "../executions/realtime/fakeDrivers.testing.ts";', [imports]],
+      ['import type { AttachmentSocket } from "../../media/mediaSession.ts";', []],
+      ['import { page } from "../../media/testing/page.ts";', [imports]],
+      ["export type Socket = AttachmentSocket;", []],
       ["export let cache = 0;", []],
       ["export const store = [lifecycle, catalog, deliver, connect, controller, otherDesign];", []],
-      ["export const more = [fakeDrivers, Date.now()];", []],
+      ["export const more = [fakeDrivers, Date.now(), page];", []],
     ],
   ],
   [
@@ -205,6 +222,8 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { deliver } from "../../../runtimeHostDelivery.ts";', []],
       ['import { connect } from "../../../providers/openaiRealtime/connection.ts";', []],
       ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
+      ['import { mediaSession } from "../../../media/mediaSession.ts";', []],
+      ['import { page } from "../../../media/mediaSession.testing.ts";', [imports]],
       ['import { controller } from "../../../runtimeController.ts";', [imports]],
       ['import { otherDesign } from "../../designs/other/design.ts";', [imports]],
       ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
@@ -221,6 +240,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
         "export const more = [connect, decodeStart, controller, otherDesign, held, fakeDrivers];",
         [],
       ],
+      ["export const media = [mediaSession, page];", []],
       ["export const now = () => Date.now();", []],
     ],
   ],
@@ -251,6 +271,17 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { fakeHost } from "./runtime-core/host/fakeHost.testing.ts";', [imports]],
       ['import { standIn } from "./providers/openaiRealtime/testing/standInDriver.ts";', [imports]],
       ["export const entry = [hostLayer, pass, fakeHost, standIn];", []],
+    ],
+  ],
+  [
+    // The media session imports the wire's contracts, and neither the core nor test code.
+    "worker/media/mediaSession.ts",
+    [
+      ['import { readPageControl } from "../shared/contracts/wsMedia.ts";', []],
+      ['import type { HostRun } from "../runtime-core/host/hostRun.ts";', [imports]],
+      ['import { page } from "./testing/page.ts";', [imports]],
+      ["export const media = [readPageControl, page];", []],
+      ["export type Run = HostRun;", []],
     ],
   ],
   [

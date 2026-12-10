@@ -96,8 +96,9 @@ suite runs.
 - `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
   database and the local stages.
 - `worker/runtimeWorker.ts`: Runtime's Worker. Each Run is carried out by the runtime core in
-  `worker/runtime-core/`, with the providers' clients in `worker/providers/` and the `ws-media-v1`
-  wire in `worker/shared/contracts/wsMedia.ts`.
+  `worker/runtime-core/`, with the providers' clients in `worker/providers/`, the `ws-media-v1`
+  wire in `worker/shared/contracts/wsMedia.ts` and the Run's side of it, its media session, in
+  `worker/media/`.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, which starts Runs on Runtime and
   stores what they deliver. Its database schema is in `worker/migrations/`.
 - `src/apps/lab/`: the Lab page.

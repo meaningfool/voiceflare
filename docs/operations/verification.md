@@ -32,11 +32,12 @@ stops at the first failure:
      below) and the test driver it builds on.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
    `@effect/tsgo` ships and says why each one it turns off is off; Runtime and Lab Worker code
-   (`worker/runtime-core/`, `worker/runtime/`, `worker/runtime*.ts`, `worker/providers/`,
-   `worker/lab/` and `worker/lab*.ts`, as the lint policy's override for their Effect rules names
-   them) reads the time only from Effect's Clock and crosses between promises and Effect only at
-   its listed edges (`effectEdges`). Runtime's entry files and the Lab Worker's code were outside
-   this check until [#34](https://github.com/meaningfool/voiceflare/issues/34). What it found then
+   (`worker/runtime-core/`, `worker/runtime/`, `worker/runtime*.ts`, `worker/media/`,
+   `worker/providers/`, `worker/lab/` and `worker/lab*.ts`, as the lint policy's override for
+   their Effect rules names them) reads the time only from Effect's Clock and crosses between
+   promises and Effect only at its listed edges (`effectEdges`). Runtime's entry files and the Lab
+   Worker's code were outside this check until
+   [#34](https://github.com/meaningfool/voiceflare/issues/34). What it found then
    in the Lab Worker's code (a clock read and 13 crossings) was resolved in
    [#51](https://github.com/meaningfool/voiceflare/issues/51): the Lab Worker's code stays in
    Effect, and its native promises (the page's assets binding, the media upgrade forwarded to
@@ -135,7 +136,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   - outside `host/` and the drivers, the core imports no package but `effect`, neither `host/` nor
     a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
-    also import the provider connections and Runtime's delivery code;
+    also import the provider connections, the media session (`worker/media/`, never its test
+    code) and Runtime's delivery code;
   - `host/` keeps generic hosting at its top level, and each execution's part of the host in
     `host/executions/`, such as Realtime's `realtime.ts` and Gemini Live's `geminiLive.ts`, under
     the same rules, in an override of
