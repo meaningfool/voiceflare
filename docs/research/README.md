@@ -11,11 +11,19 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
-## WebSocket speech-to-speech providers (2026-12-08)
+## WebSocket speech-to-speech providers (2026-12-08, 2026-12-10)
 
-Two wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89), from Node and
-`workerd`. The [`ws-media-v1` proposal](../plans/ws-media-v1.md) draws on both.
+Wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89) and
+[#114](https://github.com/meaningfool/voiceflare/issues/114), from Node and `workerd`. The
+[`ws-media-v1` proposal](../plans/ws-media-v1.md) and
+[M2 Gemini Live plan](../plans/m2-ws-media-gemini-live.md) draw on them.
 
+- [gemini-4-live-late-tools-probe-2026-12-10.md](gemini-4-live-late-tools-probe-2026-12-10.md):
+  follow-up probe of `models/gemini-4-live` for
+  [#114](https://github.com/meaningfool/voiceflare/issues/114). Reproduces early `finish` calls
+  during the opening, verifies adding tools mid-call with `contextUpdate`, documents the
+  speech-before-opening stall and `toolConfig` `1007` refusals, and records farewell transcript
+  variance.
 - [gemini-4-live-ws-probe-2026-12-08.md](gemini-4-live-ws-probe-2026-12-08.md): Google's
   `gemini-4-live` `BidiGenerateContent` WebSocket, for
   [#86](https://github.com/meaningfool/voiceflare/issues/86). Sanitized traces and go/no-go answers
@@ -72,6 +80,9 @@ Two wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89)
 
 ## Sources
 
+- `gemini-4-live-late-tools-probe-2026-12-10.md` was written in voiceflare for
+  [#114](https://github.com/meaningfool/voiceflare/issues/114) from a standalone Node 24 probe run
+  against `main` at `3b05dc0`; the temporary probe script was deleted after the runs.
 - `gemini-4-live-ws-probe-2026-12-08.md` and `phonic-1-1-websocket-probe-2026-12-08.md` were
   written in voiceflare for [#86](https://github.com/meaningfool/voiceflare/issues/86) and
   [#87](https://github.com/meaningfool/voiceflare/issues/87) from standalone probes run against

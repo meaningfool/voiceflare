@@ -235,8 +235,9 @@ for with a call note, not a participant's turn. The live voice suite then passed
 The call note did not hold every time, so a third decision replaced relying on it
 ([#114](https://github.com/meaningfool/voiceflare/issues/114)): Gemini's setup offers no tools, and
 Runtime gives them with `contextUpdate` once the opening is over, so `finish` cannot be called during
-it. The instructions still reach `systemInstruction` as the caller wrote them. A standalone probe of
-`models/gemini-4-live` on 2026-12-10, with the live suite's `finish` prompt, found:
+it. The instructions still reach `systemInstruction` as the caller wrote them. A standalone probe of `models/gemini-4-live` on 2026-12-10
+([research snapshot](../research/gemini-4-live-late-tools-probe-2026-12-10.md)), with the live
+suite's `finish` prompt, found:
 
 - **The defect is the offer, not the wording.** With the tools in the setup, Gemini called `finish`
   during its opening in 7 of 16 openings, each time after it had started speaking.
