@@ -181,10 +181,11 @@ voice) and cross-execution turn timing diagnostics cleanly without adding runtim
    - See [m2-cascade-voice.md](m2-cascade-voice.md) for
      [#107](https://github.com/meaningfool/voiceflare/issues/107)'s confirmed Cascade voice
      boundary shape, three-PR slicing (`#108` -> `#109` -> `#110`, after `#91`), and refined
-     decisions (strict explicit `executionSettings` with uniform catalog discovery across every
-     execution, moving `reasoningEffort` into `executionSettings`, required decoupled BCP 47
-     language validation, and lean stand-ins scoped to `stack/` and `lab-smoke` rather than
-     `pnpm test:voice`).
+     decisions (strict explicit `executionSettings` with uniform per-provider catalog discovery
+     across every execution, moving `reasoningEffort` into `executionSettings`, required decoupled
+     BCP 47 language validation, 1x real-time `MediaSession` pacing, core `GateOpen` + reconnect
+     buffering, native TTS timestamps, Stop STT flush, and lean stand-ins scoped to `stack/` and
+     `lab-smoke` rather than `pnpm test:voice`).
 2. **Text channels (dropped from M2 on 2026-12-10).**
    - **Realtime and Gemini Live text (dropped):** retrofitting text onto audio-coupled speech-to-speech
      executions adds significant complexity to test a different turn path and modality than live
@@ -213,4 +214,5 @@ voice) and cross-execution turn timing diagnostics cleanly without adding runtim
 and `cascade` stand-ins), keyless `pnpm test:lab-smoke` passes (Realtime missing-key state,
 keyless `ws-media-v1` call on Gemini Live stand-in, and Cascade catalog-driven settings plus
 missing-credential state), turn timing diagnostics record latency across all three executions, and
-one approved paid live voice run (`voice.yml`) passes on `realtime`, `gemini-live`, and `cascade`.
+approved paid live voice runs (`voice.yml`) pass on `realtime`, `gemini-live`, and `cascade`
+(Soniox + Cerebras full suite, plus a Gradium + OpenAI Responses spot-check).
