@@ -5,54 +5,103 @@ Parent roadmap: [m1-m2-provider-led-core.md](m1-m2-provider-led-core.md). Media 
 [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md). Tracked under parent
 [#107](https://github.com/meaningfool/voiceflare/issues/107) (`#108` -> `#109` -> `#110`).
 
-Status: boundary shape, Option A slicing, and slice refinement confirmed on 2026-12-10; GitHub
-issues published under [#107](https://github.com/meaningfool/voiceflare/issues/107) on top of
-`#91`. Every slice keeps all nine
-[runtime invariants](../invariants.md) and keeps all `#30` testing guardrails at `0`.
+Status: boundary shape, Option A slicing, and slice refinement updated and confirmed on 2026-12-10
+after dual-model plan review; GitHub issues updated under
+[#107](https://github.com/meaningfool/voiceflare/issues/107) on top of `#91`. Every slice keeps all
+nine [runtime invariants](../invariants.md) and keeps all `#30` testing guardrails at `0`.
 
 ## Shaping decisions (2026-12-10)
 
 1. **Scope: Cascade voice only, on top of `#91`'s `ws-media-v1` baseline.**
-   - Covers M2 item 1 only. Realtime in text, Cascade in text, and cross-execution turn timing
-     diagnostics stay in later shaping passes.
-   - Builds on the post-`#91` baseline, where neutral `ws-media-v1`, `src/apps/lab/wsMediaClient/`,
-     and `worker/media/` `Media Session` from `#100` already exist. `Media Session` stays unchanged
-     for Cascade.
-2. **All four Cascade providers in scope, rebuilt clean without EventPulse baggage.**
+   - Covers M2 item 1 only. OpenAI Realtime and Gemini Live text channels were dropped and Cascade
+     text simulation (`text-v1`) was deferred to post-M2 runtime-led in PR #118. Cross-execution
+     turn-timing diagnostics are tracked separately in
+     [#117](https://github.com/meaningfool/voiceflare/issues/117) ([m2-turn-timing.md](m2-turn-timing.md));
+     `#109` implements `ExecutionHost.firstAudioOutput(raw)` if `#117` lands first.
+   - Builds on the post-`#91` baseline (`ws-media-v1`, `src/apps/lab/wsMediaClient/`, and
+     `worker/media/` `Media Session` from `#100`).
+2. **1x real-time outbound pacing in `worker/media/` `Media Session` (paving the way for WebRTC).**
+   - `Media Session` buffers outbound 24 kHz PCM and paces frames out at 1x real-time speed
+     (20 ms cadence, priming a short initial jitter cushion for WebSockets, and clearing the queue
+     immediately on `output.cancelled` or Stop). This serves both `gemini-live` and `cascade`,
+     prevents fast-than-real-time Cascade TTS from truncating back-to-back outputs (such as reply
+     followed by farewell), and prepares `Media Session` for a future WebRTC transport.
+   - `src/apps/lab/wsMediaClient/wsMediaSession.ts` avoids cancelling a draining ended output's
+     ~60 ms jitter tail when a subsequent `output.started` arrives, and `labWsMediaClient.ts` widens
+     `executionSettings` typing for nested Cascade objects.
+   - Abrupt browser tab disconnects keep the existing 15-second `PresenceGrace` behavior so
+     `participant_disconnected` stays uniform across Realtime, Gemini Live, and Cascade.
+3. **All four Cascade providers in scope, rebuilt clean without EventPulse baggage.**
    - Covers Soniox STT and TTS, Gradium STT and TTS, Cerebras LLM, and OpenAI Responses LLM.
    - Cuts inherited EventPulse assumptions from `alchemy-cutover-baseline`: `cascade-media-v1`,
      wire listening-opportunity IDs, `ScriptProcessorNode`, `src/apps/lab/cascadeClient/`, pre-M1
      capabilities (`heldReply`, `moveProcedure`, `inFlight: "cut"`, `questions-interview`), OpenAI
      stored prompt references in `openaiResponses.ts`, and storage-migration shims (`storedUnnamed`,
      `#1020`, `#1225`). `executions/cascade/` rebuilds clean for `provider-led-input/v1` only.
-3. **Strict explicit `executionSettings` across every execution, with uniform catalog discovery.**
-   - Runtime never silently picks providers, models, voices, or settings on a caller's behalf.
-     Every `Start` and `checkConversationInput` across `realtime`, `gemini-live`, and `cascade`
-     requires explicit `executionSettings` with every declared field present.
-   - Every catalog entry on `/_runtime/conversation-selections` publishes its execution's
-     `executionSettings` schema alongside optional `recommended` starter values that callers and
-     Lab can use to prefill setup before sending explicit values on `Start`.
+4. **Cascade turn lifecycle: per-turn STT rotation, core `GateOpen` cushion, native TTS timestamps,
+   and Stop STT flush.**
+   - Under `interruption: "not_allowed"`, Cascade closes its STT stream while an agent output is in
+     flight or playing, schedules a named core timer (`GateOpen` in
+     `worker/runtime-core/executions/contract/timers.ts`, ~150 to 200 ms after `PlaybackEnd` on the
+     single durable clock, never sleeping in the driver), and when `GateOpen` fires starts buffering
+     incoming 20 ms mic PCM frames in memory while opening the fresh STT WebSocket, flushing the
+     buffered frames in order once STT sends `ready` so opening syllables are never dropped.
+   - Under `interruption: "allowed"`, the gate stays open continuously while live for barge-in, and
+     Cascade rotates to a fresh STT stream after each finalized participant turn (buffering mic
+     frames during the brief swap) so Gradium stays well under its 300-second session cap. A single
+     unbroken monologue exceeding 5 minutes on Gradium is documented as a known provider limit
+     (mid-turn endless rotation deferred).
+   - Both Soniox TTS (`return_timestamps: true`, character timestamps grouped into words) and
+     Gradium TTS (`text`/`start_s`/`stop_s` word/segment timestamps) return alignment timestamps.
+     Cascade stores `(word, startMs, endMs)` spans and `output.startsAt` in pure core state so S4
+     trims cut replies at `Math.max(0, input.now - output.startsAt)` purely in state (preserving
+     Invariants 2 and 3), keeping both the Record (`cut: true`) and Cascade's LLM history aligned
+     with what the participant actually heard (falling back to full submitted text if timestamps are
+     absent).
+   - On Stop, browser playback silences immediately, active LLM/TTS cancel immediately, new mic
+     audio stops forwarding, and Cascade briefly finalizes/flushes STT (`finalize` on Soniox,
+     `flush` on Gradium) during Ending (`settle_last_answer`, bounded by Lifecycle's Ending cutoff)
+     so the participant's spoken prefix lands truthfully in `finalInput` and passes strict
+     `judgeStop`.
+5. **Strict explicit `executionSettings` with uniform per-provider catalog discovery.**
+   - Runtime never silently picks providers, models, voices, or settings on a caller's behalf. Every
+     `Start` and `checkConversationInput` across `realtime`, `gemini-live`, and `cascade` requires
+     explicit `executionSettings` with every declared field present, and required BCP 47 `language`.
+     Selection versions stay at `1` (no external caller is pinned to v1 on `main`), and
+     `interruption` stays optional defaulting to `"not_allowed"`.
+   - Every catalog entry on `/_runtime/conversation-selections` keeps always-populated execution
+     `parts` (separate from stand-in credential readiness so stand-ins never wipe `parts`). Every
+     provider inside a part (whether alone in Realtime or Gemini Live, or one of several in Cascade)
+     publishes its own flat strict JSON Schema (`settingsSchema` via `Schema.toJsonSchemaDocument`
+     with `{ onExcessProperty: "error" }` -> `additionalProperties: false`), its `recommended`
+     starter settings, and optional `languages: { supported, voicesByLanguage? }`. Each catalog
+     entry also publishes top-level composed `executionSettings: { schema, recommended }` for
+     external callers.
    - Removes the need for any Cascade-only `GET /_api/cascade-providers` route and replaces
-     hand-duplicated Realtime option lists in `src/apps/lab/executionPanels.tsx`.
-   - Builds on `#91` (`#97`, `#98`, `#99`, `#100`) as already delivered, upgrading Realtime and
-     `#99`'s Gemini Live settings from optional defaults and static panels to this unified
-     contract.
-4. **Move `reasoningEffort` out of top-level `Start` into `executionSettings`.**
-   - Each execution declares only the reasoning effort values its models actually accept inside its
-     `executionSettings` catalog schema: `realtime` on its settings, and `cascade` per
-     `languageModel` provider. `gemini-live` omits it.
-5. **Decouple `Start.language` to per-execution BCP 47 validation.**
-   - `Start` accepts any well-formed BCP 47 language tag instead of hardcoding `"en" | "fr"`, and
-     each execution validates support against its own providers and chosen voice.
-   - `checkConversationInput` accepts `language` so callers can pre-check language and voice
-     compatibility before `Start`.
-6. **Lean verification and stand-ins.**
+     hand-duplicated Realtime and Gemini Live option lists in `src/apps/lab/executionPanels.tsx`.
+   - Lab lets operators select unavailable combinations in the dropdown so they can inspect settings
+     and see per-part missing credentials, disabling only Start.
+6. **Move `reasoningEffort` out of top-level `Start` into `executionSettings`.**
+   - Each execution declares only the reasoning effort values its models accept inside its
+     `executionSettings` schema: `realtime` on its settings, and `cascade` per `languageModel`
+     provider. `gemini-live` omits it and pins `thinkingLevel: "MINIMAL"`.
+7. **Decouple `Start.language` to strict BCP 47 syntax and per-execution validation.**
+   - `Start` and `checkConversationInput` require `language`, validate BCP 47 primary-subtag syntax
+     (`/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/`, refusing invalid tags with `invalid_language`), and
+     delegate support and voice compatibility checks to each execution (`unsupported_language:<tag>`
+     and `unsupported_voice:<voice>:<lang>`). All four executions/providers advertise `["en", "fr"]`
+     today with case-insensitive exact-tag matching (`gemini-live` maps `"en"` -> `"en-US"` and
+     `"fr"` -> `"fr-FR"` internally).
+8. **Balanced keyless and paid verification.**
    - Adds a `cascade` world to `worker/runtime-core/run/histories/`, a lean build-gated
-     `LOCAL_CASCADE_STAND_IN` for `pnpm test:stack` and `pnpm test:lab-smoke`, and real `cascade`
-     in `#97`'s shared `execution` switcher in `pnpm test:voice` and `.github/workflows/voice.yml`.
-   - Drops the separate free `cascade-stand-in` target from `pnpm test:voice` and drops scripted
-     utterance build plumbing (`LOCAL_CASCADE_STAND_IN_UTTERANCES`), since `#98`'s `lab-smoke`
-     already exercises `ws-media-v1` end to end in Chromium without keys.
+     `LOCAL_CASCADE_STAND_IN` with one built-in synthetic turn for `pnpm test:stack` (exercising the
+     real Durable Object turn loop, 1x `Media Session` pacing, `GateOpen`, and TTS timestamps
+     keylessly on every PR, with zero `LOCAL_CASCADE_STAND_IN_UTTERANCES` env plumbing and zero
+     `cascade-stand-in` target in `pnpm test:voice`), and real `cascade` in `#97`'s shared
+     `execution` switcher in `pnpm test:voice` and `.github/workflows/voice.yml`.
+   - Both `#109` (Soniox + Cerebras + Soniox full suite) and `#110` (one manual paid spot-check on
+     `CASCADE_STT=gradium CASCADE_LLM=openai CASCADE_TTS=gradium`) verify real provider wire
+     behavior before closing.
 
 ---
 
@@ -63,40 +112,47 @@ issues published under [#107](https://github.com/meaningfool/voiceflare/issues/1
 Resources of Runtime:
 
 - MODIFIED **Conversation catalog**: available conversation and execution combinations, their
-  connection profiles, required credentials, usage declarations, warnings, and uniform
-  `executionSettings` schema plus optional `recommended` starter values.
+  connection profiles, required credentials, usage declarations, warnings, always-populated
+  per-part provider declarations (`settingsSchema`, `recommended`, `languages` with optional
+  `voicesByLanguage`), and composed top-level `executionSettings: { schema, recommended }`.
 - MODIFIED **Run**: one live conversation session with its lifecycle, setup, explicit
   `executionSettings`, decoupled BCP 47 language, media connection, transcript Record, and terminal
-  result.
+  result (`storedVersion = 11`).
 - MODIFIED **Run diagnostics**: structured diagnostic events and per-provider usage emitted by a
   Run.
 
 **Caller (Lab / Application) <-> Runtime**: MODIFIED, adds `provider-led` on `cascade` over
-`ws-media-v1`, enforces strict explicit `executionSettings` and catalog-advertised settings
-contracts across every execution, moves `reasoningEffort` out of top-level `Start` into
-`executionSettings`, and decouples `Start.language` to per-execution BCP 47 validation.
+`ws-media-v1`, enforces strict explicit `executionSettings` and uniform per-provider catalog
+discovery across every execution, moves `reasoningEffort` out of top-level `Start` into
+`executionSettings`, and decouples `Start.language` to strict BCP 47 syntax with per-execution
+language and voice validation.
 
 - Interfaces: Runtime HTTP and Worker RPC surface · `ws-media-v1` media WebSocket (`/attachment`)
 - Run conversations (core)
   - MODIFIED Inspect catalog and validate input: observes **Conversation catalog** (adds
     `provider-led-cascade` with `ws-media-v1` and three parts across Soniox, Gradium, Cerebras, and
-    OpenAI; publishes each execution's `executionSettings` schema and optional `recommended` values
-    uniformly on every catalog entry; requires every declared `executionSettings` field on
-    validation; accepts BCP 47 `language` for per-execution validation)
-  - MODIFIED Start a Run: produces **Run** (accepts `provider-led-cascade` over `ws-media-v1`;
-    requires explicit `executionSettings` with every declared field present on every execution;
-    removes top-level `reasoningEffort` in favour of execution-owned settings; accepts any
-    well-formed BCP 47 `language` tag validated per execution against its providers and chosen
-    voice)
+    OpenAI; publishes always-populated per-part provider `settingsSchema`, `recommended`, and
+    `languages` with optional `voicesByLanguage` alongside composed top-level
+    `executionSettings: { schema, recommended }`; requires every declared `executionSettings` field
+    and BCP 47 `language` on validation; decodes `invalid_language`, `unsupported_language:<tag>`,
+    and `unsupported_voice:<voice>:<lang>` cleanly)
+  - MODIFIED Start a Run: produces **Run** (routes by `selection.execution.id` as well as `profile`;
+    accepts `provider-led-cascade` over `ws-media-v1`; requires explicit `executionSettings` with
+    every declared field present on every execution; removes top-level `reasoningEffort` in favour
+    of execution-owned settings; accepts BCP 47 `language` validated per execution against its
+    providers and chosen voice)
   - MODIFIED Stream live voice audio: mutates **Run** [`ws-media-v1` media WebSocket] (carries raw
-    16 kHz / 24 kHz PCM for `cascade` on the same `ws-media-v1` wire as `gemini-live`; `cascade`
-    enforces `interruption` directly in its STT, LLM, and TTS loop, trims cut replies to the
-    playhead, and synthesizes optional `farewell` directly via TTS)
-  - MODIFIED Stop a Run: mutates **Run** (cancels active `ws-media-v1` output and closes active
-    Cascade STT, LLM, and TTS streams immediately)
+    16 kHz / 24 kHz PCM paced at 1x real-time speed by `Media Session` for `gemini-live` and
+    `cascade`; `cascade` enforces `interruption` with a core `GateOpen` timer and reconnect PCM
+    buffer, trims cut replies using native TTS timestamps in pure core state, and synthesizes
+    optional `farewell` directly via TTS)
+  - MODIFIED Stop a Run: mutates **Run** (silences playback immediately, clears `Media Session`'s
+    outbound queue, cancels active Cascade LLM/TTS streams, and briefly finalizes/flushes STT during
+    Ending to preserve uncommitted speech truthfully in `finalInput`)
 
-**Diagnostics Consumer (Lab / Voice Suite / Operator) <-> Runtime**: MODIFIED, adds Cascade
-diagnostic events and per-provider STT, LLM, and TTS usage.
+**Diagnostics Consumer (Lab / Voice Suite / Operator) <-> Runtime**: MODIFIED, removes top-level
+`reasoningEffort` from `run.started`, and adds Cascade diagnostic events plus per-provider STT, LLM,
+and TTS usage.
 
 - Interfaces: Runtime diagnostics log · `/diagnostics` route
 - Inspect Run diagnostics (core)
@@ -105,25 +161,28 @@ diagnostic events and per-provider STT, LLM, and TTS usage.
 
 Resources of Lab Web App:
 
-- MODIFIED **Conversation setup**: the operator's selected catalog combination, provider-led fields,
-  language, and catalog-driven execution settings.
+- MODIFIED **Conversation setup**: the operator's selected catalog combination (including
+  unavailable combinations for inspection), provider-led fields, language, and catalog-driven
+  execution settings.
 - MODIFIED **Lab Run**: a live or archived conversation run in Lab, with its browser audio session,
   transcript, and diagnostics.
 
-**User <-> Lab Web App**: MODIFIED, lets the operator select `Provider-led · Cascade`, drives every
-execution's settings panel from Runtime's catalog contract and `recommended` values without a
-Cascade-only provider route, and conducts Cascade calls over `ws-media-v1`.
+**User <-> Lab Web App**: MODIFIED, lets the operator select any combination (including unavailable
+ones to inspect settings and missing credentials, disabling only Start), drives every execution's
+settings panel from Runtime's per-provider catalog contract without a Cascade-only provider route,
+and conducts Cascade calls over `ws-media-v1`.
 
 - Interfaces: Lab browser UI · Lab HTTP and WebSocket API (`/_api/...`,
   `/_api/runtime/runs/:runId/media`)
 - Run live conversations (core)
-  - MODIFIED Configure conversation setup: mutates **Conversation setup** (reads each execution's
-    settings contract and `recommended` values from Runtime's catalog across `realtime`,
-    `gemini-live`, and `cascade`; lets the operator pick Cascade's STT, LLM, and TTS providers and
-    settings; surfaces missing credentials per part)
+  - MODIFIED Configure conversation setup: mutates **Conversation setup** (reads per-provider
+    `settingsSchema`, `recommended`, and `languages`/`voicesByLanguage` from Runtime's catalog
+    across `realtime`, `gemini-live`, and `cascade`; lets the operator inspect unavailable
+    combinations, pick Cascade's STT, LLM, and TTS providers and settings, filter voices by
+    language, and see missing credentials per part)
   - MODIFIED Conduct a live voice conversation: produces **Lab Run** · mutates **Lab Run** (reuses
-    `wsMediaClient/` over `ws-media-v1` for Cascade calls with no Cascade-specific browser audio
-    client)
+    `wsMediaClient/` over `ws-media-v1` for Cascade calls, widened for nested `executionSettings` and
+    without clipping an ended output's ~60 ms jitter tail when a following output starts)
 
 Resources of Local Runtime & Lab:
 
@@ -134,41 +193,48 @@ Resources of Local Runtime & Lab:
   voice runs (`pnpm test:voice`, `voice.yml`).
 
 **Operator / Automated Verification Suites <-> Local Runtime & Lab**: MODIFIED, adds keyless
-Cascade oracle, stack, and smoke verification and registers real `cascade` in the shared
-multi-execution paid voice suite.
+Cascade oracle, stack (including one built-in synthetic turn over real Durable Objects), and smoke
+verification, registers real `cascade` in the shared multi-execution paid voice suite, and adds a
+manual paid spot-check for Gradium + OpenAI Responses.
 
 - Interfaces: Local CLI and Alchemy stage (`pnpm dev`, `pnpm keys`, `pnpm check`,
   `pnpm test:lab-smoke`, `pnpm test:voice`) · GitHub Actions `voice.yml`
 - Verify Runtime and Lab (core)
   - MODIFIED Run keyless checks: produces **Verification run** · observes **Local dev and test
     stage** (adds a `cascade` world to `histories/` and a lean build-gated `LOCAL_CASCADE_STAND_IN`
-    for `pnpm test:stack` and `pnpm test:lab-smoke`, with no scripted-utterance stand-in in
-    `pnpm test:voice`)
+    with one built-in synthetic turn for `pnpm test:stack`, with no `LOCAL_CASCADE_STAND_IN_UTTERANCES`
+    plumbing and no `cascade-stand-in` target in `pnpm test:voice`)
   - MODIFIED Run paid live voice suite: produces **Verification run** · observes **Local dev and
     test stage** (registers `cascade` in `#97`'s shared `execution` switcher alongside `realtime`,
-    `gemini-live`, and `all`, and wires `SONIOX_API_KEY`, `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY`
-    into `stack/environment.ts` and `voice.yml`)
+    `gemini-live`, and `all`, adds `cascade` to `hesitation-not-allowed`, wires `SONIOX_API_KEY`,
+    `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY` into `stack/environment.ts` and `voice.yml`, updates
+    CI secret-leak checks, and supports dynamic override keys for Gradium + OpenAI spot-checks)
 
 ### Level 2 (inside Runtime)
 
 Components inside Runtime:
 
-- MODIFIED **Run Controller**: owns durable Lifecycle, timers, Record, delivery, catalog, uniform
-  settings-contract exposure, and decoupled language routing; adds `cascade` host plugin in
+- MODIFIED **Run Controller**: owns durable Lifecycle, timers (adding core `GateOpen`), Record,
+  delivery, catalog, uniform per-provider settings-contract exposure, execution-ID Start routing,
+  and decoupled language routing; adds `cascade` host plugin in
   `worker/runtime-core/host/executions/cascade.ts`; serves `Caller` and `Diagnostics Consumer`.
 - MODIFIED **Execution** (`realtime`, `gemini-live`, and NEW `cascade` variants): `cascade`
-  coordinates STT, LLM, and TTS over `Media Session`, enforces `interruption` directly in its turn
-  loop, and speaks optional `farewell` directly through TTS; serves `Caller › Run conversations`.
-- UNCHANGED **Media Session** (`worker/media/`, extracted in `#100`): `cascade` consumes the
-  existing `Execution <-> Media Session` boundary without modifying it.
+  coordinates STT, LLM, and TTS over `Media Session`, enforces `interruption` via `GateOpen` and a
+  reconnect PCM buffer, trims cut replies in pure state from TTS timestamps, flushes STT on Stop,
+  and speaks optional `farewell` directly through TTS; serves `Caller › Run conversations`.
+- MODIFIED **Media Session** (`worker/media/`, extracted in `#100`): buffers outbound 24 kHz PCM and
+  paces frames at 1x real-time speed (20 ms cadence, clearing immediately on cancel/Stop), shared by
+  `gemini-live` and `cascade`.
 
 Resources of Soniox:
 
-- NEW **Soniox recognition stream**: one real-time speech-to-text stream with endpoint detection.
-- NEW **Soniox synthesis stream**: one real-time text-to-speech audio stream.
+- NEW **Soniox recognition stream**: one real-time speech-to-text stream with endpoint detection and
+  explicit `finalize`.
+- NEW **Soniox synthesis stream**: one real-time text-to-speech audio stream with character
+  timestamps (`return_timestamps: true`).
 
 **Execution (cascade) <-> Soniox**: NEW, transcribes participant speech and synthesizes agent
-speech on Soniox.
+speech with timestamps on Soniox.
 
 - Interfaces: Soniox STT WebSocket (NEW) · Soniox TTS WebSocket (NEW)
 - Transcribe and synthesize speech (core)
@@ -179,11 +245,13 @@ speech on Soniox.
 
 Resources of Gradium:
 
-- NEW **Gradium recognition stream**: one real-time speech-to-text stream with turn detection.
-- NEW **Gradium synthesis stream**: one real-time text-to-speech audio stream.
+- NEW **Gradium recognition stream**: one real-time speech-to-text stream with semantic turn
+  detection and explicit `flush`.
+- NEW **Gradium synthesis stream**: one real-time text-to-speech audio stream with word/segment
+  timestamps (`start_s`/`stop_s`).
 
 **Execution (cascade) <-> Gradium**: NEW, transcribes participant speech and synthesizes agent
-speech on Gradium.
+speech with timestamps on Gradium.
 
 - Interfaces: Gradium STT WebSocket (NEW) · Gradium TTS WebSocket (NEW)
 - Transcribe and synthesize speech (core)
@@ -221,77 +289,111 @@ tool calls on OpenAI Responses.
 **Chosen strategy: Option A, shared contract first after `#91`, then vertical Cascade by provider
 tier.**
 
-Tradeoff: Unifies explicit `executionSettings`, catalog discovery, `reasoningEffort`, and BCP 47
-language across Realtime and Gemini Live before Cascade starts, so Cascade plugs straight into one
-proven catalog-driven contract without duplicating panels or carrying temporary settings shims.
-Accepts a larger Slice 1 that migrates existing `realtime` and `#99`'s `gemini-live` settings and
-Lab panels before Cascade code lands.
+Tradeoff: Unifies explicit `executionSettings`, uniform per-provider catalog discovery,
+`reasoningEffort`, BCP 47 language, Start execution-ID routing, and Lab selectable unavailable
+combinations across Realtime and Gemini Live before Cascade starts, so Cascade plugs straight into
+one proven contract without duplicating panels or carrying temporary settings shims. Accepts a
+larger Slice 1 that migrates existing `realtime` and `#99`'s `gemini-live` settings and Lab panels
+before Cascade code lands.
 
-Sequencing with `#91`: `#91` (`#97` -> `#98` -> `#99` -> `#100`) delivers first unchanged, then
-Slice 1 -> Slice 2 -> Slice 3 runs cleanly on top of it.
+Sequencing with `#91`: `#91` (`#97` -> `#98` -> `#99` -> `#100`) delivered first unchanged, then
+Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of it.
 
-### Slice 1: Unified explicit `executionSettings`, catalog discovery, `reasoningEffort` move, and BCP 47 language across Realtime and Gemini Live
+### Slice 1 (`#108`): Unified explicit `executionSettings`, uniform per-provider catalog discovery, `reasoningEffort` move, and BCP 47 language across Realtime and Gemini Live
 
 - **Depends on:** `#91` (`#97`, `#98`, `#99`, `#100`).
-- **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (uniform catalog contract, strict
-  explicit `executionSettings`, `reasoningEffort` move, and required BCP 47 `language` across
-  `realtime` and `gemini-live`); `User <-> Lab Web App` (catalog-driven Realtime and Gemini Live
-  panels).
+- **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (uniform per-provider catalog
+  contract, strict explicit `executionSettings`, `reasoningEffort` move, required BCP 47 `language`,
+  typed language/voice refusal decoding, `HostRun.start()` execution-ID routing, `storedVersion = 11`);
+  `Diagnostics Consumer <-> Runtime` (remove top-level `reasoningEffort` from `run.started`);
+  `User <-> Lab Web App` (selectable unavailable combinations and catalog-driven Realtime and Gemini
+  Live panels).
 - **Expected behavior:**
-  - Every entry in `GET /_runtime/conversation-selections` publishes
-    `executionSettings: { schema, recommended }` alongside `languages` (supported languages and any
-    language-to-voice mapping), where `schema` is standard JSON Schema generated from the
-    execution's Effect Schema and `recommended` is a valid starter `executionSettings` object.
+  - Every entry in `GET /_runtime/conversation-selections` keeps always-populated execution `parts`
+    (separate from stand-in credential readiness so stand-ins never wipe `parts`). Every provider
+    within a part publishes its flat strict JSON Schema (`settingsSchema`, `additionalProperties: false`),
+    its `recommended` starter settings, and optional `languages: { supported, voicesByLanguage? }`.
+    Each catalog entry also publishes composed top-level `executionSettings: { schema, recommended }`.
   - `Start` and `checkConversationInput` require explicit `executionSettings` with every declared
     field present on `realtime` and `gemini-live`. Omitting `executionSettings`, omitting any
     declared field, or passing unknown or out-of-range fields fails strictly with
     `invalid_execution_settings` before any provider work.
-  - `reasoningEffort` is removed from top-level `Start` and moves into `realtime`'s
-    `executionSettings` (`none | minimal | low | medium | high | xhigh`). `gemini-live` omits
-    `reasoningEffort` and keeps `thinkingLevel: "MINIMAL"` fixed in code.
-  - `gemini-live` requires `model` (`"gemini-4-live"`), `voice` (`Aoede`, `Charon`, `Fenrir`,
-    `Kore`, `Leda`, `Orus`, `Puck`, `Zephyr`), `endOfSpeechSensitivity`
+  - `HostRun.start()` dispatches by `request.selection.execution.id` as well as `profile` (refusing
+    unknown execution IDs cleanly), ready for multiple `ws-media-v1` executions.
+  - Top-level `reasoningEffort` is removed from `Start` and `run.started` diagnostics and moves into
+    `realtime`'s `executionSettings` (`none | minimal | low | medium | high | xhigh`). `gemini-live`
+    omits `reasoningEffort` and keeps `thinkingLevel: "MINIMAL"` fixed in code. Selection versions
+    stay at `1` and `interruption` remains optional defaulting to `"not_allowed"`.
+  - `gemini-live` requires explicit `model` (`"gemini-4-live"`), `voice` (`Aoede`, `Charon`,
+    `Fenrir`, `Kore`, `Leda`, `Orus`, `Puck`, `Zephyr`), `endOfSpeechSensitivity`
     (`END_SENSITIVITY_LOW | END_SENSITIVITY_HIGH`), and `silenceDurationMs` (integer `300` to
     `5000`). Saved Gemini runs in Lab record `executionModel: "gemini-4-live"` with
     `maxOutputTokens` omitted.
   - `language` is required on both `Start` and `checkConversationInput` with no silent `"en"`
-    default. `Start` validates BCP 47 syntax (`invalid_language` when missing or malformed) and
-    delegates support validation to each execution (`unsupported_language:<tag>`). `realtime` and
-    `gemini-live` each validate their own supported languages (`gemini-live` maps `"en"` to
-    `"en-US"` and `"fr"` to `"fr-FR"` internally).
-  - Lab's Realtime and Gemini Live settings panels in `src/apps/lab/executionPanels.tsx` read all
-    dropdown choices, numeric bounds, supported languages, and initial `recommended` values from
-    Runtime's catalog response rather than hardcoding option lists.
+    default. Syntax validation uses `/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/` (`invalid_language`
+    when missing or malformed, refusing words like `"english"`), and delegates support and voice
+    checks to each execution (`unsupported_language:<tag>`, `unsupported_voice:<voice>:<lang>`).
+    `realtime` and `gemini-live` advertise `["en", "fr"]` with case-insensitive exact-tag matching
+    (`gemini-live` maps `"en"` to `"en-US"` and `"fr"` to `"fr-FR"` internally).
+  - `conversationInputRefusals` and `decodeConversationInputRefusal` accept `invalid_language`,
+    `unsupported_language:<tag>`, and `unsupported_voice:<voice>:<lang>` so `checkConversationInput`
+    returns HTTP 400 cleanly instead of HTTP 503. `ExecutionSelection` and `checkSelectionInput` take
+    `language` and return typed refusals instead of catching thrown errors as
+    `invalid_execution_settings`.
+  - Lab allows selecting unavailable combinations in its dropdown (disabling only Start and showing
+    per-part missing credentials) and drives Realtime and Gemini Live dropdown choices, numeric
+    bounds, supported languages, and initial `recommended` values from Runtime's catalog (exposing
+    `"none"` on Realtime's reasoning effort dropdown from the catalog).
   - Keyless `pnpm check` and `pnpm test:lab-smoke` pass with zero new ratchets or Knip findings.
 - **Design decisions:**
-  - Use standard JSON Schema via `Schema.toJsonSchemaDocument` for `executionSettings.schema` and
-    keep thin per-execution React panels in Lab rather than inventing a custom schema DSL or a
-    generic form renderer.
-  - Keep `storedVersion` at `10` in `worker/runtime-core/host/storedState.ts`: `StoredStart`
-    stores `settings` as opaque JSON and has no top-level `reasoningEffort` column.
-  - Update existing `realtime` tests, `stack/` harness requests, `tests/lab-smoke/`, and
-    `tests/voice/` to send explicit `executionSettings` (with `reasoningEffort` inside it) and
-    explicit `language`.
-  - Migrate `#99`'s optional Gemini defaults and hardcoded Lab Gemini panel to this unified
-    contract alongside Realtime.
+  - Generate `settingsSchema` / `executionSettings.schema` directly from each provider/execution
+    Effect Schema via `Schema.toJsonSchemaDocument` with `{ onExcessProperty: "error" }` (unwrapping
+    bare schema + definitions as needed so `additionalProperties: false` matches strict decoding).
+    Keep thin per-execution React panels in `src/apps/lab/executionPanels.tsx` owning UI labels and
+    slider steps rather than inventing a custom schema DSL or generic form renderer.
+  - Bump `storedVersion` cleanly from `10` to `11` in `worker/runtime-core/host/storedState.ts`
+    (matching the clean 9 -> 10 bump policy) so persisted `GeminiLiveSettings` can store `model`
+    and future language codes cleanly without strict-decode crashes on v10 rows.
+  - Remove top-level `reasoningEffort`, silent defaults, and hardcoded `en | fr` assumptions across
+    `worker/shared/contracts/runtimeStart.ts`, `worker/shared/contracts/labApi.ts`,
+    `worker/shared/contracts/conversationSelection.ts`, `worker/runtime-core/host/declaration.ts`,
+    `worker/runtime-core/host/selections.ts`, `worker/runtime-core/host/execution.ts` (`languageOf`),
+    `worker/runtime-core/host/hostRun.ts`, `worker/runtime-core/host/hostedRun.ts`,
+    `worker/runtime-core/host/hostDiagnostics.ts`, `worker/runtime-core/host/diagnosticCatalog.ts`,
+    `worker/runtime/nativeContracts.ts`, `worker/shared/testing/runtimeStartRequests.ts`,
+    `worker/lab/routes/labRuntime.ts` (remove `defaultLabRealtimeSettings` fallback),
+    `worker/lab/persistence/labD1.ts` (widen `SavedStartRequest.language` to BCP 47 and keep old
+    `reasoningEffort` optional on read), `src/apps/lab/interviewClient.ts`,
+    `src/apps/lab/InterviewLab.ts`, `src/apps/lab/LiveInterviewSurface.tsx`, and
+    `src/apps/lab/realtimeClient/`.
+  - Update existing `realtime` and `gemini-live` tests, `stack/` harness requests,
+    `tests/lab-smoke/`, and `tests/voice/` to send explicit `executionSettings` and explicit
+    `language`.
 
-### Slice 2: Vertical Cascade voice with Soniox and Cerebras over `worker/media/`
+### Slice 2 (`#109`): 1x `Media Session` pacing and vertical Cascade voice with Soniox and Cerebras
 
-- **Depends on:** Slice 1.
+- **Depends on:** Slice 1 (`#108`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (`provider-led-cascade` catalog
-  entry, Start, `ws-media-v1` streaming, Stop); `Diagnostics Consumer (Lab / Voice Suite /
-  Operator) <-> Runtime` (Cascade diagnostics and Soniox and Cerebras usage); `User <-> Lab Web
-  App` (Cascade selection, catalog-driven settings panel, and live call via `wsMediaClient/`);
-  `Operator / Automated Verification Suites <-> Local Runtime & Lab` (`histories/` world,
-  `LOCAL_CASCADE_STAND_IN`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`, and `cascade` in `voice.yml`);
-  Level 2 `Run Controller`, `Execution (cascade)`, `Execution (cascade) <-> Soniox`, and
-  `Execution (cascade) <-> Cerebras`.
+  entry, Start, 1x-paced `ws-media-v1` streaming, Stop with STT flush); `Diagnostics Consumer <->
+  Runtime` (Cascade diagnostics and Soniox and Cerebras usage); `User <-> Lab Web App` (Cascade
+  selection, catalog-driven settings panel, nested settings in `labWsMediaClient.ts`, jitter-tail
+  safety in `wsMediaSession.ts`); `Operator / Automated Verification Suites <-> Local Runtime & Lab`
+  (`histories/` world, `LOCAL_CASCADE_STAND_IN` with one built-in synthetic turn, `SONIOX_API_KEY`,
+  `CEREBRAS_API_KEY`, `cascade` in `voice.yml` and `hesitation-not-allowed`); Level 2 `Run
+  Controller` (core `GateOpen` timer), `Media Session` (1x real-time pacing), `Execution (cascade)`,
+  `Execution (cascade) <-> Soniox`, and `Execution (cascade) <-> Cerebras`.
 - **Expected behavior:**
-  - Runtime's catalog lists `provider-led-cascade` (`ws-media-v1`, three parts: `speechInput` on
-    Soniox with `SONIOX_API_KEY`, `languageModel` on Cerebras with `CEREBRAS_API_KEY`, and
-    `speechOutput` on Soniox with `SONIOX_API_KEY`, plus `executionSettings` schema, `recommended`
-    starter values, `languages`, `usage`, and `warnings`).
-  - `cascade` requires explicit `executionSettings` covering every field for its chosen providers:
+  - `worker/media/` `Media Session` buffers outbound 24 kHz PCM and paces frames out at 1x real-time
+    speed (20 ms cadence, priming a short initial jitter cushion for WebSockets, clearing the queue
+    immediately on `output.cancelled` or Stop), shared across `gemini-live` and `cascade`.
+    `wsMediaSession.ts` does not cancel a draining ended output's ~60 ms jitter tail when a new
+    `output.started` arrives, so back-to-back reply + farewell never truncates the reply.
+  - Runtime's catalog lists `provider-led-cascade` (`ws-media-v1`, three always-populated parts:
+    `speechInput` on Soniox with `SONIOX_API_KEY`, `languageModel` on Cerebras with
+    `CEREBRAS_API_KEY`, `speechOutput` on Soniox with `SONIOX_API_KEY`, each with its flat
+    `settingsSchema`, `recommended`, and `languages`, plus composed top-level
+    `executionSettings: { schema, recommended }`, `usage`, and `warnings`).
+  - `cascade` requires explicit `executionSettings` covering every declared field:
     - `speechInput`: `provider: "soniox"`, `model: "stt-rt-v5" | "stt-rt-v6"`,
       `endpointSensitivity` (`-1` to `1`), `maxEndpointDelayMs` (integer `500` to `3000`), and
       `endpointLatencyAdjustmentLevel` (integer `0` to `3`).
@@ -299,97 +401,133 @@ Slice 1 -> Slice 2 -> Slice 3 runs cleanly on top of it.
       (`"none" | "low" | "medium" | "high"`).
     - `speechOutput`: `provider: "soniox"`, `model: "tts-rt-v2"`, and `voice` from Soniox's
       `tts-rt-v2` voice catalog.
-  - A `cascade` Run plugs directly into `#100`'s `worker/media/` `Media Session` and Lab's
-    `src/apps/lab/wsMediaClient/` with zero changes to `worker/media/` or `ws-media-v1`.
   - Under `interruption: "allowed"`, participant speech cancels active LLM and TTS generation and
-    clears browser playback via `Media Session.cancelOutput`. Under `interruption: "not_allowed"`,
-    Cascade closes its STT stream and ignores incoming PCM callbacks while an agent output is in
-    flight or playing, reopens STT after `PlaybackEnd` plus a short browser-buffer cushion, and
-    suppresses any leaked participant turn per Invariant 8.
-  - `output_text_final` is withheld until an output finishes uncut; cut replies record `cut: true`
-    with heard text trimmed to `Media Session`'s `playedMs`.
+    clears playback immediately via `Media Session.cancelOutput`, rotating to a fresh STT socket
+    after each finalized participant turn (buffering mic frames during the brief swap). Under
+    `interruption: "not_allowed"`, Cascade closes its STT stream while agent output is in flight or
+    playing, schedules a named core timer (`GateOpen`, ~150 to 200 ms after `PlaybackEnd` on the
+    durable clock), buffers incoming 20 ms mic frames from `GateOpen` until the new STT socket sends
+    `ready`, flushes those buffered frames in order, and suppresses any leaked participant turn per
+    Invariant 8.
+  - Soniox TTS runs with `"return_timestamps": true` (character timestamps grouped into words).
+    `output_text_final` is withheld until an output finishes uncut; cut replies record `cut: true`
+    with heard text trimmed purely in S4 from `output.startsAt` and `input.now` (updating both the
+    Record and Cascade's LLM history, falling back to full submitted text if timestamps are absent).
   - On `finish`, optional `farewell` synthesizes directly through TTS with no LLM round trip,
-    files under step `closing`, and ends with `graceful_agent_completion`. Clicking Stop silences
-    browser playback immediately, cancels active output, closes active STT, LLM, and TTS streams,
-    and reports uncommitted speech truthfully in `finalInput`.
+    files under step `closing`, announces media ending strategy `graceful_agent_completion`, and
+    ends with reason `agent_requested_end`. On Stop, browser playback silences immediately, active
+    LLM/TTS cancel and `Media Session`'s queue clears immediately, new mic frames stop forwarding,
+    and Cascade briefly calls Soniox `finalize` during Ending (`settle_last_answer`, bounded by
+    Lifecycle's Ending cutoff) so uncommitted participant speech lands truthfully in `finalInput`.
   - Lab shows `Provider-led · Cascade` with a thin catalog-driven Cascade panel in
-    `src/apps/lab/executionPanels.tsx` (no `/_api/cascade-providers` route), surfaces missing
-    credentials per part, runs live calls over `wsMediaClient/`, and records Cascade's
-    provider/model summary on saved `LabRunDetail`.
+    `src/apps/lab/executionPanels.tsx` (no `/_api/cascade-providers` route; sorted/grouped Soniox
+    voice picker with recommended voice preselected), surfaces missing credentials per part even
+    when unstartable, runs live calls over `wsMediaClient/`, and records Cascade's three-part
+    summary string in `LabRunDetail.executionModel` (for example
+    `"soniox/stt-rt-v5 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2"`) with `maxOutputTokens` omitted.
   - All nine invariants pass deterministically in
-    `worker/runtime-core/run/histories/cascade.testing.ts`. Platform wire-contract tests verify
-    Soniox STT, Soniox TTS, and Cerebras Chat Completions adapters.
-  - Keyless `pnpm check` (including `pnpm test:stack` exercising Cascade over real Workers,
-    Durable Objects, and `ws-media-v1` on `LOCAL_CASCADE_STAND_IN`) passes. Keyless
-    `pnpm test:lab-smoke` stays on one stage (`realtimeStandIn: false`, `geminiLiveStandIn: true`,
-    `cascadeStandIn: false`) verifying Realtime missing-key state, a full keyless `ws-media-v1`
-    call on Gemini Live, and Cascade's catalog-driven settings panel plus missing-credential state.
+    `worker/runtime-core/run/histories/cascade.testing.ts` (including `GateOpen` and timestamped cut
+    trimming). Platform wire-contract tests verify Soniox STT, Soniox TTS (including timestamps),
+    and Cerebras Chat Completions adapters.
+  - Keyless `pnpm check` passes, including `pnpm test:stack` exercising Cascade over real Workers,
+    Durable Objects, and `ws-media-v1` on `LOCAL_CASCADE_STAND_IN` (including one built-in synthetic
+    audio turn through the full STT -> LLM -> 1x-paced TTS -> `PlaybackEnd` -> `GateOpen` loop).
+    Keyless `pnpm test:lab-smoke` stays on one stage (`realtimeStandIn: false`,
+    `geminiLiveStandIn: true`, `cascadeStandIn: false`) verifying Realtime missing-key state, a full
+    keyless `ws-media-v1` call on Gemini Live (exercising 1x pacing), and Cascade's selectable
+    catalog-driven panel plus missing-credential state.
   - After maintainer approval, `.github/workflows/voice.yml` with `execution: cascade` passes all
-    six shared scenarios on real Soniox STT, Cerebras LLM, and Soniox TTS.
+    shared scenarios plus `hesitation-not-allowed` on real Soniox STT, Cerebras LLM, and Soniox TTS.
 - **Design decisions:**
   - Rebuild `worker/runtime-core/executions/cascade/` and
-    `worker/runtime-core/host/executions/cascade.ts` clean for `provider-led-input/v1` only,
-    pulling proven Soniox and Cerebras wire protocol handling from `alchemy-cutover-baseline`
-    without carrying over `capabilities/`, `heldReply`, `moveProcedure`, `inFlight: "cut"`,
-    `cascade-media-v1`, or EventPulse storage-migration shims.
-  - Keep Cerebras's fixed `1024` output token cap and `queue_exceeded` retry waits (`500 ms`,
+    `worker/runtime-core/host/executions/cascade.ts` (including `HostGate` for `noTools: true` /
+    `gate.test_options`, and `firstAudioOutput(raw)` if `#117` has already landed) clean for
+    `provider-led-input/v1` only.
+  - Rewrite Soniox STT and Soniox TTS WebSocket adapters onto `geminiLive/connection.ts`'s
+    `callUntilDeadline` + synchronous listener callback pattern so `pnpm effect:check` stays at
+    `effectFreezes: 0` (do not port baseline `Queue.*Unsafe` / `Deferred.doneUnsafe`). Send
+    `"pcm_s16le"` explicitly to Soniox rather than reading `wsMedia*Format.encoding` (`"pcm16le"`).
+  - Scale Cerebras `max_completion_tokens` with `reasoningEffort` (`1024` for `none`/`low`, `2048`
+    for `medium`, `4096` for `high`) and keep Cerebras's `queue_exceeded` retry waits (`500 ms`,
     `1 s`, `2 s`, `4 s`) inside the Cerebras adapter.
-  - Implement `LOCAL_CASCADE_STAND_IN` as a tiny silent three-part `CascadeProviders` stand-in
-    with zero scripted-utterance plumbing (`LOCAL_CASCADE_STAND_IN_UTTERANCES` is dropped) and
-    zero artificial timing knobs.
-  - Register `cascade` (and include it in `all`) in `#97`'s `tests/voice/scenarios.ts` switcher,
-    wire `SONIOX_API_KEY` and `CEREBRAS_API_KEY` into `stack/environment.ts` and `voice.yml`, and
-    add secret redaction for Cascade keys in `tests/voice/report.ts`.
+  - Keep `LOCAL_CASCADE_STAND_IN` lean with one built-in synthetic turn for `pnpm test:stack` and
+    zero `LOCAL_CASCADE_STAND_IN_UTTERANCES` env plumbing or `cascade-stand-in` target in
+    `pnpm test:voice`.
+  - Register `cascade` (and include it in `all` and `hesitation-not-allowed`) in
+    `tests/voice/scenarios.ts`, generalize `leaked-speech-ignored` and `checks.ts` (`cancel_output`)
+    beyond hardcoded `gemini-live`, wire `SONIOX_API_KEY` and `CEREBRAS_API_KEY` into
+    `stack/environment.ts`, `pnpm keys`, `docs/operations/local-dev.md`, and
+    `.github/workflows/voice.yml`, and add secret redaction plus CI leak-check patterns for
+    Cerebras (`csk-...`) and Soniox keys in `tests/voice/report.ts` and
+    `.github/workflows/voice.yml`.
 
-### Slice 3: Second Cascade providers (Gradium STT and TTS plus OpenAI Responses LLM)
+### Slice 3 (`#110`): Second Cascade providers (Gradium STT and TTS plus OpenAI Responses LLM)
 
-- **Depends on:** Slice 2.
-- **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (multi-provider
-  `availability.parts`, `executionSettings` variants, and Gradium voice-to-language validation);
-  `Diagnostics Consumer (Lab / Voice Suite / Operator) <-> Runtime` (Gradium and OpenAI Responses
-  usage); `User <-> Lab Web App` (multi-provider selection and language-filtered voices rendered
-  from Runtime's catalog); `Operator / Automated Verification Suites <-> Local Runtime & Lab`
-  (`GRADIUM_API_KEY` in `stack/environment.ts`, `pnpm keys`, and `voice.yml`, plus optional local
-  provider overrides in `tests/voice/`); Level 2 `Execution (cascade) <-> Gradium` and
+- **Depends on:** Slice 2 (`#109`).
+- **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (multi-provider `parts`,
+  per-provider `settingsSchema`/`recommended`/`languages`, `voicesByLanguage` for Gradium, and
+  `unsupported_voice:<voice>:<lang>` validation); `Diagnostics Consumer <-> Runtime` (Gradium and
+  OpenAI Responses usage); `User <-> Lab Web App` (multi-provider selection and language-filtered
+  voices rendered from Runtime's catalog); `Operator / Automated Verification Suites <-> Local
+  Runtime & Lab` (`GRADIUM_API_KEY` in `stack/environment.ts`, `pnpm keys`, `local-dev.md`, and
+  `voice.yml`, dynamic override keys in `tests/voice/run.ts`, plus one maintainer-approved paid
+  spot-check on Gradium + OpenAI Responses); Level 2 `Execution (cascade) <-> Gradium` and
   `Execution (cascade) <-> OpenAI Responses`.
 - **Expected behavior:**
   - Runtime's `provider-led-cascade` catalog entry adds Gradium (`GRADIUM_API_KEY`) to
     `speechInput` and `speechOutput` and OpenAI Responses (`OPENAI_API_KEY`) to `languageModel`,
-    advertising their `executionSettings` union variants, voice-to-language map, and usage
-    declarations.
+    publishing each provider's flat `settingsSchema`, `recommended`, `languages` (including Gradium
+    TTS `voicesByLanguage: { en: ["Everly"], fr: ["Manon"] }`), composed top-level
+    `executionSettings.schema`, and usage declarations.
   - `cascade` accepts explicit `executionSettings` for the second providers:
     - `speechInput`: `provider: "gradium"`, `model: "default"`, `delayInFrames`
       (`7 | 8 | 10 | 12 | 14 | 16 | 20 | 24 | 36 | 48`), `turnHorizon` (`0.5 | 1 | 2 | 3`),
       `turnThreshold` (`0` to `1`), and `turnSteps` (integer `1` to `10`).
     - `languageModel`: `provider: "openai"`, `model: "gpt-5.4-mini-2026-03-17"`, and
-      `reasoningEffort` (`"none" | "minimal" | "low" | "medium" | "high" | "xhigh"`).
+      `reasoningEffort` (`"none" | "minimal" | "low" | "medium" | "high" | "xhigh"`), with
+      `max_output_tokens` omitted and literal instructions only.
     - `speechOutput`: `provider: "gradium"`, `model: "default"`, and `voice: "Everly" | "Manon"`,
-      refusing voice-to-language mismatches (`Everly` for `"en"`, `Manon` for `"fr"`) before any
-      provider work.
+      refusing voice-to-language mismatches with `unsupported_voice:<voice>:<lang>` (`Everly`
+      requires `"en"`, `Manon` requires `"fr"`) before any provider work.
+  - Gradium TTS decodes word/segment timestamps (`text`/`start_s`/`stop_s`) for pure-core cut
+    trimming, and Gradium STT uses `flush` on Stop during Ending (`settle_last_answer`) to preserve
+    uncommitted speech. (Document Gradium's 300-second single-turn session limit; per-turn STT
+    rotation keeps normal conversations well under it.)
   - Lab's catalog-driven Cascade panel lets operators switch each part's provider independently,
-    updates provider-specific controls and voice lists from Runtime's catalog, filters voices by
-    the chosen language, switches to a valid voice when the operator changes language, and
-    displays per-part missing credentials accurately.
-  - Keyless `pnpm check` (including platform wire-contract tests for Gradium STT, Gradium TTS,
-    and OpenAI Responses) and `pnpm test:lab-smoke` pass with zero new ratchets or Knip findings.
+    updates provider-specific controls and voice lists from each provider's catalog entry, filters
+    voices via `voicesByLanguage`, switches to a valid voice when language changes, and displays
+    per-part missing credentials accurately even when unstartable.
+  - Keyless `pnpm check` (including platform wire-contract tests for Gradium STT, Gradium TTS with
+    timestamps, and OpenAI Responses) and `pnpm test:lab-smoke` pass with zero new ratchets or Knip
+    findings.
+  - After maintainer approval, one manual paid spot-check with
+    `CASCADE_STT=gradium CASCADE_LLM=openai CASCADE_TTS=gradium` verifies 20 ms Gradium framing,
+    Gradium TTS timestamps on barge-in, and OpenAI Responses reasoning levels live.
 - **Design decisions:**
-  - Pull Gradium STT, Gradium TTS, and OpenAI Responses wire handling from
-    `alchemy-cutover-baseline`, dropping OpenAI stored prompt references (`provider_prompt`) so
-    OpenAI Responses takes literal instructions only.
+  - Rewrite Gradium STT (`api.gradium.ai/api/speech/asr`) and Gradium TTS
+    (`api.gradium.ai/api/speech/tts`) WebSocket adapters onto `geminiLive/connection.ts`'s
+    `callUntilDeadline` + synchronous listener callback pattern (`effectFreezes: 0`), and pull
+    OpenAI Responses (`api.openai.com/v1/responses`) from `alchemy-cutover-baseline` without stored
+    prompt references (`provider_prompt`).
   - Keep `voice.yml`'s default `execution: cascade` target on Soniox STT, Cerebras LLM, and
-    Soniox TTS so CI does not multiply paid runs across provider combinations, and support
-    optional local provider overrides (`CASCADE_STT`, `CASCADE_LLM`, `CASCADE_TTS`) in
-    `tests/voice/` for manual paid spot-checks on Gradium and OpenAI Responses.
-  - Wire `GRADIUM_API_KEY` into `stack/environment.ts`, `pnpm keys`, `.github/workflows/voice.yml`,
-    and `tests/voice/report.ts` secret redaction.
+    Soniox TTS so CI does not multiply paid runs across provider combinations. Support optional
+    local provider overrides (`CASCADE_STT`, `CASCADE_LLM`, `CASCADE_TTS`) in `tests/voice/run.ts`
+    with dynamic required-key resolution and env forwarding to Playwright for manual paid
+    spot-checks.
+  - Wire `GRADIUM_API_KEY` into `stack/environment.ts`, `pnpm keys`, `docs/operations/local-dev.md`,
+    `.github/workflows/voice.yml`, and secret redaction + CI leak-check patterns (`gd_...`) in
+    `tests/voice/report.ts` and `.github/workflows/voice.yml`.
 
 ---
 
 ## Out of scope
 
-- Realtime in text, Cascade in text, and cross-execution turn timing diagnostics (later M2 passes).
-- Free `cascade-stand-in` execution target and scripted-utterance plumbing inside
-  `pnpm test:voice`.
+- Text channels (Realtime and Gemini Live text dropped; Cascade `text-v1` deferred to post-M2
+  runtime-led in PR #118) and turn-timing diagnostics (tracked separately in `#117`).
+- Proactive mid-turn "endless streaming" STT rotation for uninterrupted 5+ minute monologues on
+  Gradium (deferred unless needed; normal multi-turn calls rotate STT each turn).
+- Free `cascade-stand-in` execution target and scripted-utterance env plumbing
+  (`LOCAL_CASCADE_STAND_IN_UTTERANCES`) inside `pnpm test:voice`.
 - A Cascade-only `GET /_api/cascade-providers` Lab endpoint.
 - Pre-M1 Cascade capabilities (`heldReply`, `moveProcedure`, `inFlight: "cut"`,
   `questions-interview`), OpenAI stored prompt references, and EventPulse storage-migration shims.
