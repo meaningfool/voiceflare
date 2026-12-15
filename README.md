@@ -86,8 +86,10 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live or
   both. It is paid.
 
-On GitHub, the Checks workflow runs the first two on every pull request into `main`. A maintainer
-starts the Voice workflow by hand, on a reviewed commit, to run the third.
+On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
+runs only with the maintainer's approval: in the session itself for Gemini Live, which carries its
+audio over WebSockets, and through the Voice workflow, started by hand on a reviewed commit, only
+for Realtime, which needs outbound UDP.
 [Verification](docs/operations/verification.md) says what each check covers and when the paid
 suite runs.
 
