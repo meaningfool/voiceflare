@@ -114,6 +114,23 @@ describe("Soniox's text-to-speech messages", () => {
     });
   });
 
+  it("reads the stream's end sent with no audio of its own as empty audio, and a termination as none", () => {
+    expect(
+      readSynthesisMessage(JSON.stringify({ stream_id: "cascade-output", audio_end: true })),
+    ).toEqual({
+      kind: "audio",
+      streamId: "cascade-output",
+      pcm: new Uint8Array([]),
+      end: true,
+      characters: [],
+    });
+    expect(
+      readSynthesisMessage(
+        JSON.stringify({ stream_id: "cascade-output", audio_end: true, terminated: true }),
+      ),
+    ).toEqual({ kind: "terminated", streamId: "cascade-output" });
+  });
+
   it("reads the stream's termination and its errors", () => {
     expect(
       readSynthesisMessage(JSON.stringify({ stream_id: "cascade-output", terminated: true })),

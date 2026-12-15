@@ -144,13 +144,15 @@ const SynthesisMessage = Schema.Union([
     stream_id: Schema.optional(Schema.NullOr(Schema.String)),
     error_type: Schema.NonEmptyString,
   }),
+  // Before audio, whose every field but the stream's is optional: a termination is no audio.
+  Schema.Struct({ stream_id: Schema.String, terminated: Schema.Literal(true) }),
   Schema.Struct({
     stream_id: Schema.String,
-    audio: Schema.String.check(Schema.isBase64()),
+    // The stream's end may come with no audio of its own.
+    audio: Schema.optional(Schema.String.check(Schema.isBase64())),
     audio_end: Schema.optional(Schema.Boolean),
     timestamps: Schema.optional(Timestamps),
   }),
-  Schema.Struct({ stream_id: Schema.String, terminated: Schema.Literal(true) }),
 ]);
 
 const decodeSynthesis = Schema.decodeUnknownOption(Schema.fromJsonString(SynthesisMessage));
@@ -206,7 +208,7 @@ export function readSynthesisMessage(data: unknown): SynthesisRead {
       return {
         kind: "audio",
         streamId: message.stream_id,
-        pcm: decodeBase64(message.audio),
+        pcm: decodeBase64(message.audio ?? ""),
         end: message.audio_end === true,
         characters,
       };
