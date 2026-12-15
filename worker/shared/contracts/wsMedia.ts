@@ -1,11 +1,11 @@
 // The `ws-media-v1` wire (docs/plans/ws-media-v1.md): one WebSocket per Run between the page and
 // the Run's object. Binary frames are audio and nothing else: raw 16 kHz PCM16 LE from the page,
-// 20 ms a frame, and raw 24 kHz PCM16 LE from the object, in whatever sizes its provider sent. An
+// 20 ms a frame, and raw 24 kHz PCM16 LE from the object, 20 ms a frame, paced at real time. An
 // output's audio is every binary frame between its `output.started` and its `output.ended` or
 // `output.cancelled`; outputs never overlap. Text frames are JSON control messages, decoded strictly
 // on both ends: the object's `output.*` and `media.ending`, the page's diagnostic `output.played`.
 // Neutral: no provider's name appears here, so every execution that carries its audio through the
-// object, Gemini Live first, speaks it.
+// object, Gemini Live and Cascade, speaks it.
 import { Option, Schema } from "effect";
 import type { RuntimeEndingStrategy } from "./runtimeEnding.ts";
 

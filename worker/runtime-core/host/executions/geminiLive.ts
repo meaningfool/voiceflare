@@ -267,7 +267,12 @@ function geminiLiveHost(
   const { store, credentials, background } = services;
   const geminiKey = () => credentials.credential(geminiKeyName);
   const runSync = Effect.runSyncWith(services.runtime);
+  const runFork = Effect.runForkWith(services.runtime);
   const clockNow = () => runSync(Effect.clockWith((clock) => clock.currentTimeMillis));
+  // The media session's pacing: each tick on the host's clock, in a fiber of its own.
+  const after = (delayMs: number, tick: () => void) => {
+    runFork(Effect.andThen(Effect.sleep(delayMs), Effect.sync(tick)));
+  };
 
   return (context) => {
     let sessionId: string | null = null;
@@ -280,6 +285,7 @@ function geminiLiveHost(
         deliver: (raw) => runSync(context.deliver(raw)),
         queue: (raw) => context.queue(raw),
         now: clockNow,
+        after,
         strategy: () =>
           context.lifecycle()?.finalOutput?.played === true
             ? "graceful_agent_completion"

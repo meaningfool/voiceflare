@@ -59,6 +59,8 @@ export type DriverPort = Readonly<{
   queue: (raw: GeminiLiveRaw) => void;
   /** The host's clock. */
   now: () => number;
+  /** Calls `tick` once, `delayMs` from now on the host's clock: the media session's pacing. */
+  after: (delayMs: number, tick: () => void) => void;
   /** How the page's media ends, as the Run's `runtime.ending` says. */
   strategy: () => RuntimeEndingStrategy;
   /** Diagnostics: a Gemini frame's kinds and events, the turn it belongs to. */
@@ -123,6 +125,7 @@ export function geminiLiveDriver(
 
   const media = mediaSession({
     now: port.now,
+    after: port.after,
     // Once input closed, the participant's audio is dropped.
     input: (pcm) => {
       if (listening && !closed) send(audioMessage(pcm));

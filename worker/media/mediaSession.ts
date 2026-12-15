@@ -1,7 +1,7 @@
 /**
  * The Run's media session over `ws-media-v1` (`worker/shared/contracts/wsMedia.ts`,
  * `docs/plans/ws-media-v1.md`): the page's one media WebSocket, as every execution that carries
- * the Run's audio through the object uses it, Gemini Live first. It holds no provider and no
+ * the Run's audio through the object uses it, Gemini Live and Cascade. It holds no provider and no
  * decision of its own: the execution's driver says when the Run is live and which output plays.
  *
  * - The attachment is one WebSocket per Run, accepted once, its binary frames read as
@@ -17,11 +17,18 @@
  * - Each frame written plays from `max(playhead, written at)` for its own length: the playhead
  *   times an output's `PlaybackEnd`. A cut output's later audio is dropped, the playhead stops at
  *   the cut, and the cut reports how long the output had played by it.
+ * - The page gets the agent's audio at 1x real-time speed, whatever pace the provider sends it at:
+ *   each output's PCM is cut into 20 ms frames, and each frame leaves a short cushion before the
+ *   playhead says it starts playing, so the first frames of a burst leave at once and the rest
+ *   every 20 ms. The control messages keep their place among the frames, so the page hears an
+ *   output end after its last frame and the next output start after that. A cut or a failure
+ *   clears what is still queued of its output at once, and so does a close that is not graceful;
+ *   a graceful close sends what is queued first.
  * - `close` announces how the media ends with `media.ending`, the last control frame, then closes
  *   the attachment. A close with no strategy announces none, which the page reads as `hard_stop`.
  *
  * Piece: media
- * I/O: the page's media attachment.
+ * I/O: the page's media attachment, and the host's timers through its port.
  */
 import type { RuntimeEndingStrategy } from "../shared/contracts/runtimeEnding.ts";
 import {
@@ -42,10 +49,12 @@ export type AttachmentSocket = {
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
 };
 
-/** What the session tells the execution, and its clock. */
-type MediaSessionPort = Readonly<{
+/** What the session tells the execution, and its clock and timers. */
+export type MediaSessionPort = Readonly<{
   /** The host's clock. */
   now: () => number;
+  /** Calls `tick` once, `delayMs` from now on the host's clock. */
+  after: (delayMs: number, tick: () => void) => void;
   /** One frame of the participant's 16 kHz PCM, once the Run is live. */
   input: (pcm: Uint8Array) => void;
   /** Diagnostics: the page said an output played, this long after the playhead's end. */
@@ -61,6 +70,20 @@ type Slot = { outputId: string; chunkCount: number };
 /** Where an output's audio plays by the playhead, from its first frame to the end of its last. */
 type Span = { startsAt: number; endsAt: number };
 
+/** What waits to go to the page, in order: a control message, or a frame and when it plays. */
+type Queued =
+  | Readonly<{ kind: "control"; outputId: string; control: WsMediaObjectControl }>
+  | Readonly<{ kind: "audio"; outputId: string; pcm: Uint8Array; startsAt: number }>;
+
+/** The length of each frame the page gets: 20 ms of 24 kHz PCM16, mono. */
+const frameBytes = (wsMediaOutputFormat.sampleRateHz / 1000) * 20 * 2;
+
+/**
+ * How long before the playhead says a frame starts playing it leaves for the page: the cushion a
+ * burst primes, so that a WebSocket's jitter does not starve the page's playback.
+ */
+export const pacingCushionMs = 60;
+
 /** The participant's audio after `markLive`; nothing before. */
 export function mediaSession(port: MediaSessionPort) {
   let attachment: AttachmentSocket | null = null;
@@ -68,19 +91,62 @@ export function mediaSession(port: MediaSessionPort) {
   let closed = false;
   let playhead = 0;
   let slot: Slot | null = null;
-  /** Outputs the page was told of and not cut: a cut still clears them. */
+  /** Outputs the page was told of, or will be once their turn comes, and not cut. */
   const shown = new Set<string>();
+  /** Outputs whose `output.started` the page got. */
+  const started = new Set<string>();
   /** Where each output's audio plays, for its cut and the page's `output.played`. */
   const spans = new Map<string, Span>();
+  /** What waits to go to the page, in the order it goes. */
+  let queue: Queued[] = [];
+  /** Whether a tick is due to send the next frame. */
+  let ticking = false;
 
-  const toPage = (control: WsMediaObjectControl) => {
+  const send = (data: string | ArrayBuffer) => {
     if (attachment === null) return;
 
     try {
-      attachment.send(objectControlText(control));
+      attachment.send(data);
     } catch {
       // A page that went has nothing more to hear.
     }
+  };
+
+  const deliver = (entry: Queued) => {
+    if (entry.kind === "audio") return send(entry.pcm.slice().buffer);
+
+    if (entry.control.type === "output.started") started.add(entry.outputId);
+    send(objectControlText(entry.control));
+  };
+
+  /** Sends what is due: control messages at once, each frame a cushion before it plays. */
+  const pump = () => {
+    if (closed) return;
+    const now = port.now();
+
+    while (queue.length > 0) {
+      const [head] = queue;
+
+      if (head === undefined || (head.kind === "audio" && head.startsAt - pacingCushionMs > now))
+        break;
+      queue.shift();
+      deliver(head);
+    }
+
+    const [next] = queue;
+
+    if (next === undefined || ticking) return;
+    ticking = true;
+    const delayMs = next.kind === "audio" ? Math.max(0, next.startsAt - pacingCushionMs - now) : 0;
+    port.after(delayMs, () => {
+      ticking = false;
+      pump();
+    });
+  };
+
+  const enqueue = (entry: Queued) => {
+    queue.push(entry);
+    pump();
   };
 
   /** The output stops where it got: the page clears what is left of it, and it never plays. */
@@ -89,7 +155,11 @@ export function mediaSession(port: MediaSessionPort) {
 
     if (!shown.delete(outputId)) return;
     playhead = Math.min(playhead, port.now());
-    toPage(control);
+    queue = queue.filter((entry) => entry.outputId !== outputId);
+
+    // A page never told the output started hears nothing of it.
+    if (started.delete(outputId)) send(objectControlText(control));
+    pump();
   };
 
   return {
@@ -131,42 +201,52 @@ export function mediaSession(port: MediaSessionPort) {
       if (slot !== null && slot.chunkCount > 0) return false;
       slot = { outputId, chunkCount: 0 };
       shown.add(outputId);
-      toPage({ type: "output.started", outputId });
+      enqueue({ kind: "control", outputId, control: { type: "output.started", outputId } });
 
       return true;
     },
     /**
-     * Writes a frame of the output's 24 kHz PCM to the page, and says where it plays; null, sending
-     * nothing, when the output does not hold the slot or no page is attached.
+     * Writes a stretch of the output's 24 kHz PCM for the page, in 20 ms frames paced at real time,
+     * and says where it plays; null, sending nothing, when the output does not hold the slot or no
+     * page is attached.
      */
     sendAudio(outputId: string, pcm: Uint8Array): Written | null {
-      if (slot?.outputId !== outputId || attachment === null) return null;
+      if (slot?.outputId !== outputId || attachment === null || closed) return null;
       const startsAt = Math.max(playhead, port.now());
+      let at = startsAt;
+
+      for (let offset = 0; offset < pcm.byteLength; offset += frameBytes) {
+        const frame = pcm.subarray(offset, Math.min(pcm.byteLength, offset + frameBytes));
+        queue.push({ kind: "audio", outputId, pcm: frame, startsAt: at });
+        slot.chunkCount += 1;
+        at += pcm16DurationMs(frame.byteLength, wsMediaOutputFormat.sampleRateHz);
+      }
+
       playhead = startsAt + pcm16DurationMs(pcm.byteLength, wsMediaOutputFormat.sampleRateHz);
-      slot.chunkCount += 1;
       const span = spans.get(outputId);
 
       if (span === undefined) spans.set(outputId, { startsAt, endsAt: playhead });
       else span.endsAt = playhead;
-
-      try {
-        attachment.send(pcm.slice().buffer);
-      } catch {
-        // A page that went has nothing more to hear.
-      }
+      pump();
 
       return { startsAt, endsAt: playhead };
     },
     /**
-     * All of the output's audio was sent: the page hears how many frames it had. Returns when it
-     * ends playing by the playhead (`PlaybackEnd`), null when none of it was written.
+     * All of the output's audio was written: the page hears how many frames it had, once the last
+     * of them left. Returns when it ends playing by the playhead (`PlaybackEnd`), null when none of
+     * it was written.
      */
     endOutput(outputId: string): number | null {
       const chunkCount = slot?.outputId === outputId ? slot.chunkCount : 0;
 
       if (slot?.outputId === outputId) slot = null;
 
-      if (shown.has(outputId)) toPage({ type: "output.ended", outputId, chunkCount });
+      if (shown.has(outputId))
+        enqueue({
+          kind: "control",
+          outputId,
+          control: { type: "output.ended", outputId, chunkCount },
+        });
 
       return spans.get(outputId)?.endsAt ?? null;
     },
@@ -191,12 +271,16 @@ export function mediaSession(port: MediaSessionPort) {
     },
     /**
      * The media ends: the page hears how, `media.ending` as the last control frame, and the
-     * attachment closes. With no strategy the page hears none, and clears its playback at once.
+     * attachment closes. A graceful ending sends what is still queued first; with no strategy the
+     * page hears none, and clears its playback at once.
      */
     close(strategy?: RuntimeEndingStrategy): void {
       if (closed) return;
 
-      if (strategy !== undefined) toPage(mediaEnding(strategy));
+      if (strategy === "graceful_agent_completion") for (const entry of queue) deliver(entry);
+      queue = [];
+
+      if (strategy !== undefined) send(objectControlText(mediaEnding(strategy)));
       closed = true;
       live = false;
       slot = null;
