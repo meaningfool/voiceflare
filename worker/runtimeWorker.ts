@@ -1,5 +1,5 @@
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import type { RunControllerMethods } from "./runtime-core/host/operations.ts";
 import {
@@ -44,19 +44,20 @@ export function runtimeOperations(
     listConversationSelections: () =>
       Effect.map(credentials, (read) => selectionCatalog(declaration, read)),
     // The catalog's check of a selection's input, as Runtime applies it at start; no Run starts.
+    // A check without its settings, or without a language tag, is refused as Start refuses it.
     checkConversationInput: (input) =>
       Effect.gen(function* () {
-        const check = yield* Effect.try({
-          try: () => decodeConversationInputCheck(input),
-          catch: () =>
-            new RuntimeRefused({ status: 400, error: "invalid_conversation_input_check" }),
-        });
+        const decoded = decodeConversationInputCheck(input);
 
-        const refusal = checkSelectionInput(declaration, check, yield* credentials);
+        if (Result.isFailure(decoded))
+          return yield* new RuntimeRefused({ status: 400, error: decoded.failure });
+
+        const refusal = checkSelectionInput(declaration, decoded.success, yield* credentials);
 
         return refusal === null ? null : yield* new RuntimeRefused({ status: 400, error: refusal });
       }),
-    // Whether each combination can start is the catalog's `availability`, per provider.
+    // Whether each combination can start is the catalog's: each part's providers, with whether
+    // Runtime holds each one's credential, and whether it runs on stand-ins.
     checkHealth: () => Effect.succeed({ ok: true as const, service: runtimeServiceName }),
   };
 }

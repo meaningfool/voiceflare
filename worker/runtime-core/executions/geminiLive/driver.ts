@@ -80,7 +80,7 @@ export type GeminiLiveDriver = Readonly<{
     setup: SessionSetup,
     settings: Readonly<{
       voiceName: string;
-      languageCode: "en-US" | "fr-FR";
+      languageCode: string;
       turns: GeminiTurnSettings;
     }>,
     apiKey: string,

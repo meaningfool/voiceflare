@@ -74,7 +74,7 @@ describe("D30 · the host's stored shapes", () => {
   it("D30 · R12 · the Lifecycle is stored as its versioned shape, its timers in D26's encoded form", () => {
     expect(JSON.parse(encodeLifecycle(lifecycle))).toEqual({
       kind: "lifecycle",
-      version: 10,
+      version: 11,
       value: {
         phase: "starting",
         readiness: { browserAudio: false, execution: false },
@@ -122,10 +122,12 @@ describe("D30 · the host's stored shapes", () => {
     expect(refusalOf("lifecycle", extra)).toContain("resumed");
   });
 
-  it("D30 · a stored row of another version is refused at decode, naming the version", () => {
-    const later = encodeRecordChange(change).replace('"version":10', '"version":11');
-    expect(() => decodeStoredRecordChange(later)).toThrow();
-    expect(refusalOf("record_change", later)).toContain("version");
+  it("D30 · a stored row of another version, the version before #108 included, is refused at decode, naming the version", () => {
+    for (const version of ["10", "12"]) {
+      const other = encodeRecordChange(change).replace('"version":11', `"version":${version}`);
+      expect(() => decodeStoredRecordChange(other)).toThrow();
+      expect(refusalOf("record_change", other)).toContain("version");
+    }
   });
 
   it("D30 · a stored Start keeps the diagnostics context its Start named, and a context with a field its shape does not declare, or a field that is not text, is refused at decode", () => {

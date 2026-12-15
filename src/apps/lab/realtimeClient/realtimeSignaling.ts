@@ -21,12 +21,7 @@ import {
   type LabFetch,
 } from "../data/labApiClient";
 import type { LabRealtimeSettings } from "./labRealtimeSettings";
-import type {
-  LabInterruption,
-  LabLanguage,
-  LabReasoningEffort,
-  LabInterviewRunIdentity,
-} from "../interviewClient";
+import type { LabInterruption, LabLanguage, LabInterviewRunIdentity } from "../interviewClient";
 
 export type RealtimeCallSignal = {
   runIdentity: LabInterviewRunIdentity;
@@ -88,11 +83,12 @@ export type SignalRealtimeCallOptions = {
   /** The selected Conversation's interview input, built by its Lab builder. */
   agentInput: LabInterviewInput;
   selection?: ConversationSelection | undefined;
-  reasoningEffort?: LabReasoningEffort | null;
   promptProvenance?: InterviewPromptProvenance | null;
-  executionSettings?: LabRealtimeSettings | undefined;
+  /** Realtime's settings, every one, which Runtime checks. */
+  executionSettings: LabRealtimeSettings;
   interruption?: LabInterruption | undefined;
-  language?: LabLanguage | undefined;
+  /** The participant's language tag, which Runtime checks. */
+  language: LabLanguage;
   fetchImpl?: typeof fetch;
 };
 
@@ -102,11 +98,10 @@ type RealtimeCallJsonPayload = {
   connection: { exchangeId: string; input: { sdp: string } };
   selection: ConversationSelection;
   agentInput: LabInterviewInput;
-  reasoningEffort?: LabReasoningEffort;
   promptProvenance?: InterviewPromptProvenance;
-  executionSettings?: LabRealtimeSettings;
+  executionSettings: LabRealtimeSettings;
   interruption?: LabInterruption;
-  language?: LabLanguage;
+  language: LabLanguage;
 };
 
 /** The URL of a Run's live events, which the page opens as an `EventSource`. */
@@ -142,7 +137,6 @@ export async function signalRealtimeCall({
   onRunAllocated,
   agentInput,
   selection = providerLedRealtimeSelection,
-  reasoningEffort = null,
   promptProvenance = null,
   executionSettings,
   interruption,
@@ -164,19 +158,15 @@ export async function signalRealtimeCall({
     agentInput,
     profile: "realtime-v1",
     connection: { exchangeId, input: { sdp: offerSdp } },
+    executionSettings,
+    language,
   };
 
   if (attemptId !== undefined) payload.attemptId = attemptId;
 
-  if (reasoningEffort !== null) payload.reasoningEffort = reasoningEffort;
-
   if (promptProvenance !== null) payload.promptProvenance = promptProvenance;
 
-  if (executionSettings !== undefined) payload.executionSettings = executionSettings;
-
   if (interruption !== undefined) payload.interruption = interruption;
-
-  if (language !== undefined) payload.language = language;
 
   const callSignal =
     deadlineAt === undefined

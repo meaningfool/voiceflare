@@ -18,9 +18,10 @@
  * execution's: the catalog imports no execution, so a Runtime build holds no code of an execution
  * it does not offer.
  *
- * Every kind is at version 2: the log of #1271 wrote each record at version 1, whatever its kind,
- * so a reader tells the two apart while both are kept. A kind whose payload changes takes the
- * next version.
+ * Every kind starts at version 2: the log of #1271 wrote each record at version 1, whatever its
+ * kind, so a reader tells the two apart while both are kept. A kind whose payload changes takes
+ * the next version: `run.started` is at version 3 since its Start's reasoning effort moved into
+ * the execution's settings and its language and settings became required (#108).
  *
  * Piece: host
  * Implements: D15
@@ -34,9 +35,9 @@ import type { hostDiagnostics } from "./hostDiagnostics.ts";
 /** One declared kind: its version, and what one record of it says. */
 type DiagnosticDeclaration = Readonly<{ version: number; about: string }>;
 
-/** A kind at the catalog's first version. */
-function declared(about: string): DiagnosticDeclaration {
-  return { version: 2, about };
+/** A kind at the catalog's first version, or at the later one its payload moved to. */
+function declared(about: string, version = 2): DiagnosticDeclaration {
+  return { version, about };
 }
 
 /**
@@ -48,7 +49,8 @@ type DiagnosticSchemas = typeof hostDiagnostics & typeof gateTestOptionsDiagnost
 /** Every kind a Run's diagnostic log holds. */
 const diagnosticCatalog = {
   "run.started": declared(
-    "The Run was created: what it runs, the settings its Start asked for, its time limits, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
+    "The Run was created: what it runs, the interruption, language and execution settings its Start asked for, its time limits, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
+    3,
   ),
   "run.restarted": declared(
     "The Durable Object woke with the Run in storage and its memory gone: the phase it found, and the Runtime's version now.",

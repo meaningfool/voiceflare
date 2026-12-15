@@ -1,33 +1,11 @@
-import {
-  realtimeExecutionSettingsSchema,
-  runtimeReasoningEffortValues,
-  type RealtimeExecutionSettings,
-} from "./settings.ts";
+import { realtimeReasoningEfforts, type RealtimeExecutionSettings } from "./settings.ts";
 import { Option, Schema } from "effect";
 import type { RealtimeUsageModels } from "./usage.ts";
 import type { ObservedSession } from "./diagnostics.ts";
 
 import { ownStruct } from "../../shared/structs.ts";
-import {
-  defaultRuntimeLanguage,
-  type RuntimeReasoningEffort,
-} from "../../shared/contracts/runtimeStart.ts";
-import type { ExecutionSettingsPreparation } from "../../runtime/nativeContracts.ts";
 
-const decodeReasoningEffort = Schema.decodeUnknownSync(
-  Schema.NullOr(Schema.Literals(runtimeReasoningEffortValues)),
-);
-
-/**
- * A start request's execution settings arrive as JSON, and are read from their JSON text:
- * inherited fields are not settings, and any field Realtime does not declare is refused.
- */
-const decodeRequestedSettings = Schema.decodeUnknownOption(
-  Schema.fromJsonString(realtimeExecutionSettingsSchema),
-  { onExcessProperty: "error" },
-);
-
-export type ReasoningEffort = RuntimeReasoningEffort;
+type ReasoningEffort = RealtimeExecutionSettings["reasoningEffort"];
 
 type OutputModality = "audio" | "text";
 
@@ -132,18 +110,15 @@ type MutablePreparedModelSessionSummary = {
 /** The settings a session event or configuration reports, as the Runtime's records keep them. */
 type ProviderRealtimeSessionSummary = ObservedSession;
 
-const REALTIME_MODEL = "gpt-realtime-2.1";
+/** The model that transcribes the participant: pinned, as no setting chooses it. */
 const TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe";
-const VOICE = "marin";
-const INPUT_NOISE_REDUCTION_TYPE = "far_field";
-const SEMANTIC_VAD_EAGERNESS = "low";
 
 const nonBlank = Schema.NonEmptyString;
 
 /** Realtime's prepared settings, read from own fields only, as their JSON gives them. */
 const realtimeSessionSettingsSchema = ownStruct({
   model: nonBlank,
-  reasoning: Schema.NullOr(ownStruct({ effort: Schema.Literals(runtimeReasoningEffortValues) })),
+  reasoning: Schema.NullOr(ownStruct({ effort: Schema.Literals(realtimeReasoningEfforts) })),
   outputModalities: Schema.Array(Schema.Literals(["audio", "text"])),
   toolChoice: Schema.Union([
     Schema.Literals(["auto", "none"]),
@@ -223,70 +198,38 @@ interface ProviderRealtimeSessionEventSummarizer {
   (event: unknown): ProviderRealtimeSessionSummary | null;
 }
 
-function selectRealtimeModels(): RealtimeUsageModels {
-  return { speechToSpeech: REALTIME_MODEL, speechToText: TRANSCRIPTION_MODEL };
-}
-
 /**
- * Prepares Realtime's settings from the Run's start choices: its reasoning effort, the start
- * request's execution settings, Lab's Realtime settings when given, and the participant's
- * language, which OpenAI's transcription of the participant uses, English when none is given.
- * Execution settings that are not Realtime's are refused before any provider work. A requested
- * reasoning effort of `none` sends no reasoning effort, as no effort requested does.
+ * Prepares Realtime's settings from the Run's start choices: the Start's execution settings, every
+ * one named, and the participant's language, which OpenAI's transcription of the participant
+ * uses, as Realtime supports it (`realtimeLanguages`). A reasoning effort of `none` sends no
+ * reasoning effort.
  */
 export function prepareRealtimeSettings(
-  input: Readonly<{
-    reasoningEffort?: ReasoningEffort | null;
-    requested?: ExecutionSettingsPreparation["requested"];
-    language?: ExecutionSettingsPreparation["language"];
-  }>,
-  models: RealtimeUsageModels = selectRealtimeModels(),
+  settings: RealtimeExecutionSettings,
+  language: string,
 ): RealtimeSessionSettings {
-  const requested =
-    input.requested === undefined
-      ? undefined
-      : decodeRequestedSettings(JSON.stringify(input.requested));
-
-  if (requested !== undefined && Option.isNone(requested))
-    throw new Error("invalid_execution_settings");
-  const reasoningEffort = decodeReasoningEffort(input.reasoningEffort ?? null);
-  const settings = requested === undefined ? undefined : Option.getOrUndefined(requested);
+  const effort = settings.reasoningEffort;
 
   return {
-    model: settings?.model ?? models.speechToSpeech,
-    reasoning:
-      reasoningEffort === null || reasoningEffort === "none" ? null : { effort: reasoningEffort },
+    model: settings.model,
+    reasoning: effort === "none" ? null : { effort },
     outputModalities: ["audio"],
     toolChoice: "auto",
-    maxOutputTokens: settings?.maxOutputTokens ?? 700,
-    truncation: settings?.truncation ?? "auto",
+    maxOutputTokens: settings.maxOutputTokens,
+    truncation: settings.truncation,
     inputAudio: {
-      noiseReduction: {
-        type: settings?.inputNoiseReduction ?? INPUT_NOISE_REDUCTION_TYPE,
+      noiseReduction: { type: settings.inputNoiseReduction },
+      transcription: { model: TRANSCRIPTION_MODEL, language },
+      turnDetection: {
+        type: "semantic_vad",
+        eagerness: settings.semanticVadEagerness,
+        createResponse: true,
+        interruptResponse: false,
       },
-      transcription: {
-        model: models.speechToText,
-        language: input.language ?? defaultRuntimeLanguage,
-      },
-      turnDetection: prepareTurnDetection(settings),
     },
-    outputAudio: {
-      voice: settings?.voice ?? VOICE,
-      speed: settings?.speed ?? 1,
-    },
+    outputAudio: { voice: settings.voice, speed: settings.speed },
     include: [],
     tracing: null,
-  };
-}
-
-function prepareTurnDetection(
-  settings: Pick<RealtimeExecutionSettings, "semanticVadEagerness"> | undefined,
-): PreparedInputAudio["turnDetection"] {
-  return {
-    type: "semantic_vad",
-    eagerness: settings?.semanticVadEagerness ?? SEMANTIC_VAD_EAGERNESS,
-    createResponse: true,
-    interruptResponse: false,
   };
 }
 

@@ -11,11 +11,7 @@
  */
 import type { Effect } from "effect";
 import type { ConnectionPayload } from "../../shared/contracts/runtimeConnection.ts";
-import {
-  defaultRuntimeLanguage,
-  type RuntimeLanguage,
-  type RuntimeStartRequest,
-} from "../../shared/contracts/runtimeStart.ts";
+import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import type { StartupObservation } from "../../shared/contracts/startupDiagnostics.ts";
 import { defaultInterruption, type Interruption } from "../executions/contract/interruption.ts";
 import type { Execution } from "../executions/contract/performer.ts";
@@ -34,14 +30,6 @@ import type { StoredCall, StoredStart } from "./storedState.ts";
  */
 export function interruptionOf(request: RuntimeStartRequest): Interruption {
   return request.interruption ?? defaultInterruption;
-}
-
-/**
- * The participant's language for the Run, which every execution reads from the same Start field
- * and hands its speech providers: the Start's, or English when it names none (D11).
- */
-export function languageOf(request: RuntimeStartRequest): RuntimeLanguage {
-  return request.language ?? defaultRuntimeLanguage;
 }
 
 /** A Start that failed: its code, and whether the Run was accepted before it failed. */
@@ -133,8 +121,9 @@ export type ToolCallSource = Readonly<{ responseId: string | null; bytes: number
 
 type ExecutionHost<Raw, Command> = Readonly<{
   /**
-   * Refusals before any Run: the profile's and the selection's execution, the execution
-   * settings, the connection input and the credentials, in that order.
+   * Refusals before any Run: the selection's execution and the profile, the execution's check of
+   * the settings, the language and the input (`ExecutionSelection.check`), the connection input
+   * and the credentials, in that order.
    */
   prepare(request: RuntimeStartRequest): Effect.Effect<PreparedStart<Raw, Command>, StartFailure>;
   /** The execution a stored Start runs on. */

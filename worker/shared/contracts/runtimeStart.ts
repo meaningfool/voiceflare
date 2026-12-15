@@ -1,32 +1,15 @@
 import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import { ownStruct } from "../structs.ts";
 import { conversationSelectionSchema } from "./conversationSelection.ts";
+import { invalidLanguageRefusal, languageTagSchema } from "./languages.ts";
 import { runtimeDeliveryTargetSchema } from "./runtimeDelivery.ts";
 import { runtimeConnectionExchangeSchema } from "./runtimeConnection.ts";
-
-const runtimeReasoningEffortValues = Object.freeze([
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-] as const);
 
 /**
  * Whether the participant may interrupt the agent during this Run. Every execution reads
  * it and honours it (the execution contract); a Start without it does not allow interruption.
  */
 const runtimeInterruptionValues = Object.freeze(["allowed", "not_allowed"] as const);
-
-/**
- * The participant's language for the whole Run, which speech recognition uses. A Start without it
- * gets English; one naming any other language is refused before any provider work.
- */
-export const runtimeLanguageValues = Object.freeze(["en", "fr"] as const);
-
-/** What a Start that names no language gets. */
-export const defaultRuntimeLanguage = "en" satisfies RuntimeLanguage;
 
 const trimmedNonBlankStringSchema = Schema.Trim.check(Schema.isNonEmpty());
 
@@ -50,15 +33,13 @@ const runtimeDiagnosticsContextSchema = Schema.Struct({
   appResourceId: Schema.optional(trimmedNonBlankStringSchema),
 });
 
-const reasoningEffortSchema = Schema.Literals(runtimeReasoningEffortValues);
 const interruptionSchema = Schema.Literals(runtimeInterruptionValues);
-
-const languageSchema = Schema.Literals(runtimeLanguageValues);
 
 /**
  * The selected execution's settings, carried as opaque JSON: only that execution interprets
- * them, and it refuses settings it cannot prepare before any provider work. Lab sends its
- * Realtime settings here; an application may send none.
+ * them, and it refuses settings it cannot prepare before any provider work. Every Start names
+ * them, each setting its execution declares included, as the catalog's `executionSettings`
+ * describes them: Runtime picks none on the caller's behalf.
  */
 const executionSettingsSchema = Schema.MutableJson;
 
@@ -70,19 +51,18 @@ const runtimeStartRequestSchema = Schema.Struct({
   execution: runtimeStartExecutionSchema,
   createdAt: Schema.optional(safeIntegerSchema),
   startupExpiresAt: safeIntegerSchema.check(Schema.isGreaterThanOrEqualTo(0)),
-  reasoningEffort: Schema.optional(Schema.NullOr(reasoningEffortSchema)),
-  executionSettings: Schema.optional(executionSettingsSchema),
+  executionSettings: executionSettingsSchema,
   interruption: Schema.optional(interruptionSchema),
-  language: Schema.optional(languageSchema),
+  /**
+   * The participant's language for the whole Run, as a language tag: Runtime checks its syntax,
+   * and the selected execution whether its providers support it, before any provider work.
+   */
+  language: languageTagSchema,
   deliveryTarget: Schema.optional(runtimeDeliveryTargetSchema),
   diagnosticsContext: Schema.optional(runtimeDiagnosticsContextSchema),
 });
 
 export type RuntimeStartExecution = typeof runtimeStartExecutionSchema.Type;
-
-export type RuntimeReasoningEffort = typeof reasoningEffortSchema.Type;
-
-export type RuntimeLanguage = typeof languageSchema.Type;
 
 export type RuntimeDiagnosticsContext = typeof runtimeDiagnosticsContextSchema.Type;
 
@@ -103,28 +83,12 @@ type RuntimeStartError =
   | "missing_run_id"
   | "missing_execution"
   | "invalid_execution"
-  | "invalid_reasoning_effort"
   | "invalid_execution_settings"
   | "invalid_interruption"
-  | RuntimeLanguageRefusal
+  | typeof invalidLanguageRefusal
   | "invalid_runtime_timestamp"
   | "invalid_startup_expiry"
   | "invalid_diagnostics_context";
-
-/**
- * The refusal of a Start's language: `unsupported_language:` and the language when the value is
- * shaped as a language tag, such as `unsupported_language:de`; `invalid_language` otherwise.
- */
-type RuntimeLanguageRefusal = `unsupported_language:${string}` | "invalid_language";
-
-/** A language tag's shape: BCP 47's letters, digits and hyphens, at most 35 characters. */
-const languageTagPattern = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
-
-function languageRefusal<Value>(value: Value): RuntimeLanguageRefusal {
-  return typeof value === "string" && value.length <= 35 && languageTagPattern.test(value)
-    ? `unsupported_language:${value}`
-    : "invalid_language";
-}
 
 /**
  * The Start's objects whose fields must be their own: an inherited field, named by the contract
@@ -168,14 +132,11 @@ const decodeRuntimeStartRequestIssues = Schema.decodeUnknownResult(runtimeStartR
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 
 /**
- * The fields of a Start that does not decode that name its refusal: whether it has its own
- * execution, and the language it asked for. None when the Start is not an object.
+ * The field of a Start that does not decode that names its refusal: whether it has its own
+ * execution. None when the Start is not an object.
  */
 const decodeRefusedStart = Schema.decodeUnknownOption(
-  ownStruct({
-    execution: Schema.optionalKey(Schema.Unknown),
-    language: Schema.optionalKey(Schema.Unknown),
-  }),
+  ownStruct({ execution: Schema.optionalKey(Schema.Unknown) }),
 );
 
 export const parseRuntimeStartRequest = (value: unknown): RuntimeStartParseResult => {
@@ -212,7 +173,7 @@ function issueField(issue: RuntimeStartSchemaIssue): PropertyKey | undefined {
 }
 
 function mapRuntimeStartSchemaError(
-  refused: Option.Option<Readonly<{ execution?: unknown; language?: unknown }>>,
+  refused: Option.Option<Readonly<{ execution?: unknown }>>,
   issues: readonly RuntimeStartSchemaIssue[],
 ): RuntimeStartError {
   if (Option.isNone(refused)) {
@@ -235,15 +196,12 @@ function mapRuntimeStartSchemaError(
     return "missing_run_id";
   }
 
-  if (hasIssueAt(issues, "reasoningEffort")) {
-    return "invalid_reasoning_effort";
-  }
-
   if (hasIssueAt(issues, "executionSettings")) return "invalid_execution_settings";
 
   if (hasIssueAt(issues, "interruption")) return "invalid_interruption";
 
-  if (hasIssueAt(issues, "language")) return languageRefusal(start.language);
+  // A missing language, or one that is no language tag, such as `english`.
+  if (hasIssueAt(issues, "language")) return invalidLanguageRefusal;
 
   if (!Object.hasOwn(start, "execution")) {
     return "missing_execution";

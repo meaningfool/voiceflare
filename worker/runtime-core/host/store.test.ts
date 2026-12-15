@@ -79,13 +79,13 @@ describe("D30 · the Run's store", () => {
     const { store, sql } = storedRun();
 
     for (const table of ["run_start", "run_lifecycle"])
-      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":10', '"version":9')`);
+      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":11', '"version":10')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "start", version: "9" },
+      undecodable: { kind: "start", version: "10" },
       start: null,
       call: { callId: "rtc_run_1" },
       callStored: true,
@@ -114,13 +114,13 @@ describe("D30 · the Run's store", () => {
 
     expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: true });
 
-    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":10', '"version":9')`);
+    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":11', '"version":10')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "failure", version: "9" },
+      undecodable: { kind: "failure", version: "10" },
       start,
       call: { callId: "rtc_run_1" },
       callStored: true,

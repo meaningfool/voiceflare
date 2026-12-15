@@ -129,6 +129,21 @@ export const sdpOfferLateSideConnection =
 type ConnectionInput = Readonly<Record<string, string>>;
 
 /**
+ * Realtime's settings, every one, as an application names them: the catalog's recommended ones
+ * (`/_runtime/conversation-selections`), since Runtime picks none on a Start's behalf.
+ */
+const realtimeSettings = {
+  model: "gpt-realtime-2.1",
+  reasoningEffort: "low",
+  voice: "marin",
+  speed: 1,
+  inputNoiseReduction: "far_field",
+  semanticVadEagerness: "low",
+  maxOutputTokens: 700,
+  truncation: "auto",
+};
+
+/**
  * Starts a Realtime Run through Lab, as the page starts one, with the connection input given: the
  * page's offer by default. Answers Lab's answer and its Run.
  */
@@ -145,6 +160,8 @@ export const startLabRun = (lab: string, connectionInput: ConnectionInput = { sd
         execution: { id: "realtime", version: 1 },
       },
       agentInput: createProviderLedInput("<agent instructions>"),
+      executionSettings: realtimeSettings,
+      language: "en",
     });
 
     return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };

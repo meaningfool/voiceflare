@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { parseRuntimeStartRequest } from "./runtimeStart";
 import {
-  buildLabRuntimeStartRequest,
-  buildApplicationRuntimeStartRequest,
-  type LabRuntimeStartInput,
-  type ApplicationRuntimeStartInput,
+  buildRuntimeStartRequest,
+  type RuntimeStartInput,
 } from "../testing/runtimeStartRequests.ts";
+
+/** Execution settings as a Start carries them: opaque here, only the execution reads them. */
+const executionSettings = { model: "any-model", nested: { voice: "any-voice" }, cap: "inf" };
 
 const applicationInput = {
   selection: providerLedRealtimeSelection,
@@ -17,7 +18,9 @@ const applicationInput = {
   connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
   agentInput: createProviderLedInput("  Sample prompt.  "),
   startupExpiresAt: 30_000,
-} satisfies ApplicationRuntimeStartInput;
+  executionSettings,
+  language: "en",
+} satisfies RuntimeStartInput;
 
 const labInput = {
   runId: "lab_1",
@@ -26,12 +29,14 @@ const labInput = {
   selection: providerLedRealtimeSelection,
   agentInput: createProviderLedInput("Use this raw Lab instruction."),
   startupExpiresAt: 30_000,
-} satisfies LabRuntimeStartInput;
+  executionSettings,
+  language: "fr",
+} satisfies RuntimeStartInput;
 
 describe("Runtime start contract", () => {
   it("carries raw Lab Agent input unchanged without interpreting tool fields", () => {
     const agentInput = { finishToolDescription: 42, futureAgentField: [true, null] };
-    const request = buildLabRuntimeStartRequest({ ...labInput, agentInput });
+    const request = buildRuntimeStartRequest({ ...labInput, agentInput });
     expect(parseRuntimeStartRequest(request)).toEqual({ ok: true, value: request });
     expect(request.execution).toEqual({
       agentInput,
@@ -46,6 +51,8 @@ describe("Runtime start contract", () => {
       connection: { exchangeId: "first", input: { challenge: 17 } },
       execution: { agentInput: { question: "What changed?" } },
       startupExpiresAt: 30000,
+      executionSettings: {},
+      language: "en",
     };
 
     expect(parseRuntimeStartRequest(current)).toEqual({ ok: true, value: current });
@@ -67,7 +74,7 @@ describe("Runtime start contract", () => {
   });
 
   it("carries a delivery target, and refuses one with a missing, mistyped, extra or inherited property", () => {
-    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const request = buildRuntimeStartRequest(applicationInput);
     const deliveryTarget = { integration: "test", context: { form: "f_1" } };
     expect(parseRuntimeStartRequest({ ...request, deliveryTarget })).toEqual({
       ok: true,
@@ -88,21 +95,21 @@ describe("Runtime start contract", () => {
       });
   });
 
-  it("carries execution settings as opaque data that only the selected execution reads", () => {
-    const settings = { model: "any-model", nested: { voice: "any-voice" }, cap: "inf" };
-    const lab = buildLabRuntimeStartRequest({ ...labInput, executionSettings: settings });
+  it("carries execution settings as opaque data that only the selected execution reads, and refuses a Start without them", () => {
+    const lab = buildRuntimeStartRequest(labInput);
     expect(parseRuntimeStartRequest(lab)).toEqual({ ok: true, value: lab });
-    expect(lab.executionSettings).toEqual(settings);
-    const application = buildApplicationRuntimeStartRequest(applicationInput);
-    expect(application).not.toHaveProperty("executionSettings");
-    expect(parseRuntimeStartRequest({ ...application, executionSettings: Number.NaN })).toEqual({
-      ok: false,
-      error: "invalid_execution_settings",
-    });
+    expect(lab.executionSettings).toEqual(executionSettings);
+    const { executionSettings: _settings, ...withoutSettings } = lab;
+
+    for (const refused of [withoutSettings, { ...lab, executionSettings: Number.NaN }])
+      expect(parseRuntimeStartRequest(refused)).toEqual({
+        ok: false,
+        error: "invalid_execution_settings",
+      });
   });
   it("carries the Run's interruption setting as one of its two values, and none when the application sends none", () => {
     for (const interruption of ["allowed", "not_allowed"] as const) {
-      const lab = buildLabRuntimeStartRequest({ ...labInput, interruption });
+      const lab = buildRuntimeStartRequest({ ...labInput, interruption });
       expect(lab.interruption).toBe(interruption);
       expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(lab)))).toEqual({
         ok: true,
@@ -110,7 +117,7 @@ describe("Runtime start contract", () => {
       });
     }
 
-    const application = buildApplicationRuntimeStartRequest(applicationInput);
+    const application = buildRuntimeStartRequest(applicationInput);
     expect(application).not.toHaveProperty("interruption");
 
     for (const interruption of ["sometimes", true, null, { allowed: true }])
@@ -123,9 +130,9 @@ describe("Runtime start contract", () => {
     expect(parseRuntimeStartRequest(inherited)).toMatchObject({ ok: false });
   });
 
-  it("carries the participant's language, English or French, and none when the application sends none", () => {
-    for (const language of ["en", "fr"] as const) {
-      const lab = buildLabRuntimeStartRequest({ ...labInput, language });
+  it("carries the participant's language as any language tag, whose support only the execution decides, and refuses a Start without one", () => {
+    for (const language of ["en", "fr", "fr-FR", "EN", "de", "zh-Hant-TW", "yue"]) {
+      const lab = buildRuntimeStartRequest({ ...labInput, language });
       expect(lab.language).toBe(language);
       expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(lab)))).toEqual({
         ok: true,
@@ -133,32 +140,49 @@ describe("Runtime start contract", () => {
       });
     }
 
-    const application = buildApplicationRuntimeStartRequest(applicationInput);
-    expect(application).not.toHaveProperty("language");
+    const application = buildRuntimeStartRequest(applicationInput);
+    const { language: _language, ...withoutLanguage } = application;
+    expect(parseRuntimeStartRequest(withoutLanguage)).toEqual({
+      ok: false,
+      error: "invalid_language",
+    });
 
-    // Any other language is refused with a reason naming it; a value that is no language tag
-    // names none.
-    for (const [language, error] of [
-      ["de", "unsupported_language:de"],
-      ["fr-FR", "unsupported_language:fr-FR"],
-      ["EN", "unsupported_language:EN"],
-      ["", "invalid_language"],
-      ["français", "invalid_language"],
-      ["x".repeat(36), "invalid_language"],
-      [42, "invalid_language"],
-      [null, "invalid_language"],
-      [["fr"], "invalid_language"],
-    ] as const)
-      expect(parseRuntimeStartRequest({ ...application, language })).toEqual({ ok: false, error });
-    const inherited = { ...application };
+    // A value that is no language tag, a word such as `english` included, is refused alike.
+    for (const language of [
+      "",
+      "english",
+      "français",
+      "e",
+      "en-",
+      "en_US",
+      "en-toolongsubtag",
+      42,
+      null,
+      ["fr"],
+    ])
+      expect(parseRuntimeStartRequest({ ...application, language })).toEqual({
+        ok: false,
+        error: "invalid_language",
+      });
+    const inherited = { ...withoutLanguage };
     Object.setPrototypeOf(inherited, { language: "fr" });
     expect(parseRuntimeStartRequest(inherited)).toMatchObject({ ok: false });
   });
 
+  it("refuses a reasoning effort named beside the execution settings: it is a setting of the executions that take one", () => {
+    const application = buildRuntimeStartRequest(applicationInput);
+
+    for (const reasoningEffort of ["low", null])
+      expect(parseRuntimeStartRequest({ ...application, reasoningEffort })).toEqual({
+        ok: false,
+        error: "invalid_runtime_start_request",
+      });
+  });
+
   it("carries the Start's creation time for both applications", () => {
     for (const request of [
-      buildApplicationRuntimeStartRequest({ ...applicationInput, createdAt: 1_700_000_000_123 }),
-      buildLabRuntimeStartRequest({ ...labInput, createdAt: 1_700_000_000_123 }),
+      buildRuntimeStartRequest({ ...applicationInput, createdAt: 1_700_000_000_123 }),
+      buildRuntimeStartRequest({ ...labInput, createdAt: 1_700_000_000_123 }),
     ]) {
       expect(request).toMatchObject({ createdAt: 1_700_000_000_123 });
       expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(request)))).toEqual({
@@ -172,7 +196,7 @@ describe("Runtime start contract", () => {
   });
 
   it("checks missing and nested fields on otherwise valid JSON requests", () => {
-    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const request = buildRuntimeStartRequest(applicationInput);
     // Timestamp omission keeps the existing optional-start contract.
     expect(parseRuntimeStartRequest(JSON.parse(JSON.stringify(request)))).toEqual({
       ok: true,
@@ -195,7 +219,7 @@ describe("Runtime start contract", () => {
   });
 
   it("rejects inherited selection identity at the actual Start ingress", () => {
-    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const request = buildRuntimeStartRequest(applicationInput);
     const conversation = { id: providerLedRealtimeSelection.conversation.id };
     Object.setPrototypeOf(conversation, { version: 1 });
     expect(
@@ -204,7 +228,7 @@ describe("Runtime start contract", () => {
   });
 
   it("rejects inherited fields at the request and nested execution ingress", () => {
-    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const request = buildRuntimeStartRequest(applicationInput);
 
     for (const field of [
       "runId",
@@ -244,8 +268,8 @@ describe("Runtime start contract", () => {
 
   it("requires expiry at the actual Start ingress for both applications", () => {
     for (const request of [
-      buildApplicationRuntimeStartRequest(applicationInput),
-      buildLabRuntimeStartRequest(labInput),
+      buildRuntimeStartRequest(applicationInput),
+      buildRuntimeStartRequest(labInput),
     ]) {
       const { startupExpiresAt: _expiry, ...missingExpiry } = request;
       expect(parseRuntimeStartRequest(missingExpiry)).toMatchObject({ ok: false });
@@ -259,22 +283,24 @@ describe("Runtime start contract", () => {
     { startupExpiresAt: -1 },
     { startupExpiresAt: { value: 30_000 } },
   ])("rejects malformed application startup fields %j", (fields) => {
-    const request = buildApplicationRuntimeStartRequest(applicationInput);
+    const request = buildRuntimeStartRequest(applicationInput);
     expect(parseRuntimeStartRequest({ ...request, ...fields })).toMatchObject({ ok: false });
   });
 
   it("packages both applications into one execution envelope and preserves authored strings", () => {
-    expect(buildApplicationRuntimeStartRequest(applicationInput)).toMatchObject({
+    expect(buildRuntimeStartRequest(applicationInput)).toMatchObject({
       runId: "response_1",
       execution: { agentInput: applicationInput.agentInput },
     });
-    expect(buildLabRuntimeStartRequest(labInput)).toEqual({
+    expect(buildRuntimeStartRequest(labInput)).toEqual({
       selection: providerLedRealtimeSelection,
       runId: "lab_1",
       profile: "realtime-v1",
       connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
       execution: { agentInput: labInput.agentInput },
       startupExpiresAt: 30_000,
+      executionSettings,
+      language: "fr",
     });
 
     expect(
@@ -284,8 +310,9 @@ describe("Runtime start contract", () => {
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
         execution: { agentInput: { instructions: "  Preserve these authored instructions.  " } },
-        reasoningEffort: null,
         startupExpiresAt: 30_000,
+        executionSettings: { voice: "  marin  " },
+        language: "en",
       }),
     ).toEqual({
       ok: true,
@@ -295,8 +322,9 @@ describe("Runtime start contract", () => {
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
         execution: { agentInput: { instructions: "  Preserve these authored instructions.  " } },
-        reasoningEffort: null,
         startupExpiresAt: 30_000,
+        executionSettings: { voice: "  marin  " },
+        language: "en",
       },
     });
   });
@@ -309,6 +337,8 @@ describe("Runtime start contract", () => {
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
         execution: { agentInput: applicationInput.agentInput },
+        executionSettings,
+        language: "en",
         unexpected: true,
       }),
     ).toEqual({ ok: false, error: "invalid_runtime_start_request" });
@@ -320,12 +350,14 @@ describe("Runtime start contract", () => {
         profile: "realtime-v1",
         connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
         execution: { agentInput: { instructions: "Use this raw instruction." }, unexpected: true },
+        executionSettings,
+        language: "en",
       }),
     ).toEqual({ ok: false, error: "invalid_execution" });
   });
 
   it("rejects an execution without its agent input, or with input that is not JSON, and carries any JSON input", () => {
-    const request = buildLabRuntimeStartRequest(labInput);
+    const request = buildRuntimeStartRequest(labInput);
 
     for (const execution of [
       {},
@@ -346,44 +378,30 @@ describe("Runtime start contract", () => {
 
   it("maps schema failures to stable Runtime errors", () => {
     const validExecution = { agentInput: applicationInput.agentInput };
+    const valid = {
+      selection: providerLedRealtimeSelection,
+      runId: "run_1",
+      profile: "realtime-v1",
+      connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
+      execution: validExecution,
+      executionSettings,
+      language: "en",
+    };
 
     expect(parseRuntimeStartRequest({ execution: validExecution })).toEqual({
       ok: false,
       error: "missing_run_id",
     });
-    expect(parseRuntimeStartRequest({ runId: "run_1" })).toEqual({
+    expect(parseRuntimeStartRequest({ runId: "run_1", executionSettings, language: "en" })).toEqual(
+      { ok: false, error: "missing_execution" },
+    );
+    expect(parseRuntimeStartRequest({ ...valid, createdAt: 1.5 })).toEqual({
       ok: false,
-      error: "missing_execution",
+      error: "invalid_runtime_timestamp",
     });
-    expect(
-      parseRuntimeStartRequest({
-        selection: providerLedRealtimeSelection,
-        runId: "run_1",
-        profile: "realtime-v1",
-        connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-        execution: validExecution,
-        reasoningEffort: "extreme",
-      }),
-    ).toEqual({ ok: false, error: "invalid_reasoning_effort" });
-    expect(
-      parseRuntimeStartRequest({
-        selection: providerLedRealtimeSelection,
-        runId: "run_1",
-        profile: "realtime-v1",
-        connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-        execution: validExecution,
-        createdAt: 1.5,
-      }),
-    ).toEqual({ ok: false, error: "invalid_runtime_timestamp" });
-    expect(
-      parseRuntimeStartRequest({
-        selection: providerLedRealtimeSelection,
-        runId: "run_1",
-        profile: "realtime-v1",
-        connection: { exchangeId: "exchange_1", input: { sdp: "v=0" } },
-        execution: validExecution,
-        diagnosticsContext: { surface: "   " },
-      }),
-    ).toEqual({ ok: false, error: "invalid_diagnostics_context" });
+    expect(parseRuntimeStartRequest({ ...valid, diagnosticsContext: { surface: "   " } })).toEqual({
+      ok: false,
+      error: "invalid_diagnostics_context",
+    });
   });
 });

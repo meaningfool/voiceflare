@@ -1,13 +1,18 @@
 import type { ReactNode } from "react";
+import { Option, Schema } from "effect";
 
 import { Field, FieldLabel } from "@/apps/lab/components/ui/field";
-import type { LabReasoningEffort } from "./interviewClient";
+import type { LabProviderSettings, LabSettingBounds } from "./data/providerSettings";
 import { LabSelectField } from "./LabSelectField";
 import type { LabRealtimeSettings } from "./realtimeClient/labRealtimeSettings";
 
 /**
  * What an execution shows on the Lab page beside the selected Conversation's editor: its heading,
  * its settings, and the page features today's page of that execution has.
+ *
+ * Each execution's settings panel is thin: it names its settings, their labels and steps, and
+ * reads every choice, every bound and the values it starts from in its provider's entry of
+ * Runtime's catalog (`data/providerSettings.ts`), which Runtime checks a Start against.
  */
 export type LabExecutionPanel = Readonly<{
   heading: string;
@@ -23,137 +28,182 @@ export type LabExecutionPanel = Readonly<{
   liveFacts: "settings" | "interview";
 }>;
 
-/** The Realtime panel, holding the Realtime run settings and the reasoning effort. */
-export function realtimeExecutionPanel(props: RealtimeSettingsProps): LabExecutionPanel {
+/**
+ * The page's panel with the execution's settings. Every execution shares the page's ids, so the
+ * same controls keep the same names whichever execution is selected.
+ */
+function executionPanel(settings: ReactNode): LabExecutionPanel {
   return {
     heading: "Interview",
     label: "Live Interview",
     idPrefix: "live",
-    settings: <RealtimeSettings {...props} />,
+    settings,
     savedPrompts: true,
     liveFacts: "settings",
   };
+}
+
+/** The panel while no execution's settings can be shown: none selected, or none Lab reads. */
+export function unavailableExecutionPanel(message: string | null): LabExecutionPanel {
+  return executionPanel(message === null ? null : <p role="alert">{message}</p>);
+}
+
+/** The Realtime panel, holding Realtime's settings, its reasoning effort among them. */
+export function realtimeExecutionPanel(props: RealtimeSettingsProps): LabExecutionPanel {
+  return executionPanel(<RealtimeSettings {...props} />);
 }
 
 /**
- * The Gemini Live panel, holding Gemini Live's settings: the voice and how Gemini's voice activity
- * detection ends the participant's turn. The model and its thinking are pinned, and the shared
- * language and interruption controls stay the page's. It shares the page's ids with the Realtime
- * panel, so the same controls keep the same names whichever execution is selected.
+ * The Gemini Live panel, holding Gemini Live's settings: its model, the voice and how Gemini's
+ * voice activity detection ends the participant's turn. Its thinking is pinned, and the shared
+ * language and interruption controls stay the page's.
  */
 export function geminiLiveExecutionPanel(props: GeminiLiveSettingsProps): LabExecutionPanel {
-  return {
-    heading: "Interview",
-    label: "Live Interview",
-    idPrefix: "live",
-    settings: <GeminiLiveSettings {...props} />,
-    savedPrompts: true,
-    liveFacts: "settings",
-  };
+  return executionPanel(<GeminiLiveSettings {...props} />);
 }
 
+/** The option of a select for each value, labelled by the panel's own labels where it has one. */
+function selectOptions(
+  values: readonly string[],
+  labels: Readonly<Record<string, string>> = {},
+): readonly Readonly<{ label: string; value: string }>[] {
+  return values.map((value) => ({ label: labels[value] ?? value, value }));
+}
+
+function choose(options: readonly string[], value: string): string | undefined {
+  return options.find((candidate) => candidate === value);
+}
+
+/** Whether a whole number typed as text lies within the bounds. */
+function isWholeNumberWithin(value: string, bounds: LabSettingBounds): boolean {
+  const parsed = Number(value);
+
+  return (
+    value.trim().length > 0 &&
+    Number.isInteger(parsed) &&
+    parsed >= bounds.minimum &&
+    parsed <= bounds.maximum
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gemini Live
+
 /** Gemini Live's settings, as the Start carries them (`worker/providers/geminiLive/settings.ts`). */
-type LabGeminiLiveSettings = Readonly<{
-  voice: (typeof geminiLiveVoices)[number];
-  endOfSpeechSensitivity: (typeof endOfSpeechSensitivities)[number]["value"];
-  silenceDurationMs: number;
+const LabGeminiLiveSettings = Schema.Struct({
+  model: Schema.String,
+  voice: Schema.String,
+  endOfSpeechSensitivity: Schema.String,
+  silenceDurationMs: Schema.Int,
+});
+
+type LabGeminiLiveSettings = typeof LabGeminiLiveSettings.Type;
+
+/** Gemini Live's recommended settings, every one the panel shows, and no other. */
+const decodeGeminiLiveRecommended = Schema.decodeUnknownOption(LabGeminiLiveSettings, {
+  onExcessProperty: "error",
+});
+
+/** What Gemini Live's catalog entry offers each of its settings. */
+type GeminiLiveOptions = Readonly<{
+  models: readonly string[];
+  voices: readonly string[];
+  endOfSpeechSensitivities: readonly string[];
+  silenceDurationMs: LabSettingBounds;
 }>;
 
 /** The Gemini Live panel's values. */
 export type GeminiLiveRunSettings = Readonly<{
+  options: GeminiLiveOptions;
   settings: LabGeminiLiveSettings;
   /** The silence duration as typed, which may not yet be a valid duration. */
   silenceDurationInput: string;
 }>;
 
-/** Gemini Live's defaults, which Runtime also takes for a Start that names no settings. */
-export function createGeminiLiveRunSettings(): GeminiLiveRunSettings {
-  return {
-    settings: {
-      voice: "Kore",
-      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-      silenceDurationMs: 2_000,
-    },
-    silenceDurationInput: "2000",
-  };
+/**
+ * The Gemini Live panel's values from its provider's catalog entry, starting from the settings it
+ * recommends; null when the entry does not describe the settings the panel shows.
+ */
+export function createGeminiLiveRunSettings(
+  provider: LabProviderSettings,
+): GeminiLiveRunSettings | null {
+  const silenceDurationMs = provider.bounds("silenceDurationMs");
+
+  return Option.match(decodeGeminiLiveRecommended(provider.recommended), {
+    onNone: () => null,
+    onSome: (settings) =>
+      silenceDurationMs === null
+        ? null
+        : {
+            options: {
+              models: provider.choices("model"),
+              voices: provider.choices("voice"),
+              endOfSpeechSensitivities: provider.choices("endOfSpeechSensitivity"),
+              silenceDurationMs,
+            },
+            settings,
+            silenceDurationInput: String(settings.silenceDurationMs),
+          },
+  });
 }
 
 /** One edit of a Gemini Live panel control, which `applyGeminiLiveSettingsChange` applies. */
 export type GeminiLiveSettingsChange = Readonly<{
-  setting: "voice" | "endOfSpeechSensitivity" | "silenceDurationMs";
+  setting: "model" | "voice" | "endOfSpeechSensitivity" | "silenceDurationMs";
   value: string;
 }>;
 
-const geminiLiveVoices = [
-  "Aoede",
-  "Charon",
-  "Fenrir",
-  "Kore",
-  "Leda",
-  "Orus",
-  "Puck",
-  "Zephyr",
-] as const;
+/** The panel's labels for Gemini's end-of-speech sensitivities. */
+const endOfSpeechSensitivityLabels: Readonly<Record<string, string>> = {
+  END_SENSITIVITY_LOW: "Low",
+  END_SENSITIVITY_HIGH: "High",
+};
 
-const endOfSpeechSensitivities = [
-  { label: "Low", value: "END_SENSITIVITY_LOW" },
-  { label: "High", value: "END_SENSITIVITY_HIGH" },
-] as const;
-
-const silenceDurationBoundsMs = { minimum: 300, maximum: 5_000, step: 100 } as const;
+/** The silence duration's step, in ms: the panel's own. */
+const silenceDurationStepMs = 100;
 
 /** The panel's values after one edit; a value outside a control's options changes nothing. */
 export function applyGeminiLiveSettingsChange(
   current: GeminiLiveRunSettings,
   change: GeminiLiveSettingsChange,
 ): GeminiLiveRunSettings {
+  const { options } = current;
   const withSetting = (next: Partial<LabGeminiLiveSettings>): GeminiLiveRunSettings => ({
     ...current,
     settings: { ...current.settings, ...next },
   });
 
+  const chosen = (values: readonly string[], set: (value: string) => GeminiLiveRunSettings) => {
+    const value = choose(values, change.value);
+
+    return value === undefined ? current : set(value);
+  };
+
   switch (change.setting) {
-    case "voice": {
-      const voice = choose(geminiLiveVoices, change.value);
-
-      return voice === undefined ? current : withSetting({ voice });
-    }
-
-    case "endOfSpeechSensitivity": {
-      const endOfSpeechSensitivity = choose(
-        endOfSpeechSensitivities.map(({ value }) => value),
-        change.value,
+    case "model":
+      return chosen(options.models, (model) => withSetting({ model }));
+    case "voice":
+      return chosen(options.voices, (voice) => withSetting({ voice }));
+    case "endOfSpeechSensitivity":
+      return chosen(options.endOfSpeechSensitivities, (endOfSpeechSensitivity) =>
+        withSetting({ endOfSpeechSensitivity }),
       );
-
-      return endOfSpeechSensitivity === undefined
-        ? current
-        : withSetting({ endOfSpeechSensitivity });
-    }
-
-    case "silenceDurationMs": {
-      const parsed = Number(change.value);
-
-      return isValidSilenceDurationInput(change.value)
-        ? { ...withSetting({ silenceDurationMs: parsed }), silenceDurationInput: change.value }
+    case "silenceDurationMs":
+      return isWholeNumberWithin(change.value, options.silenceDurationMs)
+        ? {
+            ...withSetting({ silenceDurationMs: Number(change.value) }),
+            silenceDurationInput: change.value,
+          }
         : { ...current, silenceDurationInput: change.value };
-    }
   }
 }
 
 /** Whether the Gemini Live panel lets a run start: its silence duration must be valid as typed. */
-export function geminiLiveSettingsReady({ silenceDurationInput }: GeminiLiveRunSettings): boolean {
-  return isValidSilenceDurationInput(silenceDurationInput);
-}
-
-function isValidSilenceDurationInput(value: string): boolean {
-  const parsed = Number(value);
-
-  return (
-    value.trim().length > 0 &&
-    Number.isInteger(parsed) &&
-    parsed >= silenceDurationBoundsMs.minimum &&
-    parsed <= silenceDurationBoundsMs.maximum
-  );
+export function geminiLiveSettingsReady({
+  options,
+  silenceDurationInput,
+}: GeminiLiveRunSettings): boolean {
+  return isWholeNumberWithin(silenceDurationInput, options.silenceDurationMs);
 }
 
 export type GeminiLiveSettingsProps = Readonly<{
@@ -164,24 +214,29 @@ export type GeminiLiveSettingsProps = Readonly<{
 }>;
 
 function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsProps) {
-  const { settings, silenceDurationInput } = values;
-  const silenceValid = isValidSilenceDurationInput(silenceDurationInput);
+  const { options, settings, silenceDurationInput } = values;
+  const silence = options.silenceDurationMs;
+  const silenceValid = isWholeNumberWithin(silenceDurationInput, silence);
 
   return (
     <>
-      <Field className="run-setting-field">
-        <FieldLabel>Model</FieldLabel>
-        <p className="run-setting-note">
-          gemini-4-live, minimal thinking; a conversation and its closing last under 10 minutes
-          together.
-        </p>
-      </Field>
+      <LabSelectField
+        disabled={disabled}
+        label="Model"
+        name="geminiModel"
+        onValueChange={(value) => onChange({ setting: "model", value })}
+        options={selectOptions(options.models)}
+        value={settings.model}
+      />
+      <p className="run-setting-note">
+        Minimal thinking; a conversation and its closing last under 10 minutes together.
+      </p>
       <LabSelectField
         disabled={disabled}
         label="Voice"
         name="geminiVoice"
         onValueChange={(value) => onChange({ setting: "voice", value })}
-        options={geminiLiveVoices.map((voice) => ({ label: voice, value: voice }))}
+        options={selectOptions(options.voices)}
         value={settings.voice}
       />
       <LabSelectField
@@ -189,7 +244,7 @@ function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsPr
         label="End-of-speech sensitivity"
         name="endOfSpeechSensitivity"
         onValueChange={(value) => onChange({ setting: "endOfSpeechSensitivity", value })}
-        options={endOfSpeechSensitivities}
+        options={selectOptions(options.endOfSpeechSensitivities, endOfSpeechSensitivityLabels)}
         value={settings.endOfSpeechSensitivity}
       />
       <Field className="run-setting-field">
@@ -200,177 +255,212 @@ function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsPr
           className="live-number-input"
           type="number"
           disabled={disabled}
-          min={silenceDurationBoundsMs.minimum}
-          max={silenceDurationBoundsMs.maximum}
-          step={silenceDurationBoundsMs.step}
+          min={silence.minimum}
+          max={silence.maximum}
+          step={silenceDurationStepMs}
           value={silenceDurationInput}
           onChange={(event) =>
             onChange({ setting: "silenceDurationMs", value: event.currentTarget.value })
           }
         />
-        {silenceValid ? null : <p role="alert">Enter a whole number from 300 to 5000.</p>}
+        {silenceValid ? null : (
+          <p role="alert">
+            Enter a whole number from {silence.minimum} to {silence.maximum}.
+          </p>
+        )}
       </Field>
     </>
   );
 }
 
+// ---------------------------------------------------------------------------------------------
+// Realtime
+
+/** Realtime's settings, as the Start carries them (`worker/providers/openaiRealtime/settings.ts`). */
+const RealtimeSettingsValues = Schema.Struct({
+  model: Schema.String,
+  reasoningEffort: Schema.String,
+  voice: Schema.String,
+  speed: Schema.Finite,
+  inputNoiseReduction: Schema.String,
+  semanticVadEagerness: Schema.String,
+  maxOutputTokens: Schema.Union([Schema.Int, Schema.Literal("inf")]),
+  truncation: Schema.String,
+});
+
+/** Realtime's recommended settings, every one the panel shows, and no other. */
+const decodeRealtimeRecommended = Schema.decodeUnknownOption(RealtimeSettingsValues, {
+  onExcessProperty: "error",
+});
+
+/** What Realtime's catalog entry offers each of its settings. */
+type RealtimeOptions = Readonly<{
+  models: readonly string[];
+  reasoningEfforts: readonly string[];
+  voices: readonly string[];
+  speed: LabSettingBounds;
+  inputNoiseReductions: readonly string[];
+  semanticVadEagernesses: readonly string[];
+  /** The bounds of a finite output limit, in tokens per reply. */
+  outputTokens: LabSettingBounds;
+  /** The finite output limit the panel falls back to: the recommended one, or the least. */
+  recommendedOutputTokens: number;
+  /** Whether the output limit may be unlimited (`inf`). */
+  unlimitedOutput: boolean;
+  truncations: readonly string[];
+}>;
+
 /** The Realtime panel's values. */
 export type RealtimeRunSettings = Readonly<{
+  options: RealtimeOptions;
   settings: LabRealtimeSettings;
-  reasoningEffort: LabReasoningEffort;
   /** The output limit as typed, which may not yet be a valid limit. */
   outputCapInput: string;
 }>;
 
-export function createRealtimeRunSettings(): RealtimeRunSettings {
-  return {
-    settings: {
-      model: "gpt-realtime-2.1",
-      voice: "marin",
-      speed: 1,
-      inputNoiseReduction: "far_field",
-      semanticVadEagerness: "low",
-      maxOutputTokens: 700,
-      truncation: "auto",
+/**
+ * The Realtime panel's values from its provider's catalog entry, starting from the settings it
+ * recommends; null when the entry does not describe the settings the panel shows.
+ */
+export function createRealtimeRunSettings(
+  provider: LabProviderSettings,
+): RealtimeRunSettings | null {
+  const speed = provider.bounds("speed");
+  const outputTokens = provider.bounds("maxOutputTokens");
+
+  return Option.match(decodeRealtimeRecommended(provider.recommended), {
+    onNone: () => null,
+    onSome: (settings) => {
+      if (speed === null || outputTokens === null) return null;
+      const recommendedOutputTokens =
+        settings.maxOutputTokens === "inf" ? outputTokens.minimum : settings.maxOutputTokens;
+
+      return {
+        options: {
+          models: provider.choices("model"),
+          reasoningEfforts: provider.choices("reasoningEffort"),
+          voices: provider.choices("voice"),
+          speed,
+          inputNoiseReductions: provider.choices("inputNoiseReduction"),
+          semanticVadEagernesses: provider.choices("semanticVadEagerness"),
+          outputTokens,
+          recommendedOutputTokens,
+          unlimitedOutput: provider.choices("maxOutputTokens").includes("inf"),
+          truncations: provider.choices("truncation"),
+        },
+        settings,
+        outputCapInput: String(recommendedOutputTokens),
+      };
     },
-    reasoningEffort: "low",
-    outputCapInput: "700",
-  };
+  });
 }
 
 /** One edit of a Realtime panel control, which `applyRealtimeSettingsChange` applies. */
 export type RealtimeSettingsChange =
-  | { setting: "model" | "voice" | "inputNoiseReduction" | "semanticVadEagerness"; value: string }
-  | { setting: "reasoningEffort"; value: string }
+  | {
+      setting:
+        | "model"
+        | "reasoningEffort"
+        | "voice"
+        | "inputNoiseReduction"
+        | "semanticVadEagerness"
+        | "truncation";
+      value: string;
+    }
   | { setting: "speed"; value: number }
   | { setting: "outputCapMode"; value: string }
-  | { setting: "outputCapInput"; value: string }
-  | { setting: "truncation"; value: string };
+  | { setting: "outputCapInput"; value: string };
 
-const reasoningEfforts = [
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-] as const satisfies readonly LabReasoningEffort[];
+/** The panel's labels for Realtime's noise reductions and truncations. */
+const noiseReductionLabels: Readonly<Record<string, string>> = {
+  off: "Off",
+  near_field: "Near field",
+  far_field: "Far field",
+};
 
-const realtimeModels = [
-  "gpt-realtime-2",
-  "gpt-realtime-2.1",
-] as const satisfies readonly LabRealtimeSettings["model"][];
+const truncationLabels: Readonly<Record<string, string>> = {
+  auto: "Auto",
+  disabled: "Disabled",
+};
 
-const voices = [
-  "alloy",
-  "ash",
-  "ballad",
-  "coral",
-  "echo",
-  "sage",
-  "shimmer",
-  "verse",
-  "marin",
-  "cedar",
-] as const satisfies readonly LabRealtimeSettings["voice"][];
-
-const noiseReductions = [
-  "off",
-  "near_field",
-  "far_field",
-] as const satisfies readonly LabRealtimeSettings["inputNoiseReduction"][];
-
-const vadEagernesses = [
-  "low",
-  "medium",
-  "high",
-] as const satisfies readonly LabRealtimeSettings["semanticVadEagerness"][];
-
-function choose<Value extends string>(options: readonly Value[], value: string): Value | undefined {
-  return options.find((candidate) => candidate === value);
-}
+/** The speaking speed's step: the panel's own. */
+const speedStep = 0.05;
 
 /** The panel's values after one edit; a value outside a control's options changes nothing. */
 export function applyRealtimeSettingsChange(
   current: RealtimeRunSettings,
   change: RealtimeSettingsChange,
 ): RealtimeRunSettings {
+  const { options } = current;
   const withSetting = (next: Partial<LabRealtimeSettings>): RealtimeRunSettings => ({
     ...current,
     settings: { ...current.settings, ...next },
   });
 
+  const chosen = (values: readonly string[], set: (value: string) => RealtimeRunSettings) => {
+    const value = choose(values, String(change.value));
+
+    return value === undefined ? current : set(value);
+  };
+
   switch (change.setting) {
-    case "model": {
-      const model = choose(realtimeModels, change.value);
-
-      return model === undefined ? current : withSetting({ model });
-    }
-
-    case "voice": {
-      const voice = choose(voices, change.value);
-
-      return voice === undefined ? current : withSetting({ voice });
-    }
-
-    case "inputNoiseReduction": {
-      const inputNoiseReduction = choose(noiseReductions, change.value);
-
-      return inputNoiseReduction === undefined ? current : withSetting({ inputNoiseReduction });
-    }
-
-    case "semanticVadEagerness": {
-      const semanticVadEagerness = choose(vadEagernesses, change.value);
-
-      return semanticVadEagerness === undefined ? current : withSetting({ semanticVadEagerness });
-    }
-
-    case "reasoningEffort": {
-      const reasoningEffort = choose(reasoningEfforts, change.value);
-
-      return reasoningEffort === undefined ? current : { ...current, reasoningEffort };
-    }
-
+    case "model":
+      return chosen(options.models, (model) => withSetting({ model }));
+    case "reasoningEffort":
+      return chosen(options.reasoningEfforts, (reasoningEffort) =>
+        withSetting({ reasoningEffort }),
+      );
+    case "voice":
+      return chosen(options.voices, (voice) => withSetting({ voice }));
+    case "inputNoiseReduction":
+      return chosen(options.inputNoiseReductions, (inputNoiseReduction) =>
+        withSetting({ inputNoiseReduction }),
+      );
+    case "semanticVadEagerness":
+      return chosen(options.semanticVadEagernesses, (semanticVadEagerness) =>
+        withSetting({ semanticVadEagerness }),
+      );
+    case "truncation":
+      return chosen(options.truncations, (truncation) => withSetting({ truncation }));
     case "speed":
-      return Number.isFinite(change.value) && change.value >= 0.25 && change.value <= 1.5
+      return Number.isFinite(change.value) &&
+        change.value >= options.speed.minimum &&
+        change.value <= options.speed.maximum
         ? withSetting({ speed: change.value })
         : current;
     case "outputCapMode": {
-      if (change.value === "inf") return withSetting({ maxOutputTokens: "inf" });
+      if (change.value === "inf")
+        return options.unlimitedOutput ? withSetting({ maxOutputTokens: "inf" }) : current;
 
       if (change.value !== "finite") return current;
-      const parsed = Number(current.outputCapInput);
 
-      return isValidOutputCap(parsed)
-        ? withSetting({ maxOutputTokens: parsed })
-        : { ...withSetting({ maxOutputTokens: 700 }), outputCapInput: "700" };
+      return isWholeNumberWithin(current.outputCapInput, options.outputTokens)
+        ? withSetting({ maxOutputTokens: Number(current.outputCapInput) })
+        : {
+            ...withSetting({ maxOutputTokens: options.recommendedOutputTokens }),
+            outputCapInput: String(options.recommendedOutputTokens),
+          };
     }
 
-    case "outputCapInput": {
-      const parsed = Number(change.value);
-
-      return isValidOutputCap(parsed)
-        ? { ...withSetting({ maxOutputTokens: parsed }), outputCapInput: change.value }
+    case "outputCapInput":
+      return isWholeNumberWithin(change.value, options.outputTokens)
+        ? {
+            ...withSetting({ maxOutputTokens: Number(change.value) }),
+            outputCapInput: change.value,
+          }
         : { ...current, outputCapInput: change.value };
-    }
-
-    case "truncation":
-      return change.value === "auto" || change.value === "disabled"
-        ? withSetting({ truncation: change.value })
-        : current;
   }
 }
 
 /** Whether the Realtime panel lets a run start: a finite output limit must be valid as typed. */
-export function realtimeSettingsReady({ settings, outputCapInput }: RealtimeRunSettings): boolean {
-  return settings.maxOutputTokens === "inf" || isValidOutputCap(Number(outputCapInput));
-}
-
-function isValidOutputCap(value: number): boolean {
-  return Number.isInteger(value) && value >= 1 && value <= 4096;
-}
-
-function isValidOutputCapInput(value: string): boolean {
-  return value.trim().length > 0 && isValidOutputCap(Number(value));
+export function realtimeSettingsReady({
+  options,
+  settings,
+  outputCapInput,
+}: RealtimeRunSettings): boolean {
+  return (
+    settings.maxOutputTokens === "inf" || isWholeNumberWithin(outputCapInput, options.outputTokens)
+  );
 }
 
 export type RealtimeSettingsProps = Readonly<{
@@ -381,7 +471,8 @@ export type RealtimeSettingsProps = Readonly<{
 }>;
 
 function RealtimeSettings({ values, outputSettingsDisabled, onChange }: RealtimeSettingsProps) {
-  const { settings, reasoningEffort, outputCapInput } = values;
+  const { options, settings, outputCapInput } = values;
+  const outputCapValid = isWholeNumberWithin(outputCapInput, options.outputTokens);
 
   return (
     <>
@@ -390,7 +481,7 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         label="Model"
         name="realtimeModel"
         onValueChange={(value) => onChange({ setting: "model", value })}
-        options={realtimeModels.map((model) => ({ label: model, value: model }))}
+        options={selectOptions(options.models)}
         value={settings.model}
       />
       <LabSelectField
@@ -398,15 +489,15 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         label="Reasoning effort"
         name="reasoningEffort"
         onValueChange={(value) => onChange({ setting: "reasoningEffort", value })}
-        options={reasoningEfforts.map((effort) => ({ label: effort, value: effort }))}
-        value={reasoningEffort}
+        options={selectOptions(options.reasoningEfforts)}
+        value={settings.reasoningEffort}
       />
       <LabSelectField
         disabled={false}
         label="Voice"
         name="voice"
         onValueChange={(value) => onChange({ setting: "voice", value })}
-        options={voices.map((voice) => ({ label: voice, value: voice }))}
+        options={selectOptions(options.voices)}
         value={settings.voice}
       />
       <Field className="run-setting-field">
@@ -416,9 +507,9 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
           id="lab-speech-speed"
           name="speed"
           type="number"
-          min="0.25"
-          max="1.5"
-          step="0.05"
+          min={options.speed.minimum}
+          max={options.speed.maximum}
+          step={speedStep}
           value={settings.speed}
           onChange={(event) =>
             onChange({ setting: "speed", value: event.currentTarget.valueAsNumber })
@@ -430,10 +521,7 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         label="Input noise reduction"
         name="inputNoiseReduction"
         onValueChange={(value) => onChange({ setting: "inputNoiseReduction", value })}
-        options={noiseReductions.map((mode) => ({
-          label: mode === "off" ? "Off" : mode === "near_field" ? "Near field" : "Far field",
-          value: mode,
-        }))}
+        options={selectOptions(options.inputNoiseReductions, noiseReductionLabels)}
         value={settings.inputNoiseReduction}
       />
       <LabSelectField
@@ -441,7 +529,7 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         label="Semantic VAD eagerness"
         name="semanticVadEagerness"
         onValueChange={(value) => onChange({ setting: "semanticVadEagerness", value })}
-        options={vadEagernesses.map((eagerness) => ({ label: eagerness, value: eagerness }))}
+        options={selectOptions(options.semanticVadEagernesses)}
         value={settings.semanticVadEagerness}
       />
       <LabSelectField
@@ -451,7 +539,7 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         onValueChange={(value) => onChange({ setting: "outputCapMode", value })}
         options={[
           { label: "Finite", value: "finite" },
-          { label: "Unlimited", value: "inf" },
+          ...(options.unlimitedOutput ? [{ label: "Unlimited", value: "inf" }] : []),
         ]}
         value={settings.maxOutputTokens === "inf" ? "inf" : "finite"}
       />
@@ -460,21 +548,24 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
           <FieldLabel htmlFor="output-token-cap">Output tokens per response</FieldLabel>
           <input
             id="output-token-cap"
-            aria-invalid={!isValidOutputCapInput(outputCapInput)}
+            aria-invalid={!outputCapValid}
             className="live-number-input"
             type="number"
             disabled={outputSettingsDisabled}
-            min={1}
-            max={4096}
+            min={options.outputTokens.minimum}
+            max={options.outputTokens.maximum}
             step={1}
             value={outputCapInput}
             onChange={(event) =>
               onChange({ setting: "outputCapInput", value: event.currentTarget.value })
             }
           />
-          {!isValidOutputCapInput(outputCapInput) ? (
-            <p role="alert">Enter a whole number from 1 to 4096.</p>
-          ) : null}
+          {outputCapValid ? null : (
+            <p role="alert">
+              Enter a whole number from {options.outputTokens.minimum} to{" "}
+              {options.outputTokens.maximum}.
+            </p>
+          )}
         </Field>
       )}
       <LabSelectField
@@ -482,10 +573,7 @@ function RealtimeSettings({ values, outputSettingsDisabled, onChange }: Realtime
         label="Conversation truncation"
         name="truncation"
         onValueChange={(value) => onChange({ setting: "truncation", value })}
-        options={[
-          { label: "Auto", value: "auto" },
-          { label: "Disabled", value: "disabled" },
-        ]}
+        options={selectOptions(options.truncations, truncationLabels)}
         value={settings.truncation}
       />
     </>

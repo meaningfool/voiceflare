@@ -67,10 +67,10 @@ export class LabStartRefused extends Error {
 
 /**
  * A `ws-media-v1` client's interview: the shared config and the selected execution's settings,
- * such as Gemini Live's, which the Start carries as they are and Runtime checks.
+ * every one, such as Gemini Live's, which the Start carries as they are and Runtime checks.
  */
 type LabWsMediaClientConfig = LabInterviewConfig & {
-  executionSettings?: Readonly<Record<string, string | number>>;
+  executionSettings: Readonly<Record<string, string | number>>;
 };
 
 export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig>;
@@ -126,9 +126,7 @@ async function startWsMediaRun(
       selection: config.selection,
       agentInput: input.agentInput,
       ...(input.promptProvenance === undefined ? {} : { promptProvenance: input.promptProvenance }),
-      ...(config.executionSettings === undefined
-        ? {}
-        : { executionSettings: { ...config.executionSettings } }),
+      executionSettings: { ...config.executionSettings },
       interruption: config.interruption,
       language: config.language,
     },

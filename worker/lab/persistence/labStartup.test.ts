@@ -20,6 +20,7 @@ import { getLabTerminalResult } from "./labTerminalResults.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { fakeRuntime } from "../../runtime/testing/fakeRuntime.ts";
+import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import {
   RuntimeRefused,
   type RequiredStopAcknowledgement,
@@ -300,6 +301,8 @@ describe("Lab authoritative startup and canonical result receipts", () => {
           profile: "realtime-v1",
           connection: { exchangeId: "initial", input: { sdp: "v=0" } },
           agentInput: labInput("Lab prompt"),
+          executionSettings: realtimeRecommendedSettings,
+          language: "en",
         }),
       }),
       env,

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import { providerLedRealtimeSelection } from "../../shared/contracts/conversationSelection.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createTestLabD1Database, type D1DatabaseCapability } from "../../shared/testing/d1.ts";
@@ -412,6 +413,8 @@ const lab: Application = {
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
       selection: providerLedRealtimeSelection,
       agentInput: createProviderLedInput("<agent instructions>"),
+      executionSettings: realtimeRecommendedSettings,
+      language: "en",
     });
 
     expect(started.status, await started.clone().text()).toBe(200);
@@ -622,6 +625,8 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
         execution: { id: "realtime", version: 1 },
       },
       agentInput: sampleFarewellInput(),
+      executionSettings: realtimeRecommendedSettings,
+      language: "en",
     });
 
     expect(started.status, await started.clone().text()).toBe(200);

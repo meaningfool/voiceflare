@@ -44,9 +44,12 @@ import type { RecordInput } from "../record/record.ts";
  * fact settles, with its output tokens (#1273); version 9 renames an output's facts, named for
  * the speaker's former name, to `agent_words` and `agent_text`; version 10 makes the Start's reply
  * a union by connection profile, `realtime-v1`'s answer or `ws-media-v1`'s formats, each naming its
- * profile. A Run stored at an earlier version no longer decodes: it ends as `runtime_failed`.
+ * profile; version 11 keeps the settings every execution now takes whole from its Start, its
+ * reasoning effort among them where it has one, and Gemini Live's model and language code, as any
+ * language tag (#108). A Run stored at an earlier version no longer decodes: it ends as
+ * `runtime_failed`.
  */
-const storedVersion = 10;
+const storedVersion = 11;
 
 /**
  * The version a stored call is written at, its own rather than `storedVersion`: a deploy that

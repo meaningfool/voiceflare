@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { Schema } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readVitestAsymmetricMatcher } from "@/test/asymmetricMatcher";
@@ -30,37 +31,12 @@ import {
 } from "./InterviewLab";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
 import type { LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
-import type {
-  CombinationAvailability,
-  ConversationCatalog,
-} from "../../../worker/shared/contracts/conversationSelection.ts";
+import type { ConversationCatalog } from "../../../worker/shared/contracts/conversationSelection.ts";
+import { geminiLiveEntry, realtimeEntry } from "../../../worker/shared/testing/catalogEntries.ts";
 
+/** Runtime's catalog as it lists Provider-led · Realtime, holding OpenAI's key. */
 const labConversationStore = {
-  list: async () => ({
-    selections: [
-      {
-        id: "provider-led-realtime",
-        version: 1,
-        name: "Provider-led · Realtime",
-        selection: {
-          conversation: { id: "provider-led", version: 1 },
-          execution: { id: "realtime", version: 1 },
-        },
-        connectionProfiles: ["realtime-v1"],
-        inputContract: "provider-led-input/v1",
-        usage: [],
-        warnings: [],
-        availability: {
-          parts: [
-            {
-              part: "model",
-              providers: [{ provider: "openai", credential: "OPENAI_API_KEY", held: true }],
-            },
-          ],
-        },
-      },
-    ],
-  }),
+  list: async () => ({ selections: [realtimeEntry({ held: true })] }),
 };
 
 const runSettingSelectNames = [
@@ -779,11 +755,11 @@ describe("Interview Lab status projection", () => {
       runtimeConfig: {
         instructions: "Short-form prompt",
         maxDurationMs: 8 * 60 * 1000,
-        reasoningEffort: "high",
         interruption: "allowed",
         language: "fr",
         realtimeSettings: {
           model: "gpt-realtime-2.1",
+          reasoningEffort: "high",
           voice: "cedar",
           speed: 1.25,
           inputNoiseReduction: "near_field",
@@ -1111,41 +1087,20 @@ describe("Interview Lab status projection", () => {
 });
 
 describe("Interview Lab editors and execution panels", () => {
-  /**
-   * Runtime's account of one part: each provider's key, and whether Runtime holds it, which it
-   * does for the providers named in `held`.
-   */
-  const part = (
-    name: string,
-    providers: readonly (readonly [provider: string, credential: string])[],
-    held: readonly string[],
+  /** A Conversation's Realtime entry, as Runtime lists it holding OpenAI's key, or not. */
+  const catalogEntry = (
+    conversation: string,
+    inputContract = `${conversation}-input/v1`,
+    held = true,
   ) => ({
-    part: name,
-    providers: providers.map(([provider, credential]) => ({
-      provider,
-      credential,
-      held: held.includes(provider),
-    })),
-  });
-
-  const realtimeHolding = (held: boolean): CombinationAvailability => ({
-    parts: [part("model", [["openai", "OPENAI_API_KEY"]], held ? ["openai"] : [])],
-  });
-
-  /** A Conversation's Realtime entry, as Runtime lists it holding OpenAI's key. */
-  const catalogEntry = (conversation: string, inputContract = `${conversation}-input/v1`) => ({
+    ...realtimeEntry({ held }),
     id: `${conversation}-realtime`,
-    version: 1,
     name: `${conversation} · realtime`,
     selection: {
       conversation: { id: conversation, version: 1 },
       execution: { id: "realtime", version: 1 },
     },
-    connectionProfiles: ["realtime-v1"],
     inputContract,
-    usage: [],
-    warnings: [],
-    availability: realtimeHolding(true),
   });
 
   const providerLed = catalogEntry("provider-led");
@@ -1154,20 +1109,7 @@ describe("Interview Lab editors and execution panels", () => {
   const combinations = [providerLed];
 
   /** Provider-led on Gemini Live, as Runtime lists it holding Google's key. */
-  const geminiLive = {
-    id: "provider-led-gemini-live",
-    version: 1,
-    name: "Provider-led · Gemini Live",
-    selection: {
-      conversation: { id: "provider-led", version: 1 },
-      execution: { id: "gemini-live", version: 1 },
-    },
-    connectionProfiles: ["ws-media-v1"],
-    inputContract: "provider-led-input/v1",
-    usage: [],
-    warnings: [],
-    availability: { parts: [part("model", [["google", "GEMINI_API_KEY"]], ["google"])] },
-  };
+  const geminiLive = geminiLiveEntry({ held: true });
 
   async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = createPageRoot();
@@ -1223,54 +1165,73 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
   });
 
-  it("disables the entries Runtime reports it cannot start and starts only one it can", async () => {
-    const page = await mountCombinations([
-      { ...providerLed, availability: realtimeHolding(false) },
-      other,
-      // A part a second provider could also serve, as the catalog's contract allows.
-      {
-        ...other,
-        id: "other-second",
-        name: "other · second",
-        availability: {
-          parts: [
-            part(
-              "model",
-              [
-                ["openai", "OPENAI_API_KEY"],
-                ["second", "SECOND_API_KEY"],
-              ],
-              [],
-            ),
-          ],
-        },
-      },
-    ]);
+  it("offers every entry, one Runtime cannot start included, to see its settings and the keys each of its parts lacks, and starts only one it can", async () => {
+    const unavailable = catalogEntry("provider-led", "provider-led-input/v1", false);
+    // A part a second provider could also serve, as the catalog's contract allows.
+    const [model] = unavailable.parts;
 
-    // Each disabled entry names the keys that would make it available, a part's alternatives
-    // together: any one of them serves the part.
+    if (model === undefined) throw new Error("Realtime's entry has its model");
+    const [openai] = model.providers;
+
+    if (openai === undefined) throw new Error("Realtime's model has its provider");
+    const second = {
+      ...other,
+      id: "other-second",
+      name: "other · second",
+      parts: [
+        {
+          part: "model",
+          providers: [openai, { ...openai, provider: "second", credential: "SECOND_API_KEY" }],
+        },
+      ],
+    };
+
+    const page = await mountCombinations([unavailable, other, second]);
+
+    // Each entry Runtime cannot start names the keys that would make it available, a part's
+    // alternatives together, any one of which serves the part; none is disabled.
     expect(await page.offered()).toEqual([
       {
         value: "provider-led-realtime",
         label: "provider-led · realtime (missing OPENAI_API_KEY)",
-        disabled: true,
+        disabled: false,
       },
       { value: "other-realtime", label: "other · realtime", disabled: false },
       {
         value: "other-second",
         label: "other · second (missing OPENAI_API_KEY or SECOND_API_KEY)",
-        disabled: true,
+        disabled: false,
       },
     ]);
 
-    // One hint names each group of keys a disabled entry lacks, once, and says how to add them.
-    expect(
-      requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement).textContent,
-    ).toBe(`Missing keys: OPENAI_API_KEY; OPENAI_API_KEY or SECOND_API_KEY. ${addMissingKeys}`);
-    // The first entry it can start is selected, and choosing one it cannot start changes nothing.
+    // The first entry it can start is selected, with no key missing.
     expect(settingShown(page.root, "conversationSelection")).toBe("other · realtime");
+    expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
+    expect(page.startButton().disabled).toBe(false);
+
+    // One Runtime cannot start shows its settings, and the keys each part lacks, and only its
+    // Start is disabled.
     await page.choose("provider-led-realtime");
-    expect(settingShown(page.root, "conversationSelection")).toBe("other · realtime");
+    expect(settingShown(page.root, "conversationSelection")).toBe(
+      "provider-led · realtime (missing OPENAI_API_KEY)",
+    );
+    expect(page.settingNames()).toContain("realtimeModel");
+    expect(settingTrigger(page.root, "realtimeModel").disabled).toBe(false);
+    expect(page.startButton().disabled).toBe(true);
+    const missingKeys = () =>
+      requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement);
+    const missingParts = () =>
+      [...missingKeys().querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
+        (part) => part.textContent,
+      );
+    expect(missingParts()).toEqual(["model: OPENAI_API_KEY"]);
+    expect(missingKeys().textContent).toContain(addMissingKeys);
+
+    await page.choose("other-second");
+    expect(missingParts()).toEqual(["model: OPENAI_API_KEY or SECOND_API_KEY"]);
+    expect(page.startButton().disabled).toBe(true);
+
+    await page.choose("other-realtime");
     await page.start();
     expect(page.realtime.startRequests.map(({ runtimeConfig }) => runtimeConfig.selection)).toEqual(
       [other.selection],
@@ -1279,10 +1240,20 @@ describe("Interview Lab editors and execution panels", () => {
 
   it("offers no Start when Runtime can start none of the entries", async () => {
     const page = await mountCombinations([
-      { ...providerLed, availability: realtimeHolding(false) },
+      catalogEntry("provider-led", "provider-led-input/v1", false),
     ]);
 
     expect(page.startButton().disabled).toBe(true);
+  });
+
+  it("starts an entry on stand-ins whatever keys Runtime holds, and names none missing", async () => {
+    const page = await mountCombinations([
+      { ...catalogEntry("provider-led", "provider-led-input/v1", false), standIns: true },
+    ]);
+
+    expect(page.startButton().disabled).toBe(false);
+    expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
+    expect((await page.offered()).map(({ label }) => label)).toEqual(["provider-led · realtime"]);
   });
 
   it("edits the provider-led setup: its instructions, finish description and maximum closing duration, checked by its builder", async () => {
@@ -1388,17 +1359,145 @@ describe("Interview Lab editors and execution panels", () => {
     await page.fill("#output-token-cap", "512");
     await page.start();
     const config = page.realtime.startRequests[0]?.runtimeConfig;
+    // Not allowed and English unless the run chooses otherwise, and every one of Realtime's
+    // settings, at the values Runtime's catalog recommends unless the panel changed them.
     expect(config).toMatchObject({
-      reasoningEffort: "low",
-      // Not allowed, English and low eagerness unless the run chooses otherwise.
       interruption: "not_allowed",
       language: "en",
       realtimeSettings: {
         model: "gpt-realtime-2.1",
+        reasoningEffort: "low",
+        voice: "marin",
+        speed: 1,
+        inputNoiseReduction: "far_field",
         semanticVadEagerness: "low",
         maxOutputTokens: 512,
+        truncation: "auto",
       },
     });
+    expect(config).not.toHaveProperty("reasoningEffort");
+  });
+
+  it("reads each of Realtime's choices, bounds and starting values from Runtime's catalog, its reasoning effort's `none` included", async () => {
+    const page = await mountCombinations();
+
+    expect((await settingOptions(page.root, "reasoningEffort")).map(({ value }) => value)).toEqual([
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    await chooseSetting(page.root, "reasoningEffort", "none");
+    await page.start();
+    expect(page.realtime.startRequests[0]?.runtimeConfig.realtimeSettings).toMatchObject({
+      reasoningEffort: "none",
+    });
+  });
+
+  it("offers what the catalog offers, starting from what it recommends, and holds an output limit to its bounds", async () => {
+    // An entry whose provider offers fewer voices, a narrower output limit and no unlimited one,
+    // and recommends other values: the panel follows it, whatever Lab offered before.
+    const { schema: realtimeSchema } = providerLed.executionSettings;
+    const properties = Schema.decodeUnknownSync(
+      Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Json) }),
+    )(realtimeSchema).properties;
+    const settingsSchema = {
+      ...realtimeSchema,
+      properties: {
+        ...properties,
+        voice: { type: "string", enum: ["cedar", "marin"] },
+        maxOutputTokens: { type: "integer", minimum: 16, maximum: 2048 },
+      },
+    };
+    const recommended = {
+      ...providerLed.executionSettings.recommended,
+      voice: "cedar",
+      reasoningEffort: "medium",
+      maxOutputTokens: 1024,
+    };
+    const narrowed = {
+      ...providerLed,
+      parts: providerLed.parts.map((part) => ({
+        ...part,
+        providers: part.providers.map((provider) => ({ ...provider, settingsSchema, recommended })),
+      })),
+    };
+    const page = await mountCombinations([narrowed]);
+
+    expect((await settingOptions(page.root, "voice")).map(({ value }) => value)).toEqual([
+      "cedar",
+      "marin",
+    ]);
+    expect((await settingOptions(page.root, "outputCapMode")).map(({ value }) => value)).toEqual([
+      "finite",
+    ]);
+    expect(settingShown(page.root, "voice")).toBe("cedar");
+    expect(settingShown(page.root, "reasoningEffort")).toBe("medium");
+    expect(textField(page.root, "#output-token-cap").value).toBe("1024");
+
+    await page.fill("#output-token-cap", "4096");
+    expect(page.startButton().disabled).toBe(true);
+    expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Enter a whole number from 16 to 2048.",
+    );
+    await page.fill("#output-token-cap", "2048");
+    await page.start();
+    expect(page.realtime.startRequests[0]?.runtimeConfig.realtimeSettings).toMatchObject({
+      voice: "cedar",
+      reasoningEffort: "medium",
+      maxOutputTokens: 2048,
+    });
+  });
+
+  it("offers the languages the selected entry's providers support, and keeps the one chosen while they support it", async () => {
+    const frenchOnly = {
+      ...geminiLive,
+      parts: geminiLive.parts.map((part) => ({
+        ...part,
+        providers: part.providers.map((provider) => ({
+          ...provider,
+          languages: { supported: ["fr"] },
+        })),
+      })),
+    };
+    const page = await mountCombinations([providerLed, frenchOnly]);
+
+    expect(await settingOptions(page.root, "language")).toEqual([
+      { value: "en", label: "English", disabled: false },
+      { value: "fr", label: "French", disabled: false },
+    ]);
+    expect(settingShown(page.root, "language")).toBe("English");
+
+    // An entry that supports French alone takes French; back on one that supports both, French
+    // stays chosen.
+    await page.choose("provider-led-gemini-live");
+    expect(await settingOptions(page.root, "language")).toEqual([
+      { value: "fr", label: "French", disabled: false },
+    ]);
+    expect(settingShown(page.root, "language")).toBe("French");
+    await page.choose("provider-led-realtime");
+    expect(settingShown(page.root, "language")).toBe("French");
+    await page.start();
+    expect(page.realtime.startRequests[0]?.runtimeConfig.language).toBe("fr");
+  });
+
+  it("starts nothing on an entry whose settings Lab cannot read from the catalog, and says so", async () => {
+    const unreadable = {
+      ...providerLed,
+      parts: providerLed.parts.map((part) => ({
+        ...part,
+        providers: part.providers.map((provider) => ({ ...provider, recommended: {} })),
+      })),
+    };
+    const page = await mountCombinations([unreadable]);
+
+    expect(page.settingNames()).not.toContain("realtimeModel");
+    expect(page.startButton().disabled).toBe(true);
+    expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Lab cannot read provider-led · realtime's settings from Runtime's catalog. Refresh to retry.",
+    );
   });
 
   it("shows the Gemini Live panel in place of Realtime's when Gemini Live is selected, and starts each run with its settings as they are at Start", async () => {
@@ -1411,22 +1510,25 @@ describe("Interview Lab editors and execution panels", () => {
       "maxDurationMs",
       "interruption",
       "language",
+      "geminiModel",
       "geminiVoice",
       "endOfSpeechSensitivity",
     ]);
+    expect(settingShown(page.root, "geminiModel")).toBe("gemini-4-live");
     expect(page.root.querySelector("#output-token-cap")).toBeNull();
     expect(settingShown(page.root, "geminiVoice")).toBe("Kore");
     expect(settingShown(page.root, "endOfSpeechSensitivity")).toBe("Low");
     const silence = () => textField(page.root, "#gemini-silence-duration");
     expect(silence().value).toBe("2000");
 
-    // Untouched, the panel starts with Gemini Live's defaults.
+    // Untouched, the panel starts with every setting the catalog recommends, its model included.
     await page.start();
     expect(page.wsMedia.startRequests[0]?.runtimeConfig).toMatchObject({
       selection: geminiLive.selection,
       interruption: "not_allowed",
       language: "en",
       executionSettings: {
+        model: "gemini-4-live",
         voice: "Kore",
         endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
         silenceDurationMs: 2_000,
@@ -1465,6 +1567,7 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.wsMedia.startRequests[1]?.runtimeConfig).toMatchObject({
       interruption: "allowed",
       executionSettings: {
+        model: "gemini-4-live",
         voice: "Puck",
         endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
         silenceDurationMs: 1_200,

@@ -225,6 +225,9 @@ export async function prepareRun(
   if (options.leak === true) await session.context.addInitScript({ content: leakScript });
   await page.goto(origins().lab);
   await choose(page, "conversationSelection", plan.conversation);
+  // The recorded answers are English: the Start names its language, as every Start does, and its
+  // execution settings are those the execution's panel starts from, Runtime's recommended ones.
+  await choose(page, "language", "en");
 
   if (plan.interruption !== undefined) await choose(page, "interruption", plan.interruption);
 

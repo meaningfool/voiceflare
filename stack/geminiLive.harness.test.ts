@@ -38,18 +38,25 @@ const finishMarker = "[stand-in:finish]";
 
 const farewell = "Thank you, goodbye.";
 
-/** Gemini Live's settings, as Lab's panel sends them, none at its default. */
+/** Gemini Live's settings, as Lab's panel sends them, every one, none at its recommended value. */
 const chosenSettings = {
+  model: "gemini-4-live",
   voice: "Puck",
   endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
   silenceDurationMs: 1_200,
 };
 
-/** A `ws-media-v1` Start through Lab, as the page sends it. */
+/**
+ * A `ws-media-v1` Start through Lab, as the page sends it, in French, its tag as an application
+ * may write it: Gemini Live matches it whatever its case.
+ */
 const startGeminiRun = (
   lab: string,
   durationMs = 60_000,
-  executionSettings: object = chosenSettings,
+  choices: Readonly<{ executionSettings?: object; language?: string }> = {
+    executionSettings: chosenSettings,
+    language: "FR",
+  },
 ) =>
   Effect.gen(function* () {
     const attemptId = crypto.randomUUID();
@@ -69,7 +76,7 @@ const startGeminiRun = (
         durationMs,
         farewell,
       },
-      executionSettings,
+      ...choices,
     });
 
     return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };
@@ -92,12 +99,13 @@ const Diagnostics = Schema.Struct({
   records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
 });
 
-/** What Runtime records of the session Gemini opened: its model, voice and turn handling. */
+/** What Runtime records of the session Gemini opened: its model, voice, turns and language. */
 const SessionOpened = Schema.Struct({
   model: Schema.String,
   voiceName: Schema.String,
   endOfSpeechSensitivity: Schema.String,
   silenceDurationMs: Schema.Number,
+  languageCode: Schema.String,
 });
 
 /** The session Gemini opened for the Run, once Runtime recorded it. */
@@ -189,6 +197,7 @@ test(
       voiceName: "Puck",
       endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
       silenceDurationMs: 1_200,
+      languageCode: "fr-FR",
     });
     expect(stored?.executionModel).toBe("gemini-4-live");
     expect(stored).not.toHaveProperty("maxOutputTokens");
@@ -197,20 +206,29 @@ test(
 );
 
 test(
-  "a Gemini Live Start with settings Gemini Live does not take is refused before any Run, with Runtime's code",
+  "a Gemini Live Start with settings Gemini Live does not take, or without each of them, or in a language it does not support, is refused before any Run, with Runtime's code",
   Effect.gen(function* () {
     const { lab } = yield* urls;
+    const { model: _model, ...withoutModel } = chosenSettings;
 
-    for (const executionSettings of [
-      { ...chosenSettings, model: "gemini-4-live" },
-      { ...chosenSettings, silenceDurationMs: 6_000 },
-    ]) {
-      const { started } = yield* startGeminiRun(lab, 60_000, executionSettings);
+    for (const [choices, error] of [
+      [
+        { executionSettings: { ...chosenSettings, thinkingLevel: "HIGH" } },
+        "invalid_execution_settings",
+      ],
+      [
+        { executionSettings: { ...chosenSettings, silenceDurationMs: 6_000 } },
+        "invalid_execution_settings",
+      ],
+      [{ executionSettings: withoutModel }, "invalid_execution_settings"],
+      [{}, "invalid_execution_settings"],
+      [{ executionSettings: chosenSettings, language: "de" }, "unsupported_language:de"],
+      [{ executionSettings: chosenSettings, language: "english" }, "invalid_language"],
+    ] as const) {
+      const { started } = yield* startGeminiRun(lab, 60_000, { language: "en", ...choices });
 
       expect(started.status).toBe(400);
-      expect(yield* jsonBody(Refusal)(started.body)).toEqual({
-        error: "invalid_execution_settings",
-      });
+      expect(yield* jsonBody(Refusal)(started.body)).toEqual({ error });
     }
   }),
   30_000,

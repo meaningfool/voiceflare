@@ -303,6 +303,37 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
 
 ### Slice 1 (`#108`): Unified explicit `executionSettings`, uniform per-provider catalog discovery, `reasoningEffort` move, and BCP 47 language across Realtime and Gemini Live
 
+Built in [#108](https://github.com/meaningfool/voiceflare/issues/108). Decisions taken while
+building it:
+
+- A catalog entry lists its execution's `parts` at its top level, always, each provider with its
+  credential, whether Runtime holds it (`held`), its `settingsSchema`, its `recommended` settings
+  and its `languages`, and says apart whether the combination runs on stand-ins (`standIns`), in
+  place of the former `availability`, which stand-ins emptied. A combination can start on
+  stand-ins, or when each part has a provider whose credential Runtime holds.
+- `settingsSchema` and `executionSettings.schema` are generated once from the Effect Schema the
+  execution decodes a Start's settings with (`worker/runtime-core/host/executionSettings.ts`),
+  which also checks that they describe a strict object with every field required, its references'
+  definitions under `$defs` when it has any.
+- `checkConversationInput` takes the Start's `executionSettings` and `language` and refuses a check
+  without them as Start does (`invalid_execution_settings`, `invalid_language`). Lab parses the
+  page's Start first, then asks for the check with the parsed settings and language, and fills in
+  neither, so a Start without them is refused before Runtime is asked.
+- An execution's refusal of a Start's settings, language or voice names the Run and its exchange,
+  as every refusal of a Start Runtime could read does; a refusal of the Start's own syntax names
+  neither.
+- `run.started` moves to diagnostic version 3, as the diagnostic catalog's rule requires of a
+  changed payload: `requested` names no reasoning effort, and always names the language and the
+  settings.
+- `HostRun.start()` runs a Start on the execution its selection names, whose part checks the
+  execution before the profile: it refuses another execution's profile with
+  `connection_profile_unavailable`, and a Start naming an execution Runtime does not declare runs
+  on the first declared one, which refuses it with `conversation_selection_unavailable`.
+- Lab picks an entry's panel and client by its execution's id, no longer by its connection
+  profile, which Cascade will share with Gemini Live. An entry whose settings Lab cannot read says
+  so and cannot start. The Language list offers the tags
+  every provider that declares languages supports, named in English.
+
 - **Depends on:** `#91` (`#97`, `#98`, `#99`, `#100`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (uniform per-provider catalog
   contract, strict explicit `executionSettings`, `reasoningEffort` move, required BCP 47 `language`,

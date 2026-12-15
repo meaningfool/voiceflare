@@ -1,14 +1,18 @@
 /**
- * Gemini Live's execution settings, which a start request carries as opaque data: Lab's Gemini Live
- * settings. Each one is optional, and one the request leaves out takes Gemini Live's default; a
- * request with none takes them all. Gemini Live refuses any other value before provider work; its
- * decoder refuses any other field. The model and its thinking level stay pinned (`wire.ts`).
+ * Gemini Live's execution settings, which a start request carries as opaque data: every one of
+ * them, Lab's Gemini Live panel's or an application's. Gemini Live refuses a Start that leaves one
+ * out, names a value it does not take or a field it does not declare, before provider work. Its
+ * model is one, `gemini-4-live`, whose thinking stays pinned (`wire.ts`). Runtime's catalog
+ * publishes the settings as their strict JSON Schema, with the settings Gemini Live recommends to
+ * start from and the languages it supports.
  *
  * Piece: providers/geminiLive
  * Implements: none
  * I/O: none
  */
 import { Option, Schema } from "effect";
+import type { ProviderLanguages } from "../../shared/contracts/languages.ts";
+import { geminiLiveModelName } from "./wire.ts";
 
 /** Gemini Live's prebuilt voices a Run may speak with. */
 const geminiLiveVoices = Object.freeze([
@@ -31,54 +35,56 @@ const geminiLiveEndOfSpeechSensitivities = Object.freeze([
 /** The silence, in ms, that ends the participant's turn: its bounds. */
 const geminiLiveSilenceDurationBoundsMs = Object.freeze({ minimum: 300, maximum: 5_000 });
 
-const settingsFields = {
+export const geminiLiveExecutionSettingsSchema = Schema.Struct({
+  model: Schema.Literal(geminiLiveModelName),
   voice: Schema.Literals(geminiLiveVoices),
   endOfSpeechSensitivity: Schema.Literals(geminiLiveEndOfSpeechSensitivities),
   silenceDurationMs: Schema.Int.check(Schema.isBetween(geminiLiveSilenceDurationBoundsMs)),
-};
-
-/** The settings as a Run uses them, every one resolved. */
-const GeminiLiveExecutionSettings = Schema.Struct(settingsFields);
-
-export type GeminiLiveExecutionSettings = typeof GeminiLiveExecutionSettings.Type;
-
-/** The settings a start request may name, each optional. */
-const RequestedSettings = Schema.Struct({
-  voice: Schema.optionalKey(settingsFields.voice),
-  endOfSpeechSensitivity: Schema.optionalKey(settingsFields.endOfSpeechSensitivity),
-  silenceDurationMs: Schema.optionalKey(settingsFields.silenceDurationMs),
 });
 
+export type GeminiLiveExecutionSettings = typeof geminiLiveExecutionSettingsSchema.Type;
+
 /**
- * Gemini Live's defaults: the voice Kore, and voice activity detection with low end-of-speech
- * sensitivity and 2 s of silence, so that a 1.5 s hesitation does not end a turn, as the live
- * voice suite checks.
+ * The settings Gemini Live recommends to start from: the voice Kore, and voice activity detection
+ * with low end-of-speech sensitivity and 2 s of silence, so that a 1.5 s hesitation does not end a
+ * turn, as the live voice suite checks.
  */
-const defaultGeminiLiveExecutionSettings: GeminiLiveExecutionSettings = Object.freeze({
+export const geminiLiveRecommendedSettings: GeminiLiveExecutionSettings = Object.freeze({
+  model: geminiLiveModelName,
   voice: "Kore",
   endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
   silenceDurationMs: 2_000,
 });
 
 /**
- * A start request's settings arrive as JSON, and are read from their JSON text: inherited fields
- * are not settings, and any field Gemini Live does not declare is refused.
+ * The languages Gemini Live speaks and hears: English and French, which it names `en-US` and
+ * `fr-FR` (`geminiLiveLanguageCodes`). Every voice speaks both.
  */
-const decodeRequested = Schema.decodeUnknownOption(Schema.fromJsonString(RequestedSettings), {
-  onExcessProperty: "error",
+export const geminiLiveLanguages: ProviderLanguages = Object.freeze({
+  supported: Object.freeze(["en", "fr"]),
+});
+
+/** Gemini's language code for each language Gemini Live supports. */
+export const geminiLiveLanguageCodes: Readonly<Record<string, string>> = Object.freeze({
+  en: "en-US",
+  fr: "fr-FR",
 });
 
 /**
- * The settings a Run uses: the request's, each it leaves out at its default, or `null` when the
- * request names a field Gemini Live does not have or a value it does not take.
+ * A start request's settings arrive as JSON, and are read from their JSON text: inherited fields
+ * are not settings, and any field Gemini Live does not declare is refused.
  */
-export function resolveGeminiLiveExecutionSettings(
-  requested: Schema.Json | undefined,
-): GeminiLiveExecutionSettings | null {
-  if (requested === undefined) return defaultGeminiLiveExecutionSettings;
+const decodeRequested = Schema.decodeUnknownOption(
+  Schema.fromJsonString(geminiLiveExecutionSettingsSchema),
+  { onExcessProperty: "error" },
+);
 
-  return Option.match(decodeRequested(JSON.stringify(requested)), {
-    onNone: () => null,
-    onSome: (named) => ({ ...defaultGeminiLiveExecutionSettings, ...named }),
-  });
+/**
+ * The settings a Run uses: the request's, or `null` when it leaves one out, names a field Gemini
+ * Live does not have or a value it does not take.
+ */
+export function decodeGeminiLiveExecutionSettings(
+  requested: Schema.Json,
+): GeminiLiveExecutionSettings | null {
+  return Option.getOrNull(decodeRequested(JSON.stringify(requested)));
 }
