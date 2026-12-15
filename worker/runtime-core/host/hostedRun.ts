@@ -1362,10 +1362,9 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           },
           contract,
           requested: {
-            reasoningEffort: request.reasoningEffort ?? null,
             interruption: request.interruption ?? null,
-            language: request.language ?? null,
-            executionSettings: request.executionSettings ?? null,
+            language: request.language,
+            executionSettings: request.executionSettings,
           },
           limits: {
             timeLimitMs: started.run.stored.lifecycle.limits.timeLimitMs,

@@ -4,9 +4,12 @@ import {
 } from "./content/presets";
 import {
   canStartLabConversation,
+  labLanguages,
+  labPartProvider,
   type LabConversationOption,
   type LabConversationStore,
 } from "./data/conversationCatalog";
+import { readProviderSettings, type LabProviderSettings } from "./data/providerSettings";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -43,6 +46,7 @@ import {
   geminiLiveSettingsReady,
   realtimeExecutionPanel,
   realtimeSettingsReady,
+  unavailableExecutionPanel,
   type GeminiLiveRunSettings,
   type GeminiLiveSettingsChange,
   type LabExecutionPanel,
@@ -51,7 +55,6 @@ import {
 } from "./executionPanels";
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
 import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
-import { wsMediaConnectionProfile } from "../../../worker/shared/contracts/runtimeConnection.ts";
 import { LabStartRefused, type LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
@@ -78,12 +81,12 @@ type AppState = {
   selectedMaxDurationMs: number;
   /** Whether the next run lets the participant interrupt the interviewer. */
   selectedInterruption: LabInterruption;
-  /** The participant's language for the next run. */
+  /** The participant's language for the next run: one the selected entry's providers support. */
   selectedLanguage: LabLanguage;
-  /** The Realtime panel's values. */
-  realtime: RealtimeRunSettings;
-  /** The Gemini Live panel's values. */
-  geminiLive: GeminiLiveRunSettings;
+  /** The Realtime panel's values, from Realtime's entry in Runtime's catalog once it is read. */
+  realtime: RealtimeRunSettings | null;
+  /** The Gemini Live panel's values, from Gemini Live's entry once the catalog is read. */
+  geminiLive: GeminiLiveRunSettings | null;
   livePrompt: LiveInterviewPromptState;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
@@ -131,11 +134,62 @@ const labInterruptionOptions = [
   { label: "Allowed", value: "allowed" },
 ] as const satisfies readonly Readonly<{ label: string; value: LabInterruption }>[];
 
-/** The participant's language for the run; English is Runtime's default. */
-const labLanguageOptions = [
-  { label: "English", value: "en" },
-  { label: "French", value: "fr" },
-] as const satisfies readonly Readonly<{ label: string; value: LabLanguage }>[];
+/** The language the page selects first, when the selected entry supports it. */
+const preferredLabLanguage = "en";
+
+/** How the page names a language tag: its English name, such as `French` for `fr`. */
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+
+function languageLabel(tag: string): string {
+  try {
+    return languageNames.of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
+/** The languages the page offers for an entry, as its providers support them. */
+function labLanguageOptions(
+  option: LabConversationOption | undefined,
+): readonly Readonly<{ label: string; value: LabLanguage }>[] {
+  return option === undefined
+    ? []
+    : labLanguages(option).map((tag) => ({ label: languageLabel(tag), value: tag }));
+}
+
+/**
+ * The language for an entry: the one chosen, while the entry supports it; else English, or the
+ * first it supports.
+ */
+function languageFor(option: LabConversationOption | undefined, chosen: LabLanguage): LabLanguage {
+  const supported = labLanguageOptions(option).map(({ value }) => value);
+
+  if (supported.includes(chosen)) return chosen;
+
+  return supported.includes(preferredLabLanguage) ? preferredLabLanguage : (supported[0] ?? chosen);
+}
+
+/**
+ * The settings of an execution's model, as the first entry of that execution in the catalog
+ * declares them, or none.
+ */
+function modelSettings(
+  options: readonly LabConversationOption[],
+  executionId: string,
+): LabProviderSettings | null {
+  const entry = options.find(({ selection }) => selection.execution.id === executionId);
+  const provider = entry === undefined ? undefined : labPartProvider(entry, "model");
+
+  return provider === undefined ? null : readProviderSettings(provider);
+}
+
+/** The panel values an execution's catalog entry gives, or none when it cannot be read. */
+function panelValues<Values>(
+  settings: LabProviderSettings | null,
+  create: (settings: LabProviderSettings) => Values | null,
+): Values | null {
+  return settings === null ? null : create(settings);
+}
 
 function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = []): AppState {
   const selectedPrompt = livePromptOptions[0] ?? null;
@@ -153,9 +207,9 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedPromptId: selectedPrompt?.id ?? null,
     selectedMaxDurationMs: defaultLabMaxDurationMs,
     selectedInterruption: "not_allowed",
-    selectedLanguage: "en",
-    realtime: createRealtimeRunSettings(),
-    geminiLive: createGeminiLiveRunSettings(),
+    selectedLanguage: preferredLabLanguage,
+    realtime: null,
+    geminiLive: null,
     livePrompt: createLivePromptState(selectedPrompt),
     conversationOptions: [],
     selectedConversationId: null,
@@ -461,7 +515,7 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
             interruptionOptions: labInterruptionOptions,
             selectedInterruption: state.selectedInterruption,
             onInterruptionChange: selectInterruption,
-            languageOptions: labLanguageOptions,
+            languageOptions: labLanguageOptions(selectedOption()),
             selectedLanguage: state.selectedLanguage,
             onLanguageChange: selectLanguage,
             onStartInterview() {
@@ -541,11 +595,16 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       const options = catalog.selections.filter(
         (entry) => findLabConversationEditor(entry) !== undefined,
       );
+      // The first entry Runtime can start; the first entry when it can start none.
+      const selected = options.find(canStartLabConversation) ?? options[0];
 
       setState({
         conversationOptions: options,
-        // The first entry Runtime can start; the first entry when it can start none.
-        selectedConversationId: (options.find(canStartLabConversation) ?? options[0])?.id ?? null,
+        selectedConversationId: selected?.id ?? null,
+        selectedLanguage: languageFor(selected, state.selectedLanguage),
+        // Each panel starts from the settings its execution's entry recommends.
+        realtime: panelValues(modelSettings(options, "realtime"), createRealtimeRunSettings),
+        geminiLive: panelValues(modelSettings(options, "gemini-live"), createGeminiLiveRunSettings),
         conversationError:
           options.length === 0 ? "No supported conversation selections are available." : null,
       });
@@ -631,17 +690,19 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
   }
 
   function selectLanguage(value: string): void {
-    const choice = labLanguageOptions.find((option) => option.value === value);
+    const choice = labLanguageOptions(selectedOption()).find((option) => option.value === value);
 
     if (choice !== undefined) setState({ selectedLanguage: choice.value });
   }
 
   function changeRealtimeSettings(change: RealtimeSettingsChange): void {
-    setState({ realtime: applyRealtimeSettingsChange(state.realtime, change) });
+    if (state.realtime !== null)
+      setState({ realtime: applyRealtimeSettingsChange(state.realtime, change) });
   }
 
   function changeGeminiLiveSettings(change: GeminiLiveSettingsChange): void {
-    setState({ geminiLive: applyGeminiLiveSettingsChange(state.geminiLive, change) });
+    if (state.geminiLive !== null)
+      setState({ geminiLive: applyGeminiLiveSettingsChange(state.geminiLive, change) });
   }
 
   function selectedOption(): LabConversationOption | undefined {
@@ -678,49 +739,80 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     );
   }
 
+  /**
+   * The selected entry's execution, by its id: its panel, from its catalog entry, and the client of
+   * its connection profile, Realtime's `realtime-v1` or Gemini Live's `ws-media-v1`. An entry whose
+   * settings Lab cannot read, or none selected, starts nothing.
+   */
   function selectedExecution(): LabSelectedExecution {
-    if (selectedOption()?.connectionProfiles?.includes(wsMediaConnectionProfile) === true) {
-      const wsClient = dependencies.labWsMediaClient ?? null;
-      const executionSettings = { ...state.geminiLive.settings };
+    const option = selectedOption();
+    const unreadable = (name: string): LabSelectedExecution => ({
+      panel: unavailableExecutionPanel(
+        `Lab cannot read ${name}'s settings from Runtime's catalog. Refresh to retry.`,
+      ),
+      ready: false,
+      start: null,
+    });
 
-      return {
-        panel: geminiLiveExecutionPanel({
-          values: state.geminiLive,
-          disabled: areRunSettingsDisabled(),
-          onChange: changeGeminiLiveSettings,
-        }),
-        ready: geminiLiveSettingsReady(state.geminiLive),
-        start:
-          wsClient === null
-            ? null
-            : (request) =>
-                wsClient.start({
-                  ...request,
-                  runtimeConfig: { ...request.runtimeConfig, executionSettings },
-                }),
-      };
+    if (option === undefined)
+      return { panel: unavailableExecutionPanel(null), ready: false, start: null };
+
+    switch (option.selection.execution.id) {
+      case "gemini-live": {
+        const values = state.geminiLive;
+
+        if (values === null) return unreadable(option.name);
+        const wsClient = dependencies.labWsMediaClient ?? null;
+        const executionSettings = { ...values.settings };
+
+        return {
+          panel: geminiLiveExecutionPanel({
+            values,
+            disabled: areRunSettingsDisabled(),
+            onChange: changeGeminiLiveSettings,
+          }),
+          ready: geminiLiveSettingsReady(values),
+          start:
+            wsClient === null
+              ? null
+              : (request) =>
+                  wsClient.start({
+                    ...request,
+                    runtimeConfig: { ...request.runtimeConfig, executionSettings },
+                  }),
+        };
+      }
+
+      case "realtime": {
+        const values = state.realtime;
+
+        if (values === null) return unreadable(option.name);
+        const client = labRealtimeClient;
+        const realtimeSettings = { ...values.settings };
+
+        return {
+          panel: realtimeExecutionPanel({
+            values,
+            outputSettingsDisabled:
+              isRuntimeStarting(state.liveRuntimeStatus) ||
+              state.liveRuntimeStatus.phase === "ending",
+            onChange: changeRealtimeSettings,
+          }),
+          ready: realtimeSettingsReady(values),
+          start:
+            client === null
+              ? null
+              : (request) =>
+                  client.start({
+                    ...request,
+                    runtimeConfig: { ...request.runtimeConfig, realtimeSettings },
+                  }),
+        };
+      }
+
+      default:
+        return unreadable(option.name);
     }
-
-    const client = labRealtimeClient;
-    const realtimeSettings = { ...state.realtime.settings };
-
-    return {
-      panel: realtimeExecutionPanel({
-        values: state.realtime,
-        outputSettingsDisabled:
-          isRuntimeStarting(state.liveRuntimeStatus) || state.liveRuntimeStatus.phase === "ending",
-        onChange: changeRealtimeSettings,
-      }),
-      ready: realtimeSettingsReady(state.realtime),
-      start:
-        client === null
-          ? null
-          : (request) =>
-              client.start({
-                ...request,
-                runtimeConfig: { ...request.runtimeConfig, realtimeSettings },
-              }),
-    };
   }
 
   function changeConversationFields(change: Partial<LabConversationFields>): void {
@@ -742,13 +834,19 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     setState(next);
   }
 
+  /**
+   * Selects an entry, one Runtime cannot start included, so that its settings and the credentials
+   * it lacks can be seen: only Start stays disabled.
+   */
   function selectConversation(id: string): void {
     if (areRunSettingsDisabled() || id === state.selectedConversationId) return;
     const option = state.conversationOptions.find((entry) => entry.id === id);
 
-    // An entry Runtime cannot start is offered disabled.
-    if (option === undefined || !canStartLabConversation(option)) return;
-    setState({ selectedConversationId: id });
+    if (option === undefined) return;
+    setState({
+      selectedConversationId: id,
+      selectedLanguage: languageFor(option, state.selectedLanguage),
+    });
   }
 
   function createRuntimeConfigFromLabRunSettings(): LabInterviewConfig {
@@ -758,8 +856,6 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       maxDurationMs: state.selectedMaxDurationMs,
       interruption: state.selectedInterruption,
       language: state.selectedLanguage,
-      // Both clients take a reasoning effort, which only the Realtime panel offers.
-      reasoningEffort: state.realtime.reasoningEffort,
     };
   }
 

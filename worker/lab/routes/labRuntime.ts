@@ -71,17 +71,6 @@ import {
   type LabStatementsRunner,
 } from "../labAnswers.ts";
 
-/** Lab's Realtime settings when its page sends none; Runtime's Realtime execution checks them. */
-const defaultLabRealtimeSettings = {
-  model: "gpt-realtime-2.1",
-  voice: "marin",
-  speed: 1,
-  inputNoiseReduction: "far_field",
-  semanticVadEagerness: "low",
-  maxOutputTokens: 700,
-  truncation: "auto",
-};
-
 type JsonRecord = Readonly<Record<string, unknown>>;
 
 type Mutable<Value> = { -readonly [Field in keyof Value]: Value[Field] };
@@ -103,7 +92,6 @@ type RawInstructionsRuntimeStartCandidate = {
   connection: RuntimeConnectionExchange;
   selection: ConversationSelection;
   execution: RuntimeStartRequest["execution"];
-  reasoningEffort?: unknown;
   deliveryTarget?: import("../../shared/contracts/runtimeDelivery.ts").RuntimeDeliveryTarget;
   diagnosticsContext: RuntimeDiagnosticsContext;
   executionSettings?: unknown;
@@ -281,7 +269,6 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
         connection: start.connection,
         selection: start.selection,
         agentInput: start.agentInput,
-        reasoningEffort: start.reasoningEffort,
         executionSettings: start.executionSettings,
         interruption: start.interruption,
         language: start.language,
@@ -758,9 +745,11 @@ const checkLabConversationInput = (
     });
   });
 
-const decodeJson = Schema.decodeUnknownOption(Schema.MutableJson);
-
-/** Lab's Start for Runtime, once Runtime's catalog accepted its input, or why it failed. */
+/**
+ * Lab's Start for Runtime, once Runtime's catalog accepted its input, or why it failed. The page's
+ * fields pass as it sent them: Lab fills in no setting and no language, so a Start without them is
+ * refused as Runtime refuses it, `invalid_execution_settings` or `invalid_language`.
+ */
 function buildRawInstructionsLabRuntimeStartRequest({
   runId,
   startedAt,
@@ -768,8 +757,7 @@ function buildRawInstructionsLabRuntimeStartRequest({
   connection,
   selection: selected,
   agentInput,
-  reasoningEffort,
-  executionSettings: requestedSettings,
+  executionSettings,
   interruption,
   language,
   startupExpiresAt,
@@ -783,37 +771,17 @@ function buildRawInstructionsLabRuntimeStartRequest({
   /** The selection and input as the API decoded them (`LabRunStart`). */
   selection: ConversationSelection;
   agentInput: Schema.MutableJson;
-  reasoningEffort: unknown;
+  /** The selected execution's settings, which Start and the selected execution validate. */
   executionSettings: unknown;
   /** The run's interruption setting, which Start validates; none gives Runtime's default. */
   interruption: unknown;
-  /** The participant's language, which Start validates; none gives Runtime's default. */
+  /** The participant's language tag, which Start and the selected execution validate. */
   language: unknown;
   startupExpiresAt: number;
   diagnosticsContext: RuntimeDiagnosticsContext;
   checkInput: (check: ConversationInputCheck) => Effect.Effect<void, LabStartBuildFailure>;
 }>): Effect.Effect<RuntimeStartRequest, LabStartBuildFailure> {
   return Effect.gen(function* () {
-    const realtime = selected.execution.id === "realtime" && selected.execution.version === 1;
-    // The page's execution settings belong to the selected execution, which reads them. A
-    // Realtime Start without settings takes Lab's Realtime defaults; any other Start without
-    // settings carries none.
-    const settings = requestedSettings ?? (realtime ? defaultLabRealtimeSettings : undefined);
-    const executionSettings = settings === undefined ? undefined : decodeJson(settings);
-
-    if (executionSettings !== undefined && Option.isNone(executionSettings))
-      return yield* new LabStartUnbuilt({ code: "invalid_runtime_start_request" });
-    const settingsValue = executionSettings === undefined ? undefined : executionSettings.value;
-
-    // Runtime's catalog decides whether the selection exists and accepts this input, and the
-    // selected execution whether it can prepare these settings, before Lab dispatches its Start.
-    yield* checkInput(
-      settingsValue === undefined
-        ? { selection: selected, agentInput }
-        : { selection: selected, agentInput, executionSettings: settingsValue },
-    );
-    const execution = { agentInput };
-
     const runtimeStartCandidate: RawInstructionsRuntimeStartCandidate = {
       runId,
       createdAt: startedAt,
@@ -821,16 +789,13 @@ function buildRawInstructionsLabRuntimeStartRequest({
       profile,
       connection,
       startupExpiresAt,
-      execution,
+      execution: { agentInput },
       deliveryTarget: { integration: "lab", context: { runId } },
       diagnosticsContext,
     };
 
-    if (reasoningEffort !== undefined) {
-      runtimeStartCandidate.reasoningEffort = reasoningEffort;
-    }
-
-    if (settingsValue !== undefined) runtimeStartCandidate.executionSettings = settingsValue;
+    if (executionSettings !== undefined)
+      runtimeStartCandidate.executionSettings = executionSettings;
 
     if (interruption !== undefined) runtimeStartCandidate.interruption = interruption;
 
@@ -839,7 +804,18 @@ function buildRawInstructionsLabRuntimeStartRequest({
     const parsed = parseRuntimeStartRequest(runtimeStartCandidate);
 
     if (!parsed.ok) return yield* new LabStartUnbuilt({ code: parsed.error });
+    const start = parsed.value;
 
-    return parsed.value;
+    // Runtime's catalog decides whether the selection exists and accepts this input, and the
+    // selected execution whether it can prepare these settings for this language, before Lab
+    // dispatches its Start.
+    yield* checkInput({
+      selection: start.selection,
+      agentInput: start.execution.agentInput,
+      executionSettings: start.executionSettings,
+      language: start.language,
+    });
+
+    return start;
   });
 }

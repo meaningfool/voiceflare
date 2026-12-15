@@ -88,10 +88,12 @@ stops at the first failure:
    WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
    `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
    attachment closes, and Lab's record of the agent's end; Gemini's session opened with the
-   Start's execution settings (its voice, end-of-speech sensitivity and silence), and Lab's record
-   of the model, `gemini-4-live`, with no output cap; and Runtime refusing, before any Run, a
-   Gemini Live conversation that would outlast one Gemini session and settings Gemini Live does
-   not take. They read a Run's state
+   Start's execution settings (its voice, end-of-speech sensitivity and silence) and language
+   (`FR` as `fr-FR`), and Lab's record of the model, `gemini-4-live`, with no output cap; and
+   Runtime refusing, before any Run, a Gemini Live conversation that would outlast one Gemini
+   session, settings Gemini Live does not take or a Start that leaves one out, a language it does
+   not support and one that is no language tag. Every Start names all of its execution's settings
+   and its language, as Runtime requires. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
@@ -246,14 +248,17 @@ starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with
 Gemini Live on its stand-in at Google's edge, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
-- the catalog lists Provider-led · Realtime, disabled as `(missing OPENAI_API_KEY)`, and
-  Provider-led · Gemini Live, which the page selects;
+- the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
+  and Provider-led · Gemini Live, which the page selects;
+- Provider-led · Realtime, selected, shows its settings from Runtime's catalog, at the values it
+  recommends, every reasoning effort its models take, `none` included, and the languages its
+  provider supports, names the key its model lacks, and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
-- Gemini Live's settings panel replaces Realtime's: its voice, end-of-speech sensitivity and
-  silence duration, at their defaults;
-- a whole Gemini Live call over `ws-media-v1` with a voice and a silence duration the panel
-  changed, which the Start carries: the Run goes live, the agent's audio plays in the page's
+- Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
+  and silence duration, from Runtime's catalog, at the values it recommends;
+- a whole Gemini Live call over `ws-media-v1` with a voice, a silence duration and a language the
+  page changed, which the Start carries with every other setting: the Run goes live, the agent's audio plays in the page's
   playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;
 - the page reports no error: no uncaught exception, no console error, no response with an error

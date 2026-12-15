@@ -11,6 +11,7 @@
   },
   "include": [
     "worker/shared/contracts/conversationSelection.ts",
+    "worker/shared/contracts/languages.ts",
     "worker/shared/contracts/resultWarnings.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/providerLedInput.ts",

@@ -25,7 +25,7 @@ import {
 import { getLabTerminalResult } from "./labTerminalResults.ts";
 import { labTranscriptDigest } from "./labTranscriptDigest.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
-import { runtimeLanguageValues } from "../../shared/contracts/runtimeStart.ts";
+import { languageTagSchema } from "../../shared/contracts/languages.ts";
 import {
   LabDatabaseUnavailable,
   selectFirst,
@@ -368,7 +368,9 @@ const Json = Schema.Json;
 /**
  * The caller's saved Start request without its connection exchange, attempt identity or prompt
  * provenance: the selection, inputs, execution settings, interruption setting and language the
- * Run was admitted with. Stored state: a request that no longer holds this contract fails.
+ * Run was admitted with, its language as any language tag. Stored state: a request that no longer
+ * holds this contract fails. A request saved before #108 may name a reasoning effort beside its
+ * settings, and none may name its settings or its language, which every later one names.
  */
 const SavedStartRequest = Schema.fromJsonString(
   Schema.Struct({
@@ -381,7 +383,7 @@ const SavedStartRequest = Schema.fromJsonString(
     reasoningEffort: Schema.optionalKey(Json),
     executionSettings: Schema.optionalKey(Json),
     interruption: Schema.optionalKey(Schema.Literals(["allowed", "not_allowed"])),
-    language: Schema.optionalKey(Schema.Literals(runtimeLanguageValues)),
+    language: Schema.optionalKey(languageTagSchema),
   }),
 );
 

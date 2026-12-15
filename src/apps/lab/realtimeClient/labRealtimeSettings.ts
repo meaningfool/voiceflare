@@ -1,19 +1,15 @@
-export type LabRealtimeSettings = {
-  model: "gpt-realtime-2" | "gpt-realtime-2.1";
-  voice:
-    | "alloy"
-    | "ash"
-    | "ballad"
-    | "coral"
-    | "echo"
-    | "sage"
-    | "shimmer"
-    | "verse"
-    | "marin"
-    | "cedar";
+/**
+ * Realtime's execution settings as Lab's Realtime panel holds them and its Start sends them, every
+ * one named: their values are those Runtime's catalog offers (`executionPanels.tsx`), which
+ * Runtime checks.
+ */
+export type LabRealtimeSettings = Readonly<{
+  model: string;
+  reasoningEffort: string;
+  voice: string;
   speed: number;
-  inputNoiseReduction: "off" | "near_field" | "far_field";
-  semanticVadEagerness: "low" | "medium" | "high";
+  inputNoiseReduction: string;
+  semanticVadEagerness: string;
   maxOutputTokens: number | "inf";
-  truncation: "auto" | "disabled";
-};
+  truncation: string;
+}>;

@@ -9,6 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Result, Schema } from "effect";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
+import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
@@ -38,6 +39,8 @@ const startBody: RuntimeStartRequest = {
   execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: Date.now() + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },
+  executionSettings: realtimeRecommendedSettings,
+  language: "en",
 };
 
 /**

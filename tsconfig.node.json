@@ -8,6 +8,7 @@
     "worker/runtime-core/host/diagnosticPage.ts",
     "worker/runtime-core/host/diagnosticPage.testing.ts",
     "worker/shared/contracts/conversationSelection.ts",
+    "worker/shared/contracts/languages.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/resultWarnings.ts",
     "worker/shared/testing/platformBuild.ts",

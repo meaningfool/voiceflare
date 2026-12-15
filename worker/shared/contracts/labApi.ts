@@ -183,10 +183,11 @@ const Version = Schema.Int.check(Schema.isGreaterThan(0));
 const LabSelectionPart = Schema.Struct({ id: Schema.NonEmptyString, version: Version });
 
 /**
- * The page's Start of a Run, with no other field: the Conversation and execution it selects and
- * the interview input its builder made, with a connection exchange in the execution's profile.
- * Lab checks the selection and the prompt it came from; Runtime checks the rest
- * (worker/lab/routes/labRuntime.ts). Lab keeps a retried Start's body with its fields in this order.
+ * The page's Start of a Run, with no other field: the Conversation and execution it selects, the
+ * interview input its builder made, the execution's settings and the language, with a connection
+ * exchange in the execution's profile. Lab checks the selection and the prompt it came from;
+ * Runtime checks the rest (worker/lab/routes/labRuntime.ts), and refuses a Start without its
+ * settings or its language. Lab keeps a retried Start's body with its fields in this order.
  */
 export const LabRunStart = Schema.Struct({
   attemptId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
@@ -194,11 +195,15 @@ export const LabRunStart = Schema.Struct({
   connection: LabConnectionExchange,
   selection: Schema.Struct({ conversation: LabSelectionPart, execution: LabSelectionPart }),
   agentInput: Schema.MutableJson,
-  reasoningEffort: Schema.optionalKey(Schema.Unknown),
   /** Lab keeps the prompt's provenance as the page sent it, once it names a prompt (`labRuntime.ts`). */
   promptProvenance: Schema.optionalKey(Schema.Unknown),
+  /**
+   * The selected execution's settings, every one of them, which Runtime checks: Lab fills in
+   * none. The page reads them from Runtime's catalog.
+   */
   executionSettings: Schema.optionalKey(Schema.Unknown),
   interruption: Schema.optionalKey(Schema.Unknown),
+  /** The participant's language tag, which Runtime checks: Lab fills in none. */
   language: Schema.optionalKey(Schema.Unknown),
 });
 

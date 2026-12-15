@@ -13,10 +13,8 @@ describe("a local stage's Runtime secrets", () => {
     );
 
     const declared = new Set(
-      catalog.selections.flatMap(({ availability }) =>
-        availability.parts.flatMap(({ providers }) =>
-          providers.map(({ credential }) => credential),
-        ),
+      catalog.selections.flatMap(({ parts }) =>
+        parts.flatMap(({ providers }) => providers.map(({ credential }) => credential)),
       ),
     );
 

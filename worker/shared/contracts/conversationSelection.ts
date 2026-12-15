@@ -1,6 +1,12 @@
-import { Schema } from "effect";
+import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import { usageDeclarationSchema } from "../../../src/browser/runtimeTerminalResult.ts";
 import { serialized } from "../structs.ts";
+import {
+  invalidLanguageRefusal,
+  languageRefusalSchema,
+  languageTagSchema,
+  providerLanguagesSchema,
+} from "./languages.ts";
 import { resultWarningSchema } from "./resultWarnings.ts";
 
 /** The catalog's formats refuse a field they do not name. */
@@ -35,17 +41,34 @@ const uniqueBy = <A>(key: (item: A) => string, message: string) =>
     message,
   });
 
+/** A JSON object, such as a JSON Schema or the settings it describes. */
+const jsonObjectSchema = Schema.Record(Schema.String, Schema.Json);
+
 /**
- * One part of a combination's execution, such as Realtime's model, and the providers
- * registered for it in their registered order: each with the credential it needs and whether
- * Runtime holds it. Runtime names a credential it holds, never its value. Any one provider whose
- * credential Runtime holds can serve the part.
+ * One provider registered for a part: the credential it needs and whether Runtime holds it, named
+ * and never valued; its settings as a strict JSON Schema (draft 2020-12, refusing a field it does
+ * not name), generated from the Effect Schema the execution decodes them with; settings it
+ * recommends to start from; and the languages it supports, for a provider that hears or speaks.
+ */
+const providerDeclarationSchema = Schema.Struct({
+  provider: name,
+  credential: credentialNameSchema,
+  held: Schema.Boolean,
+  settingsSchema: jsonObjectSchema,
+  recommended: jsonObjectSchema,
+  languages: Schema.optionalKey(providerLanguagesSchema),
+});
+
+export type ProviderDeclaration = typeof providerDeclarationSchema.Type;
+
+/**
+ * One part of a combination's execution, such as Realtime's model, and the providers registered
+ * for it in their registered order. Any one provider whose credential Runtime holds can serve the
+ * part.
  */
 const executionPartSchema = Schema.Struct({
   part: name,
-  providers: Schema.Array(
-    Schema.Struct({ provider: name, credential: credentialNameSchema, held: Schema.Boolean }),
-  ).check(
+  providers: Schema.Array(providerDeclarationSchema).check(
     Schema.isMinLength(1),
     uniqueBy(
       ({ provider }: { readonly provider: string }) => provider,
@@ -54,18 +77,17 @@ const executionPartSchema = Schema.Struct({
   ),
 });
 
-/**
- * Whether a combination can start on this Runtime: its execution's parts under this Runtime's
- * configuration, none when it is configured with stand-ins. It can start when each part has a
- * provider whose credential Runtime holds.
- */
-const combinationAvailabilitySchema = Schema.Struct({
-  parts: Schema.Array(executionPartSchema).check(
-    uniqueBy(({ part }: { readonly part: string }) => part, "each part appears once"),
-  ),
-});
+export type ExecutionPartDeclaration = typeof executionPartSchema.Type;
 
-export type CombinationAvailability = typeof combinationAvailabilitySchema.Type;
+/**
+ * The Start's execution settings, whole: their strict JSON Schema, composed from the parts'
+ * providers' settings, and the settings the providers recommend, which a Start may send as they
+ * are.
+ */
+const executionSettingsDeclarationSchema = Schema.Struct({
+  schema: jsonObjectSchema,
+  recommended: jsonObjectSchema,
+});
 
 export const conversationCatalogSchema = Schema.Struct({
   selections: Schema.Array(
@@ -83,7 +105,21 @@ export const conversationCatalogSchema = Schema.Struct({
        * Runtime's own warnings, `runtimeWarnings`, are the same for every combination.
        */
       warnings: Schema.Array(resultWarningSchema),
-      availability: combinationAvailabilitySchema,
+      /**
+       * The execution's parts, always, each with its providers, their credentials, their settings
+       * and their languages, whatever credentials Runtime holds.
+       */
+      parts: Schema.Array(executionPartSchema).check(
+        Schema.isMinLength(1),
+        uniqueBy(({ part }: { readonly part: string }) => part, "each part appears once"),
+      ),
+      /**
+       * Whether Runtime runs the combination on stand-ins, which need no credential: only a local
+       * or test Runtime does. On stand-ins it can start whatever credentials it holds; otherwise
+       * when each part has a provider whose credential Runtime holds.
+       */
+      standIns: Schema.Boolean,
+      executionSettings: executionSettingsDeclarationSchema,
     }),
   ),
 });
@@ -117,30 +153,74 @@ export const isMissingCredentialsRefusal: (code: string) => boolean = Schema.is(
 );
 
 /**
- * Runtime's catalog check of a selection's agent input, and of the execution settings the
- * Start will carry, asked before any Run starts (`checkConversationInput`). Runtime answers when
- * the selected Conversation accepts the input, its execution can prepare the settings and the
- * combination can start, or refuses with one of `conversationInputRefusals` or a
- * `missingCredentialsRefusal`.
+ * Runtime's catalog check of a selection's agent input, and of the execution settings and the
+ * language the Start will carry, asked before any Run starts (`checkConversationInput`). Runtime
+ * answers when the selected Conversation accepts the input, its execution can prepare the settings
+ * and supports the language, and the combination can start, or refuses with one of
+ * `conversationInputRefusals`, a language refusal or a `missingCredentialsRefusal`.
  */
 const conversationInputCheckSchema = Schema.Struct({
   selection: conversationSelectionSchema,
   agentInput: Schema.MutableJson,
-  /** The Start's execution settings, opaque here: only the selected execution reads them. */
-  executionSettings: Schema.optional(Schema.MutableJson),
+  /**
+   * The Start's execution settings, every one its execution declares, opaque here: only the
+   * selected execution reads them.
+   */
+  executionSettings: Schema.MutableJson,
+  /** The Start's language tag, whose support only the selected execution decides. */
+  language: languageTagSchema,
 });
 
 export type ConversationInputCheck = typeof conversationInputCheckSchema.Type;
 
-export const decodeConversationInputCheck = Schema.decodeUnknownSync(
-  serialized(conversationInputCheckSchema),
-  strict,
-);
+/** The refusal of a check Runtime cannot read: its settings, its language, or the check itself. */
+type InputCheckDecodeRefusal =
+  | "invalid_conversation_input_check"
+  | "invalid_execution_settings"
+  | typeof invalidLanguageRefusal;
+
+const decodeInputCheck = Schema.decodeUnknownResult(serialized(conversationInputCheckSchema), {
+  ...strict,
+  errors: "all",
+});
+
+const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+
+/** The first field an issue is at, or none for the check itself. */
+function issueField(
+  path: ReadonlyArray<PropertyKey | Readonly<{ key: PropertyKey }>> | undefined,
+): PropertyKey | undefined {
+  const [first] = path ?? [];
+
+  return Predicate.isObject(first) ? first.key : first;
+}
+
+/**
+ * A check as Runtime reads it, or why it refuses it: missing or unreadable settings as
+ * `invalid_execution_settings`, a missing or malformed language as `invalid_language`, as Start
+ * refuses them, and any other fault as `invalid_conversation_input_check`.
+ */
+export function decodeConversationInputCheck(
+  value: unknown,
+): Result.Result<ConversationInputCheck, InputCheckDecodeRefusal> {
+  const decoded = decodeInputCheck(value);
+
+  if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
+  const fields = formatIssues(decoded.failure.issue).issues.map(({ path }) => issueField(path));
+
+  if (fields.some((field) => field !== "executionSettings" && field !== "language"))
+    return Result.fail("invalid_conversation_input_check");
+
+  return Result.fail(
+    fields.includes("executionSettings") ? "invalid_execution_settings" : invalidLanguageRefusal,
+  );
+}
 
 export const conversationInputRefusals = [
   "conversation_selection_unavailable",
   "invalid_conversation_input",
   "invalid_execution_settings",
+  invalidLanguageRefusal,
 ] as const;
 
 const decodeConversationInputRefusalBody = Schema.decodeUnknownSync(
@@ -148,6 +228,7 @@ const decodeConversationInputRefusalBody = Schema.decodeUnknownSync(
     Schema.Struct({
       error: Schema.Union([
         Schema.Literals(conversationInputRefusals),
+        languageRefusalSchema,
         missingCredentialsRefusalSchema,
       ]),
     }),

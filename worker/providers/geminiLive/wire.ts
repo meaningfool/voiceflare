@@ -45,7 +45,7 @@ export type GeminiTurnSettings = Readonly<{
 export type GeminiSetupRequest = Readonly<{
   instructions: string;
   voiceName: string;
-  languageCode: "en-US" | "fr-FR";
+  languageCode: string;
   turns: GeminiTurnSettings;
 }>;
 
