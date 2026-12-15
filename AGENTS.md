@@ -22,10 +22,19 @@ Cloudflare account.
     provider keys in the session's environment: `VOICE_EXECUTION=<execution> pnpm test:voice`.
     Never send it to GitHub Actions.
   - `realtime` alone cannot run in a cloud session, because WebRTC needs outbound UDP. It runs
-    through the Voice workflow (`voice.yml`), started on a reviewed commit (`sha`) with
+    through the Voice workflow (`voice.yml`), on a reviewed commit (`sha`) with
     `execution: realtime`, optionally posting the report on a pull request (`pr`), with
-    `known_gaps` adding the known gaps' tests. The Voice workflow is for `realtime` only: do not
-    run another execution there, and do not wire another execution's keys into it.
+    `known_gaps` adding the known gaps' tests. Once the maintainer approves the run, start it
+    yourself, from a cloud session too: do not hand it back to the maintainer.
+
+    ```bash
+    gh api -X POST repos/meaningfool/voiceflare/actions/workflows/voice.yml/dispatches \
+      -f ref=main -f 'inputs[sha]=<commit>' -f 'inputs[pr]=<pull request>' \
+      -f 'inputs[execution]=realtime'
+    ```
+
+    The Voice workflow is for `realtime` only: do not run another execution there, and do not
+    wire another execution's keys into it.
 
 The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every pull request into
 `main`. [Verification](docs/operations/verification.md) says what each check covers;
