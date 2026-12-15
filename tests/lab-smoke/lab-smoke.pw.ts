@@ -4,15 +4,18 @@ import { watchPageErrors } from "../pageErrors.ts";
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
 // `alchemy dev` on a local stage, with no provider key and Gemini Live on its stand-in at Google's
 // edge (./run.ts). The page boots and reads Runtime's catalog through Lab: Runtime lists
-// Provider-led on Realtime, which lacks OpenAI's key, which the stage does not set, and
-// Provider-led on Gemini Live, which its stand-in needs no key for. Realtime stays selectable, so
-// that its settings, read from the catalog, and the key its model lacks can be seen, with only
-// Start disabled. The page shows the provider-led setup form, its farewell optional, and Gemini
-// Live's settings panel, read from the catalog, and holds a whole Gemini Live call over
-// `ws-media-v1` in Chromium, with its fake microphone, the settings chosen and the language. The
-// stack's harness tests run a Realtime Run end to end, on the stand-in at OpenAI's edge (stack/).
+// Provider-led on Realtime, which lacks OpenAI's key, which the stage does not set, Provider-led on
+// Gemini Live, which its stand-in needs no key for, and Provider-led on Cascade, which lacks
+// Soniox's and Cerebras's keys. Realtime and Cascade stay selectable, so that their settings, read
+// from the catalog, and the keys their parts lack can be seen, with only Start disabled. The page
+// shows the provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
+// from the catalog, and holds a whole Gemini Live call over `ws-media-v1` in Chromium, its audio
+// paced at real time, with its fake microphone, the settings chosen and the language. The stack's
+// harness tests run Realtime and Cascade Runs end to end, on their stand-ins (stack/).
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
+
+const cascade = { id: "provider-led-cascade", name: "Provider-led · Cascade" };
 
 const geminiLive = { id: "provider-led-gemini-live", name: "Provider-led · Gemini Live" };
 
@@ -38,7 +41,7 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
   // start too, named with the key it lacks.
   await page.locator('[data-lab-run-setting="conversationSelection"]').click();
   const options = page.locator("[data-lab-setting-option]");
-  await expect(options).toHaveCount(realtimeCombinations.length + 1);
+  await expect(options).toHaveCount(realtimeCombinations.length + 2);
   await expect(page.locator(`[data-lab-setting-option="${geminiLive.id}"]`)).toHaveText(
     geminiLive.name,
   );
@@ -48,6 +51,12 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
     await expect(option).toContainText(`${name} (missing OPENAI_API_KEY)`);
     await expect(option).not.toHaveAttribute("data-disabled");
   }
+
+  const cascadeOption = page.locator(`[data-lab-setting-option="${cascade.id}"]`);
+  await expect(cascadeOption).toHaveText(
+    `${cascade.name} (missing SONIOX_API_KEY; CEREBRAS_API_KEY)`,
+  );
+  await expect(cascadeOption).not.toHaveAttribute("data-disabled");
 
   await page.keyboard.press("Escape");
 
@@ -115,6 +124,59 @@ test("Lab lets Provider-led · Realtime be inspected without its key: its settin
   await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
 });
 
+test("Lab lets Provider-led · Cascade be inspected without its keys: its three parts' settings from Runtime's catalog, the key each part lacks, and Start disabled", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator('[data-lab-run-setting="conversationSelection"]').click();
+  await page.locator(`[data-lab-setting-option="${cascade.id}"]`).click();
+  await expect(page.locator('[data-lab-run-setting="conversationSelection"]')).toContainText(
+    cascade.name,
+  );
+
+  // Cascade's panel, from its parts' providers in the catalog: the values each recommends.
+  await expect(page.locator('[data-lab-run-setting="cascadeSpeechInputModel"]')).toHaveText(
+    "stt-rt-v5",
+  );
+  await expect(page.locator("#cascade-endpoint-sensitivity")).toHaveValue("-0.3");
+  await expect(page.locator("#cascade-max-endpoint-delay")).toHaveValue("3000");
+  const reasoningEffort = page.locator('[data-lab-run-setting="cascadeReasoningEffort"]');
+  await expect(reasoningEffort).toHaveText("none");
+  await reasoningEffort.click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText([
+    "none",
+    "low",
+    "medium",
+    "high",
+  ]);
+  await page.keyboard.press("Escape");
+
+  // Soniox's voices: the recommended one first and chosen, then the others by initial.
+  const voice = page.locator('[data-lab-run-setting="cascadeVoice"]');
+  await expect(voice).toHaveText("Adrian");
+  await voice.click();
+  await expect(page.locator("[data-lab-setting-group]").first()).toHaveAttribute(
+    "data-lab-setting-group",
+    "Recommended",
+  );
+  await expect(page.locator("[data-lab-setting-option]").first()).toHaveText("Adrian");
+  await page.locator('[data-lab-setting-option="Manon"]').click();
+  await expect(voice).toHaveText("Manon");
+
+  // The languages both Soniox parts support.
+  await page.locator('[data-lab-run-setting="language"]').click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText(["English", "French"]);
+  await page.keyboard.press("Escape");
+
+  // The key each part lacks, and Start alone disabled.
+  await expect(page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]")).toHaveText([
+    "speechInput: SONIOX_API_KEY",
+    "languageModel: CEREBRAS_API_KEY",
+    "speechOutput: SONIOX_API_KEY",
+  ]);
+  await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
+});
+
 test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with the settings its panel chose: the agent's audio plays, End silences the page at once, and Lab records the Run ended on gemini-4-live", async ({
   page,
 }) => {
@@ -138,6 +200,16 @@ test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with t
   await silence.fill("1200");
   await page.locator('[data-lab-run-setting="language"]').click();
   await page.locator('[data-lab-setting-option="fr"]').click();
+
+  // The agent's audio as the page receives it: each binary frame of the Run's media socket, when
+  // it arrived and its size.
+  const frames: Readonly<{ at: number; bytes: number }>[] = [];
+  page.on("websocket", (socket) => {
+    if (!new URL(socket.url()).pathname.endsWith("/media")) return;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") frames.push({ at: Date.now(), bytes: payload.byteLength });
+    });
+  });
 
   const surface = page.getByTestId("lab-interview");
   const started = page.waitForResponse(
@@ -173,6 +245,14 @@ test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with t
       { timeout: 10_000 },
     )
     .toBeGreaterThan(0);
+
+  // Runtime paces the opening to the page at real time, though the stand-in sends its 1.2 s at
+  // once: 60 frames of 20 ms (960 bytes at 24 kHz), the last no sooner than its time less the
+  // 60 ms cushion.
+  await expect.poll(() => frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(60);
+  const opening = frames.slice(0, 60);
+  expect(opening.every(({ bytes }) => bytes === 960)).toBe(true);
+  expect((opening.at(-1)?.at ?? 0) - (opening[0]?.at ?? 0)).toBeGreaterThanOrEqual(1_000);
 
   // End: the page silences its playback at once, before Runtime answers.
   await page.getByTestId("lab-finish-interview").click();

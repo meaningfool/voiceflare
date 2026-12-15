@@ -65,12 +65,16 @@ export class LabStartRefused extends Error {
   }
 }
 
+/** A setting's value: text or a number, or, for an execution of parts, one part's settings. */
+type LabExecutionSetting = string | number | Readonly<Record<string, string | number>>;
+
 /**
  * A `ws-media-v1` client's interview: the shared config and the selected execution's settings,
- * every one, such as Gemini Live's, which the Start carries as they are and Runtime checks.
+ * every one, such as Gemini Live's, or Cascade's one group per part, which the Start carries as
+ * they are and Runtime checks.
  */
 type LabWsMediaClientConfig = LabInterviewConfig & {
-  executionSettings: Readonly<Record<string, string | number>>;
+  executionSettings: Readonly<Record<string, LabExecutionSetting>>;
 };
 
 export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig>;

@@ -32,7 +32,11 @@ import {
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
 import type { LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
 import type { ConversationCatalog } from "../../../worker/shared/contracts/conversationSelection.ts";
-import { geminiLiveEntry, realtimeEntry } from "../../../worker/shared/testing/catalogEntries.ts";
+import {
+  cascadeEntry,
+  geminiLiveEntry,
+  realtimeEntry,
+} from "../../../worker/shared/testing/catalogEntries.ts";
 
 /** Runtime's catalog as it lists Provider-led · Realtime, holding OpenAI's key. */
 const labConversationStore = {
@@ -1574,6 +1578,141 @@ describe("Interview Lab editors and execution panels", () => {
       },
     });
     expect(page.realtime.startRequests).toEqual([]);
+  });
+
+  it("shows the Cascade panel with its three parts' settings and the recommended voice first, and starts each run with one group per part", async () => {
+    const cascade = cascadeEntry({ soniox: true, cerebras: true });
+    const page = await mountCombinations([providerLed, cascade]);
+
+    await page.choose("provider-led-cascade");
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "cascadeSpeechInputModel",
+      "endpointLatencyAdjustmentLevel",
+      "cascadeReasoningEffort",
+      "cascadeVoice",
+    ]);
+    expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("stt-rt-v5");
+    expect(textField(page.root, "#cascade-endpoint-sensitivity").value).toBe("-0.3");
+    expect(textField(page.root, "#cascade-max-endpoint-delay").value).toBe("3000");
+    expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
+    expect(settingShown(page.root, "cascadeVoice")).toBe("Adrian");
+
+    // The voice picker offers the recommended voice first, then every other one, grouped by
+    // initial in alphabetical order.
+    await openSetting(page.root, "cascadeVoice");
+    const groups = [...document.querySelectorAll<HTMLElement>("[data-lab-setting-group]")].map(
+      (group) => group.dataset["labSettingGroup"],
+    );
+    await runInAct(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(groups[0]).toBe("Recommended");
+    expect(groups.slice(1)).toEqual(
+      groups.slice(1).toSorted((a = "", b = "") => a.localeCompare(b, "en")),
+    );
+    const voices = (await settingOptions(page.root, "cascadeVoice")).map(({ value }) => value);
+    expect(voices[0]).toBe("Adrian");
+    expect(voices.slice(1)).toEqual(
+      voices.slice(1).toSorted((a = "", b = "") => a.localeCompare(b, "en")),
+    );
+    expect(voices.filter((voice) => voice === "Adrian")).toHaveLength(1);
+
+    // Untouched, the panel starts with every setting each part recommends.
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig).toMatchObject({
+      selection: cascade.selection,
+      language: "en",
+      executionSettings: {
+        speechInput: {
+          provider: "soniox",
+          model: "stt-rt-v5",
+          endpointSensitivity: -0.3,
+          maxEndpointDelayMs: 3_000,
+          endpointLatencyAdjustmentLevel: 0,
+        },
+        languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+        speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
+      },
+    });
+    // A Run keeps the settings it opened with: they are locked until it ends.
+    expect(settingTrigger(page.root, "cascadeVoice").disabled).toBe(true);
+    expect(textField(page.root, "#cascade-endpoint-sensitivity").disabled).toBe(true);
+    await runInAct(() =>
+      page.wsMedia.emitStatus({
+        phase: "ended",
+        label: "Ended",
+        detail: "Done.",
+        endStatus: "ended",
+      }),
+    );
+
+    await chooseSetting(page.root, "cascadeSpeechInputModel", "stt-rt-v6");
+    await chooseSetting(page.root, "endpointLatencyAdjustmentLevel", "2");
+    await chooseSetting(page.root, "cascadeReasoningEffort", "medium");
+    await chooseSetting(page.root, "cascadeVoice", "Manon");
+    // A sensitivity outside -1 to 1, or a delay outside 500 to 3000 ms or not whole, keeps the run
+    // from starting.
+    for (const invalid of ["-1.5", "2", ""]) {
+      await page.fill("#cascade-endpoint-sensitivity", invalid);
+      expect(page.startButton().disabled).toBe(true);
+      expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+        "Enter a number from -1 to 1.",
+      );
+    }
+    await page.fill("#cascade-endpoint-sensitivity", "0.4");
+    for (const invalid of ["400", "3100", "1200.5"]) {
+      await page.fill("#cascade-max-endpoint-delay", invalid);
+      expect(page.startButton().disabled).toBe(true);
+      expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+        "Enter a whole number from 500 to 3000.",
+      );
+    }
+    await page.fill("#cascade-max-endpoint-delay", "1500");
+    expect(page.startButton().disabled).toBe(false);
+    await page.start();
+    expect(page.wsMedia.startRequests[1]?.runtimeConfig.executionSettings).toEqual({
+      speechInput: {
+        provider: "soniox",
+        model: "stt-rt-v6",
+        endpointSensitivity: 0.4,
+        maxEndpointDelayMs: 1_500,
+        endpointLatencyAdjustmentLevel: 2,
+      },
+      languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "medium" },
+      speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Manon" },
+    });
+    expect(page.realtime.startRequests).toEqual([]);
+  });
+
+  it("offers Cascade without its keys, with its panel and the key each part lacks, and starts nothing", async () => {
+    const page = await mountCombinations([
+      providerLed,
+      cascadeEntry({ soniox: false, cerebras: false }),
+    ]);
+
+    expect((await page.offered()).map(({ label }) => label)).toEqual([
+      "provider-led · realtime",
+      "Provider-led · Cascade (missing SONIOX_API_KEY; CEREBRAS_API_KEY)",
+    ]);
+    await page.choose("provider-led-cascade");
+    expect(page.settingNames()).toContain("cascadeVoice");
+    expect(settingTrigger(page.root, "cascadeVoice").disabled).toBe(false);
+    expect(
+      [...page.root.querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
+        (part) => part.textContent,
+      ),
+    ).toEqual([
+      "speechInput: SONIOX_API_KEY",
+      "languageModel: CEREBRAS_API_KEY",
+      "speechOutput: SONIOX_API_KEY",
+    ]);
+    expect(page.startButton().disabled).toBe(true);
   });
 
   it("shows the credential a Start was refused for", async () => {
