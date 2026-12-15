@@ -427,6 +427,16 @@ building it:
   recognition stream (`listen`) at each turn's end.
 - Lab's voice picker offers the recommended voice first, under "Recommended", then the others
   grouped by initial; `LabSelectField` takes labelled groups.
+- Ending sends settling the last answer and the release in one pass. Cascade holds the release
+  while Soniox's finalization is awaited, as Realtime holds its hang-up, bounded by a `last_answer`
+  `Wait` of 5 s whose expiry fails the settlement, timed out; releasing at once closed the stream
+  before `<fin>` and lost the answer.
+- Soniox speech-to-text is recommended at `stt-rt-v6` (Soniox retires v5 on 2027-02-01) with its
+  most patient turn detection: sensitivity -1, latency adjustment 0, up to 3000 ms.
+- Open: Soniox's endpointing is semantic. On v5 and v6, at -0.3 and at -1, it ended the hesitation
+  check's first sentence, complete, about 0.3 s into its 1.5 s pause, so
+  `hesitation-not-allowed` fails on Cascade. Passing it needs a decision beyond Soniox's settings,
+  such as a Runtime hold after Soniox's `<end>` that continues the turn when speech resumes.
 - `#117` had not merged into `main` when this slice was built, so Cascade's host part has no
   `firstAudioOutput(raw)`.
 

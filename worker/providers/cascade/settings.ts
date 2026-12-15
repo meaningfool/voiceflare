@@ -78,10 +78,11 @@ export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Typ
 
 /**
  * Soniox speech-to-text's recommended settings: its v6 model, the current one (Soniox retires v5 on
- * 2027-02-01 and sends its requests to v6), with turn detection as patient as
- * Soniox allows: the least sensitivity, no latency adjustment, and up to 3 s after speech, the
- * hard bound on its wait. A participant's 1.5 s hesitation then does not end their answer, as the
- * live voice suite checks; at -0.3, Soniox ended the turn in that pause.
+ * 2027-02-01 and sends its requests to v6), with turn detection as patient as Soniox allows, as its
+ * docs advise for speakers who pause: the least sensitivity, no latency adjustment, and up to 3 s
+ * after speech, the hard bound on its wait. Soniox's endpointing is semantic, though: on v5 and v6
+ * alike it ends a complete sentence about 0.3 s into a pause at any of these settings, so a 1.5 s
+ * hesitation after one ends the participant's turn (#109's paid voice runs).
  */
 export const sonioxSpeechInputRecommended: SonioxSpeechInputSettings = Object.freeze({
   provider: "soniox",
