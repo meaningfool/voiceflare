@@ -18,6 +18,7 @@ import {
 import type { ApplicationCallback } from "../../runtime/applicationCallbacks.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
+import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { storedAnswer } from "../../runtime/testing/storingDelivery.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
@@ -44,6 +45,8 @@ const startBody: RuntimeStartRequest = {
   execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: startedAt + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },
+  executionSettings: realtimeRecommendedSettings,
+  language: "en",
 };
 
 /** The call OpenAI creates for the Start. */

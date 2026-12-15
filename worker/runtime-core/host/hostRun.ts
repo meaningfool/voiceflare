@@ -1,8 +1,10 @@
 /**
  * The host's one Run, on the execution its Start chose among those the Runtime's entry plugs in
- * (`declaration.ts`): a Start runs on the execution that accepts its connection profile, such as
- * Realtime's `realtime-v1` (`executions/realtime.ts`), and on the first execution the entry
- * declares when none does, whose part refuses it with `connection_profile_unavailable`; a Run
+ * (`declaration.ts`): a Start runs on the execution its selection names, whose part refuses a
+ * connection profile it does not accept with `connection_profile_unavailable`, such as a
+ * `ws-media-v1` Start on Realtime (`executions/realtime.ts`), so several executions may share a
+ * profile; a Start naming an execution the entry does not declare runs on the first one the entry
+ * declares, whose part refuses it with `conversation_selection_unavailable`; a Run
  * found in storage runs on the execution its stored Start names, and one whose Start no longer
  * decodes on the execution that stores a call before its Start is decoded, which releases that
  * call. The Run
@@ -94,9 +96,9 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     );
 
     /**
-     * A Run on the execution found, by its Start's profile or its stored Start's execution; when
-     * none is, on the first execution the Runtime's entry declares, whose part refuses a Start it
-     * does not accept.
+     * A Run on the execution found, by its Start's or its stored Start's execution; when none is,
+     * on the first execution the Runtime's entry declares, whose part refuses a Start it does not
+     * accept.
      */
     const hostedOn = (
       found: (
@@ -147,8 +149,8 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         Effect.gen(function* () {
           if (hosted !== null) return yield* hosted.start(request);
 
-          const run = yield* hostedOn(({ selection }) =>
-            selection.connections.some(({ profile }) => profile === request.profile),
+          const run = yield* hostedOn(
+            ({ selection }) => selection.id === request.selection.execution.id,
           );
 
           hosted = run;

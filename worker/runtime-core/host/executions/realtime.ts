@@ -31,7 +31,7 @@
  * Implements: R12, D19, E6
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
-import { Context, Effect, Fiber, Layer, Schema } from "effect";
+import { Context, Effect, Fiber, Layer, Result, Schema } from "effect";
 import {
   decodeConversationOffer,
   realtimeConnectionSetup,
@@ -49,6 +49,13 @@ import {
   summarizePreparedModelSession,
   type RealtimeSessionSettings,
 } from "../../../providers/openaiRealtime/preparedModelSession.ts";
+import {
+  decodeRealtimeExecutionSettings,
+  realtimeExecutionSettingsSchema,
+  realtimeLanguages,
+  realtimeRecommendedSettings,
+  type RealtimeExecutionSettings,
+} from "../../../providers/openaiRealtime/settings.ts";
 import { realtimeUsageDeclarations } from "../../../providers/openaiRealtime/usage.ts";
 import { realtimeResultWarnings } from "../../../providers/openaiRealtime/warnings.ts";
 import {
@@ -56,6 +63,7 @@ import {
   type ProviderEventFields,
 } from "../../../providers/openaiRealtime/diagnostics.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
+import { checkProviderLanguage } from "../../../shared/contracts/languages.ts";
 import {
   connectionPayloadSchema,
   realtimeConnectionProfile,
@@ -80,15 +88,20 @@ import { withDeclaredUsage } from "../declaredUsage.ts";
 import { executionDiagnostic } from "../diagnosticCatalog.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
 import type { Phase } from "../../lifecycle/phases.ts";
-import type { ExecutionSelection, HostedExecution } from "../declaration.ts";
+import type {
+  ExecutionSelection,
+  ExecutionStartCheck,
+  ExecutionStartRefusal,
+  HostedExecution,
+} from "../declaration.ts";
 import {
   interruptionOf,
-  languageOf,
   type Degradation,
   type ExecutionHosting,
   type StartFailure,
   type ToolCallSource,
 } from "../execution.ts";
+import { settingsJsonSchema } from "../executionSettings.ts";
 import { realtimeFirstAudio } from "./realtimeFirstAudio.ts";
 import { openRealtime, realtimeGate, type RealtimeGate } from "./realtimeGate.ts";
 import { HostCredentials, HostGate } from "../services.ts";
@@ -114,6 +127,27 @@ type RealtimeHostServices = Readonly<{
 
 const refuse = (failure: StartFailure["failure"]) =>
   Effect.fail<StartFailure>({ failure, acceptance: "not_accepted" });
+
+/**
+ * Realtime's check of a Start's settings and language, at Start and in the catalog's input check
+ * alike: every setting it declares, and a language its transcription supports, whatever its case,
+ * which the session then names as Realtime does (`realtimeLanguages`).
+ */
+function readStart(
+  start: Pick<ExecutionStartCheck, "executionSettings" | "language">,
+): Result.Result<
+  Readonly<{ settings: RealtimeExecutionSettings; language: string }>,
+  ExecutionStartRefusal
+> {
+  const settings = decodeRealtimeExecutionSettings(start.executionSettings);
+
+  if (settings === null) return Result.fail("invalid_execution_settings");
+
+  return Result.map(
+    checkProviderLanguage(realtimeLanguages, start.language, settings.voice),
+    (language) => ({ settings, language }),
+  );
+}
 
 function executionOf(settings: RealtimeSessionSettings, interruption: Interruption) {
   return withDeclaredUsage(
@@ -435,27 +469,20 @@ function realtimeHost(
     return {
       prepare: (request) =>
         Effect.gen(function* () {
-          if (request.profile !== realtimeConnectionProfile)
-            return yield* refuse(new RequestConflict({ code: "connection_profile_unavailable" }));
           const { execution } = request.selection;
 
-          if (execution.id !== "realtime" || execution.version !== 1)
+          if (execution.id !== realtimeSelection.id || execution.version !== 1)
             return yield* refuse(
               new RequestConflict({ code: "conversation_selection_unavailable" }),
             );
 
-          const settings = yield* Effect.try({
-            try: () =>
-              prepareRealtimeSettings({
-                reasoningEffort: request.reasoningEffort ?? null,
-                requested: request.executionSettings,
-                language: languageOf(request),
-              }),
-            catch: (): StartFailure => ({
-              failure: new RequestInvalid({ code: "invalid_execution_settings" }),
-              acceptance: "not_accepted",
-            }),
-          });
+          if (request.profile !== realtimeConnectionProfile)
+            return yield* refuse(new RequestConflict({ code: "connection_profile_unavailable" }));
+          const read = readStart(request);
+
+          if (Result.isFailure(read))
+            return yield* refuse(new RequestInvalid({ code: read.failure }));
+          const settings = prepareRealtimeSettings(read.success.settings, read.success.language);
 
           yield* Effect.try({
             try: () => decodeConversationOffer(request.connection.input),
@@ -680,19 +707,38 @@ function realtimeHost(
   };
 }
 
-/** Realtime's entry in the Runtime's catalog: one part, the Realtime model, on OpenAI's API. */
+/** Realtime's settings, as the catalog publishes them, and those it recommends. */
+const realtimeSettings = {
+  schema: settingsJsonSchema(realtimeExecutionSettingsSchema),
+  recommended: realtimeRecommendedSettings,
+};
+
+/**
+ * Realtime's entry in the Runtime's catalog: one part, the Realtime model, on OpenAI's API, whose
+ * settings are the Start's whole.
+ */
 const realtimeSelection: ExecutionSelection = {
   id: "realtime",
   name: "Realtime",
   connections: [realtimeConnectionSetup],
-  parts: [{ part: "model", providers: [{ provider: "openai", credential: openAiKeyName }] }],
+  parts: [
+    {
+      part: "model",
+      providers: [
+        {
+          provider: "openai",
+          credential: openAiKeyName,
+          settingsSchema: realtimeSettings.schema,
+          recommended: realtimeSettings.recommended,
+          languages: realtimeLanguages,
+        },
+      ],
+    },
+  ],
+  settings: realtimeSettings,
   usage: realtimeUsageDeclarations,
   warnings: realtimeResultWarnings,
-  runCredentials: (_conversation, requested) => {
-    prepareRealtimeSettings({ reasoningEffort: null, requested });
-
-    return realtimeCredentials;
-  },
+  check: (start) => Result.map(readStart(start), () => realtimeCredentials),
 };
 
 /**

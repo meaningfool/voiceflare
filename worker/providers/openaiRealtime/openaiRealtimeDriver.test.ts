@@ -14,12 +14,17 @@ import type {
   RealtimeHangupRequest,
 } from "./testing/testDriver.ts";
 import { heldClock } from "./testing/heldClock.ts";
-import { prepareRealtimeSettings, type ReasoningEffort } from "./preparedModelSession.ts";
+import { prepareRealtimeSettings } from "./preparedModelSession.ts";
+import { realtimeRecommendedSettings, type RealtimeExecutionSettings } from "./settings.ts";
 import { preparedSession as composeSession } from "./testing/preparedSession.ts";
 
 /** A session prepared through the kit, with one literal prompt and one tool. */
 function preparedSession(
-  input: Readonly<{ runId: string; instructions: string; reasoningEffort?: ReasoningEffort }>,
+  input: Readonly<{
+    runId: string;
+    instructions: string;
+    reasoningEffort?: RealtimeExecutionSettings["reasoningEffort"];
+  }>,
 ) {
   return composeSession(
     input.runId,
@@ -35,7 +40,10 @@ function preparedSession(
         },
       ],
     },
-    prepareRealtimeSettings({ reasoningEffort: input.reasoningEffort ?? null }),
+    prepareRealtimeSettings(
+      { ...realtimeRecommendedSettings, reasoningEffort: input.reasoningEffort ?? "none" },
+      "en",
+    ),
   );
 }
 

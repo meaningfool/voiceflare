@@ -8,7 +8,6 @@ import type { Transcript, TranscriptCompletionReviewStatus } from "../../shared/
  * an interview through this contract alone. A client adds its own execution settings to
  * `LabInterviewConfig`.
  */
-export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh";
 
 /**
  * Whether the participant may interrupt the interviewer during the run: the Start's
@@ -17,9 +16,10 @@ export type LabReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" 
 export type LabInterruption = "allowed" | "not_allowed";
 
 /**
- * The participant's language for the run: the Start's `language`, which speech recognition uses.
+ * The participant's language for the run: the Start's `language`, a language tag the selected
+ * execution's providers support, as Runtime's catalog lists them.
  */
-export type LabLanguage = "en" | "fr";
+export type LabLanguage = string;
 
 /** The interview a Lab client starts: the selected Conversation's fields and the run's limits. */
 export type LabInterviewConfig = {
@@ -30,7 +30,6 @@ export type LabInterviewConfig = {
   maximumClosingDurationMs?: number | undefined;
   selection?: ConversationSelection | undefined;
   maxDurationMs: number;
-  reasoningEffort: LabReasoningEffort;
   interruption: LabInterruption;
   language: LabLanguage;
 };

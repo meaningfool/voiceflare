@@ -7,14 +7,15 @@
  * session and turns everything else Gemini says into the inbox's messages
  * (`executions/geminiLive/driver.ts`).
  *
- * - The model and its thinking stay pinned: `models/gemini-4-live`, `MINIMAL` thinking, `finish`
- *   as `BLOCKING`, and Gemini's language from the Start's (`en` as `en-US`, `fr` as `fr-FR`). The
- *   Start's execution settings choose the voice and the voice activity detection's end-of-speech
- *   sensitivity and silence; each one left out takes its default, the voice `Kore`, low
- *   sensitivity and 2 s of silence, so a hesitation does not end a turn
- *   (`providers/geminiLive/settings.ts`). Settings Gemini Live does not take are refused before
- *   any socket opens. Interruption allowed interrupts Gemini's reply when it hears speech; not
- *   allowed, it does not (`NO_INTERRUPTION`).
+ * - The Start's execution settings name every setting: the model, `gemini-4-live`, the one Gemini
+ *   Live has, the voice and the voice activity detection's end-of-speech sensitivity and silence
+ *   (`providers/geminiLive/settings.ts`); the catalog recommends the voice `Kore`, low sensitivity
+ *   and 2 s of silence, so a hesitation does not end a turn. Settings Gemini Live does not take,
+ *   or a Start that leaves one out, are refused before any socket opens, as is a language it does
+ *   not support. Its thinking stays pinned, `MINIMAL`, with `finish` as `BLOCKING`, and Gemini's
+ *   language comes from the Start's, whatever its case (`en` as `en-US`, `fr` as `fr-FR`).
+ *   Interruption allowed interrupts Gemini's reply when it hears speech; not allowed, it does not
+ *   (`NO_INTERRUPTION`).
  * - Runtime is the one authority for the length of a Run on Gemini: a conversation whose duration
  *   and closing cap together reach 10 minutes is refused, as the input it is, before any socket
  *   opens: one Gemini session carries the whole Run, closing included, and socket swaps are not
@@ -32,7 +33,7 @@
  * Implements: R12
  * I/O: Gemini Live's session, its model metadata and the page's media attachment.
  */
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import {
   geminiLiveConnector,
   GeminiLiveConnector,
@@ -45,7 +46,11 @@ import {
   geminiLiveUsageDeclarations,
 } from "../../../providers/geminiLive/usage.ts";
 import {
-  resolveGeminiLiveExecutionSettings,
+  decodeGeminiLiveExecutionSettings,
+  geminiLiveExecutionSettingsSchema,
+  geminiLiveLanguageCodes,
+  geminiLiveLanguages,
+  geminiLiveRecommendedSettings,
   type GeminiLiveExecutionSettings,
 } from "../../../providers/geminiLive/settings.ts";
 import {
@@ -54,13 +59,13 @@ import {
   type GeminiTurnSettings,
 } from "../../../providers/geminiLive/wire.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
+import { checkProviderLanguage, unsupportedLanguage } from "../../../shared/contracts/languages.ts";
 import {
   connectionPayloadSchema,
   wsMediaConnectionProfile,
   type ConnectionSetup,
 } from "../../../shared/contracts/runtimeConnection.ts";
 import { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
-import type { RuntimeLanguage } from "../../../shared/contracts/runtimeStart.ts";
 import { wsMediaFormats } from "../../../shared/contracts/wsMedia.ts";
 import type { GateTestOptions } from "../../../shared/contracts/gateTestOptions.ts";
 import type { AttachmentSocket } from "../../../media/mediaSession.ts";
@@ -69,16 +74,17 @@ import { geminiLiveDriver } from "../../executions/geminiLive/driver.ts";
 import type { GeminiLiveCommand, GeminiLiveRaw } from "../../executions/geminiLive/messages.ts";
 import { geminiLiveExecution } from "../../executions/geminiLive/performer.ts";
 import { HostBackground } from "../background.ts";
-import type { ExecutionSelection, HostedExecution } from "../declaration.ts";
+import type {
+  ExecutionSelection,
+  ExecutionStartCheck,
+  ExecutionStartRefusal,
+  HostedExecution,
+} from "../declaration.ts";
 import { withDeclaredUsage } from "../declaredUsage.ts";
 import { executionDiagnostic } from "../diagnosticCatalog.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
-import {
-  interruptionOf,
-  languageOf,
-  type ExecutionHosting,
-  type StartFailure,
-} from "../execution.ts";
+import { interruptionOf, type ExecutionHosting, type StartFailure } from "../execution.ts";
+import { settingsJsonSchema } from "../executionSettings.ts";
 import { HostCredentials, HostGate } from "../services.ts";
 import type { StoredStart } from "../storedState.ts";
 import { RunStore, type RunStoreService } from "../store.ts";
@@ -97,16 +103,14 @@ const [geminiKeyName] = geminiLiveCredentials;
  */
 const geminiLiveSessionLimitMs = 600_000;
 
-/** Gemini's language code for the Start's language. */
-const languageCodes: Readonly<Record<RuntimeLanguage, "en-US" | "fr-FR">> = {
-  en: "en-US",
-  fr: "fr-FR",
-};
-
-/** A Run's prepared settings, as its Start keeps them. */
+/**
+ * A Run's prepared settings, as its Start keeps them: the model, and Gemini's language code, any
+ * language tag Gemini names.
+ */
 const GeminiLiveSettings = Schema.Struct({
+  model: Schema.Literal(geminiLiveModelName),
   voiceName: Schema.String,
-  languageCode: Schema.Literals(["en-US", "fr-FR"]),
+  languageCode: Schema.NonEmptyString,
   turns: Schema.Struct({
     activityHandling: Schema.Literals(["START_OF_ACTIVITY_INTERRUPTS", "NO_INTERRUPTION"]),
     endOfSpeechSensitivity: Schema.Literals(["END_SENSITIVITY_LOW", "END_SENSITIVITY_HIGH"]),
@@ -118,8 +122,35 @@ type GeminiLiveSettings = typeof GeminiLiveSettings.Type;
 
 const decodeSettings = Schema.decodeUnknownSync(GeminiLiveSettings, { onExcessProperty: "error" });
 
+/**
+ * Gemini Live's check of a Start's settings and language, at Start and in the catalog's input check
+ * alike: every setting it declares, and a language it supports, whatever its case, as Gemini names
+ * it (`geminiLiveLanguageCodes`).
+ */
+function readStart(
+  start: Pick<ExecutionStartCheck, "executionSettings" | "language">,
+): Result.Result<
+  Readonly<{ chosen: GeminiLiveExecutionSettings; languageCode: string }>,
+  ExecutionStartRefusal
+> {
+  const chosen = decodeGeminiLiveExecutionSettings(start.executionSettings);
+
+  if (chosen === null) return Result.fail("invalid_execution_settings");
+
+  return Result.flatMap(
+    checkProviderLanguage(geminiLiveLanguages, start.language, chosen.voice),
+    (language) => {
+      const languageCode = geminiLiveLanguageCodes[language];
+
+      return languageCode === undefined
+        ? Result.fail(unsupportedLanguage(start.language))
+        : Result.succeed({ chosen, languageCode });
+    },
+  );
+}
+
 function prepareSettings(
-  language: RuntimeLanguage,
+  languageCode: string,
   interruption: Interruption,
   chosen: GeminiLiveExecutionSettings,
 ): GeminiLiveSettings {
@@ -130,7 +161,7 @@ function prepareSettings(
     silenceDurationMs: chosen.silenceDurationMs,
   };
 
-  return { voiceName: chosen.voice, languageCode: languageCodes[language], turns };
+  return { model: chosen.model, voiceName: chosen.voice, languageCode, turns };
 }
 
 /**
@@ -139,7 +170,7 @@ function prepareSettings(
  */
 function summarizeSettings(settings: GeminiLiveSettings) {
   return {
-    model: geminiLiveModelName,
+    model: settings.model,
     thinkingLevel: "MINIMAL",
     voice: settings.voiceName,
     endOfSpeechSensitivity: settings.turns.endOfSpeechSensitivity,
@@ -279,8 +310,6 @@ function geminiLiveHost(
     return {
       prepare: (request) =>
         Effect.gen(function* () {
-          if (request.profile !== wsMediaConnectionProfile)
-            return yield* refuse(new RequestConflict({ code: "connection_profile_unavailable" }));
           const { execution } = request.selection;
 
           if (execution.id !== executionId || execution.version !== 1)
@@ -288,10 +317,12 @@ function geminiLiveHost(
               new RequestConflict({ code: "conversation_selection_unavailable" }),
             );
 
-          const chosen = resolveGeminiLiveExecutionSettings(request.executionSettings);
+          if (request.profile !== wsMediaConnectionProfile)
+            return yield* refuse(new RequestConflict({ code: "connection_profile_unavailable" }));
+          const read = readStart(request);
 
-          if (chosen === null)
-            return yield* refuse(new RequestInvalid({ code: "invalid_execution_settings" }));
+          if (Result.isFailure(read))
+            return yield* refuse(new RequestInvalid({ code: read.failure }));
 
           if (!fitsOneSession(request.execution.agentInput))
             return yield* refuse(new RequestInvalid({ code: "invalid_conversation_input" }));
@@ -306,7 +337,7 @@ function geminiLiveHost(
           const interruption = interruptionOf(request);
 
           return {
-            settings: prepareSettings(languageOf(request), interruption, chosen),
+            settings: prepareSettings(read.success.languageCode, interruption, read.success.chosen),
             execution: executionOf(interruption),
           };
         }),
@@ -456,21 +487,44 @@ function platformPair(): Pair {
   return [pair[0], pair[1]];
 }
 
-/** Gemini Live's entry in the Runtime's catalog: one part, the model, on Google's API. */
+/** Gemini Live's settings, as the catalog publishes them, and those it recommends. */
+const geminiLiveSettings = {
+  schema: settingsJsonSchema(geminiLiveExecutionSettingsSchema),
+  recommended: geminiLiveRecommendedSettings,
+};
+
+/**
+ * Gemini Live's entry in the Runtime's catalog: one part, the model, on Google's API, whose
+ * settings are the Start's whole. It refuses a conversation one Gemini session cannot carry as
+ * the input it is.
+ */
 const geminiLiveSelection: ExecutionSelection = {
   id: executionId,
   name: "Gemini Live",
   connections: [wsMediaConnectionSetup],
-  parts: [{ part: "model", providers: [{ provider: "google", credential: geminiKeyName }] }],
+  parts: [
+    {
+      part: "model",
+      providers: [
+        {
+          provider: "google",
+          credential: geminiKeyName,
+          settingsSchema: geminiLiveSettings.schema,
+          recommended: geminiLiveSettings.recommended,
+          languages: geminiLiveLanguages,
+        },
+      ],
+    },
+  ],
+  settings: geminiLiveSettings,
   usage: geminiLiveUsageDeclarations,
   warnings: geminiLiveResultWarnings,
-  runCredentials: (_conversation, requested) => {
-    if (resolveGeminiLiveExecutionSettings(requested) === null)
-      throw new Error("invalid_execution_settings");
-
-    return geminiLiveCredentials;
-  },
-  acceptsInput: fitsOneSession,
+  check: (start) =>
+    Result.flatMap(readStart(start), () =>
+      fitsOneSession(start.agentInput)
+        ? Result.succeed(geminiLiveCredentials)
+        : Result.fail("invalid_conversation_input"),
+    ),
 };
 
 /**

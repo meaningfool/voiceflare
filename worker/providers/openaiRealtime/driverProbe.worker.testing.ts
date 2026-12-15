@@ -10,6 +10,7 @@
 //   given.
 import { Effect } from "effect";
 import { prepareRealtimeSettings } from "./preparedModelSession.ts";
+import { realtimeRecommendedSettings } from "./settings.ts";
 import type { RealtimeProviderDriver } from "./openaiRealtimeDriver.ts";
 import type { ProviderSocketEvent } from "./testing/testDriver.ts";
 import { preparedSession } from "./testing/preparedSession.ts";
@@ -20,7 +21,7 @@ const run = <A>(operation: Effect.Effect<A>) => Effect.runPromise(operation);
 const session = preparedSession(
   "probe",
   { instructions: { kind: "literal", text: "probe" }, operationalInstructions: "", tools: [] },
-  prepareRealtimeSettings({ reasoningEffort: null }),
+  prepareRealtimeSettings({ ...realtimeRecommendedSettings, reasoningEffort: "none" }, "en"),
 );
 
 /** A call's creation within `budget` milliseconds, with the identities it reported. */

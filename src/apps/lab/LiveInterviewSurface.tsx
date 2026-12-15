@@ -1,6 +1,6 @@
 import {
-  canStartLabConversation,
-  labMissingKeyAlternatives,
+  describeMissingCredentials,
+  labMissingParts,
   type LabConversationOption,
 } from "./data/conversationCatalog";
 import { CheckCircle2Icon, CircleAlertIcon, LoaderCircleIcon } from "lucide-react";
@@ -26,16 +26,6 @@ import { labConversationLabel, type LabInterviewStatus } from "./interviewClient
 import { LabSelectField } from "./LabSelectField";
 import type { LabPromptOption } from "./labPrompts";
 import { addMissingKeys } from "./content/providerKeys";
-
-/**
- * The keys that would let Runtime start a combination it cannot: each part's alternatives joined
- * with "or", parts apart with a semicolon.
- */
-function describeMissingKeys(option: LabConversationOption): string {
-  return labMissingKeyAlternatives(option)
-    .map((alternatives) => alternatives.join(" or "))
-    .join("; ");
-}
 
 export type LabMaxDurationPreset = {
   label: string;
@@ -162,15 +152,10 @@ export function LiveInterviewSurface({
   const statusDescriptionId = useId();
   const shouldShowEndButton = isLiveSessionActive && runtimeStatus.phase !== "ending";
 
-  // The keys that would let Runtime start the combinations it cannot, in catalog order: each
-  // part's alternatives once.
-  const missingKeys = [
-    ...new Set(
-      conversationOptions.flatMap((option) =>
-        labMissingKeyAlternatives(option).map((alternatives) => alternatives.join(" or ")),
-      ),
-    ),
-  ];
+  // The parts of the selected combination Runtime cannot serve, each with the keys that would
+  // let it, any one of which serves the part.
+  const selectedOption = conversationOptions.find((option) => option.id === selectedConversationId);
+  const missingParts = selectedOption === undefined ? [] : labMissingParts(selectedOption);
 
   // The closing says whether it speaks a farewell, which the voice suite checks.
   const conversationState =
@@ -261,23 +246,34 @@ export function LiveInterviewSurface({
                 label="Conversation and execution"
                 name="conversationSelection"
                 disabled={isRunSettingsDisabled || conversationOptions.length === 0}
-                options={conversationOptions.map((option) =>
-                  canStartLabConversation(option)
-                    ? { label: option.name, value: option.id }
-                    : {
-                        label: `${option.name} (missing ${describeMissingKeys(option)})`,
-                        value: option.id,
-                        disabled: true,
-                      },
-                )}
+                options={conversationOptions.map((option) => {
+                  // A combination Runtime cannot start stays selectable, to see its settings.
+                  const missing = labMissingParts(option);
+
+                  return {
+                    label:
+                      missing.length === 0
+                        ? option.name
+                        : `${option.name} (missing ${describeMissingCredentials(missing)})`,
+                    value: option.id,
+                  };
+                })}
                 value={selectedConversationId}
                 onValueChange={onConversationChange}
                 placeholder="Loading selections"
               />
-              {missingKeys.length === 0 ? null : (
-                <p data-testid="lab-missing-keys">
-                  Missing keys: {missingKeys.join("; ")}. {addMissingKeys}
-                </p>
+              {missingParts.length === 0 ? null : (
+                <div data-testid="lab-missing-keys" role="note">
+                  <p>Runtime cannot start this combination: it lacks a key for each part below.</p>
+                  <ul>
+                    {missingParts.map(({ part, credentials }) => (
+                      <li key={part} data-lab-missing-part={part}>
+                        {part}: {credentials.join(" or ")}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>{addMissingKeys}</p>
+                </div>
               )}
               {conversationError === null ? null : <p role="alert">{conversationError}</p>}
               {editor.Settings === null ? null : (

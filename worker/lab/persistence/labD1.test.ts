@@ -118,12 +118,28 @@ describe("Lab D1 persistence", () => {
       selection,
       agentInput: { contract: "provider-led-input/v1" },
     });
+    // A request saved before #108 names its reasoning effort beside its settings, which a later one
+    // never does, and is still read; a language is any language tag.
+    const settings = { model: "gpt-realtime-2.1", reasoningEffort: "low" };
+    await expect(
+      readSaved(
+        "2e949a49-15d5-49c3-8d82-5e7fc0f71fb2",
+        JSON.stringify({ ...saved, reasoningEffort: "high", language: "fr" }),
+      ),
+    ).resolves.toMatchObject({ reasoningEffort: "high", language: "fr" });
+    await expect(
+      readSaved(
+        "2e949a49-15d5-49c3-8d82-5e7fc0f71fb3",
+        JSON.stringify({ ...saved, executionSettings: settings, language: "fr-CA" }),
+      ),
+    ).resolves.toMatchObject({ executionSettings: settings, language: "fr-CA" });
     const { selection: _selection, ...missingSelection } = saved;
 
     for (const [index, invalid] of [
       missingSelection,
       { ...saved, profile: 42 },
       { ...saved, selection: { ...selection, execution: { id: "realtime", version: "1" } } },
+      { ...saved, language: "english" },
     ].entries())
       await expect(
         readSaved(`2e949a49-15d5-49c3-8d82-5e7fc0f71fc${String(index)}`, JSON.stringify(invalid)),

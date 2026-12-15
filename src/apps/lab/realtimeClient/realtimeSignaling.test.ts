@@ -33,6 +33,21 @@ const labInput = (
     farewell,
   });
 
+/** Realtime's settings, every one, and the language, as the page sends them with every Start. */
+const realtimeChoices = {
+  executionSettings: {
+    model: "gpt-realtime-2.1",
+    reasoningEffort: "low",
+    voice: "marin",
+    speed: 1,
+    inputNoiseReduction: "far_field",
+    semanticVadEagerness: "low",
+    maxOutputTokens: 700,
+    truncation: "auto",
+  },
+  language: "en",
+};
+
 /** The connection exchange the page sent with its start. */
 const sentExchange = async (request: Request) =>
   Schema.decodeUnknownSync(
@@ -76,6 +91,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
+        ...realtimeChoices,
         agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "https://lab.test",
         offerSdp: "v=0",
@@ -110,25 +126,27 @@ describe("Realtime signaling helpers", () => {
     });
   });
 
-  it("sends a start-time snapshot of Lab Realtime settings", async () => {
+  it("sends a start-time snapshot of Lab Realtime settings, every one, and the language, as they are", async () => {
     const settings = {
-      model: "gpt-realtime-2.1" as const,
-      voice: "cedar" as const,
+      model: "gpt-realtime-2.1",
+      reasoningEffort: "high",
+      voice: "cedar",
       speed: 1.25,
-      inputNoiseReduction: "near_field" as const,
-      semanticVadEagerness: "high" as const,
+      inputNoiseReduction: "near_field",
+      semanticVadEagerness: "high",
       maxOutputTokens: 1024,
-      truncation: "disabled" as const,
+      truncation: "disabled",
     };
 
     const lab = createFetchRecorder(startAnswer());
 
     const start = signalRealtimeCall({
+      ...realtimeChoices,
       endpointBaseUrl: "http://127.0.0.1:8795",
       offerSdp: "v=0",
       agentInput: labInput("  Ask why  ", undefined, 60_000),
-      reasoningEffort: "high",
       executionSettings: settings,
+      language: "fr",
       fetchImpl: lab.fetchImpl,
     });
 
@@ -161,9 +179,9 @@ describe("Realtime signaling helpers", () => {
         exchangeId: readVitestAsymmetricMatcher(expect.any(String)),
         input: { sdp: "v=0" },
       },
-      reasoningEffort: "high",
       executionSettings: {
         model: "gpt-realtime-2.1",
+        reasoningEffort: "high",
         voice: "cedar",
         speed: 1.25,
         inputNoiseReduction: "near_field",
@@ -171,6 +189,7 @@ describe("Realtime signaling helpers", () => {
         maxOutputTokens: 1024,
         truncation: "disabled",
       },
+      language: "fr",
     });
   });
 
@@ -206,6 +225,7 @@ describe("Realtime signaling helpers", () => {
 
       await expect(
         signalRealtimeCall({
+          ...realtimeChoices,
           agentInput: labInput("  Ask why  "),
           endpointBaseUrl: "http://127.0.0.1:8795",
           offerSdp: "v=0",
@@ -233,6 +253,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
+        ...realtimeChoices,
         agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "v=0",
@@ -248,6 +269,7 @@ describe("Realtime signaling helpers", () => {
     const lab = createFetchRecorder();
     await expect(
       signalRealtimeCall({
+        ...realtimeChoices,
         agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "",
         offerSdp: "v=0",
@@ -280,6 +302,7 @@ describe("Realtime signaling helpers", () => {
 
     await expect(
       signalRealtimeCall({
+        ...realtimeChoices,
         agentInput: labInput("  Ask why  "),
         endpointBaseUrl: "http://127.0.0.1:8795",
         offerSdp: "offer-sdp",

@@ -98,7 +98,8 @@ nine [runtime invariants](../invariants.md) and keeps all `#30` testing guardrai
      real Durable Object turn loop, 1x `Media Session` pacing, `GateOpen`, and TTS timestamps
      keylessly on every PR, with zero `LOCAL_CASCADE_STAND_IN_UTTERANCES` env plumbing and zero
      `cascade-stand-in` target in `pnpm test:voice`), and real `cascade` in `#97`'s shared
-     `execution` switcher in `pnpm test:voice` and `.github/workflows/voice.yml`.
+     `execution` switcher in `pnpm test:voice`, run in the session itself and never in
+     `.github/workflows/voice.yml`, which stays Realtime-only.
    - Both `#109` (Soniox + Cerebras + Soniox full suite) and `#110` (one manual paid spot-check on
      `CASCADE_STT=gradium CASCADE_LLM=openai CASCADE_TTS=gradium`) verify real provider wire
      behavior before closing.
@@ -207,8 +208,9 @@ manual paid spot-check for Gradium + OpenAI Responses.
   - MODIFIED Run paid live voice suite: produces **Verification run** · observes **Local dev and
     test stage** (registers `cascade` in `#97`'s shared `execution` switcher alongside `realtime`,
     `gemini-live`, and `all`, adds `cascade` to `hesitation-not-allowed`, wires `SONIOX_API_KEY`,
-    `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY` into `stack/environment.ts` and `voice.yml`, updates
-    CI secret-leak checks, and supports dynamic override keys for Gradium + OpenAI spot-checks)
+    `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY` into `stack/environment.ts` but not `voice.yml`,
+    which stays Realtime-only, adds report redaction for their keys, and supports dynamic override
+    keys for Gradium + OpenAI spot-checks; Cascade's paid runs happen in the session itself)
 
 ### Level 2 (inside Runtime)
 
@@ -301,6 +303,37 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
 
 ### Slice 1 (`#108`): Unified explicit `executionSettings`, uniform per-provider catalog discovery, `reasoningEffort` move, and BCP 47 language across Realtime and Gemini Live
 
+Built in [#108](https://github.com/meaningfool/voiceflare/issues/108). Decisions taken while
+building it:
+
+- A catalog entry lists its execution's `parts` at its top level, always, each provider with its
+  credential, whether Runtime holds it (`held`), its `settingsSchema`, its `recommended` settings
+  and its `languages`, and says apart whether the combination runs on stand-ins (`standIns`), in
+  place of the former `availability`, which stand-ins emptied. A combination can start on
+  stand-ins, or when each part has a provider whose credential Runtime holds.
+- `settingsSchema` and `executionSettings.schema` are generated once from the Effect Schema the
+  execution decodes a Start's settings with (`worker/runtime-core/host/executionSettings.ts`),
+  which also checks that they describe a strict object with every field required, its references'
+  definitions under `$defs` when it has any.
+- `checkConversationInput` takes the Start's `executionSettings` and `language` and refuses a check
+  without them as Start does (`invalid_execution_settings`, `invalid_language`). Lab parses the
+  page's Start first, then asks for the check with the parsed settings and language, and fills in
+  neither, so a Start without them is refused before Runtime is asked.
+- An execution's refusal of a Start's settings, language or voice names the Run and its exchange,
+  as every refusal of a Start Runtime could read does; a refusal of the Start's own syntax names
+  neither.
+- `run.started` moves to diagnostic version 3, as the diagnostic catalog's rule requires of a
+  changed payload: `requested` names no reasoning effort, and always names the language and the
+  settings.
+- `HostRun.start()` runs a Start on the execution its selection names, whose part checks the
+  execution before the profile: it refuses another execution's profile with
+  `connection_profile_unavailable`, and a Start naming an execution Runtime does not declare runs
+  on the first declared one, which refuses it with `conversation_selection_unavailable`.
+- Lab picks an entry's panel and client by its execution's id, no longer by its connection
+  profile, which Cascade will share with Gemini Live. An entry whose settings Lab cannot read says
+  so and cannot start. The Language list offers the tags
+  every provider that declares languages supports, named in English.
+
 - **Depends on:** `#91` (`#97`, `#98`, `#99`, `#100`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (uniform per-provider catalog
   contract, strict explicit `executionSettings`, `reasoningEffort` move, required BCP 47 `language`,
@@ -379,7 +412,7 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
   selection, catalog-driven settings panel, nested settings in `labWsMediaClient.ts`, jitter-tail
   safety in `wsMediaSession.ts`); `Operator / Automated Verification Suites <-> Local Runtime & Lab`
   (`histories/` world, `LOCAL_CASCADE_STAND_IN` with one built-in synthetic turn, `SONIOX_API_KEY`,
-  `CEREBRAS_API_KEY`, `cascade` in `voice.yml` and `hesitation-not-allowed`); Level 2 `Run
+  `CEREBRAS_API_KEY`, `cascade` in `pnpm test:voice` and `hesitation-not-allowed`); Level 2 `Run
   Controller` (core `GateOpen` timer), `Media Session` (1x real-time pacing), `Execution (cascade)`,
   `Execution (cascade) <-> Soniox`, and `Execution (cascade) <-> Cerebras`.
 - **Expected behavior:**
@@ -436,8 +469,9 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
     `geminiLiveStandIn: true`, `cascadeStandIn: false`) verifying Realtime missing-key state, a full
     keyless `ws-media-v1` call on Gemini Live (exercising 1x pacing), and Cascade's selectable
     catalog-driven panel plus missing-credential state.
-  - After maintainer approval, `.github/workflows/voice.yml` with `execution: cascade` passes all
-    shared scenarios plus `hesitation-not-allowed` on real Soniox STT, Cerebras LLM, and Soniox TTS.
+  - After maintainer approval, `VOICE_EXECUTION=cascade pnpm test:voice`, run in the session
+    itself (never in GitHub Actions), passes all shared scenarios plus `hesitation-not-allowed` on
+    real Soniox STT, Cerebras LLM, and Soniox TTS.
 - **Design decisions:**
   - Rebuild `worker/runtime-core/executions/cascade/` and
     `worker/runtime-core/host/executions/cascade.ts` (including `HostGate` for `noTools: true` /
@@ -456,10 +490,9 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
   - Register `cascade` (and include it in `all` and `hesitation-not-allowed`) in
     `tests/voice/scenarios.ts`, generalize `leaked-speech-ignored` and `checks.ts` (`cancel_output`)
     beyond hardcoded `gemini-live`, wire `SONIOX_API_KEY` and `CEREBRAS_API_KEY` into
-    `stack/environment.ts`, `pnpm keys`, `docs/operations/local-dev.md`, and
-    `.github/workflows/voice.yml`, and add secret redaction plus CI leak-check patterns for
-    Cerebras (`csk-...`) and Soniox keys in `tests/voice/report.ts` and
-    `.github/workflows/voice.yml`.
+    `stack/environment.ts`, `pnpm keys`, and `docs/operations/local-dev.md`, and add secret
+    redaction for Cerebras (`csk-...`) and Soniox keys in `tests/voice/report.ts`. Leave
+    `.github/workflows/voice.yml` alone: it stays Realtime-only.
 
 ### Slice 3 (`#110`): Second Cascade providers (Gradium STT and TTS plus OpenAI Responses LLM)
 
@@ -469,8 +502,8 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
   `unsupported_voice:<voice>:<lang>` validation); `Diagnostics Consumer <-> Runtime` (Gradium and
   OpenAI Responses usage); `User <-> Lab Web App` (multi-provider selection and language-filtered
   voices rendered from Runtime's catalog); `Operator / Automated Verification Suites <-> Local
-  Runtime & Lab` (`GRADIUM_API_KEY` in `stack/environment.ts`, `pnpm keys`, `local-dev.md`, and
-  `voice.yml`, dynamic override keys in `tests/voice/run.ts`, plus one maintainer-approved paid
+  Runtime & Lab` (`GRADIUM_API_KEY` in `stack/environment.ts`, `pnpm keys`, and `local-dev.md`,
+  dynamic override keys in `tests/voice/run.ts`, plus one maintainer-approved paid
   spot-check on Gradium + OpenAI Responses); Level 2 `Execution (cascade) <-> Gradium` and
   `Execution (cascade) <-> OpenAI Responses`.
 - **Expected behavior:**
@@ -509,14 +542,14 @@ Slice 1 (`#108`) -> Slice 2 (`#109`) -> Slice 3 (`#110`) runs cleanly on top of 
     `callUntilDeadline` + synchronous listener callback pattern (`effectFreezes: 0`), and pull
     OpenAI Responses (`api.openai.com/v1/responses`) from `alchemy-cutover-baseline` without stored
     prompt references (`provider_prompt`).
-  - Keep `voice.yml`'s default `execution: cascade` target on Soniox STT, Cerebras LLM, and
-    Soniox TTS so CI does not multiply paid runs across provider combinations. Support optional
+  - Keep `VOICE_EXECUTION=cascade`'s default providers on Soniox STT, Cerebras LLM, and Soniox
+    TTS so paid runs do not multiply across provider combinations. Support optional
     local provider overrides (`CASCADE_STT`, `CASCADE_LLM`, `CASCADE_TTS`) in `tests/voice/run.ts`
     with dynamic required-key resolution and env forwarding to Playwright for manual paid
     spot-checks.
   - Wire `GRADIUM_API_KEY` into `stack/environment.ts`, `pnpm keys`, `docs/operations/local-dev.md`,
-    `.github/workflows/voice.yml`, and secret redaction + CI leak-check patterns (`gd_...`) in
-    `tests/voice/report.ts` and `.github/workflows/voice.yml`.
+    and secret redaction (`gd_...`) in `tests/voice/report.ts`, not into
+    `.github/workflows/voice.yml`, which stays Realtime-only.
 
 ---
 

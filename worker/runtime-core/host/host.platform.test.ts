@@ -29,10 +29,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { platformBuildOptions } from "../../shared/testing/platformBuild.ts";
 import type { DiagnosticRow } from "./diagnosticPage.ts";
 import { diagnosticPageSchema } from "./diagnosticPage.testing.ts";
-import type {
-  RuntimeDiagnosticsContext,
-  RuntimeLanguage,
-} from "../../shared/contracts/runtimeStart.ts";
+import type { RuntimeDiagnosticsContext } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 import { RuntimeRefused, type LabRuntimeMethods } from "../../shared/contracts/runtime.ts";
 import { runtimeTerminalResultSchema } from "../../shared/contracts/runtimeTerminalResult.ts";
@@ -41,7 +38,10 @@ import { hostDiagnostics } from "./hostDiagnostics.ts";
 import type { LiveEventName } from "./outward.ts";
 import { providerLedDiagnostics } from "../../shared/contracts/conversationRecords.ts";
 import { executionDiagnostics as realtimeDiagnostics } from "../../providers/openaiRealtime/diagnostics.ts";
-import type { RealtimeExecutionSettings } from "../../providers/openaiRealtime/settings.ts";
+import {
+  realtimeRecommendedSettings,
+  type RealtimeExecutionSettings,
+} from "../../providers/openaiRealtime/settings.ts";
 import {
   createProviderLedInput,
   sampleFarewell,
@@ -226,6 +226,7 @@ const evidenceSchema = Schema.Struct({
       tools: Schema.Array(Schema.String),
       turnDetection: Schema.Unknown,
       transcription: Schema.Unknown,
+      reasoning: Schema.Unknown,
     }),
   ),
   hangups: Schema.Array(Schema.String),
@@ -288,6 +289,7 @@ async function state(runId: string) {
   }).pipe(read)(await (await platform.dispatchFetch(controller(runId))).json());
 }
 
+/** A Realtime Start, with the settings Realtime recommends, in English. */
 function startBody<Input>(runId: string, selection: Selection, agentInput: Input) {
   return {
     runId,
@@ -297,6 +299,8 @@ function startBody<Input>(runId: string, selection: Selection, agentInput: Input
     execution: { agentInput },
     startupExpiresAt: now + 30_000,
     deliveryTarget: { integration: "lab", context: { runId } },
+    executionSettings: realtimeRecommendedSettings,
+    language: "en",
   };
 }
 
@@ -567,8 +571,8 @@ async function goLive<Input>(
   selection: Selection,
   agentInput: Input,
   diagnosticsContext?: RuntimeDiagnosticsContext,
-  language?: RuntimeLanguage,
-  executionSettings?: RealtimeExecutionSettings,
+  language = "en",
+  executionSettings: RealtimeExecutionSettings = realtimeRecommendedSettings,
 ) {
   const started = await answer(
     runtime.startLabRun({
@@ -667,9 +671,9 @@ describe("E0 · Realtime · the host on workerd", () => {
 
     expect(repeated).toEqual(accepted);
     const { calls, commands, readiness } = await evidence(runId);
-    // The call is created with the session the first view sets up, transcribing the
-    // participant in English and ending turns with low eagerness, since the Start chooses
-    // neither.
+    // The call is created with the session the first view sets up, under the Start's settings,
+    // those Realtime recommends: transcribing the participant in English, the Start's language,
+    // ending turns with low eagerness and reasoning at low effort.
     expect(calls).toEqual([
       {
         instructions: { kind: "literal", text: "<agent instructions>" },
@@ -681,6 +685,7 @@ describe("E0 · Realtime · the host on workerd", () => {
           interruptResponse: false,
         },
         transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
+        reasoning: { effort: "low" },
       },
     ]);
     // The opening is asked for only once the Run is live.
@@ -956,31 +961,41 @@ async function diagnostics(runId: string) {
 }
 
 describe("D11 · Realtime · the participant's language through the host", () => {
-  it("D11 · Realtime · a Start in French creates its call transcribing the participant in French", async () => {
-    const runId = "host-language-french";
-    await setClock(runId, now);
+  it("D11 · Realtime · a Start in French, whatever its tag's case, creates its call transcribing the participant in French", async () => {
+    const transcriptions = [];
 
-    const { openai } = await goLive(
-      runId,
-      providerLedSelection,
-      withoutFarewellInput(),
-      undefined,
-      "fr",
-    );
+    for (const [runId, language] of [
+      ["host-language-french", "fr"],
+      ["host-language-french-upper", "FR"],
+    ] as const) {
+      await setClock(runId, now);
 
-    expect((await evidence(runId)).calls.map(({ transcription }) => transcription)).toEqual([
-      { model: "gpt-4o-mini-transcribe", language: "fr" },
+      const { openai } = await goLive(
+        runId,
+        providerLedSelection,
+        withoutFarewellInput(),
+        undefined,
+        language,
+      );
+
+      transcriptions.push((await evidence(runId)).calls.map(({ transcription }) => transcription));
+      await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+      await settleEnding(runId, openai);
+    }
+
+    expect(transcriptions).toEqual([
+      [{ model: "gpt-4o-mini-transcribe", language: "fr" }],
+      [{ model: "gpt-4o-mini-transcribe", language: "fr" }],
     ]);
-    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
-    await settleEnding(runId, openai);
   });
 
-  it("D11 · Realtime · a Start naming a language Runtime does not offer is refused, naming it, before any call", async () => {
+  it("D11 · Realtime · a Start naming a language Realtime does not support, or no language tag, is refused, naming it, before any call", async () => {
     const answers = [];
 
     for (const [runId, language] of [
       ["host-language-german", "de"],
       ["host-language-regional", "fr-FR"],
+      ["host-language-word", "english"],
       ["host-language-number", 42],
     ] as const) {
       await setClock(runId, now);
@@ -995,23 +1010,103 @@ describe("D11 · Realtime · the participant's language through the host", () =>
       answers.push({ answer: refused, calls: (await evidence(runId)).calls });
     }
 
+    // A language that is no tag is refused with the Start; one Realtime does not support, by
+    // Realtime, whose refusal names the Run and the exchange, as each refusal of a read Start does.
+    const refused = (error: string, runId?: string) => ({
+      answer: {
+        refused: {
+          status: 400,
+          error,
+          acceptance: "not_accepted",
+          ...(runId === undefined ? {} : { runId, exchangeId: `exchange-${runId}` }),
+        },
+      },
+      calls: [],
+    });
+
     expect(answers).toEqual([
-      {
-        answer: {
-          refused: { status: 400, error: "unsupported_language:de", acceptance: "not_accepted" },
+      refused("unsupported_language:de", "host-language-german"),
+      refused("unsupported_language:fr-FR", "host-language-regional"),
+      refused("invalid_language"),
+      refused("invalid_language"),
+    ]);
+  });
+});
+
+describe("D11 · Realtime · the Start's execution settings through the host", () => {
+  it("D11 · Realtime · a Start's reasoning effort is one of Realtime's settings: its call reasons at that effort, and at none for `none`", async () => {
+    const reasoning = [];
+
+    for (const effort of ["high", "none"] as const) {
+      const runId = `host-reasoning-${effort}`;
+      await setClock(runId, now);
+
+      const { openai } = await goLive(
+        runId,
+        providerLedSelection,
+        withoutFarewellInput(),
+        undefined,
+        undefined,
+        { ...realtimeRecommendedSettings, reasoningEffort: effort },
+      );
+
+      reasoning.push((await evidence(runId)).calls.map((call) => call.reasoning));
+      await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+      await settleEnding(runId, openai);
+    }
+
+    expect(reasoning).toEqual([[{ effort: "high" }], [null]]);
+  });
+
+  it("D11 · Realtime · a Start without every one of Realtime's settings, or with a reasoning effort beside them, is refused before any call", async () => {
+    const { reasoningEffort: _effort, ...withoutReasoning } = realtimeRecommendedSettings;
+    const answers = [];
+
+    for (const [runId, fields] of [
+      ["host-settings-none", { executionSettings: undefined }],
+      ["host-settings-partial", { executionSettings: withoutReasoning }],
+      [
+        "host-settings-unknown",
+        { executionSettings: { ...realtimeRecommendedSettings, temperature: 0.8 } },
+      ],
+      [
+        "host-settings-out-of-range",
+        { executionSettings: { ...realtimeRecommendedSettings, speed: 2 } },
+      ],
+      ["host-settings-beside", { reasoningEffort: "high" }],
+    ] as const) {
+      await setClock(runId, now);
+
+      const refused = await answer(
+        runtime.startLabRun({
+          ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+          ...fields,
+        }),
+      );
+
+      answers.push({ answer: refused, calls: (await evidence(runId)).calls });
+    }
+
+    // A Start without settings, or with a field it does not name, is refused with the Start;
+    // settings Realtime does not take, by Realtime, whose refusal names the Run and the exchange.
+    const refusedAs = (error: string, runId?: string) => ({
+      answer: {
+        refused: {
+          status: 400,
+          error,
+          acceptance: "not_accepted",
+          ...(runId === undefined ? {} : { runId, exchangeId: `exchange-${runId}` }),
         },
-        calls: [],
       },
-      {
-        answer: {
-          refused: { status: 400, error: "unsupported_language:fr-FR", acceptance: "not_accepted" },
-        },
-        calls: [],
-      },
-      {
-        answer: { refused: { status: 400, error: "invalid_language", acceptance: "not_accepted" } },
-        calls: [],
-      },
+      calls: [],
+    });
+
+    expect(answers).toEqual([
+      refusedAs("invalid_execution_settings"),
+      refusedAs("invalid_execution_settings", "host-settings-partial"),
+      refusedAs("invalid_execution_settings", "host-settings-unknown"),
+      refusedAs("invalid_execution_settings", "host-settings-out-of-range"),
+      refusedAs("invalid_runtime_start_request"),
     ]);
   });
 });
@@ -1030,15 +1125,7 @@ describe("D11 · Realtime · the turn detection's eagerness through the host", (
         withoutFarewellInput(),
         undefined,
         undefined,
-        {
-          model: "gpt-realtime-2.1",
-          voice: "marin",
-          speed: 1,
-          inputNoiseReduction: "far_field",
-          semanticVadEagerness: eagerness,
-          maxOutputTokens: 700,
-          truncation: "auto",
-        },
+        { ...realtimeRecommendedSettings, semanticVadEagerness: eagerness },
       );
 
       turnDetections.push((await evidence(runId)).calls.map(({ turnDetection }) => turnDetection));
@@ -1290,7 +1377,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":10', '"version":99'));
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":11', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1319,7 +1406,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
     for (const table of ["run_start", "run_lifecycle"])
-      await rewriteRows(runId, table, (row) => row.replace('"version":10', '"version":9'));
+      await rewriteRows(runId, table, (row) => row.replace('"version":11', '"version":10'));
 
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({
@@ -1334,7 +1421,7 @@ describe("E6 · Realtime · restarts and storage", () => {
       ({ type }) => type === "run.stored_state_undecodable",
     );
 
-    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "9" });
+    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "10" });
     // Without its Start, the Run's receiver is unknown: nothing is delivered.
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);
@@ -1799,6 +1886,16 @@ describe("E7 · Realtime · Start refusals through the host", () => {
           ...startBody(runId, providerLedSelection, withoutFarewellInput()),
           profile: "unlisted-v1",
           connection: { exchangeId: `exchange-${runId}`, input: {} },
+        }),
+        error: "connection_profile_unavailable",
+      },
+      // The Start runs on the execution its selection names, which refuses another's profile.
+      {
+        runId: "host-e7-other-profile",
+        body: (runId: string) => ({
+          ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+          profile: "ws-media-v1",
+          connection: { exchangeId: `exchange-${runId}` },
         }),
         error: "connection_profile_unavailable",
       },
@@ -3186,13 +3283,18 @@ async function stateTables(runId: string) {
 const day = 24 * 60 * 60 * 1_000;
 
 /**
- * The versions the log's rows are at: the summary's, which rolls up the turn latency since #117,
- * and every other kind's.
+ * The versions the log's rows are at: `run.started`'s, whose Start's reasoning effort moved into
+ * its settings in #108; the summary's, which rolls up the turn latency since #117; and every
+ * other kind's.
  */
 function versionsOf(rows: readonly Readonly<{ kind: string; version: number }>[]) {
+  const of = (kind: string) => rows.flatMap((row) => (row.kind === kind ? [row.version] : []));
+  const later = new Set(["run.started", "run.summary"]);
+
   return {
-    summary: rows.flatMap(({ kind, version }) => (kind === "run.summary" ? [version] : [])),
-    others: new Set(rows.flatMap(({ kind, version }) => (kind === "run.summary" ? [] : [version]))),
+    started: of("run.started"),
+    summary: of("run.summary"),
+    others: new Set(rows.flatMap(({ kind, version }) => (later.has(kind) ? [] : [version]))),
   };
 }
 
@@ -3257,7 +3359,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    expect(versionsOf(rows)).toEqual({ summary: [3], others: new Set([2]) });
+    expect(versionsOf(rows)).toEqual({ started: [3], summary: [3], others: new Set([2]) });
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
@@ -3561,7 +3663,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    expect(versionsOf(rows)).toEqual({ summary: [3], others: new Set([2]) });
+    expect(versionsOf(rows)).toEqual({ started: [3], summary: [3], others: new Set([2]) });
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);
     expect(
       rows
@@ -3580,10 +3682,9 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
         combination: providerLedSelection,
         contract: "provider-led-input/v1",
         requested: {
-          reasoningEffort: null,
           interruption: null,
           language: "fr",
-          executionSettings: null,
+          executionSettings: realtimeRecommendedSettings,
         },
         limits: { timeLimitMs: 300_000, startupExpiresAt: startedAt + 30_000 },
         runtimeVersion: "runtime-version-test",

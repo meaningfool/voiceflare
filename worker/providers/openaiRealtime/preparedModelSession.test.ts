@@ -1,32 +1,37 @@
 import { describe, expect, it } from "vitest";
-import type { ExecutionSettingsPreparation } from "../../runtime/nativeContracts.ts";
-import type { RealtimeExecutionSettings } from "./settings.ts";
+import {
+  decodeRealtimeExecutionSettings,
+  realtimeRecommendedSettings,
+  type RealtimeExecutionSettings,
+} from "./settings.ts";
 import { preparedSession, type PreparedConversationNode } from "./testing/preparedSession.ts";
 import {
   decodeRealtimeSessionSettings,
   prepareRealtimeSettings,
-  type ReasoningEffort,
   summarizePreparedModelSession,
   summarizeProviderRealtimeSessionEvent,
   toProviderRealtimeSession,
 } from "./preparedModelSession.ts";
 
-/** A Run's call session as Realtime's start composes it: the node's content under its settings. */
+/**
+ * A Run's call session as Realtime's start composes it: the node's content under its settings,
+ * those Realtime recommends but the ones named, in the Run's language, English unless named.
+ */
 function prepareAgentModelSession(
   input: Readonly<{
     runId: string;
-    reasoningEffort?: ReasoningEffort | null;
-    labRealtimeSettings?: RealtimeExecutionSettings;
+    settings?: Partial<RealtimeExecutionSettings>;
+    language?: string;
   }>,
   node: PreparedConversationNode,
 ) {
   return preparedSession(
     input.runId,
     node,
-    prepareRealtimeSettings({
-      reasoningEffort: input.reasoningEffort ?? null,
-      requested: input.labRealtimeSettings,
-    }),
+    prepareRealtimeSettings(
+      { ...realtimeRecommendedSettings, ...input.settings },
+      input.language ?? "en",
+    ),
   );
 }
 
@@ -123,27 +128,22 @@ describe("PreparedModelSession", () => {
     ).toEqual({ transcription: { model: "whisper-1" } });
   });
 
-  it("transcribes the participant in the Run's language, English when it names none", () => {
-    const transcription = (language?: "en" | "fr") =>
+  it("transcribes the participant in the Run's language", () => {
+    const transcription = (language: string) =>
       toProviderRealtimeSession(
-        preparedSession(
-          "run_language",
-          literalNode("Ask why"),
-          prepareRealtimeSettings(language === undefined ? {} : { language }),
-        ),
+        prepareAgentModelSession({ runId: "run_language", language }, literalNode("Ask why")),
       ).audio;
 
-    expect(transcription("fr")).toMatchObject({
-      input: { transcription: { model: "gpt-4o-mini-transcribe", language: "fr" } },
-    });
-    expect(transcription()).toMatchObject({
-      input: { transcription: { model: "gpt-4o-mini-transcribe", language: "en" } },
-    });
+    for (const language of ["en", "fr"])
+      expect(transcription(language)).toMatchObject({
+        input: { transcription: { model: "gpt-4o-mini-transcribe", language } },
+      });
   });
 
   it("sends selected Lab settings through the existing provider payload", () => {
     const labRealtimeSettings = {
       model: "gpt-realtime-2.1",
+      reasoningEffort: "none",
       voice: "cedar",
       speed: 1.25,
       inputNoiseReduction: "off",
@@ -153,7 +153,7 @@ describe("PreparedModelSession", () => {
     } as const;
 
     const session = prepareAgentModelSession(
-      { runId: "lab_1", reasoningEffort: "none", labRealtimeSettings },
+      { runId: "lab_1", settings: labRealtimeSettings },
       literalNode("Ask why"),
     );
 
@@ -186,15 +186,16 @@ describe("PreparedModelSession", () => {
     });
     expect(
       prepareAgentModelSession(
-        { runId: "lab_2", reasoningEffort: "xhigh", labRealtimeSettings },
+        { runId: "lab_2", settings: { ...labRealtimeSettings, reasoningEffort: "xhigh" } },
         literalNode("Ask why"),
       ).reasoning,
     ).toEqual({ effort: "xhigh" });
   });
 
-  it("refuses execution settings that are not Realtime's, whole or inherited", () => {
+  it("takes every one of Realtime's settings, and refuses any that are not, whole, named or inherited", () => {
     const settings = {
       model: "gpt-realtime-2.1",
+      reasoningEffort: "medium",
       voice: "cedar",
       speed: 1.25,
       inputNoiseReduction: "off",
@@ -203,13 +204,21 @@ describe("PreparedModelSession", () => {
       truncation: "disabled",
     } as const;
 
-    const prepare = (requested: ExecutionSettingsPreparation["requested"]) => () =>
-      prepareRealtimeSettings({ reasoningEffort: null, requested });
-
-    expect(prepare(settings)).not.toThrow();
+    expect(decodeRealtimeExecutionSettings(settings)).toEqual(settings);
+    expect(decodeRealtimeExecutionSettings(realtimeRecommendedSettings)).toEqual(
+      realtimeRecommendedSettings,
+    );
     const { model, ...inherited } = settings;
     Object.setPrototypeOf(inherited, { model });
-    expect(prepare(inherited)).toThrow("invalid_execution_settings");
+    expect(decodeRealtimeExecutionSettings(inherited)).toBeNull();
+
+    // Runtime never picks a setting on the caller's behalf: each one left out is refused.
+    for (const left of Object.keys(settings))
+      expect(
+        decodeRealtimeExecutionSettings(
+          Object.fromEntries(Object.entries(settings).filter(([name]) => name !== left)),
+        ),
+      ).toBeNull();
 
     for (const change of [
       { speed: 0.2 },
@@ -217,17 +226,19 @@ describe("PreparedModelSession", () => {
       { maxOutputTokens: 0 },
       { maxOutputTokens: 4097 },
       { model: "gpt-realtime-mini" },
+      { reasoningEffort: "extreme" },
+      { reasoningEffort: null },
       { voice: "custom" },
       { inputNoiseReduction: "noise" },
       { semanticVadEagerness: "highest" },
       { truncation: "manual" },
       { extra: true },
     ])
-      expect(prepare({ ...settings, ...change })).toThrow("invalid_execution_settings");
+      expect(decodeRealtimeExecutionSettings({ ...settings, ...change })).toBeNull();
   });
 
   it("reads back only the settings it prepared, as Runtime stored them", () => {
-    const prepared = prepareRealtimeSettings({ reasoningEffort: "low" });
+    const prepared = prepareRealtimeSettings(realtimeRecommendedSettings, "en");
     expect(decodeRealtimeSessionSettings(JSON.parse(JSON.stringify(prepared)))).toEqual(prepared);
 
     for (const invalid of [
@@ -244,7 +255,7 @@ describe("PreparedModelSession", () => {
 
   it("prepares the complete effective model session", () => {
     const session = prepareAgentModelSession(
-      { runId: "run_123", reasoningEffort: "high" },
+      { runId: "run_123", settings: { reasoningEffort: "high" } },
       literalNode("Distinctive Lab instructions"),
     );
 
@@ -279,7 +290,10 @@ describe("PreparedModelSession", () => {
   });
 
   it("maps only prepared values into the provider session shape", () => {
-    const session = prepareAgentModelSession({ runId: "run_123" }, literalNode("Raw instructions"));
+    const session = prepareAgentModelSession(
+      { runId: "run_123", settings: { reasoningEffort: "none" } },
+      literalNode("Raw instructions"),
+    );
 
     expect(toProviderRealtimeSession(session)).toEqual({
       type: "realtime",
@@ -320,7 +334,7 @@ describe("PreparedModelSession", () => {
 
   it("keeps the existing secret-safe session summary shape", () => {
     const session = prepareAgentModelSession(
-      { runId: "run_123", reasoningEffort: "low" },
+      { runId: "run_123" },
       literalNode("Do not persist this prompt"),
     );
 

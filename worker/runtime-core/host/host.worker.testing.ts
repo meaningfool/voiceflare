@@ -199,6 +199,7 @@ function driverFor(name: string, runEvidence: Evidence) {
         tools: input.session.tools.map((tool) => tool.name),
         turnDetection: input.session.inputAudio.turnDetection,
         transcription: input.session.inputAudio.transcription,
+        reasoning: input.session.reasoning,
       });
 
       // A Run named for it has its call refused by OpenAI, as OpenAI's driver reports an HTTP

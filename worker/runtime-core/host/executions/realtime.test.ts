@@ -14,6 +14,7 @@ import {
   type ProviderSocketEvent,
 } from "../../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../../runtime/providerOutcomes.ts";
+import { realtimeRecommendedSettings } from "../../../providers/openaiRealtime/settings.ts";
 import { createProviderLedInput } from "../../../runtime/testing/providerLedSamples.ts";
 import { declareRuntime } from "../declaration.ts";
 import { RunDiagnosticLog } from "../diagnosticLog.ts";
@@ -78,6 +79,8 @@ const startBody: RuntimeStartRequest = {
   },
   startupExpiresAt: startedAt + 30_000,
   deliveryTarget: { integration: "lab", context: { runId } },
+  executionSettings: realtimeRecommendedSettings,
+  language: "en",
 };
 
 describe("R12 · Realtime's side connection, under the host's clock", () => {

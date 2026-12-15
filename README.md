@@ -49,12 +49,20 @@ The Lab's "Conversation and execution" list has two combinations, one per provid
 
 - **Provider-led · Realtime**: the interviewer, OpenAI Realtime's one speech-to-speech model, leads
   the interview from its instructions, with audio going directly between your browser and OpenAI.
+  Its settings panel chooses the model, its reasoning effort (`none` included), the voice and
+  speed, the noise reduction, the turn detection's eagerness and the output limit.
 - **Provider-led · Gemini Live**: the interviewer is Google's Gemini 4 Live (`gemini-4-live`), with
   minimal thinking, and audio going between your browser and Runtime over one WebSocket
-  (`ws-media-v1`), which Runtime relays to Gemini. Its settings panel chooses the voice (Kore by
-  default) and when Gemini takes the participant's turn as ended: its end-of-speech sensitivity
-  and the silence it waits for (low and 2000 ms by default). A conversation and its closing last
-  under 10 minutes together: Runtime refuses a longer one before it starts.
+  (`ws-media-v1`), which Runtime relays to Gemini. Its settings panel chooses the model, its one,
+  the voice (Kore recommended) and when Gemini takes the participant's turn as ended: its
+  end-of-speech sensitivity and the silence it waits for (low and 2000 ms recommended). A
+  conversation and its closing last under 10 minutes together: Runtime refuses a longer one
+  before it starts.
+
+Each panel offers what Runtime's catalog says its execution takes, and starts from the settings it
+recommends; the Language list offers the languages its providers support, English and French for
+both. Every Start names all of the execution's settings and its language: Runtime picks none on its
+own, and refuses a Start that leaves one out.
 
 Either ends the interview by calling its `finish` tool. One form sets the interview up:
 
@@ -64,8 +72,9 @@ Either ends the interview by calling its `finish` tool. One form sets the interv
   is spoken once the interview ends;
 - the duration, and the closing's maximum duration.
 
-Without its key, a combination is disabled and names it, as "Provider-led · Realtime (missing
-OPENAI_API_KEY)". With the key set:
+Without its key, a combination names it, as "Provider-led · Realtime (missing OPENAI_API_KEY)":
+you can still select it to see its settings and which key each of its parts lacks, but not start
+it. With the key set:
 
 1. Fill in the form, starting from the texts it shows, which you can change.
 2. Press Start Interview and allow the microphone.
@@ -82,12 +91,15 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   the Lab build, the unit tests and the stack tests. It needs no provider key and no Cloudflare
   account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
-  Realtime as missing its key, and holds a whole Gemini Live call on a stand-in for Google.
+  Realtime as missing its key, with its settings still shown and Start disabled, and holds a whole
+  Gemini Live call on a stand-in for Google.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live or
   both. It is paid.
 
-On GitHub, the Checks workflow runs the first two on every pull request into `main`. A maintainer
-starts the Voice workflow by hand, on a reviewed commit, to run the third.
+On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
+runs only with the maintainer's approval: in the session itself for Gemini Live, which carries its
+audio over WebSockets, and through the Voice workflow, started by hand on a reviewed commit, only
+for Realtime, which needs outbound UDP.
 [Verification](docs/operations/verification.md) says what each check covers and when the paid
 suite runs.
 

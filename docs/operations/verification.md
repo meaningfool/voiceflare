@@ -88,10 +88,12 @@ stops at the first failure:
    WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
    `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
    attachment closes, and Lab's record of the agent's end; Gemini's session opened with the
-   Start's execution settings (its voice, end-of-speech sensitivity and silence), and Lab's record
-   of the model, `gemini-4-live`, with no output cap; and Runtime refusing, before any Run, a
-   Gemini Live conversation that would outlast one Gemini session and settings Gemini Live does
-   not take. They read a Run's state
+   Start's execution settings (its voice, end-of-speech sensitivity and silence) and language
+   (`FR` as `fr-FR`), and Lab's record of the model, `gemini-4-live`, with no output cap; and
+   Runtime refusing, before any Run, a Gemini Live conversation that would outlast one Gemini
+   session, settings Gemini Live does not take or a Start that leaves one out, a language it does
+   not support and one that is no language tag. Every Start names all of its execution's settings
+   and its language, as Runtime requires. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
@@ -246,14 +248,17 @@ starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with
 Gemini Live on its stand-in at Google's edge, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
-- the catalog lists Provider-led · Realtime, disabled as `(missing OPENAI_API_KEY)`, and
-  Provider-led · Gemini Live, which the page selects;
+- the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
+  and Provider-led · Gemini Live, which the page selects;
+- Provider-led · Realtime, selected, shows its settings from Runtime's catalog, at the values it
+  recommends, every reasoning effort its models take, `none` included, and the languages its
+  provider supports, names the key its model lacks, and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
-- Gemini Live's settings panel replaces Realtime's: its voice, end-of-speech sensitivity and
-  silence duration, at their defaults;
-- a whole Gemini Live call over `ws-media-v1` with a voice and a silence duration the panel
-  changed, which the Start carries: the Run goes live, the agent's audio plays in the page's
+- Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
+  and silence duration, from Runtime's catalog, at the values it recommends;
+- a whole Gemini Live call over `ws-media-v1` with a voice, a silence duration and a language the
+  page changed, which the Start carries with every other setting: the Run goes live, the agent's audio plays in the page's
   playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;
 - the page reports no error: no uncaught exception, no console error, no response with an error
@@ -290,11 +295,14 @@ binds only the provider keys the selected executions name.
 
 `realtime` needs `OPENAI_API_KEY` and `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
 paid tier, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for
-WebRTC. Only the stack gets the keys; Playwright and the browser run without them. Cloud sessions
-without outbound UDP, such as Claude Code's cloud containers, cannot run Realtime locally: use the
-Voice workflow there. Gemini Live carries its audio over WebSockets, so such a session runs
-`VOICE_EXECUTION=gemini-live pnpm test:voice` with `GEMINI_API_KEY` in its environment, still paid
-and only with the maintainer's approval.
+WebRTC. Only the stack gets the keys; Playwright and the browser run without them.
+
+Where a run happens depends on the execution's transport. An execution over `ws-media-v1`, such as
+`gemini-live`, carries its audio over WebSockets, so it runs in the session itself, a Claude Code
+cloud container included, with its keys in the session's environment:
+`VOICE_EXECUTION=gemini-live pnpm test:voice`, still paid and only with the maintainer's approval.
+It never goes through GitHub Actions. Realtime alone cannot run in a cloud session without outbound
+UDP: it goes through the [Voice workflow](#the-voice-workflow).
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
 Runtime for the normal finish, which needs the model's `finish`, then a Runtime built with the
@@ -359,6 +367,10 @@ report without a key, never the suite itself.
 
 ### The Voice workflow
 
+The Voice workflow is for `realtime` only, the one execution a cloud session cannot run. Every
+execution over `ws-media-v1` runs in the session instead, as above: do not run one through the
+workflow, and do not wire its keys into it.
+
 The Voice workflow (`.github/workflows/voice.yml`) runs `pnpm test:voice` with the repository's
 `OPENAI_API_KEY` and `GEMINI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
 nor read the key. A maintainer starts it by hand (`workflow_dispatch`) on a reviewed branch, or
@@ -379,8 +391,9 @@ Only the suite's step sees the keys. The job that posts on the pull request chec
 never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. Runs go one at a time. Each keeps its
 evidence as the `voice-evidence` artifact for 14 days.
 
-Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio,
-its Realtime client or its `ws-media-v1` client, once the change is reviewed, and only with the maintainer's approval.
+Run it on `realtime` for a change that can affect a Realtime call, such as Runtime's behavior or
+the Lab page's audio or its Realtime client, once the change is reviewed, and only with the
+maintainer's approval.
 
 ### Known gaps
 

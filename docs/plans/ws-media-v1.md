@@ -294,7 +294,8 @@ Three follow-ups line up with #67:
   `worker/shared/contracts/runtimeStart.ts`). M2's plan already moves to Start accepting a language
   tag that each execution checks against its provider and voice. Each provider then takes its own
   form of it: for example `fr-FR` for Gemini's `languageCode`, `fr` for Phonic's
-  `default_language`.
+  `default_language`. (Done in [#108](https://github.com/meaningfool/voiceflare/issues/108): Start
+  requires a language tag, and each execution checks its support.)
 
 ### Invariant 4 and a provider socket that is replaced
 

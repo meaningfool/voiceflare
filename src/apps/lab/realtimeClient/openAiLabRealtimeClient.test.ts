@@ -23,9 +23,18 @@ type RuntimeConfig = LabRealtimeClientStartRequest["runtimeConfig"];
 const defaultRuntimeConfig: RuntimeConfig = {
   instructions: "Selected Lab prompt",
   maxDurationMs: 5 * 60 * 1000,
-  reasoningEffort: "low",
   interruption: "not_allowed",
   language: "en",
+  realtimeSettings: {
+    model: "gpt-realtime-2.1",
+    reasoningEffort: "low",
+    voice: "marin",
+    speed: 1,
+    inputNoiseReduction: "far_field",
+    semanticVadEagerness: "low",
+    maxOutputTokens: 700,
+    truncation: "auto",
+  },
 };
 
 const identity = { runId: "interview-1", startedAt: 1_700_000_000_000 };
@@ -652,11 +661,11 @@ describe("Lab application conversation adapter", () => {
       runtimeConfig: {
         instructions: "Selected Lab prompt",
         maxDurationMs: 480_000,
-        reasoningEffort: "high",
         interruption: "allowed",
         language: "fr",
         realtimeSettings: {
           model: "gpt-realtime-2.1",
+          reasoningEffort: "high",
           voice: "alloy",
           speed: 1.1,
           inputNoiseReduction: "off",
@@ -678,11 +687,11 @@ describe("Lab application conversation adapter", () => {
         instructions: "Selected Lab prompt",
         durationMs: 480_000,
       },
-      reasoningEffort: "high",
       promptProvenance: null,
       language: "fr",
       executionSettings: {
         model: "gpt-realtime-2.1",
+        reasoningEffort: "high",
         voice: "alloy",
         speed: 1.1,
         inputNoiseReduction: "off",

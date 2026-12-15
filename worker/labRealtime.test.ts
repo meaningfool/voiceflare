@@ -14,7 +14,9 @@ import {
   prepareRealtimeSettings,
   summarizePreparedModelSession,
 } from "./providers/openaiRealtime/preparedModelSession.ts";
+import { realtimeRecommendedSettings } from "./providers/openaiRealtime/settings.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
+import { RuntimeRefused } from "./shared/contracts/runtime.ts";
 import type { RuntimeStartRequest } from "./shared/contracts/runtimeStart.ts";
 import type { StructuredLogSink } from "./shared/structuredLog.ts";
 
@@ -39,7 +41,12 @@ type LabStartFixture = {
   connection: { exchangeId: string; input: { token: string } };
   selection: typeof providerLedRealtimeSelection;
   agentInput: ReturnType<typeof labInput>;
+  executionSettings: typeof realtimeRecommendedSettings;
+  language: string;
 };
+
+/** Realtime's settings and the language, which the Lab page sends with every Start. */
+const realtimeChoices = { executionSettings: realtimeRecommendedSettings, language: "en" } as const;
 
 const startupDeadline = {
   getByName: (_name: string) => ({
@@ -113,6 +120,7 @@ describe("Lab connection start boundary", () => {
     connection: { exchangeId: "first", input: { token: "opaque" } },
     selection: providerLedRealtimeSelection,
     agentInput: labInput("Ask why"),
+    ...realtimeChoices,
   };
 
   const refusal = {
@@ -202,9 +210,9 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "farewell-start", input: { sdp: "controlled-offer" } },
             selection: providerLedRealtimeSelection,
             agentInput: accepted,
-            reasoningEffort: "low",
             executionSettings: {
               model: "gpt-realtime-2",
+              reasoningEffort: "low",
               voice: "marin",
               speed: 1,
               inputNoiseReduction: "far_field",
@@ -248,8 +256,7 @@ describe("Lab Worker routes", () => {
       expect(dispatched[0]).toMatchObject({
         selection: providerLedRealtimeSelection,
         execution: { agentInput: accepted },
-        reasoningEffort: "low",
-        executionSettings: { model: "gpt-realtime-2", voice: "marin" },
+        executionSettings: { model: "gpt-realtime-2", reasoningEffort: "low", voice: "marin" },
         interruption: "allowed",
         language: "fr",
       });
@@ -266,9 +273,9 @@ describe("Lab Worker routes", () => {
           profile: "realtime-v1",
           selection: providerLedRealtimeSelection,
           agentInput: accepted,
-          reasoningEffort: "low",
           executionSettings: {
             model: "gpt-realtime-2",
+            reasoningEffort: "low",
             voice: "marin",
             speed: 1,
             inputNoiseReduction: "far_field",
@@ -306,6 +313,7 @@ describe("Lab Worker routes", () => {
       connection: { exchangeId: "retained", input: { sdp: "original-offer" } },
       selection: providerLedRealtimeSelection,
       agentInput: labInput("Lab prompt"),
+      ...realtimeChoices,
     };
 
     const start = (body: typeof input) =>
@@ -368,6 +376,7 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
           }),
         }),
         {
@@ -428,6 +437,7 @@ describe("Lab Worker routes", () => {
           connection: { exchangeId: "initial", input: { sdp: "v=0" } },
           selection: providerLedRealtimeSelection,
           agentInput: labInput("Lab prompt"),
+          ...realtimeChoices,
         }),
       }),
       {
@@ -489,6 +499,7 @@ describe("Lab Worker routes", () => {
           connection: { exchangeId: "exchange_1", input: { token: "opaque" } },
           selection: providerLedRealtimeSelection,
           agentInput: labInput("Lab instructions"),
+          ...realtimeChoices,
         };
 
         if (attempt === 1) body.agentInput = labInput("Lab instructions", "  Lab closing policy  ");
@@ -836,9 +847,8 @@ describe("Lab Worker routes", () => {
 
     const starts: RuntimeStartRequest[] = [];
 
-    const settingsSummary = summarizePreparedModelSession(
-      prepareRealtimeSettings({ reasoningEffort: "high" }),
-    );
+    const chosen = { ...realtimeRecommendedSettings, reasoningEffort: "high" } as const;
+    const settingsSummary = summarizePreparedModelSession(prepareRealtimeSettings(chosen, "fr"));
 
     const requestedSessionWithCap = { ...settingsSummary, maxOutputTokens: 700 };
 
@@ -866,16 +876,9 @@ describe("Lab Worker routes", () => {
       profile: "realtime-v1",
       connection: { exchangeId: "initial", input: { sdp: "v=0" } },
       execution: rawExecution(),
-      executionSettings: {
-        model: "gpt-realtime-2.1",
-        voice: "marin",
-        speed: 1,
-        inputNoiseReduction: "far_field",
-        semanticVadEagerness: "low",
-        maxOutputTokens: 700,
-        truncation: "auto",
-      },
-      reasoningEffort: "high",
+      // The page's settings and language, as it sent them: Lab fills in none.
+      executionSettings: chosen,
+      language: "fr",
       deliveryTarget: { integration: "lab", context: { runId } },
       diagnosticsContext: {
         surface: "lab",
@@ -897,7 +900,8 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Lab prompt"),
-            reasoningEffort: "high",
+            executionSettings: chosen,
+            language: "fr",
             promptProvenance: {
               promptId: "sample-prompt",
               promptFileName: "sample-prompt.md",
@@ -942,15 +946,8 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Ask why"),
-            executionSettings: {
-              model: "gpt-realtime-2.1",
-              voice: "cedar",
-              speed: 2,
-              inputNoiseReduction: "off",
-              semanticVadEagerness: "high",
-              maxOutputTokens: 1000,
-              truncation: "disabled",
-            },
+            ...realtimeChoices,
+            executionSettings: { ...realtimeRecommendedSettings, speed: 2 },
           }),
         }),
         {
@@ -971,6 +968,122 @@ describe("Lab Worker routes", () => {
       database.close();
     }
   });
+
+  // Lab fills in no setting and no language: a Start without them is refused as Runtime's Start
+  // refuses it, before Runtime is asked.
+  it.each([
+    ["no settings", { language: "en" }, "invalid_execution_settings"],
+    ["no language", { executionSettings: realtimeRecommendedSettings }, "invalid_language"],
+    [
+      "a word for a language",
+      { executionSettings: realtimeRecommendedSettings, language: "english" },
+      "invalid_language",
+    ],
+  ])("refuses a Start with %s before asking Runtime", async (_case, choices, error) => {
+    const database = createTestLabD1Database();
+    const runtime = fakeRuntime();
+
+    try {
+      const response = await labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Ask why"),
+            ...choices,
+          }),
+        }),
+        {
+          LAB_STARTUP_DEADLINE: startupDeadline,
+          LAB_DB: database.d1,
+          RUNTIME_WORKER: runtime.binding,
+        },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error });
+      expect(runtime.calls).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  // Runtime's check decides which languages an execution supports, and Lab answers its refusal as
+  // the input refusal it is, 400, not as Runtime unreachable.
+  it("refuses a language Realtime does not support with Runtime's code, and no Runtime start", async () => {
+    const database = createTestLabD1Database();
+    const runtime = fakeRuntime();
+
+    try {
+      const response = await labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Ask why"),
+            ...realtimeChoices,
+            language: "de-DE",
+          }),
+        }),
+        {
+          LAB_STARTUP_DEADLINE: startupDeadline,
+          LAB_DB: database.d1,
+          RUNTIME_WORKER: runtime.binding,
+        },
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: "unsupported_language:de-DE" });
+      expect(runtime.calls).toEqual(["checkConversationInput"]);
+    } finally {
+      database.close();
+    }
+  });
+
+  // Each of the check's language refusals is an input refusal: Lab answers it 400, with Runtime's
+  // code, a voice in a language its provider does not offer included.
+  it.each(["unsupported_language:de", "unsupported_voice:Manon:en", "invalid_language"])(
+    "relays Runtime's check refusing %s as a 400, and starts nothing",
+    async (error) => {
+      const database = createTestLabD1Database();
+      const runtime = fakeRuntime({
+        checkConversationInput: () => Effect.fail(new RuntimeRefused({ status: 400, error })),
+      });
+
+      try {
+        const response = await labWorker.fetch(
+          new Request(`${labUrl}/_api/runtime/runs`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              profile: "realtime-v1",
+              connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+              selection: providerLedRealtimeSelection,
+              agentInput: labInput("Ask why"),
+              ...realtimeChoices,
+            }),
+          }),
+          {
+            LAB_STARTUP_DEADLINE: startupDeadline,
+            LAB_DB: database.d1,
+            RUNTIME_WORKER: runtime.binding,
+          },
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toEqual({ error });
+        expect(runtime.calls).toEqual(["checkConversationInput"]);
+      } finally {
+        database.close();
+      }
+    },
+  );
 
   // Runtime's catalog decides; Lab keeps the response it gave when it decoded input itself.
   it.each([
@@ -1015,6 +1128,7 @@ describe("Lab Worker routes", () => {
               profile: "realtime-v1",
               connection: { exchangeId: "initial", input: { sdp: "v=0" } },
               agentInput,
+              ...realtimeChoices,
             }),
           }),
           {
@@ -1065,6 +1179,7 @@ describe("Lab Worker routes", () => {
             profile: "realtime-v1",
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
           }),
         }),
         {
@@ -1345,6 +1460,7 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
           }),
         }),
         {
@@ -1391,6 +1507,7 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
           }),
         }),
         {
@@ -1430,6 +1547,7 @@ describe("Lab Worker routes", () => {
             connection: { exchangeId: "initial", input: { sdp: "v=0" } },
             selection: providerLedRealtimeSelection,
             agentInput: labInput("Ask why"),
+            ...realtimeChoices,
           }),
         }),
         {

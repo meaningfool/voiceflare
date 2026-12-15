@@ -10,30 +10,59 @@
  * Implements: D11
  * I/O: none; the hosting each execution brings does its I/O.
  */
-import { Context, type Effect, type Scope } from "effect";
+import { Context, type Effect, type Result, type Scope } from "effect";
 import type {
   ConversationInputCheck,
   ProviderKeyName,
 } from "../../shared/contracts/conversationSelection.ts";
+import type { LanguageRefusal, ProviderLanguages } from "../../shared/contracts/languages.ts";
 import type { ConnectionSetup } from "../../shared/contracts/runtimeConnection.ts";
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { catalogLists, type Offer } from "../catalog.ts";
 import type { HostBackground } from "./background.ts";
 import type { ExecutionDiagnostics } from "./diagnosticCatalog.ts";
 import type { ExecutionHosting } from "./execution.ts";
+import type { JsonObject } from "./executionSettings.ts";
 import type { HostedRun } from "./hostedRun.ts";
 import type { HostCredentials, HostGate, HostPlatform } from "./services.ts";
 import type { RunStore } from "./store.ts";
 
 /**
- * One part of an execution, such as Realtime's model, with the providers it may run on and
- * the credential each needs, its provider key: any one whose credential the Runtime holds can
- * serve the part.
+ * A provider registered for one of an execution's parts: the credential it needs, its provider
+ * key; its settings, as the strict JSON Schema generated from the Effect Schema the execution
+ * decodes them with (`executionSettings.ts`), and those it recommends to start from; and, for a
+ * provider that hears or speaks, the languages it supports.
  */
-type ExecutionPart = Readonly<{
-  part: string;
-  providers: readonly Readonly<{ provider: string; credential: ProviderKeyName }>[];
+type ProviderDeclared = Readonly<{
+  provider: string;
+  credential: ProviderKeyName;
+  settingsSchema: JsonObject;
+  recommended: JsonObject;
+  languages?: ProviderLanguages;
 }>;
+
+/**
+ * One part of an execution, such as Realtime's model, with the providers it may run on: any one
+ * whose credential the Runtime holds can serve the part.
+ */
+type ExecutionPart = Readonly<{ part: string; providers: readonly ProviderDeclared[] }>;
+
+/** What an execution checks of a Start before any Run: its input, its settings and its language. */
+export type ExecutionStartCheck = Readonly<{
+  agentInput: ConversationInputCheck["agentInput"];
+  executionSettings: ConversationInputCheck["executionSettings"];
+  language: ConversationInputCheck["language"];
+}>;
+
+/**
+ * Why an execution refuses a Start before any Run: an input it cannot carry, such as Gemini Live's
+ * past its session limit, settings it cannot prepare, or a language, or a voice in it, its
+ * providers do not support.
+ */
+export type ExecutionStartRefusal =
+  | "invalid_conversation_input"
+  | "invalid_execution_settings"
+  | LanguageRefusal;
 
 /** An execution's entry in the Runtime's catalog, at its first version. */
 export type ExecutionSelection = Readonly<{
@@ -41,22 +70,23 @@ export type ExecutionSelection = Readonly<{
   name: string;
   connections: readonly ConnectionSetup[];
   /**
-   * Its parts, each with the providers it may run on and their credentials: availability names
-   * these, and the Runtime reads every credential they name.
+   * Its parts, each with the providers it may run on, their credentials, settings and languages:
+   * the catalog lists them all, with whether the Runtime holds each credential, and the Runtime
+   * reads every credential they name.
    */
   parts: readonly ExecutionPart[];
+  /**
+   * The Start's settings, whole, as the catalog publishes them: their strict JSON Schema, composed
+   * from its parts' providers' settings, and the settings they recommend.
+   */
+  settings: Readonly<{ schema: JsonObject; recommended: JsonObject }>;
   usage: readonly UsageDeclaration[];
   warnings: readonly string[];
-  /** The credentials a Run with the Start's settings needs; refuses settings it cannot prepare. */
-  runCredentials(
-    conversation: string,
-    requested: ConversationInputCheck["executionSettings"],
-  ): readonly string[];
   /**
-   * Whether the execution can carry a conversation of this input, beyond what the design's
-   * contract checks, such as Gemini Live's single-session limit; every input when absent.
+   * The check of a Start before any Run, as its part of the host decides at Start: the
+   * credentials a Run with these settings needs, or why it refuses them.
    */
-  acceptsInput?: (agentInput: ConversationInputCheck["agentInput"]) => boolean;
+  check(start: ExecutionStartCheck): Result.Result<readonly string[], ExecutionStartRefusal>;
 }>;
 
 /**

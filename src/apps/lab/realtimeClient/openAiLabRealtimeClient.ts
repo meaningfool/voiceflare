@@ -110,10 +110,13 @@ class LabParticipation implements LabInterviewSession {
   };
   constructor(options: OpenAiLabRealtimeClientOptions, request: LabRealtimeClientStartRequest) {
     this.options = options;
-    this.request = { ...request, runtimeConfig: { ...request.runtimeConfig } };
-
-    if (request.runtimeConfig.realtimeSettings !== undefined)
-      this.request.runtimeConfig.realtimeSettings = { ...request.runtimeConfig.realtimeSettings };
+    this.request = {
+      ...request,
+      runtimeConfig: {
+        ...request.runtimeConfig,
+        realtimeSettings: { ...request.runtimeConfig.realtimeSettings },
+      },
+    };
 
     if (request.promptProvenance !== undefined)
       this.request.promptProvenance = { ...request.promptProvenance };
@@ -217,7 +220,6 @@ class LabParticipation implements LabInterviewSession {
         onRunAllocated: (identity: LabInterviewRunIdentity) => this.allocate(identity),
         agentInput,
         selection: config.selection,
-        reasoningEffort: config.reasoningEffort,
         promptProvenance: this.request.promptProvenance ?? null,
         executionSettings: config.realtimeSettings,
         interruption: config.interruption,

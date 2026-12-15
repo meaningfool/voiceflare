@@ -97,11 +97,11 @@ export const hostDiagnostics = {
     combination: Schema.Struct({ conversation: identity, execution: identity }),
     contract: Schema.String,
     requested: Schema.Struct({
-      reasoningEffort: Schema.NullOr(Schema.String),
       interruption: Schema.NullOr(Schema.String),
-      language: Schema.NullOr(Schema.String),
+      /** The language tag as the Start sent it. */
+      language: Schema.String,
       /** The execution's settings as the Start sent them, opaque to the Runtime. */
-      executionSettings: Schema.NullOr(Schema.Json),
+      executionSettings: Schema.Json,
     }),
     limits: Schema.Struct({
       timeLimitMs: count,
