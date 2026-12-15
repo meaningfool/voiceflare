@@ -28,6 +28,7 @@ import {
   runtimeCommandsOf,
   startRun,
   timelineMoments,
+  turnLatenciesOf,
   waitFor,
   waitForAgentSpeaking,
   waitForAnswerTurn,
@@ -46,6 +47,7 @@ import {
   suiteFarewell,
 } from "./prompts.ts";
 import { watchPageErrors } from "../pageErrors.ts";
+import { turnLatenciesAnnotation } from "./report.ts";
 import {
   executions,
   scenariosOf,
@@ -81,10 +83,11 @@ type Context = Readonly<{
 type ScenarioRun = (context: Context) => Promise<Check[]>;
 
 /**
- * Declares the scenario's test on `execution`: its checks' finding is annotated, then every check
- * must pass. As in the Lab smoke test, the page must report no error, even when the Run still
- * ends: no uncaught exception, no console error, no response with an error status and no failed
- * request, each named with its source in the finding and the evidence (../pageErrors.ts).
+ * Declares the scenario's test on `execution`: its checks' finding is annotated, with the latency
+ * of each turn its Run timed when Runtime's diagnostics were read, then every check must pass. As
+ * in the Lab smoke test, the page must report no error, even when the Run still ends: no uncaught
+ * exception, no console error, no response with an error status and no failed request, each named
+ * with its source in the finding and the evidence (../pageErrors.ts).
  */
 function declareScenario(execution: ExecutionId, declared: Scenario, run: ScenarioRun): void {
   test(
@@ -110,6 +113,12 @@ function declareScenario(execution: ExecutionId, declared: Scenario, run: Scenar
         };
         const checks = [...(await run(context)), pageErrorsCheck(page.errors)];
         evidence.checks = checks;
+
+        if (evidence.runtime !== undefined)
+          testInfo.annotations.push({
+            type: turnLatenciesAnnotation,
+            description: JSON.stringify(turnLatenciesOf(evidence.runtime.diagnostics)),
+          });
         testInfo.annotations.push({ type: "finding", description: findingOf(checks) });
         expect(checks.filter((check) => !check.ok).map((check) => check.finding)).toEqual([]);
       } finally {

@@ -1,6 +1,6 @@
 // The suite's results: each scenario's result as the reporter (./reporter.ts) writes it, the
-// Markdown report the runner (./run.ts) writes from them, and the redaction of every key from the
-// run's evidence, which the Voice workflow uploads and posts.
+// Markdown report the runner (./run.ts) writes from them, with each execution's turn latency, and
+// the redaction of every key from the run's evidence, which the Voice workflow uploads and posts.
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -13,12 +13,29 @@ import {
   type ScenarioId,
 } from "./scenarios.ts";
 
+/** The latency of each turn a Run timed, in ms, as Runtime's `run.turn_timing` records it. */
+const TurnLatencies = Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)));
+
+/**
+ * The annotation that carries a scenario's turn latencies from its test (./voice.pw.ts) to the
+ * reporter, as JSON.
+ */
+export const turnLatenciesAnnotation = "turn-latencies";
+
+/** A scenario's turn latencies, from its annotation's JSON. */
+export const decodeTurnLatencies = Schema.decodeUnknownSync(Schema.fromJsonString(TurnLatencies));
+
 const ScenarioResult = Schema.Struct({
   execution: Schema.String,
   id: Schema.String,
   status: Schema.Literals(["passed", "failed", "timedOut", "skipped", "interrupted"]),
   finding: Schema.String,
   durationMs: Schema.Finite,
+  /**
+   * The latency of each turn the scenario's Run timed; absent for a scenario that ended before it
+   * read Runtime's diagnostics.
+   */
+  turnLatenciesMs: Schema.optional(TurnLatencies),
 });
 
 /** A scenario's result on an execution: Playwright's status for its test, and its finding. */
@@ -44,8 +61,28 @@ const cell = (text: string) =>
 const header = ["| Scenario | Result | Finding |", "| --- | --- | --- |"];
 
 /**
+ * The execution's turn latency in one line: the median and the longest of every latency its
+ * scenarios' Runs timed, and how many; the median is the middle one, or the rounded mean of the
+ * two middle ones for an even count. `n/a` when no turn was timed.
+ */
+function latencyLine(latencies: readonly number[]): string {
+  const label = "Turn latency (turn-end to first audio):";
+  const sorted = [...latencies].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle];
+  const max = sorted.at(-1);
+
+  if (upper === undefined || max === undefined) return `${label} n/a (0 turns)`;
+  const lower = sorted.length % 2 === 0 ? (sorted[middle - 1] ?? upper) : upper;
+  const turns = sorted.length === 1 ? "1 turn" : `${sorted.length} turns`;
+
+  return `${label} median ${Math.round((lower + upper) / 2)} ms, max ${max} ms (${turns})`;
+}
+
+/**
  * The report: for each execution the run selected, in the suite's order, one row per scenario
- * with its result and finding, and the known gaps apart, outside the count. A scenario without a
+ * with its result and finding, then one line of the execution's turn latency, across every
+ * scenario of it that ran, and the known gaps apart, outside the count. A scenario without a
  * result did not run, for the reason `notRun` gives, if any.
  */
 export function formatReport(
@@ -79,11 +116,17 @@ function formatExecution(
   const gaps = scenariosOf(execution).filter(isKnownGap);
   const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
+  const latencies = scenariosOf(execution).flatMap(
+    (scenario) => resultOf(scenario)?.turnLatenciesMs ?? [],
+  );
+
   return [
     `### Live voice suite on \`${execution}\`: ${passed.length} of ${checked.length} scenarios passed`,
     "",
     ...header,
     ...checked.map(row),
+    "",
+    latencyLine(latencies),
     "",
     ...(gaps.length === 0
       ? []

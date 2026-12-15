@@ -349,7 +349,10 @@ agent's instructions are the suite's own (`tests/voice/prompts.ts`); the recorde
 
 Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`; each test is also
 tagged with its execution, such as `@realtime`. The run writes `test-results/voice/report.md`,
-each selected execution's scenarios with their result and finding, and keeps each test's
+each selected execution's scenarios with their result and finding, then one line of the
+execution's turn latency: the median and the longest time from a participant turn's end to the
+first audio of the reply after it, across the turns its scenarios' Runs timed, as Runtime's
+diagnostic log records them (`run.turn_timing`), or `n/a` when none was timed. It keeps each test's
 `evidence.json` and the page's recorded audio. It removes the keys from every text file it writes.
 `pnpm check` and the Checks workflow run the suite's judgments, its execution selector and its
 report without a key, never the suite itself.

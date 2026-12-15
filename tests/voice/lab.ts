@@ -13,6 +13,7 @@ import type { Page } from "@playwright/test";
 import { Schema } from "effect";
 import type { DiagnosticRow } from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticPage.testing.ts";
+import { hostDiagnostics } from "../../worker/runtime-core/host/hostDiagnostics.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
@@ -451,6 +452,20 @@ export function gateOptionsOf(rows: readonly DiagnosticRow[]) {
   const row = rows.find((candidate) => candidate.kind === "gate.test_options");
 
   return row === undefined ? null : decodeGateOptions(row.payload);
+}
+
+const decodeTurnTiming = Schema.decodeUnknownSync(
+  Schema.fromJsonString(hostDiagnostics["run.turn_timing"]),
+);
+
+/**
+ * The latency of each turn the Run timed, from a participant turn's end to the first audio of the
+ * reply after it, as its diagnostic log's `run.turn_timing` rows record them, in order.
+ */
+export function turnLatenciesOf(rows: readonly DiagnosticRow[]): number[] {
+  return rows
+    .filter((row) => row.kind === "run.turn_timing")
+    .map((row) => decodeTurnTiming(row.payload).latencyMs);
 }
 
 const decodeProviderEvent = Schema.decodeUnknownSync(

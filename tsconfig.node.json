@@ -7,6 +7,8 @@
   "include": [
     "worker/runtime-core/host/diagnosticPage.ts",
     "worker/runtime-core/host/diagnosticPage.testing.ts",
+    "worker/runtime-core/host/hostDiagnostics.ts",
+    "worker/shared/contracts/startupDiagnostics.ts",
     "worker/shared/contracts/conversationSelection.ts",
     "worker/shared/contracts/labApi.ts",
     "worker/shared/contracts/resultWarnings.ts",
