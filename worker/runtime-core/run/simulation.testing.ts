@@ -14,6 +14,7 @@
  * Piece: run (test support)
  * Implements: none
  */
+import type { RecordInput } from "../record/record.ts";
 import type { DeliveredResult } from "../record/result.ts";
 import { nextDueAt } from "./clock.ts";
 import type { OutsideEvent, RouteKey } from "./events.ts";
@@ -35,9 +36,13 @@ export type SimulatedOutput<Command> = Readonly<{ source: OutputSource }> &
 
 type OutputSource = RouteKey | "start" | null;
 
-export type SimulatedPass<Command> = Readonly<{
+export type SimulatedPass<Command, Raw = unknown> = Readonly<{
   at: number;
   report: PassResult<unknown, unknown>["report"];
+  /** The driver message the pass handled, itself or one of its events; null for none. */
+  message: Raw | null;
+  /** What the pass filed in the Record, when it changed it. */
+  recordChange: RecordInput | null;
   wrote: boolean;
   commands: readonly Command[];
   /** What this pass sent out, in order. */
@@ -52,7 +57,7 @@ export interface Simulation<Raw, Command> {
   /** The store's content: the last write. */
   stored(): Stored;
   writes(): readonly Stored[];
-  passes(): readonly SimulatedPass<Command>[];
+  passes(): readonly SimulatedPass<Command, Raw>[];
   /** Every command sent, creation's included, in order. */
   commands(): readonly Command[];
   deliveries(): readonly DeliveredResult[];
@@ -95,7 +100,7 @@ export function simulate<State, Input, Timer, Raw, Command>(
   let now = spec.now;
   let store = started.write;
   const writes: Stored[] = [started.write];
-  const passes: SimulatedPass<Command>[] = [];
+  const passes: SimulatedPass<Command, Raw>[] = [];
   const commands: Command[] = [...started.act.commands];
   const deliveries: DeliveredResult[] = started.act.deliver === null ? [] : [started.act.deliver];
   const outputs: SimulatedOutput<Command>[] = sentOut("start", started.write, started.act);
@@ -122,6 +127,8 @@ export function simulate<State, Input, Timer, Raw, Command>(
       passes.push({
         at: now,
         report: result.report,
+        message: result.message,
+        recordChange: result.recordChange,
         wrote: result.write !== null,
         commands: result.act.commands,
         outputs: sent,

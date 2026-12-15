@@ -75,8 +75,9 @@ in `pnpm test:voice` and `voice.yml` reports.
 
 Components inside Runtime:
 
-- MODIFIED **Run Controller**: observes non-ignored `participant_turn_ended` passes and each
-  execution host adapter's first-audio observation in `hostedRun.ts`, recording `run.turn_timing`
+- MODIFIED **Run Controller**: observes each non-ignored participant turn's end
+  (`participant_turn_ended`, with the commit filed last before it) and each execution host
+  adapter's first-audio observation in `hostedRun.ts`, recording `run.turn_timing`
   and rolling up `turnLatency` on `run.summary`, with zero changes to pure `runtime-core` or
   `storedState.ts`; serves `Diagnostics Consumer › Inspect Run diagnostics`.
 - MODIFIED **Execution** (host adapters in `worker/runtime-core/host/executions/` only): `realtime`
@@ -110,8 +111,9 @@ Fits cleanly into one PR with no upstream dependency on `#109` (can land anytime
     of an output and returns its `outputId`.
 - Pairing rules in `hostedRun.ts`:
   - Records a pending turn `{ commitId, step, turnEndedAt: at }` on a live pass where
-    `result.report.event === "participant_turn_ended"` and
-    `fact?.kind === "participant_commit" && !fact.ignored`.
+    `result.report.event === "participant_turn_ended"`, from the participant commit filed last
+    since the previous turn's end, when it is not ignored: in that same pass on Realtime, or in an
+    earlier pass on Gemini Live (corrected on 2026-12-15, see below).
   - Ignores `ignored: true` commits (leaked speech under `not_allowed`), ignores the opening agent
     reply (no pending turn), and ignores outputs while `phase !== "live"` (so `closing` farewells
     triggered by `finish` or `timebox_reached` are never paired with an earlier live turn).
@@ -145,13 +147,45 @@ Fits cleanly into one PR with no upstream dependency on `#109` (can land anytime
   execution-level median and max across all scenarios' `turnLatenciesMs` in `tests/voice/report.ts`.
 - Keep `ScenarioResult.turnLatenciesMs` optional in `tests/voice/report.ts` so decoding stays
   backwards-tolerant for any scenario that failed before diagnostics were read.
-- Take both timestamps from the host's passes (`turnEndedAt` is the time of the pass that filed the
-  commit, `firstOutputAt` the time of the pass that handled the first-audio message), never from an
-  execution's own clock such as Gemini Live's playhead `startsAt`, so every execution is timed from
-  the same observation point. A pass counts as live when the Run is live once the pass is done: a
-  pass that leaves `live` clears the pending turn. The pairing lives in `host/turnTiming.ts`, and
-  each execution's first-audio match in its own small module beside its host part
-  (`host/executions/realtimeFirstAudio.ts`, `host/executions/geminiLiveFirstAudio.ts`).
+- Take both timestamps from the host's passes (`turnEndedAt` is the time of the pass that handled
+  the turn's end, `firstOutputAt` the time of the pass that handled the first-audio message), never
+  from an execution's own clock such as Gemini Live's playhead `startsAt`, so every execution is
+  timed from the same observation point. A pass counts as live when the Run is live once the pass
+  is done: a pass that leaves `live` clears the pending turn. The pairing lives in
+  `host/turnTiming.ts`, and each execution's first-audio match in its own small module beside its
+  host part (`host/executions/realtimeFirstAudio.ts`, `host/executions/geminiLiveFirstAudio.ts`).
+
+### Correction: the pairing rule on Gemini Live (2026-12-15)
+
+The pairing rule above was first written from Realtime's event order: a turn waited only when the
+pass that handled `participant_turn_ended` also filed its non-ignored `participant_commit`. That
+holds on Realtime, which files the commit as the turn ends. Gemini Live files the commit earlier,
+on `participant_words_heard`, as soon as it hears the turn's first words, and its turn's end files
+nothing new, so no Gemini Live turn was ever timed: the paid `gemini-live` voice run on the PR's
+first head reported `n/a (0 turns)`, with a live turn and its reply in its hesitation scenario.
+
+The rule now reads the turn from the commit filed last since the previous turn's end, whichever
+pass filed it, and every other rule stays:
+
+- `turnEndedAt` is still the time of the pass that handled `participant_turn_ended`, not of the
+  pass that filed the commit.
+- An ignored commit never counts, whichever pass filed it: Realtime marks it ignored as the turn
+  ends, Gemini Live as it hears the first words. A commit filed again, as Gemini Live does with the
+  step its turn ended in, stays ignored once it was, as the Record keeps it.
+- A turn's end with no commit filed since the previous end times nothing: an older commit never
+  ends twice.
+- The opening reply is never timed, back-to-back turns are timed from the latest, first audio
+  clears the turn waiting, nothing outside `live` is timed (a pass that leaves `live` also clears a
+  commit heard and not yet ended), and a restart clears what is held in memory.
+
+The keyless tests now also run Runs on Gemini Live and on Realtime through the simulated host, with
+their real performers and fake providers, and feed every pass they ran to the timer, so each
+execution's own order is checked (`host/turnTiming.test.ts`). For that, the simulated host's
+passes (`run/simulation.testing.ts`, test support) also show the driver message each handled and
+what each filed in the Record, as the host sees them, and the property-based oracle's runner reads
+those passes as of any execution (`Host` in `run/histories/runner.testing.ts`, whose raw message
+type goes from `never` to `unknown`). No production module of `run/` changes, and the oracle checks
+what it checked.
 
 ---
 

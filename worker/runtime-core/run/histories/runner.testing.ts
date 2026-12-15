@@ -242,9 +242,12 @@ export function uncovered<Type extends string>(
 
 // Worlds: one design on one execution, through the simulated host
 
-/** The simulated host, without what depends on the execution's raw messages. */
+/**
+ * The simulated host, without what takes the execution's raw messages in: its passes show the
+ * message each handled, of any execution.
+ */
 type Host<Command> = Pick<
-  Simulation<never, Command>,
+  Simulation<unknown, Command>,
   "now" | "stored" | "passes" | "commands" | "deliveries" | "send" | "advance" | "presence"
 >;
 

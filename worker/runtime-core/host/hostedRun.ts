@@ -487,8 +487,6 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     let failedAttempts = 0;
     /** What the Run cost in saves, recorded once its result froze (D13). */
     const summary = createRunSummary();
-    /** The live participant turn waiting for its reply's first audio, in memory only (#117). */
-    const turns = createTurnTimer();
 
     const now = Clock.currentTimeMillis;
 
@@ -584,6 +582,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     };
 
     const execution = hosting(context);
+    /** The live participant turn waiting for its reply's first audio, in memory only (#117). */
+    const turns = createTurnTimer(execution.firstAudioOutput);
 
     const stepLabel = () => run?.memory.design?.view.stepLabel ?? null;
 
@@ -995,11 +995,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             // The turn this pass ends, or the one its reply's first audio answers (#117).
             const timed = turns.pass({
               at,
-              phase: result.run.stored.lifecycle.phase,
-              event: result.report.event,
-              fact: result.recordChange?.fact ?? null,
-              firstOutput:
-                result.message === null ? null : execution.firstAudioOutput(result.message),
+              stored: result.run.stored,
+              report: result.report,
+              recordChange: result.recordChange,
+              message: result.message,
             });
 
             if (timed !== null) {
