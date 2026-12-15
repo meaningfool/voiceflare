@@ -36,7 +36,7 @@ it("takes a language a provider supports, whatever its case, as the provider nam
     ["en", "en"],
     ["FR", "fr"],
     ["Fr", "fr"],
-  ])
+  ] as const)
     expect(checkProviderLanguage(englishAndFrench, requested)).toEqual(Result.succeed(supported));
 });
 
