@@ -14,16 +14,18 @@ Cloudflare account.
 - `pnpm test:lab-smoke` runs the keyless Lab smoke test in Chromium. Run it when you change the
   Lab page, a Worker or the stack.
 - The commit hook formats and lints the staged files. Do not bypass it.
-- `pnpm test:voice`, the live voice suite, is **paid**: each test is a real OpenAI Realtime or
-  Gemini Live call.
+- `pnpm test:voice`, the live voice suite, is **paid**: each test is a real provider call.
   Do not run it, locally or on GitHub, without the maintainer's approval. It is for changes that
-  can affect a live call, once reviewed. It runs through the Voice workflow (`voice.yml`), which
-  a maintainer starts by hand on a reviewed commit (`sha`) and an execution (`execution`:
-  `realtime`, the default, `gemini-live` or `all`), optionally posting the report on a pull request (`pr`), with
-  `known_gaps` adding the known gaps' tests. `realtime` cannot run locally without outbound UDP,
-  which WebRTC needs. `gemini-live` runs over WebSockets, so
-  `VOICE_EXECUTION=gemini-live pnpm test:voice` also runs in a cloud session with
-  `GEMINI_API_KEY` in its environment: still paid, and still only with the maintainer's approval.
+  can affect a live call, once reviewed. Where it runs depends on the execution's transport:
+  - An execution over `ws-media-v1` (`gemini-live`, and `cascade` once it lands) carries its
+    audio over WebSockets, so it runs in the session itself, cloud sessions included, with its
+    provider keys in the session's environment: `VOICE_EXECUTION=<execution> pnpm test:voice`.
+    Never send it to GitHub Actions.
+  - `realtime` alone cannot run in a cloud session, because WebRTC needs outbound UDP. It runs
+    through the Voice workflow (`voice.yml`), started on a reviewed commit (`sha`) with
+    `execution: realtime`, optionally posting the report on a pull request (`pr`), with
+    `known_gaps` adding the known gaps' tests. The Voice workflow is for `realtime` only: do not
+    run another execution there, and do not wire another execution's keys into it.
 
 The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every pull request into
 `main`. [Verification](docs/operations/verification.md) says what each check covers;

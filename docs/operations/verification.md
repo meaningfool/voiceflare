@@ -295,11 +295,14 @@ binds only the provider keys the selected executions name.
 
 `realtime` needs `OPENAI_API_KEY` and `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
 paid tier, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for
-WebRTC. Only the stack gets the keys; Playwright and the browser run without them. Cloud sessions
-without outbound UDP, such as Claude Code's cloud containers, cannot run Realtime locally: use the
-Voice workflow there. Gemini Live carries its audio over WebSockets, so such a session runs
-`VOICE_EXECUTION=gemini-live pnpm test:voice` with `GEMINI_API_KEY` in its environment, still paid
-and only with the maintainer's approval.
+WebRTC. Only the stack gets the keys; Playwright and the browser run without them.
+
+Where a run happens depends on the execution's transport. An execution over `ws-media-v1`, such as
+`gemini-live`, carries its audio over WebSockets, so it runs in the session itself, a Claude Code
+cloud container included, with its keys in the session's environment:
+`VOICE_EXECUTION=gemini-live pnpm test:voice`, still paid and only with the maintainer's approval.
+It never goes through GitHub Actions. Realtime alone cannot run in a cloud session without outbound
+UDP: it goes through the [Voice workflow](#the-voice-workflow).
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
 Runtime for the normal finish, which needs the model's `finish`, then a Runtime built with the
@@ -361,6 +364,10 @@ report without a key, never the suite itself.
 
 ### The Voice workflow
 
+The Voice workflow is for `realtime` only, the one execution a cloud session cannot run. Every
+execution over `ws-media-v1` runs in the session instead, as above: do not run one through the
+workflow, and do not wire its keys into it.
+
 The Voice workflow (`.github/workflows/voice.yml`) runs `pnpm test:voice` with the repository's
 `OPENAI_API_KEY` and `GEMINI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
 nor read the key. A maintainer starts it by hand (`workflow_dispatch`) on a reviewed branch, or
@@ -381,8 +388,9 @@ Only the suite's step sees the keys. The job that posts on the pull request chec
 never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. Runs go one at a time. Each keeps its
 evidence as the `voice-evidence` artifact for 14 days.
 
-Run it for a change that can affect a live call, such as Runtime's behavior or the Lab page's audio,
-its Realtime client or its `ws-media-v1` client, once the change is reviewed, and only with the maintainer's approval.
+Run it on `realtime` for a change that can affect a Realtime call, such as Runtime's behavior or
+the Lab page's audio or its Realtime client, once the change is reviewed, and only with the
+maintainer's approval.
 
 ### Known gaps
 
