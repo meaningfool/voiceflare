@@ -17,6 +17,7 @@ import { startupObservationSchema } from "../../shared/contracts/startupDiagnost
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const time = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const duration = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const identity = Schema.Struct({ id: Schema.String, version: Schema.Int });
 const optionalText = Schema.optional(Schema.String);
 
@@ -135,6 +136,20 @@ export const hostDiagnostics = {
     commitId: Schema.String,
     step: Schema.String,
   }),
+  /**
+   * A live participant turn that counted, paired with the first audio of the agent's reply that
+   * followed it (`turnTiming.ts`): ids, the step and times only, never words.
+   */
+  "run.turn_timing": Schema.Struct({
+    commitId: Schema.String,
+    /** The reply's output, as its execution names its first audio (`firstAudioOutput`). */
+    outputId: Schema.String,
+    step: Schema.String,
+    turnEndedAt: time,
+    firstOutputAt: time,
+    /** `firstOutputAt - turnEndedAt`, never below 0. */
+    latencyMs: duration,
+  }),
   "run.pass": Schema.Struct({
     event: Schema.NullOr(Schema.String),
     /** OpenAI's event_id of the message the pass handled; null for any other event. */
@@ -165,6 +180,14 @@ export const hostDiagnostics = {
       droppedRecords: count,
     }),
     unclosedFragments: Schema.optional(Schema.Array(unclosedFragments)),
+    /** The Run's `run.turn_timing` latencies, rolled up; present only when a turn was timed. */
+    turnLatency: Schema.optional(
+      Schema.Struct({
+        count: Schema.Int.check(Schema.isGreaterThan(0)),
+        medianMs: duration,
+        maxMs: duration,
+      }),
+    ),
   }),
   "runtime.startup": startupObservationSchema,
   "runtime.start_failed": Schema.Struct({

@@ -82,6 +82,7 @@ import {
 import { HostCredentials, HostGate } from "../services.ts";
 import type { StoredStart } from "../storedState.ts";
 import { RunStore, type RunStoreService } from "../store.ts";
+import { geminiLiveFirstAudio } from "./geminiLiveFirstAudio.ts";
 import { reachesGemini } from "./geminiLiveGate.ts";
 
 /** Gemini Live's catalog id. */
@@ -408,6 +409,7 @@ function geminiLiveHost(
               eventId: null,
               fragment: raw.type === "model.transcript" || raw.type === "model.audio",
             },
+      firstAudioOutput: geminiLiveFirstAudio,
       describe: (sent) => ({
         command: `gemini.${sent.op}`,
         id:

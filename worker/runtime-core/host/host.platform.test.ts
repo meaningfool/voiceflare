@@ -3185,6 +3185,17 @@ async function stateTables(runId: string) {
 
 const day = 24 * 60 * 60 * 1_000;
 
+/**
+ * The versions the log's rows are at: the summary's, which rolls up the turn latency since #117,
+ * and every other kind's.
+ */
+function versionsOf(rows: readonly Readonly<{ kind: string; version: number }>[]) {
+  return {
+    summary: rows.flatMap(({ kind, version }) => (kind === "run.summary" ? [version] : [])),
+    others: new Set(rows.flatMap(({ kind, version }) => (kind === "run.summary" ? [] : [version]))),
+  };
+}
+
 /** The log's own account in the Run's final summary, and the summary's place in the log. */
 function loggedBySummary(rows: readonly LogRow[]) {
   const summary = rows.find(({ kind }) => kind === "run.summary");
@@ -3230,7 +3241,7 @@ async function recordedRows(runId: string) {
 }
 
 describe("D15 · Realtime · each Run's diagnostic log through the host", () => {
-  it("D15 · Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at the catalog's version 2, and the summary counts its rows", async () => {
+  it("D15 · Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at the catalog's version 2, the summary at its version 3, and the summary counts its rows", async () => {
     const runId = "log-restart";
     await answeredAndStopped(runId);
     const recorded = await recordedRows(runId);
@@ -3246,7 +3257,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    expect(new Set(rows.map(({ version }) => version))).toEqual(new Set([2]));
+    expect(versionsOf(rows)).toEqual({ summary: [3], others: new Set([2]) });
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
@@ -3550,7 +3561,7 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    expect(new Set(rows.map(({ version }) => version))).toEqual(new Set([2]));
+    expect(versionsOf(rows)).toEqual({ summary: [3], others: new Set([2]) });
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);
     expect(
       rows
@@ -3688,5 +3699,199 @@ describe("D15 · Realtime · the diagnostic catalog through the host", () => {
       ),
     ).toEqual((await evidence(runId)).commands.map(({ event_id: eventId }) => eventId));
     // It waits out the log's real 2-second delay, which no test clock moves.
+  }, 20_000);
+});
+
+/**
+ * The Run's turn timings and its summary's version and rollup, from the rows Runtime's
+ * `/diagnostics` route answers once the summary is in the log: each timing as the log holds its
+ * payload, which its declaration decodes.
+ */
+async function timedTurns(runId: string) {
+  await expect
+    .poll(async () => (await routeRows(runId)).some(({ kind }) => kind === "run.summary"), {
+      timeout: 5_000,
+    })
+    .toBe(true);
+  const rows = await routeRows(runId);
+
+  const timings = rows.flatMap(({ kind, version, at, payload }) => {
+    if (kind !== "run.turn_timing") return [];
+    const held = Schema.Unknown.pipe(read)(JSON.parse(payload));
+    hostDiagnostics["run.turn_timing"].pipe(read)(held);
+
+    return [{ version, at, payload: held }];
+  });
+
+  const summary = rows.find(({ kind }) => kind === "run.summary");
+
+  return {
+    rows,
+    timings,
+    summary: {
+      version: summary?.version,
+      turnLatency: hostDiagnostics["run.summary"].pipe(read)(JSON.parse(summary?.payload ?? "null"))
+        .turnLatency,
+    },
+  };
+}
+
+describe("#117 · Realtime · turn timing through the host", () => {
+  it("#117 · Realtime · each live turn that counted is timed from its end to the first audio of the reply after it, the latest of turns back to back and once, with no words, and the summary rolls the latencies up; the opening is not timed", async () => {
+    const runId = "turn-timing";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    // The opening reply's audio follows no turn.
+    openai.reply(openai.latest(), "<opening>");
+    await openai.settle();
+
+    // The participant answers; OpenAI's reply begins to play 620 ms after the turn ended.
+    const firstEnded = now + 1_000;
+    await setClock(runId, firstEnded);
+    openai.turn("item-1", "<first answer>");
+    await openai.takenIn();
+    await setClock(runId, firstEnded + 620);
+    openai.send({ type: "response.created", response: { id: "resp-a", metadata: null } });
+    openai.reply("resp-a", "<first reply>");
+    await openai.settle();
+
+    // Two answers back to back before the reply: it answers the latest.
+    const secondEnded = firstEnded + 5_000;
+    await setClock(runId, secondEnded);
+    openai.turn("item-2", "<second answer>");
+    await openai.takenIn();
+    const thirdEnded = secondEnded + 2_000;
+    await setClock(runId, thirdEnded);
+    openai.turn("item-3", "<third answer>");
+    await openai.takenIn();
+    await setClock(runId, thirdEnded + 300);
+    openai.send({ type: "response.created", response: { id: "resp-b", metadata: null } });
+    openai.reply("resp-b", "<second reply>");
+    await openai.settle();
+
+    // Another reply with no turn since answers none.
+    await setClock(runId, thirdEnded + 4_000);
+    openai.send({ type: "response.created", response: { id: "resp-c", metadata: null } });
+    openai.reply("resp-c", "<third reply>");
+    await openai.settle();
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await settleEnding(runId, openai);
+
+    const { timings, summary } = await timedTurns(runId);
+
+    expect(timings).toEqual([
+      {
+        version: 2,
+        at: firstEnded + 620,
+        payload: {
+          commitId: "item-1",
+          outputId: "resp-a",
+          step: "conversation",
+          turnEndedAt: firstEnded,
+          firstOutputAt: firstEnded + 620,
+          latencyMs: 620,
+        },
+      },
+      {
+        version: 2,
+        at: thirdEnded + 300,
+        payload: {
+          commitId: "item-3",
+          outputId: "resp-b",
+          step: "conversation",
+          turnEndedAt: thirdEnded,
+          firstOutputAt: thirdEnded + 300,
+          latencyMs: 300,
+        },
+      },
+    ]);
+    expect(summary).toEqual({ version: 3, turnLatency: { count: 2, medianMs: 460, maxMs: 620 } });
+  }, 15_000);
+
+  it("#117 · Realtime · speech leaked over the agent and a farewell after the last answer are never timed, and the summary then rolls up no latency", async () => {
+    const runId = "turn-timing-untimed";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
+    const opening = openai.latest();
+
+    // The participant speaks over the opening, which the Run does not allow: its commit is
+    // ignored, and so is the reply OpenAI starts on its own from it, though its audio begins.
+    openai.speak(opening, "<opening>");
+    openai.send(
+      { type: "input_audio_buffer.speech_started", item_id: "item-leak" },
+      { type: "input_audio_buffer.speech_stopped", item_id: "item-leak" },
+      { type: "input_audio_buffer.committed", item_id: "item-leak" },
+    );
+    openai.finish(opening, "<opening>");
+    openai.send({ type: "output_audio_buffer.stopped", response_id: opening });
+    await openai.settle();
+    await setClock(runId, now + 1_000);
+    openai.send(
+      { type: "response.created", response: { id: "resp-leak", metadata: null } },
+      { type: "output_audio_buffer.started", response_id: "resp-leak" },
+    );
+    await openai.settle();
+    openai.send({ type: "output_audio_buffer.stopped", response_id: "resp-leak" });
+    await openai.settle();
+
+    // The participant answers; OpenAI's reply calls `finish` with no audio, and the farewell
+    // plays in the closing.
+    await setClock(runId, now + 2_000);
+    openai.turn("item-1", "<an answer>");
+    openai.send({ type: "response.created", response: { id: "resp-own", metadata: null } });
+    openai.call("resp-own", "finish");
+    openai.send({
+      type: "response.done",
+      response: { id: "resp-own", status: "completed", usage: usage() },
+    });
+    await openai.settle();
+    await setClock(runId, now + 500);
+    openai.reply(openai.latest(), sampleFarewell);
+    await openai.settle();
+    await advance(runId, 2_000);
+    await settleEnding(runId, openai);
+
+    const { rows, timings, summary } = await timedTurns(runId);
+
+    expect({
+      endReason: (await state(runId)).completion?.endReason,
+      ignored: rows.flatMap(({ kind, payload }) =>
+        kind === "run.participant_speech_ignored"
+          ? [hostDiagnostics["run.participant_speech_ignored"].pipe(read)(JSON.parse(payload))]
+          : [],
+      ),
+      transitions: rows.flatMap(({ kind, payload }) =>
+        kind === "conversation.transition"
+          ? [providerLedDiagnostics["conversation.transition"].pipe(read)(JSON.parse(payload)).to]
+          : [],
+      ),
+    }).toEqual({
+      endReason: "agent_requested_end",
+      ignored: [{ commitId: "item-leak", step: "conversation" }],
+      transitions: [{ phase: "closing", farewell: true }, { phase: "ending" }],
+    });
+    expect(timings).toEqual([]);
+    expect(summary).toEqual({ version: 3, turnLatency: undefined });
+  }, 15_000);
+
+  it("#117 · Realtime · a turn still waiting for its reply when the object restarts is never timed: the restart ends the Run, and its summary rolls up no latency", async () => {
+    const runId = "turn-timing-restart";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    openai.reply(openai.latest(), "<opening>");
+    await openai.settle();
+    openai.turn("item-1", "<an answer>");
+    await openai.settle();
+
+    await restartRuntime();
+    await setClock(runId, now + 1_000);
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    const { timings, summary } = await timedTurns(runId);
+
+    expect(timings).toEqual([]);
+    expect(summary).toEqual({ version: 3, turnLatency: undefined });
   }, 20_000);
 });

@@ -114,6 +114,7 @@ import { emptyLedger, ledgerOf, nextLedger, terminalResult, transcriptTurns } fr
 import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./services.ts";
 import { RunStore, type Loaded, type RunStoreService, type Undecodable } from "./store.ts";
 import { createRunSummary } from "./runSummary.ts";
+import { createTurnTimer } from "./turnTiming.ts";
 import type { StoredDiagnosticsContext, StoredFailure, StoredStart } from "./storedState.ts";
 
 /** A pass's storage write threw: the write latches. */
@@ -486,6 +487,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     let failedAttempts = 0;
     /** What the Run cost in saves, recorded once its result froze (D13). */
     const summary = createRunSummary();
+    /** The live participant turn waiting for its reply's first audio, in memory only (#117). */
+    const turns = createTurnTimer();
 
     const now = Clock.currentTimeMillis;
 
@@ -989,6 +992,21 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
                 phase: result.run.stored.lifecycle.phase,
                 phaseChanged: result.run.stored.lifecycle.phase !== current.stored.lifecycle.phase,
               });
+            // The turn this pass ends, or the one its reply's first audio answers (#117).
+            const timed = turns.pass({
+              at,
+              phase: result.run.stored.lifecycle.phase,
+              event: result.report.event,
+              fact: result.recordChange?.fact ?? null,
+              firstOutput:
+                result.message === null ? null : execution.firstAudioOutput(result.message),
+            });
+
+            if (timed !== null) {
+              record("run.turn_timing", at, timed);
+              summary.turnTimed(timed.latencyMs);
+            }
+
             const acting: (() => void)[] = [];
             held = acting;
             yield* act(result.act).pipe(Effect.ensuring(Effect.sync(() => (held = null))));

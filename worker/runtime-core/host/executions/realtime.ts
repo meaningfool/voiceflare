@@ -89,6 +89,7 @@ import {
   type StartFailure,
   type ToolCallSource,
 } from "../execution.ts";
+import { realtimeFirstAudio } from "./realtimeFirstAudio.ts";
 import { openRealtime, realtimeGate, type RealtimeGate } from "./realtimeGate.ts";
 import { HostCredentials, HostGate } from "../services.ts";
 import type { StoredStart } from "../storedState.ts";
@@ -645,6 +646,7 @@ function realtimeHost(
         driversOwn.has(raw.type) || !("event_id" in raw)
           ? null
           : { eventId: raw.event_id ?? null, fragment: raw.type.endsWith(fragmentSuffix) },
+      firstAudioOutput: realtimeFirstAudio,
       describe: (sent) =>
         sent.driver === "side"
           ? { command: sent.event.type, id: sent.event.event_id }

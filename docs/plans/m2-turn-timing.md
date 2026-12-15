@@ -145,6 +145,13 @@ Fits cleanly into one PR with no upstream dependency on `#109` (can land anytime
   execution-level median and max across all scenarios' `turnLatenciesMs` in `tests/voice/report.ts`.
 - Keep `ScenarioResult.turnLatenciesMs` optional in `tests/voice/report.ts` so decoding stays
   backwards-tolerant for any scenario that failed before diagnostics were read.
+- Take both timestamps from the host's passes (`turnEndedAt` is the time of the pass that filed the
+  commit, `firstOutputAt` the time of the pass that handled the first-audio message), never from an
+  execution's own clock such as Gemini Live's playhead `startsAt`, so every execution is timed from
+  the same observation point. A pass counts as live when the Run is live once the pass is done: a
+  pass that leaves `live` clears the pending turn. The pairing lives in `host/turnTiming.ts`, and
+  each execution's first-audio match in its own small module beside its host part
+  (`host/executions/realtimeFirstAudio.ts`, `host/executions/geminiLiveFirstAudio.ts`).
 
 ---
 

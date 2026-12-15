@@ -18,9 +18,9 @@
  * execution's: the catalog imports no execution, so a Runtime build holds no code of an execution
  * it does not offer.
  *
- * Every kind is at version 2: the log of #1271 wrote each record at version 1, whatever its kind,
- * so a reader tells the two apart while both are kept. A kind whose payload changes takes the
- * next version.
+ * Every kind starts at version 2: the log of #1271 wrote each record at version 1, whatever its
+ * kind, so a reader tells the two apart while both are kept. A kind whose payload changes takes
+ * the next version: `run.summary` is at version 3 since it rolls up the Run's turn latency (#117).
  *
  * Piece: host
  * Implements: D15
@@ -34,9 +34,9 @@ import type { hostDiagnostics } from "./hostDiagnostics.ts";
 /** One declared kind: its version, and what one record of it says. */
 type DiagnosticDeclaration = Readonly<{ version: number; about: string }>;
 
-/** A kind at the catalog's first version. */
-function declared(about: string): DiagnosticDeclaration {
-  return { version: 2, about };
+/** A kind at the catalog's first version, or at the later version its payload's changes gave it. */
+function declared(about: string, version = 2): DiagnosticDeclaration {
+  return { version, about };
 }
 
 /**
@@ -65,8 +65,12 @@ const diagnosticCatalog = {
   "run.pass": declared(
     "One pass of the Run: the event it handled, and for an OpenAI message its event_id; the stages it visited; whether it wrote and how many bytes; the commands it sent; what it filed in the Record; and the phase after it. A pass that only took in a fragment of an OpenAI message, and did nothing else, has none.",
   ),
+  "run.turn_timing": declared(
+    "A live participant turn that counted, and the first audio of the agent's reply that followed it: the commit and the output, the step, when the turn ended and when the reply's first audio went out, and the latency between them. It holds no words.",
+  ),
   "run.summary": declared(
-    "The Run's result froze: its passes, driver messages, saves, alarm requests and procedure gaps (D13), what its diagnostic log wrote by then, and the fragments of OpenAI messages that never closed.",
+    "The Run's result froze: its passes, driver messages, saves, alarm requests and procedure gaps (D13), what its diagnostic log wrote by then, the fragments of OpenAI messages that never closed, and, when a turn was timed, the median and the longest of its turn latencies.",
+    3,
   ),
   "runtime.startup": declared("A startup stage the Runtime reached, or failed at."),
   "runtime.start_failed": declared(

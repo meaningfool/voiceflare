@@ -162,6 +162,12 @@ type ExecutionHost<Raw, Command> = Readonly<{
    * carried, such as the call connecting.
    */
   providerMessage(raw: Raw): ProviderMessage | null;
+  /**
+   * The agent output whose first audio a driver message marks, by the id its execution gives it;
+   * null for any other message. It is when the reply's audio truly begins, which the Run's turn
+   * timing measures to (`turnTiming.ts`): not when the reply was created, before any audio.
+   */
+  firstAudioOutput(raw: Raw): string | null;
   /** One of Carry out's commands, as a pass's record lists it. */
   describe(sent: Command): SentCommand;
   /** The provider messages whose fragments arrived and which never closed, for the summary. */
