@@ -233,12 +233,18 @@ describe("Cascade", () => {
     cascade.answer();
     const before = sim.commands().length;
     sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+    // The release waits for the finalization: closing the stream would lose it.
+    expect(labels(sim, before)).toEqual([
+      "hold",
+      "ending settle_last_answer",
+      "ending discard_later_input",
+    ]);
     cascade.answer();
+    expect(labels(sim, before).at(-1)).toBe("ending release_session");
     sim.advance(60_000);
     cascade.answer();
 
     expect(labels(sim, before)[0]).toBe("hold");
-    expect(labels(sim, before)).toContain("ending settle_last_answer");
     expect(participantTurns(sim)).toEqual([
       {
         role: "participant",
@@ -252,6 +258,35 @@ describe("Cascade", () => {
       outcome: "done",
       settlement: "settled",
       timedOut: false,
+      commitId: "input-1",
+    });
+    expect(sim.stored().lifecycle.end?.reason).toBe("participant_stopped");
+  });
+
+  it("Stop mid-answer: releases the streams once the finalization's wait ran out, the last answer failed as timed out", () => {
+    const { sim, cascade } = run("allowed");
+    opening(sim, cascade);
+    sim.advance(10_000);
+    cascade.answer();
+    cascade.speakUp("I was saying that");
+    cascade.answer();
+    const before = sim.commands().length;
+    sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+    // Soniox does not answer the finalization.
+    sim.advance(4_999);
+    expect(labels(sim, before)).not.toContain("ending release_session");
+    sim.advance(1);
+    expect(labels(sim, before).at(-1)).toBe("ending release_session");
+    // The finalization the stream answers on its release comes too late to count.
+    cascade.answer();
+    sim.advance(60_000);
+    cascade.answer();
+
+    // The commit stays, its words never came.
+    expect(participantTurns(sim).map((turn) => turn.text)).toEqual([""]);
+    expect(sim.stored().record.finalInput).toMatchObject({
+      outcome: "failed",
+      timedOut: true,
       commitId: "input-1",
     });
     expect(sim.stored().lifecycle.end?.reason).toBe("participant_stopped");

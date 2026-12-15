@@ -25,7 +25,8 @@
  * - Ending's operations are answered by the driver; settling the last answer reports what the
  *   recognition stream's finalization settled: the words of the speech heard, committed then,
  *   nothing to settle when there was no speech, and otherwise the commit whose words never came,
- *   failed.
+ *   failed. A finalization that does not come within its wait (`last_answer`) fails the settlement,
+ *   timed out, and the release Carry out held for it goes.
  * - Usage (D29): each reply will report its usage, which its end settles with the model's account,
  *   naming its output and output tokens; the recognition streams and speech report theirs as they
  *   settle.
@@ -42,6 +43,7 @@ import type { CascadeRaw } from "./messages.ts";
 import {
   currentStep,
   inFlight,
+  lastAnswerWait,
   outputOf,
   sessionHandle,
   withOutput,
@@ -57,10 +59,10 @@ export function translate(state: CascadeState, input: TranslateInput<CascadeRaw>
   if (input.kind === "raw") return translateRaw(state, input.raw);
 
   return PerformerTimer.match(input.timer.body, {
-    Wait: ({ wait }): Translated => [
-      state,
-      [{ source: "driver", kind: "provider_failure", code: `${wait}_timeout` }],
-    ],
+    Wait: ({ procedureId, wait }): Translated =>
+      wait === lastAnswerWait
+        ? lastAnswerTimedOut(state, procedureId)
+        : [state, [{ source: "driver", kind: "provider_failure", code: `${wait}_timeout` }]],
     PlaybackEnd: ({ outputId }): Translated => {
       const output = outputOf(state, outputId);
 
@@ -467,6 +469,27 @@ function providerLost(state: CascadeState, code: string): Translated {
   return [state, state.pending.map((pending) => outcomeOf(state, pending))];
 }
 
+/**
+ * The finalization that settles the last answer did not come within its wait: with speech heard,
+ * the settlement failed, timed out by Cascade's own bound (X8), naming the commit whose words never
+ * came; with none, there was nothing to settle. The held release then goes (Carry out).
+ */
+function lastAnswerTimedOut(state: CascadeState, directiveId: string): Translated {
+  const settle = state.pending.find((pending) => pending.directiveId === directiveId);
+
+  if (settle === undefined) return [state, []];
+  const commitId = state.heard?.commitId ?? null;
+
+  return [
+    state,
+    [
+      commitId === null
+        ? outcome(settle, "done", "nothing_to_settle", null)
+        : outcome(settle, "failed", null, commitId, true),
+    ],
+  ];
+}
+
 function answered(state: CascadeState, directiveId: string): Translated {
   const pending = state.pending.find((candidate) => candidate.directiveId === directiveId);
 
@@ -493,13 +516,14 @@ function outcome(
   result: EndingOutcome,
   settlement: Settlement | null,
   commitId: string | null,
+  timedOut = false,
 ): DriverEvent {
   return {
     source: "driver",
     kind: "ending_operation_outcome",
     directiveId: operation.directiveId,
     outcome: result,
-    timedOut: false,
+    timedOut,
     settlement,
     commitId,
     warnings: [],

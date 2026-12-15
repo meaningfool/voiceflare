@@ -30,7 +30,8 @@
  *   stream, which stays open so that settling the last answer can finalize it, and each operation
  *   goes to the driver: the reply cancelled and the page's playback cleared, the last answer
  *   finalized, and the release closing every stream and the page's attachment, its last control
- *   message saying how the media ends.
+ *   message saying how the media ends. The release waits for the finalization, which closing the
+ *   recognition stream would lose, until it has an outcome, bounded on the clock (X8).
  *
  * Piece: executions/cascade
  * Implements: S4, R9, X1, X3, X4, X5, X6, X8, D5, D8, D9, D13, D28
@@ -44,6 +45,7 @@ import type { CascadeCommand } from "./messages.ts";
 import {
   gateTimer,
   heardText,
+  lastAnswerTimer,
   inFlight,
   outputOf,
   playbackTimer,
@@ -74,6 +76,13 @@ const outputStartMs = 15_000;
  */
 const gateCushionMs = 180;
 
+/**
+ * How long a release held for the last answer waits for Soniox's finalization: Soniox settles the
+ * audio it already has well within a second, and the bound keeps Ending well inside its cutoff
+ * (D19). Its expiry fails the settlement, timed out, and the release goes.
+ */
+const lastAnswerWaitMs = 5_000;
+
 /** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
 const closingStep = "closing";
 
@@ -89,10 +98,9 @@ export function carryOut(state: CascadeState, input: CarryOutInput): Work {
     moved,
   );
 
-  return setGate(
-    timePlayback(runProcedures(directed, input.phase, input.now)),
+  return releaseWhenSettled(
+    setGate(timePlayback(runProcedures(directed, input.phase, input.now)), input.phase, input.now),
     input.phase,
-    input.now,
   );
 }
 
@@ -225,9 +233,48 @@ function applyDirective(
     case "settle_last_answer":
       return waiting(withState(stopped, { endingClosedInput: true }));
     case "discard_later_input":
-    case "release_session":
       return waiting(stopped);
+    case "release_session": {
+      const settle = stopped.state.pending.find(
+        (pending) => pending.operation === "settle_last_answer",
+      );
+
+      if (settle === undefined) return waiting(stopped);
+
+      // Held: it is sent once the settlement has an outcome (`releaseWhenSettled`).
+      return clock(
+        withState(stopped, {
+          pending: [...stopped.state.pending, { directiveId, operation, outputId: null }],
+          heldRelease: { releaseId: directiveId, settleId: settle.directiveId },
+        }),
+        { kind: "set", timer: lastAnswerTimer(settle.directiveId), at: now + lastAnswerWaitMs },
+      );
+    }
   }
+}
+
+/**
+ * A release held for the last answer goes to the driver once settling it has an outcome, the
+ * wait's expiry included, or once the Run has ended; the wait is over either way.
+ */
+function releaseWhenSettled(work: Work, phase: CarryOutInput["phase"]): Work {
+  const held = work.state.heldRelease;
+
+  if (held === null) return work;
+  const ended = phase === "ended" || phase === "delivered";
+  const settling = work.state.pending.some((pending) => pending.directiveId === held.settleId);
+
+  if (settling && !ended) return work;
+
+  return clock(
+    send(withState(work, { heldRelease: null }), {
+      op: "ending",
+      directiveId: held.releaseId,
+      operation: "release_session",
+      outputId: null,
+    }),
+    { kind: "clear", timerId: lastAnswerTimer(held.settleId).id },
+  );
 }
 
 // Procedures: one at a time.

@@ -107,6 +107,12 @@ export type CascadeState = Readonly<{
   procedures: number;
   closingOutputId: string | null;
   pending: readonly PendingOperation[];
+  /**
+   * Ending's release, held while the finalization that settles the last answer is awaited: closing
+   * the recognition stream would lose it. It goes once that settlement has an outcome, its wait's
+   * expiry included (`lastAnswerTimer`), or once the Run has ended.
+   */
+  heldRelease: Readonly<{ releaseId: string; settleId: string }> | null;
   ending: boolean;
 }>;
 
@@ -132,6 +138,7 @@ export function initialState(settings: CascadeSettings): CascadeState {
     procedures: 0,
     closingOutputId: null,
     pending: [],
+    heldRelease: null,
     ending: false,
   };
 }
@@ -239,6 +246,21 @@ export function waitTimer(procedureId: string): PerformerTimerValue {
   return {
     id: `wait:${procedureId}`,
     body: PerformerTimer.cases.Wait.make({ procedureId, wait: "started" }),
+  };
+}
+
+/** What a held release's `Wait` waits for: the finalization that settles the last answer. */
+export const lastAnswerWait = "last_answer";
+
+/**
+ * The wait for the finalization that settles the last answer, named by the settlement's directive
+ * and bounded on the clock as a procedure's wait is (X8, D26): its expiry is that settlement's
+ * failure, timed out.
+ */
+export function lastAnswerTimer(directiveId: string): PerformerTimerValue {
+  return {
+    id: `wait:${directiveId}`,
+    body: PerformerTimer.cases.Wait.make({ procedureId: directiveId, wait: lastAnswerWait }),
   };
 }
 
