@@ -1,6 +1,13 @@
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vitest";
+import {
+  cascadeCoverage,
+  cascadeHistories,
+  cascadeInvariants,
+  cascadePairings,
+  type CascadeObserved,
+} from "./histories/cascade.testing.ts";
 import { coreInvariants } from "./histories/coreInvariants.testing.ts";
 import {
   geminiCoverage,
@@ -214,6 +221,95 @@ it.effect(
 
       expect(uncovered(geminiCoverage, fed)).toEqual({
         missing: ["model.tool_call"],
+        unexpected: [],
+      });
+    }),
+);
+
+// Cascade: the core invariants every execution keeps, and Cascade's own.
+
+/**
+ * Checks the invariant over generated histories on every design Cascade runs, and fails with each
+ * pairing's shrunk counterexample.
+ */
+function holdsOnCascade(invariant: Invariant<CascadeObserved>, options = runs) {
+  return Effect.gen(function* () {
+    const found = yield* Effect.forEach(cascadePairings, (pairing) =>
+      falsify(cascadeHistories, pairing, invariant, options),
+    );
+
+    expect(found.filter((failure) => failure !== null)).toEqual([]);
+  });
+}
+
+function fedOnCascade(generated = cascadeHistories) {
+  return Effect.forEach(cascadePairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
+    Effect.map((fed) => fed.flatMap((variants) => [...variants])),
+  );
+}
+
+it.effect.each([
+  ["single_terminal_outcome", "Invariant 6"],
+  ["monotonic_phases", "Invariant 6"],
+  ["restart_ends_run", "Invariant 4"],
+  ["unique_typed_timers", "Invariant 7"],
+  ["write_before_commands", "Invariant 3"],
+  ["delivery_settles_within_limit", "Invariant 9"],
+  ["closing_rules_and_cap", "Invariant 6"],
+] as const)(
+  "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
+  ([name]) => holdsOnCascade(coreInvariants[name]),
+);
+
+it.effect(
+  "interruption_enforcement · Invariant 8 · Cascade · over generated histories on every design, with interruption allowed and not: allowed, speech over the agent counts and cuts every output playing; not allowed, the Runtime cuts nothing for speech, and speech over an output in flight is filed ignored and never heard by the Design",
+  () => holdsOnCascade(cascadeInvariants.interruption_enforcement),
+);
+
+it.effect(
+  "gate_opens_after_playback · Invariant 8 · Cascade · over generated histories on every design, with interruption not allowed a recognition stream opens while live only once every output asked for was cut or played to its end at least the cushion before",
+  () => holdsOnCascade(cascadeInvariants.gate_opens_after_playback),
+);
+
+it.effect(
+  "cut_keeps_words_heard · Invariant 8 · Cascade · over generated histories on every design, a cut output is filed with the words its speech's timestamps say played by the cut, its whole text without timestamps, and nothing before its audio started",
+  () => holdsOnCascade(cascadeInvariants.cut_keeps_words_heard),
+);
+
+it.effect(
+  "history_agrees_with_record · Cascade · over generated histories on every design, the conversation each reply asks the model with holds the words the Record filed, the agent's and the participant's, in order",
+  () => holdsOnCascade(cascadeInvariants.history_agrees_with_record),
+);
+
+it.effect(
+  "offered_finish_closes · Cascade · over generated histories on every design, a finish call while live from a reply the Runtime had not cut closes the Run",
+  () => holdsOnCascade(cascadeInvariants.offered_finish_closes),
+);
+
+it.effect(
+  "played_at_playhead_end · Cascade · over generated histories on every design, the final output counts as played only once the page's playhead says its audio ended",
+  () => holdsOnCascade(cascadeInvariants.played_at_playhead_end),
+);
+
+it.effect(
+  "the histories feed every message type the Cascade driver delivers at least once, over the seeded runs on every pairing",
+  () =>
+    Effect.gen(function* () {
+      expect(uncovered(cascadeCoverage, yield* fedOnCascade())).toEqual({
+        missing: [],
+        unexpected: [],
+      });
+    }),
+);
+
+it.effect(
+  "Cascade histories without the action that feeds a message type leave that type unfed, which fails the coverage",
+  () =>
+    Effect.gen(function* () {
+      const fed = yield* fedOnCascade(historiesWithout(cascadeHistories, "call"));
+
+      expect(uncovered(cascadeCoverage, fed)).toEqual({
+        missing: ["reply.tool_call"],
         unexpected: [],
       });
     }),

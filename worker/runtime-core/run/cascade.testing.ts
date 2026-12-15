@@ -1,13 +1,16 @@
 /**
  * Test support: Runs on the Cascade execution through the simulated host, with a fake Cascade
  * driver that answers the Performer's commands as the real driver and its providers do together:
- * a recognition stream that hears the participant only while one is open, a model that answers
- * each reply asked for, and speech that plays each output's words, a word every 250 ms, on the
- * page's playhead, with their timestamps. It answers every Ending operation, settling the last
- * answer with the words the recognition stream heard and not yet ended, and closes on the
- * release. As a witness it keeps every reply's request, every output it spoke and whether it was
- * cancelled, and how many recognition streams opened. Inputs are the Runtime's own samples, whose
- * wording no model receives, or placeholders.
+ * a recognition stream that hears the participant only while one is open and the page's audio
+ * reaches it, a model that answers each reply asked for, and speech that plays each output's
+ * words, a word every 250 ms, on the page's playhead, with their timestamps or without. It
+ * reports each recognition stream's usage as it closes, answers every Ending operation, settling
+ * the last answer with the words the recognition stream heard and not yet ended, and closes on the
+ * release. A recognition stream can also leak: report speech after it was closed, as a late
+ * message would. As a witness it keeps every reply's request, every output it spoke, when its
+ * audio started and ended on the playhead, its words and whether it was cancelled, and how many
+ * recognition streams opened. Inputs are the Runtime's own samples, whose wording no model
+ * receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -38,7 +41,7 @@ export function onCascade<State, Input, Timer>(
 export const wordMs = 250;
 
 /** One output as the fake says it went. */
-type FakeOutput = {
+export type FakeOutput = {
   readonly outputId: string;
   readonly kind: "reply" | "farewell";
   /** The reply's request; null for the farewell. */
@@ -46,29 +49,45 @@ type FakeOutput = {
   /** The farewell's sentence; a reply's text once the model wrote it. */
   text: string | null;
   replied: boolean;
+  /** The tool its reply called, if any. */
+  called: string | null;
   cancelled: boolean;
+  /** When it was cancelled, by the fake's clock. */
+  cancelledAt: number | null;
+  /** Carry out sent its end to the page. */
   ended: boolean;
+  /** When its audio starts playing on the page, once it has some. */
+  startsAt: number | null;
   /** When its audio ends playing on the page, once it has some. */
   endsAt: number | null;
+  /** The words its speech said, timed from its audio's start, with timestamps or without. */
+  words: readonly SpokenWord[];
+  timestamps: boolean;
+  /** Its speech completed. */
+  spoken: boolean;
 };
 
 export interface CascadeFake {
   /** Answers every command sent since it last answered. */
   answer(): void;
-  /** The page attached. */
+  /** The page attached, once. */
   ready(): void;
   /**
    * The model answers the oldest reply not yet answered: its words, a tool call when named, and
    * its end. Returns the output it answered.
    */
   reply(words: string, call?: string): string | null;
-  /** The output's speech: its words with timestamps, played on the playhead, then its end. */
+  /** The output's speech starts: its words, with timestamps or without, on the playhead. */
+  play(outputId: string, timestamps?: boolean): void;
+  /** The output's speech completes. */
+  complete(outputId: string): void;
+  /** The output's speech: `play`, then `complete`. */
   speak(outputId: string, timestamps?: boolean): void;
   /**
    * The participant starts speaking, saying `words` so far: heard only while a recognition stream
-   * is open and the page's audio reaches it.
+   * is open and the page's audio reaches it, or as a leak, from a stream already closed.
    */
-  speakUp(words?: string): boolean;
+  speakUp(words?: string, leak?: boolean): boolean;
   /** The recognition stream takes the participant's turn as ended, with these words. */
   endTurn(words: string): void;
   /** A provider's operation is lost. */
@@ -79,9 +98,13 @@ export interface CascadeFake {
    */
   restarted(): void;
   outputs(): readonly FakeOutput[];
+  /** The output the page plays or will play: requested, not cancelled and not played to its end. */
+  pending(): readonly FakeOutput[];
   /** The replies the model was asked for, in order. */
   requests(): readonly ReplyRequest[];
   listening(): boolean;
+  /** Whether the participant's speech is heard and its turn has not ended. */
+  speaking(): boolean;
   /** How many recognition streams opened. */
   streams(): number;
   closed(): boolean;
@@ -93,6 +116,7 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
   let forwarding = false;
   let streams = 0;
   let closed = false;
+  let attached = false;
   let heard: string | null = null;
   let calls = 0;
   let playhead = 0;
@@ -106,9 +130,45 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
   const outputOf = (outputId: string) =>
     outputs.find((output) => output.outputId === outputId) ?? null;
 
+  const requested = (
+    outputId: string,
+    kind: FakeOutput["kind"],
+    request: ReplyRequest | null,
+    text: string | null,
+  ): FakeOutput => ({
+    outputId,
+    kind,
+    request,
+    text,
+    replied: kind === "farewell",
+    called: null,
+    cancelled: false,
+    cancelledAt: null,
+    ended: false,
+    startsAt: null,
+    endsAt: null,
+    words: [],
+    timestamps: true,
+    spoken: false,
+  });
+
+  const closeStream = () => {
+    if (!listening) return;
+    listening = false;
+    forwarding = false;
+    heard = null;
+    feed({
+      type: "usage",
+      componentRole: "speech_to_text",
+      key: `speech_to_text:stream-${String(streams)}`,
+      usage: { status: "valid", observations: [] },
+    });
+  };
+
   const answerOne = (command: CascadeCommand) => {
     switch (command.op) {
       case "listen":
+        closeStream();
         listening = true;
         forwarding = true;
         streams += 1;
@@ -116,39 +176,17 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
         return;
       case "deafen":
-        listening = false;
-        forwarding = false;
-        heard = null;
-
-        return;
+        return closeStream();
       case "hold":
         forwarding = false;
 
         return;
       case "respond":
-        outputs.push({
-          outputId: command.outputId,
-          kind: "reply",
-          request: command.request,
-          text: null,
-          replied: false,
-          cancelled: false,
-          ended: false,
-          endsAt: null,
-        });
+        outputs.push(requested(command.outputId, "reply", command.request, null));
 
         return;
       case "say":
-        outputs.push({
-          outputId: command.outputId,
-          kind: "farewell",
-          request: null,
-          text: command.text,
-          replied: true,
-          cancelled: false,
-          ended: false,
-          endsAt: null,
-        });
+        outputs.push(requested(command.outputId, "farewell", null, command.text));
 
         return;
       case "end_output": {
@@ -164,6 +202,7 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
         if (output !== null && !output.cancelled) {
           output.cancelled = true;
+          output.cancelledAt = sim.now();
           playhead = Math.min(playhead, sim.now());
         }
 
@@ -183,15 +222,48 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
         if (command.operation === "discard_later_input") forwarding = false;
 
-        if (command.operation === "release_session") {
-          listening = false;
-          forwarding = false;
-        }
-
+        if (command.operation === "release_session") closeStream();
         feed({ type: "ending.answered", directiveId: command.directiveId });
 
         if (command.operation === "release_session") closed = true;
     }
+  };
+
+  const play = (outputId: string, timestamps = true) => {
+    const output = outputOf(outputId);
+
+    // Speech that completed, with audio or none, plays nothing more.
+    if (output === null || output.cancelled || output.startsAt !== null || output.spoken || closed)
+      return;
+    const spoken = (output.text ?? "").split(/\s+/u).filter((word) => word !== "");
+
+    if (spoken.length === 0) return;
+    const startsAt = Math.max(playhead, sim.now());
+    output.startsAt = startsAt;
+    output.timestamps = timestamps;
+    output.words = spoken.map((text, index) => ({
+      text,
+      startMs: index * wordMs,
+      endMs: (index + 1) * wordMs,
+    }));
+    playhead = startsAt + spoken.length * wordMs;
+    output.endsAt = playhead;
+    feed({ type: "speech.audio", outputId, startsAt });
+
+    if (timestamps) feed({ type: "speech.words", outputId, words: output.words });
+  };
+
+  const complete = (outputId: string) => {
+    const output = outputOf(outputId);
+
+    if (output === null || output.cancelled || output.spoken || !output.replied || closed) return;
+    output.spoken = true;
+    feed({
+      type: "speech.ended",
+      outputId,
+      playbackEndsAt: output.endsAt,
+      usage: { status: "valid", observations: [] },
+    });
   };
 
   return {
@@ -207,6 +279,9 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
       }
     },
     ready() {
+      // The page attaches once.
+      if (attached) return;
+      attached = true;
       feed({ type: "session.ready", sessionId: "cascade-session-1" });
     },
     reply(words, call) {
@@ -223,6 +298,7 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
       if (call !== undefined) {
         calls += 1;
+        output.called = call;
         feed({
           type: "reply.tool_call",
           outputId: output.outputId,
@@ -241,42 +317,21 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
       return output.outputId;
     },
+    play,
+    complete,
     speak(outputId, timestamps = true) {
-      const output = outputOf(outputId);
-
-      if (output === null || output.cancelled || closed) return;
-      const spoken = (output.text ?? "").split(/\s+/u).filter((word) => word !== "");
-      const startsAt = Math.max(playhead, sim.now());
-
-      if (spoken.length > 0) {
-        feed({ type: "speech.audio", outputId, startsAt });
-        const words: SpokenWord[] = spoken.map((text, index) => ({
-          text,
-          startMs: index * wordMs,
-          endMs: (index + 1) * wordMs,
-        }));
-
-        if (timestamps) feed({ type: "speech.words", outputId, words });
-        playhead = startsAt + spoken.length * wordMs;
-        output.endsAt = playhead;
-      }
-
-      feed({
-        type: "speech.ended",
-        outputId,
-        playbackEndsAt: output.endsAt,
-        usage: { status: "valid", observations: [] },
-      });
+      play(outputId, timestamps);
+      complete(outputId);
     },
-    speakUp(words = "<words>") {
-      if (closed || !forwarding || heard !== null) return false;
+    speakUp(words = "<words>", leak = false) {
+      if (closed || heard !== null || !(forwarding || leak)) return false;
       heard = words;
       feed({ type: "input.started" });
 
       return true;
     },
     endTurn(words) {
-      if (closed || !forwarding || heard === null) return;
+      if (closed || heard === null) return;
       heard = null;
       feed({ type: "input.ended", text: words });
     },
@@ -290,8 +345,15 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
       heard = null;
     },
     outputs: () => outputs,
+    pending: () =>
+      outputs.filter(
+        (output) =>
+          !output.cancelled &&
+          !(output.spoken && (output.endsAt === null || output.endsAt <= sim.now())),
+      ),
     requests: () => outputs.flatMap((output) => (output.request === null ? [] : [output.request])),
     listening: () => listening,
+    speaking: () => heard !== null,
     streams: () => streams,
     closed: () => closed,
   };
