@@ -152,6 +152,7 @@ function translate(state: FakeState, input: TranslateInput<FakeRaw>): FakeTransl
             kind: "output_played",
             outputId,
           }),
+          GateOpen: (): DriverEvent => ({ source: "driver", kind: "input_gate_opened" }),
         }),
       ],
     };
@@ -305,6 +306,8 @@ function track(state: FakeState, event: DriverEvent): FakeState {
     case "output_cut":
       return advanceOutput(state, event.outputId, "cut");
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "ending_operation_outcome":
     case "execution_connected":
@@ -409,6 +412,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
         ? createOutput(work, { kind: "reply" }, null)
         : work;
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "ending_operation_outcome":
     case "execution_connected":

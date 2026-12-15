@@ -14,7 +14,7 @@
 import type { RouteKey } from "./events.ts";
 
 const performerTimer =
-  "becomes a provider failure (`Wait`) or the final output played (`PlaybackEnd`)";
+  "becomes a provider failure (`Wait`), the final output played (`PlaybackEnd`) or the input gate opened (`GateOpen`)";
 
 const asTranslated = "as that event's row";
 
@@ -124,6 +124,15 @@ const routeTable = [
   {
     event: "Acknowledgement for a running procedure (driver)",
     keys: ["acknowledgement"],
+    translate: "yes",
+    design: "–",
+    lifecycle: "–",
+    carryOut: "yes",
+    record: "yes",
+  },
+  {
+    event: "Output audio complete, ahead of its playback; input gate opened (driver)",
+    keys: ["output_audio_complete", "input_gate_opened"],
     translate: "yes",
     design: "–",
     lifecycle: "–",

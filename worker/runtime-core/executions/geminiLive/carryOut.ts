@@ -168,6 +168,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     }
 
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "ending_operation_outcome":
     case "execution_connected":

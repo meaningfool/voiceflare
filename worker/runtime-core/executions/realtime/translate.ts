@@ -136,6 +136,8 @@ function translateInput(state: RealtimeState, input: TranslateInput<RealtimeRaw>
       state,
       [{ source: "driver", kind: "output_played", outputId }],
     ],
+    // Realtime keeps no input gate of its own: it never sets one.
+    GateOpen: (): Translated => [state, []],
   });
 }
 
@@ -173,6 +175,8 @@ export function track(state: RealtimeState, event: DriverEvent): RealtimeState {
         pending: state.pending.filter((pending) => pending.directiveId !== event.directiveId),
       };
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "execution_connected":
     case "output_text_final":

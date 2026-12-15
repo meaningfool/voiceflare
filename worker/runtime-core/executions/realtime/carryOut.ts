@@ -210,6 +210,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
           )
         : work;
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "ending_operation_outcome":
     // OpenAI already stopped the output it cut: nothing is sent, and a procedure that waited for
