@@ -405,6 +405,31 @@ building it:
 
 ### Slice 2 (`#109`): 1x `Media Session` pacing and vertical Cascade voice with Soniox and Cerebras
 
+Built in [#109](https://github.com/meaningfool/voiceflare/issues/109). Decisions taken while
+building it:
+
+- `Media Session` cuts the agent's audio into 20 ms frames (960 bytes at 24 kHz) and sends each
+  when its place on the playhead is less than 60 ms away; control messages wait in the same queue,
+  so they keep their order among the frames, and `output.ended` leaves after the output's last
+  frame. A cut removes the output's queued frames and sends `output.cancelled` or `output.failed`
+  only when the page was sent `output.started`; a graceful close flushes the queue, any other
+  drops it. Its port gains `after(delayMs, tick)`, which each host part runs on Effect's clock.
+- The execution contract gains two driver events, which only make a pass run Carry out at that
+  moment (one row of the route table): `output_audio_complete`, an output's speech arrived whole,
+  ahead of its playback, and `input_gate_opened`, the `GateOpen` timer fired. `GateOpen` names
+  its output and fires 180 ms after its `PlaybackEnd`; only `not_allowed` sets it.
+- Cascade files an output at its `PlaybackEnd`: `output_ended` with its whole text once it played
+  uncut, then `output_played`. A cut keeps the words whose middle the page played, from Soniox's
+  timestamps and the output's start on the playhead, all of its text without timestamps, and none
+  when no audio reached the page; the same text goes into the model's history.
+- Each Soniox text-to-speech stream is a connection of its own, with one stream id
+  (`cascade-output`), configured with its first text. Under `allowed`, Carry out asks for a fresh
+  recognition stream (`listen`) at each turn's end.
+- Lab's voice picker offers the recommended voice first, under "Recommended", then the others
+  grouped by initial; `LabSelectField` takes labelled groups.
+- `#117` had not merged into `main` when this slice was built, so Cascade's host part has no
+  `firstAudioOutput(raw)`.
+
 - **Depends on:** Slice 1 (`#108`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (`provider-led-cascade` catalog
   entry, Start, 1x-paced `ws-media-v1` streaming, Stop with STT flush); `Diagnostics Consumer <->

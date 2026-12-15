@@ -3,6 +3,7 @@ import {
   activityOf,
   judgeFinish,
   judgeInterruption,
+  judgeLeakDiscarded,
   judgeStop,
   judgeStopWhileSpeaking,
   judgeTimeLimit,
@@ -990,5 +991,57 @@ describe("an answer over the agent", () => {
         followUpCommands,
       ),
     ).toEqual(["the agent's reply is marked cut, though OpenAI cut nothing"]);
+  });
+});
+
+describe("a leaked answer an execution does not hear over its own reply", () => {
+  const clip = { startedAt: 20_000, endedAt: 22_000, cutoffSeconds: null };
+  const passage = "The conference took place in a bright hall near the river.";
+  // Speaking from 16 s to 45 s, with sentence pauses under a second.
+  const spoken = activityOf([
+    { active: true, atUnixMs: 16_000 },
+    { active: false, atUnixMs: 21_000 },
+    { active: true, atUnixMs: 21_500 },
+    { active: false, atUnixMs: 45_000 },
+  ]);
+
+  const judge = (turns: readonly Turn[], runtimeCommands: readonly RuntimeCommand[] = []) =>
+    failures(
+      judgeLeakDiscarded({
+        settled: settlement("participant_stopped", turns),
+        answer,
+        clip,
+        activity: spoken,
+        observedUntil: 60_000,
+        runtimeCommands,
+        endAt: 50_000,
+      }),
+    );
+
+  it("passes when Runtime cut nothing, the reply played through and the answer counted as no turn", () => {
+    expect(judge([agent(passage)])).toEqual([]);
+    expect(judge([agent(passage), participant(answer, { ignored: true })])).toEqual([]);
+  });
+
+  it.each(["gemini.cancel_output", "cascade.cancel_output"])(
+    "fails, on that alone, when Runtime sent %s during the answer",
+    (command) => {
+      expect(
+        judge(
+          [agent(passage)],
+          [
+            { command, id: "output-1", atUnixMs: 20_500 },
+            // After End, the Run's ending cuts the agent: not the answer's doing.
+            { command, id: "output-2", atUnixMs: 50_100 },
+          ],
+        ),
+      ).toEqual(["Runtime cut the agent under not_allowed: output-1"]);
+    },
+  );
+
+  it("fails, on that alone, when the leaked answer counted as a turn", () => {
+    expect(judge([agent(passage), participant(answer)])).toEqual([
+      `the leaked answer counted as a turn: "${answer}"`,
+    ]);
   });
 });

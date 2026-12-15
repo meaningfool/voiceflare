@@ -926,11 +926,20 @@ export function judgeStopUncommitted(
 }
 
 /**
- * 4. The participant speaks over the agent with interruption not allowed, on an execution whose
- * provider owns the turn loop and discards speech over its own reply, as Gemini Live does under
- * `NO_INTERRUPTION`: the answer leaks past the page's switch-off, Runtime cuts nothing, the agent
- * keeps speaking, its reply is not cut, and the answer counts as no turn: Gemini discarded it, or
- * Runtime kept its words marked ignored.
+ * The commands that cut an agent's output on the `ws-media-v1` executions, as Runtime's passes
+ * name them: Gemini Live's and Cascade's.
+ */
+const cancelOutputCommands: ReadonlySet<string> = new Set([
+  "gemini.cancel_output",
+  "cascade.cancel_output",
+]);
+
+/**
+ * 4. The participant speaks over the agent with interruption not allowed, on an execution that
+ * hears no speech over its own reply: Gemini Live discards it under `NO_INTERRUPTION`, and Cascade
+ * closes its speech-to-text while its reply is in flight. The answer leaks past the page's
+ * switch-off, Runtime cuts nothing, the agent keeps speaking, its reply is not cut, and the answer
+ * counts as no turn: the execution never heard it, or Runtime kept its words marked ignored.
  */
 export function judgeLeakDiscarded(
   observed: Readonly<{
@@ -958,7 +967,7 @@ export function judgeLeakDiscarded(
 
   const cuts = observed.runtimeCommands.filter(
     (command) =>
-      command.command === "gemini.cancel_output" &&
+      cancelOutputCommands.has(command.command) &&
       command.atUnixMs >= clip.startedAt &&
       command.atUnixMs < observed.endAt,
   );

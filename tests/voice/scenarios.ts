@@ -20,6 +20,12 @@ export const executions = {
     keys: ["GEMINI_API_KEY"],
     outputCap: false,
   },
+  cascade: {
+    title: "Provider-led · Cascade",
+    conversation: "provider-led-cascade",
+    keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY"],
+    outputCap: false,
+  },
 } as const satisfies Readonly<
   Record<
     string,
@@ -37,7 +43,7 @@ export type ExecutionId = keyof typeof executions;
 export type Execution = (typeof executions)[ExecutionId];
 
 /** Every execution's id, in the suite's order. */
-const executionIds: readonly ExecutionId[] = ["realtime", "gemini-live"];
+const executionIds: readonly ExecutionId[] = ["realtime", "gemini-live", "cascade"];
 
 /**
  * What `VOICE_EXECUTION`, or the Voice workflow's `execution` input, may name, and the executions
@@ -46,6 +52,7 @@ const executionIds: readonly ExecutionId[] = ["realtime", "gemini-live"];
 const selections: ReadonlyMap<string, readonly ExecutionId[]> = new Map([
   ["realtime", ["realtime"]],
   ["gemini-live", ["gemini-live"]],
+  ["cascade", ["cascade"]],
   ["all", executionIds],
 ]);
 
@@ -86,8 +93,8 @@ export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 
 /**
  * The suite's scenarios, as its tests: each test's id, title and Runtime, the executions it runs
- * on when not all, and the issue of a known gap. Six are shared; Gemini Live adds its check that a
- * 1.5 s hesitation does not end the participant's turn. Farewell-free closings are left to the
+ * on when not all, and the issue of a known gap. Six are shared; Gemini Live and Cascade add the
+ * check that a 1.5 s hesitation does not end the participant's turn. Farewell-free closings are left to the
  * property-based oracle (worker/runtime-core/run/histories.test.ts), and the page's microphone
  * switch-off to its unit and keyless tests.
  */
@@ -122,7 +129,7 @@ export const scenarios = [
     id: "hesitation-not-allowed",
     title: "5. A 1.5 s hesitation does not end the participant's turn, interruption not allowed",
     runtime: "gate",
-    only: ["gemini-live"],
+    only: ["gemini-live", "cascade"],
   },
 ] as const satisfies readonly Readonly<{
   id: string;

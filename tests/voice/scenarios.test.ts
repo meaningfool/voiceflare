@@ -19,16 +19,17 @@ describe("the execution selector", () => {
     expect(selectExecutions(selector)).toEqual(["realtime"]);
   });
 
-  it("selects Gemini Live alone, or every execution in the suite's order", () => {
+  it("selects Gemini Live or Cascade alone, or every execution in the suite's order", () => {
     expect(selectExecutions("gemini-live")).toEqual(["gemini-live"]);
-    expect(selectExecutions("all")).toEqual(["realtime", "gemini-live"]);
+    expect(selectExecutions("cascade")).toEqual(["cascade"]);
+    expect(selectExecutions("all")).toEqual(["realtime", "gemini-live", "cascade"]);
   });
 
   it.each(["Gemini", "Realtime", "toString"])(
     "refuses %s, naming the executions there are",
     (selector) => {
       expect(() => selectExecutions(selector)).toThrow(
-        `VOICE_EXECUTION names no execution: "${selector}". Name one of realtime, gemini-live, all.`,
+        `VOICE_EXECUTION names no execution: "${selector}". Name one of realtime, gemini-live, cascade, all.`,
       );
     },
   );
@@ -44,12 +45,14 @@ describe("the scenarios", () => {
     "leaked-speech-ignored",
   ];
 
-  it("are the six every execution shares, and Gemini Live's hesitation check on it alone", () => {
+  it("are the six every execution shares, and the hesitation check on Gemini Live and Cascade alone", () => {
     expect(scenariosOf("realtime").map((scenario) => scenario.id)).toEqual(shared);
-    expect(scenariosOf("gemini-live").map((scenario) => scenario.id)).toEqual([
-      ...shared,
-      "hesitation-not-allowed",
-    ]);
+
+    for (const execution of ["gemini-live", "cascade"] as const)
+      expect(scenariosOf(execution).map((scenario) => scenario.id)).toEqual([
+        ...shared,
+        "hesitation-not-allowed",
+      ]);
   });
 
   it.each(scenarios)("tag $id's test with its execution, Runtime and id", (scenario) => {

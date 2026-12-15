@@ -17,7 +17,7 @@ Cloudflare account.
 - `pnpm test:voice`, the live voice suite, is **paid**: each test is a real provider call.
   Do not run it, locally or on GitHub, without the maintainer's approval. It is for changes that
   can affect a live call, once reviewed. Where it runs depends on the execution's transport:
-  - An execution over `ws-media-v1` (`gemini-live`, and `cascade` once it lands) carries its
+  - An execution over `ws-media-v1` (`gemini-live` and `cascade`) carries its
     audio over WebSockets, so it runs in the session itself, cloud sessions included, with its
     provider keys in the session's environment: `VOICE_EXECUTION=<execution> pnpm test:voice`.
     Never send it to GitHub Actions.
