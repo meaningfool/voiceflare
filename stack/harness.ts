@@ -181,3 +181,114 @@ export const goLive = (urls: Urls) =>
 
     return { started, runId, phase: state?.phase };
   });
+
+/**
+ * Cascade's settings, every one, as Lab's panel sends them, none at its recommended value but the
+ * models Cascade has one of.
+ */
+export const cascadeSettings = {
+  speechInput: {
+    provider: "soniox",
+    model: "stt-rt-v6",
+    endpointSensitivity: 0.1,
+    maxEndpointDelayMs: 2_000,
+    endpointLatencyAdjustmentLevel: 1,
+  },
+  languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "low" },
+  speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Manon" },
+};
+
+/**
+ * Starts a Cascade Run through Lab over `ws-media-v1`, as the page starts one, with the agent's
+ * instructions and the choices given: Cascade's settings in French by default.
+ */
+export const startCascadeRun = (
+  lab: string,
+  instructions = "<agent instructions>",
+  choices: Readonly<{ executionSettings?: object; language?: string }> = {
+    executionSettings: cascadeSettings,
+    language: "FR",
+  },
+) =>
+  Effect.gen(function* () {
+    const attemptId = crypto.randomUUID();
+
+    const started = yield* postJson(`${lab}/_api/runtime/runs`, {
+      attemptId,
+      profile: "ws-media-v1",
+      connection: { exchangeId: attemptId },
+      selection: {
+        conversation: { id: "provider-led", version: 1 },
+        execution: { id: "cascade", version: 1 },
+      },
+      agentInput: {
+        contract: "provider-led-input/v1",
+        instructions,
+        finishToolDescription: "<finish>",
+        durationMs: 60_000,
+        farewell: "Thank you, goodbye.",
+      },
+      ...choices,
+    });
+
+    return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };
+  });
+
+/** What the page's attachment heard, in order: control messages as text, audio frames by size. */
+export type Heard = {
+  messages: { data: string | number; at: number }[];
+  closed: boolean;
+};
+
+/**
+ * Opens the page's media WebSocket through Lab, as the page does, and sends a 20 ms frame of
+ * silent 16 kHz PCM every 20 ms while it is open, as the page's microphone does.
+ */
+export const attachMedia = (lab: string, runId: string) =>
+  Effect.promise(
+    () =>
+      new Promise<Heard>((resolve, reject) => {
+        const heard: Heard = { messages: [], closed: false };
+        const socket = new WebSocket(
+          `${lab.replace(/^http/u, "ws")}/_api/runtime/runs/${runId}/media`,
+        );
+        let microphone: ReturnType<typeof setInterval> | null = null;
+        socket.binaryType = "arraybuffer";
+        socket.addEventListener("open", () => {
+          microphone = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) socket.send(new ArrayBuffer(640));
+          }, 20);
+          resolve(heard);
+        });
+        socket.addEventListener("error", () => reject(new Error("media attachment failed")));
+        socket.addEventListener("message", (event) => {
+          const data: unknown = event.data;
+          heard.messages.push({
+            data:
+              typeof data === "string" ? data : data instanceof ArrayBuffer ? data.byteLength : -1,
+            at: performance.now(),
+          });
+        });
+        socket.addEventListener("close", () => {
+          heard.closed = true;
+
+          if (microphone !== null) clearInterval(microphone);
+        });
+      }),
+  );
+
+/**
+ * Starts a Cascade Run through Lab, attaches its media and reports it ready, as the page does,
+ * then waits for Runtime to report it live. The stand-in at Cascade's providers' edge needs no
+ * key, and calls no provider.
+ */
+export const goLiveOnCascade = (urls: Urls) =>
+  Effect.gen(function* () {
+    const { started, runId } = yield* startCascadeRun(urls.lab);
+    const heard = yield* attachMedia(urls.lab, runId);
+
+    yield* postJson(`${urls.lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
+    const state = yield* until(runState(urls.runtime, runId), (run) => run?.phase === "live");
+
+    return { started, runId, heard, phase: state?.phase };
+  });

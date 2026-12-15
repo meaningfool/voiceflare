@@ -17,9 +17,11 @@ import {
 } from "../../run/cascade.testing.ts";
 import { cascadeResultWarnings } from "../../../providers/cascade/usage.ts";
 import type { Interruption } from "../contract/interruption.ts";
-import { gateCushionMs } from "./carryOut.ts";
 import { cascadeExecution } from "./performer.ts";
 import { heardText, type CascadeOutput } from "./state.ts";
+
+/** The cushion, in ms, after the agent's output played before the gate opens again: 150 to 200 ms. */
+const gateCushionMs = 180;
 
 function run(interruption: Interruption = "not_allowed") {
   const sim = onCascade(providerLedDesign, withFarewell, interruption);

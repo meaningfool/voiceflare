@@ -131,7 +131,7 @@ const geminiLiveRecommended = {
   silenceDurationMs: 2_000,
 };
 
-/** The languages both executions support: English and French. */
+/** The languages every execution's providers support: English and French. */
 const englishAndFrench = { supported: ["en", "fr"] };
 
 /** Whether Runtime holds the provider's credential, and whether it runs on stand-ins. */
@@ -196,4 +196,376 @@ export function geminiLiveEntry(state: EntryState): CatalogEntry {
     { usage: geminiLiveUsage, warnings: ["final_input_may_be_incomplete"] },
     state,
   );
+}
+
+/**
+ * What Cascade reports: the participant's audio each recognition stream was sent, each reply's
+ * tokens and the text and audio of each output's speech.
+ */
+const cascadeUsage: CatalogEntry["usage"] = [
+  {
+    componentRole: "speech_to_text",
+    provider: "soniox",
+    measure: "input_audio",
+    unit: "audio_millisecond",
+  },
+  { componentRole: "language_model", provider: "cerebras", measure: "input_text", unit: "token" },
+  { componentRole: "language_model", provider: "cerebras", measure: "output_text", unit: "token" },
+  { componentRole: "text_to_speech", provider: "soniox", measure: "input_text", unit: "character" },
+  {
+    componentRole: "text_to_speech",
+    provider: "soniox",
+    measure: "output_audio",
+    unit: "audio_millisecond",
+  },
+];
+
+/** Soniox's speech-to-text settings: its models and its turn detection, every one required. */
+const sonioxSpeechInputSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["soniox"] },
+    model: { type: "string", enum: ["stt-rt-v5", "stt-rt-v6"] },
+    endpointSensitivity: { type: "number", minimum: -1, maximum: 1 },
+    maxEndpointDelayMs: { type: "integer", minimum: 500, maximum: 3000 },
+    endpointLatencyAdjustmentLevel: { type: "integer", minimum: 0, maximum: 3 },
+  },
+  required: [
+    "provider",
+    "model",
+    "endpointSensitivity",
+    "maxEndpointDelayMs",
+    "endpointLatencyAdjustmentLevel",
+  ],
+  additionalProperties: false,
+};
+
+/** Cerebras's settings: its one model and the reasoning efforts it takes. */
+const cerebrasSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["cerebras"] },
+    model: { type: "string", enum: ["qwen-3.8-27b"] },
+    reasoningEffort: { type: "string", enum: ["none", "low", "medium", "high"] },
+  },
+  required: ["provider", "model", "reasoningEffort"],
+  additionalProperties: false,
+};
+
+/** The voices of Soniox's `tts-rt-v2`, as its catalog listed them on 2026-11-04. */
+const sonioxVoices = [
+  "Daniel",
+  "Nina",
+  "Emma",
+  "Adrian",
+  "Grace",
+  "Owen",
+  "Mina",
+  "Kenji",
+  "Rafael",
+  "Mateo",
+  "Lucia",
+  "Oliver",
+  "Arthur",
+  "Isla",
+  "Victoria",
+  "Cooper",
+  "Mason",
+  "Ruby",
+  "Arjun",
+  "Rohan",
+  "Priya",
+  "Bryce",
+  "Trevor",
+  "Evan",
+  "Nathan",
+  "Karan",
+  "Wesley",
+  "Curtis",
+  "Miles",
+  "Preston",
+  "Walter",
+  "Russell",
+  "Tunde",
+  "Nigel",
+  "Shane",
+  "Silas",
+  "Reid",
+  "Emilio",
+  "Alistair",
+  "Dominic",
+  "Emerson",
+  "Harlan",
+  "Bennett",
+  "Elliot",
+  "Sebastian",
+  "Haruto",
+  "Freddie",
+  "Logan",
+  "Poppy",
+  "Harper",
+  "Cordelia",
+  "Reese",
+  "Hazel",
+  "Juliet",
+  "Piper",
+  "Reyna",
+  "Kayla",
+  "Sloane",
+  "Iris",
+  "Freya",
+  "Brooke",
+  "Bonnie",
+  "Imogen",
+  "Arabella",
+  "Colleen",
+  "Margo",
+  "Nora",
+  "Bianca",
+  "Sari",
+  "Kabir",
+  "Kavya",
+  "Aarav",
+  "Dev",
+  "Nikhil",
+  "Ashok",
+  "Ishita",
+  "Aman",
+  "Shalini",
+  "Manav",
+  "Nisha",
+  "Karthik",
+  "Meena",
+  "Vani",
+  "Surya",
+  "Deepa",
+  "Sundar",
+  "Gurpreet",
+  "Madhura",
+  "Venkat",
+  "Rajan",
+  "Lekha",
+  "Sneha",
+  "Bhavana",
+  "Mohan",
+  "Divya",
+  "Camila",
+  "Santiago",
+  "Damian",
+  "Facundo",
+  "Valentina",
+  "Alonso",
+  "Renata",
+  "Mariana",
+  "Lorenzo",
+  "Emiliano",
+  "Paulina",
+  "Alvaro",
+  "Rodrigo",
+  "Guillermo",
+  "Marta",
+  "Sergio",
+  "Hector",
+  "Javier",
+  "Carmen",
+  "Thiago",
+  "Juliana",
+  "Larissa",
+  "Vinicius",
+  "Bruna",
+  "Leandro",
+  "Diogo",
+  "Rui",
+  "Nuno",
+  "Bernardo",
+  "Matilde",
+  "Duarte",
+  "Julien",
+  "Genevieve",
+  "Olivier",
+  "Antoine",
+  "Elodie",
+  "Camille",
+  "Manon",
+  "Mathieu",
+  "Celine",
+  "Baptiste",
+  "Noemie",
+  "Jonas",
+  "Konrad",
+  "Matthias",
+  "Florian",
+  "Annika",
+  "Tobias",
+  "Lena",
+  "Reinhard",
+  "Stefan",
+  "Marlene",
+  "Marco",
+  "Giulia",
+  "Riccardo",
+  "Valeria",
+  "Massimo",
+  "Alessandro",
+  "Davide",
+  "Giulio",
+  "Taras",
+  "Andrei",
+  "Yana",
+  "Bohdan",
+  "Vadim",
+  "Kirill",
+  "Marek",
+  "Szymon",
+  "Faisal",
+  "Layla",
+  "Hind",
+  "Rania",
+  "Yousef",
+  "Karim",
+  "Wei",
+  "Meilin",
+  "Haoran",
+  "Zihan",
+  "Aoi",
+  "Yuki",
+  "Sota",
+  "Riku",
+  "Hikari",
+  "Nanami",
+  "Yuto",
+  "Sakura",
+  "Rina",
+  "Jihoon",
+  "Minjun",
+  "Seojun",
+  "Daeho",
+  "Jiwoo",
+  "Hyunwoo",
+  "Junseo",
+  "Aiman",
+  "Nurul",
+  "Linh",
+  "Bayu",
+  "Rizky",
+  "Wahyu",
+  "Gilang",
+  "Maricel",
+  "Budi",
+  "Mai",
+  "Huong",
+];
+
+/** Soniox's text-to-speech settings: its one model and its voices. */
+const sonioxSpeechOutputSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["soniox"] },
+    model: { type: "string", enum: ["tts-rt-v2"] },
+    voice: { type: "string", enum: sonioxVoices },
+  },
+  required: ["provider", "model", "voice"],
+  additionalProperties: false,
+};
+
+const sonioxSpeechInputRecommended = {
+  provider: "soniox",
+  model: "stt-rt-v5",
+  endpointSensitivity: -0.3,
+  maxEndpointDelayMs: 3_000,
+  endpointLatencyAdjustmentLevel: 0,
+};
+
+const cerebrasRecommended = {
+  provider: "cerebras",
+  model: "qwen-3.8-27b",
+  reasoningEffort: "none",
+};
+
+const sonioxSpeechOutputRecommended = { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" };
+
+/** Whether Runtime holds Soniox's and Cerebras's keys, and whether it runs on stand-ins. */
+export type CascadeEntryState = Readonly<{
+  soniox: boolean;
+  cerebras: boolean;
+  standIns?: boolean;
+}>;
+
+/** Provider-led on Cascade, as the catalog lists it: three parts, each on its one provider. */
+export function cascadeEntry({
+  soniox,
+  cerebras,
+  standIns = false,
+}: CascadeEntryState): CatalogEntry {
+  return {
+    id: "provider-led-cascade",
+    version: 1,
+    name: "Provider-led · Cascade",
+    selection: {
+      conversation: { id: "provider-led", version: 1 },
+      execution: { id: "cascade", version: 1 },
+    },
+    connectionProfiles: ["ws-media-v1"],
+    inputContract: "provider-led-input/v1",
+    usage: cascadeUsage,
+    warnings: ["final_input_may_be_incomplete"],
+    parts: [
+      {
+        part: "speechInput",
+        providers: [
+          {
+            provider: "soniox",
+            credential: "SONIOX_API_KEY",
+            held: soniox,
+            settingsSchema: sonioxSpeechInputSchema,
+            recommended: sonioxSpeechInputRecommended,
+            languages: englishAndFrench,
+          },
+        ],
+      },
+      {
+        part: "languageModel",
+        providers: [
+          {
+            provider: "cerebras",
+            credential: "CEREBRAS_API_KEY",
+            held: cerebras,
+            settingsSchema: cerebrasSchema,
+            recommended: cerebrasRecommended,
+          },
+        ],
+      },
+      {
+        part: "speechOutput",
+        providers: [
+          {
+            provider: "soniox",
+            credential: "SONIOX_API_KEY",
+            held: soniox,
+            settingsSchema: sonioxSpeechOutputSchema,
+            recommended: sonioxSpeechOutputRecommended,
+            languages: englishAndFrench,
+          },
+        ],
+      },
+    ],
+    standIns,
+    executionSettings: {
+      schema: {
+        type: "object",
+        properties: {
+          speechInput: sonioxSpeechInputSchema,
+          languageModel: cerebrasSchema,
+          speechOutput: sonioxSpeechOutputSchema,
+        },
+        required: ["speechInput", "languageModel", "speechOutput"],
+        additionalProperties: false,
+      },
+      recommended: {
+        speechInput: sonioxSpeechInputRecommended,
+        languageModel: cerebrasRecommended,
+        speechOutput: sonioxSpeechOutputRecommended,
+      },
+    },
+  };
 }

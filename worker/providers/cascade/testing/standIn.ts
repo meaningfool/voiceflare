@@ -1,0 +1,211 @@
+/**
+ * Cascade's stand-in at its providers' edge, for the stack's harness tests: Soniox's recognition
+ * and speech and Cerebras's model in memory, needing no key and calling no provider. Only a local
+ * build selects it, through the build constant `LOCAL_CASCADE_STAND_IN`
+ * (`worker/runtimeLocalConfiguration.ts`); `pnpm dev`, the Lab smoke test and the live voice suite
+ * never do. Everything above it, from the driver and the media session to Lab, runs as in a real
+ * Run.
+ *
+ * - Recognition hears one built-in turn, once per Run: the first stream sent 400 ms of the page's
+ *   audio hears "An answer the stand-in heard." and the turn's end. A finalization is answered at
+ *   once.
+ * - The model opens with a greeting, then answers each turn; when the instructions hold
+ *   `[stand-in:finish]` and the reply offers `finish`, it calls it with its answer.
+ * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox does,
+ *   with each word's timestamps, then ends.
+ *
+ * Its answers come after the call that asked for them, never within it, as a provider's would.
+ *
+ * Piece: providers/cascade (test support)
+ * Implements: none
+ */
+import { Effect, Layer, Stream } from "effect";
+import type { LanguageModelEvent } from "../cerebrasChatCompletions.ts";
+import { CascadeConnector, type CascadeConnectorLayer } from "../connection.ts";
+import type { RecognitionLink, RecognitionListener } from "../sonioxSpeechInput.ts";
+import type { SynthesisLink, SynthesisListener } from "../sonioxSpeechOutput.ts";
+import type { SpokenWord } from "../sonioxWire.ts";
+
+/** The marker in the instructions that has the model call `finish` with its answer. */
+const finishMarker = "[stand-in:finish]";
+
+/** What the stand-in hears the participant say, once. */
+const standInAnswer = "An answer the stand-in heard.";
+
+/** The model's opening, and its answer to a turn. */
+const standInOpening = "Hello from the Cascade stand-in.";
+const standInReply = "Thank you for your answer.";
+
+/** How much of the page's audio a recognition stream is sent before it hears the built-in turn. */
+const hearAfterMs = 400;
+
+/** How long each word's tone lasts, and how many words each chunk of speech carries. */
+const wordMs = 200;
+const wordsPerChunk = 2;
+const sampleRate = 24_000;
+
+/** Runs `run` after `ms`, unless the stream it belongs to closed by then. */
+function later(ms: number, closed: () => boolean, run: () => void): void {
+  setTimeout(() => {
+    if (!closed()) run();
+  }, ms);
+}
+
+/** One word's tone: 200 ms of a quiet 440 Hz sine, PCM16 LE. */
+function tone(): Uint8Array {
+  const samples = (sampleRate * wordMs) / 1000;
+  const bytes = new Uint8Array(samples * 2);
+  const view = new DataView(bytes.buffer);
+
+  for (let sample = 0; sample < samples; sample += 1)
+    view.setInt16(
+      sample * 2,
+      Math.round(Math.sin((2 * Math.PI * 440 * sample) / sampleRate) * 2_000),
+      true,
+    );
+
+  return bytes;
+}
+
+function recognition(
+  listener: RecognitionListener,
+  heard: () => boolean,
+  hear: () => void,
+): RecognitionLink {
+  let closed = false;
+  let sentMs = 0;
+
+  return {
+    send: (pcm) => {
+      if (closed) return false;
+      sentMs += (pcm.byteLength / 2 / 16_000) * 1000;
+
+      if (sentMs >= hearAfterMs && !heard()) {
+        hear();
+        later(
+          0,
+          () => closed,
+          () => listener.heard([{ kind: "final", text: standInAnswer }, { kind: "endpoint" }]),
+        );
+      }
+
+      return true;
+    },
+    finalize: () => {
+      if (closed) return false;
+      later(
+        0,
+        () => closed,
+        () => listener.heard([{ kind: "finalized" }]),
+      );
+
+      return true;
+    },
+    close: () => {
+      closed = true;
+    },
+  };
+}
+
+function synthesis(listener: SynthesisListener): SynthesisLink {
+  let closed = false;
+  let text = "";
+
+  const speak = () => {
+    const words = text.split(/\s+/u).filter((word) => word !== "");
+
+    for (let chunk = 0; chunk * wordsPerChunk < words.length; chunk += 1) {
+      const said = words.slice(chunk * wordsPerChunk, (chunk + 1) * wordsPerChunk);
+      const timed: SpokenWord[] = said.map((word, index) => {
+        const startMs = (chunk * wordsPerChunk + index) * wordMs;
+
+        return { text: word, startMs, endMs: startMs + wordMs };
+      });
+
+      later(
+        10 * (chunk + 1),
+        () => closed,
+        () => {
+          for (const _word of said) listener.audio(tone());
+          listener.words(timed);
+        },
+      );
+    }
+
+    later(
+      10 * (Math.ceil(words.length / wordsPerChunk) + 1),
+      () => closed,
+      () => {
+        closed = true;
+        listener.ended();
+      },
+    );
+  };
+
+  return {
+    text: (piece) => {
+      if (closed) return false;
+      text += piece;
+
+      return true;
+    },
+    end: () => {
+      if (closed) return false;
+      later(10, () => closed, speak);
+
+      return true;
+    },
+    cancel: () => {
+      closed = true;
+    },
+  };
+}
+
+/** The model's events for a reply: the opening, or the answer to a turn, with `finish` if asked. */
+function reply(
+  request: Parameters<typeof CascadeConnector.Service.respond>[0]["request"],
+): readonly LanguageModelEvent[] {
+  const opening = request.history.every((turn) => turn.role !== "participant");
+  const finishes =
+    !opening &&
+    request.instructions.includes(finishMarker) &&
+    request.tools.some((tool) => tool.name === "finish");
+
+  return [
+    { kind: "text", text: opening ? standInOpening : standInReply },
+    ...(finishes
+      ? [{ kind: "tool_call" as const, callId: "stand-in-finish-1", name: "finish" }]
+      : []),
+    { kind: "usage", model: "qwen-3.8-27b", inputTokens: 12, outputTokens: 6 },
+  ];
+}
+
+/** Cascade's providers in memory, made once per Durable Object: one Run's. */
+export const cascadeStandIn: CascadeConnectorLayer = Layer.effect(
+  CascadeConnector,
+  Effect.sync(() => {
+    /** The one built-in turn was heard. */
+    let heard = false;
+
+    return CascadeConnector.of({
+      openRecognition: ({ listener }) =>
+        Effect.succeed({
+          ok: true,
+          link: recognition(
+            listener,
+            () => heard,
+            () => {
+              heard = true;
+            },
+          ),
+        }),
+      openSynthesis: ({ listener }) => Effect.succeed({ ok: true, link: synthesis(listener) }),
+      respond: ({ request }) =>
+        Stream.concat(
+          // A model answers after a round trip.
+          Stream.drain(Stream.fromEffect(Effect.sleep(30))),
+          Stream.fromIterable(reply(request)),
+        ),
+    });
+  }),
+);

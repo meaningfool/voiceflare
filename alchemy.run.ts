@@ -39,6 +39,7 @@ const localDefines = Effect.gen(function* () {
   return runtimeDefines({
     realtimeStandIn: yield* flag(stageVariables.realtimeStandIn),
     geminiLiveStandIn: yield* flag(stageVariables.geminiLiveStandIn),
+    cascadeStandIn: yield* flag(stageVariables.cascadeStandIn),
     gate: { noTools: yield* flag(stageVariables.gateNoTools) },
     startupBudgetMs: yield* startupBudgetMs,
   });

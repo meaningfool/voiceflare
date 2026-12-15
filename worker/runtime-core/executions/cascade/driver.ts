@@ -31,10 +31,8 @@ import { Effect, Stream } from "effect";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/cerebrasChatCompletions.ts";
 import type { CascadeExecutionSettings } from "../../../providers/cascade/settings.ts";
-import type {
-  RecognitionLink,
-  RecognitionPiece,
-} from "../../../providers/cascade/sonioxSpeechInput.ts";
+import type { RecognitionLink } from "../../../providers/cascade/sonioxSpeechInput.ts";
+import type { RecognitionPiece } from "../../../providers/cascade/sonioxWire.ts";
 import type { SynthesisLink } from "../../../providers/cascade/sonioxSpeechOutput.ts";
 import { cascadeUsage } from "../../../providers/cascade/usage.ts";
 import { mediaSession, type AttachmentSocket } from "../../../media/mediaSession.ts";
@@ -77,7 +75,7 @@ export type DriverPort = Readonly<{
 }>;
 
 /** What the Run's providers are reached with: their keys, the Start's settings, its language. */
-export type CascadeSession = Readonly<{
+type CascadeSession = Readonly<{
   sonioxKey: string;
   cerebrasKey: string;
   settings: CascadeExecutionSettings;

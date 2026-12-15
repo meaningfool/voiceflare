@@ -82,7 +82,7 @@ const frameBytes = (wsMediaOutputFormat.sampleRateHz / 1000) * 20 * 2;
  * How long before the playhead says a frame starts playing it leaves for the page: the cushion a
  * burst primes, so that a WebSocket's jitter does not starve the page's playback.
  */
-export const pacingCushionMs = 60;
+const pacingCushionMs = 60;
 
 /** The participant's audio after `markLive`; nothing before. */
 export function mediaSession(port: MediaSessionPort) {

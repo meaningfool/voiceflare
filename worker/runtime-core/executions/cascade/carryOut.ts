@@ -72,7 +72,7 @@ const outputStartMs = 15_000;
  * How long after the agent's output played the input gate opens again, when the participant may
  * not interrupt: the page plays behind a short jitter buffer, which drains first.
  */
-export const gateCushionMs = 180;
+const gateCushionMs = 180;
 
 /** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
 const closingStep = "closing";

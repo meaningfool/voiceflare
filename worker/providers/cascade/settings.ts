@@ -30,14 +30,14 @@ import { sonioxSpeechOutputVoices } from "./sonioxVoices.ts";
 /** Soniox real-time speech-to-text models that take every turn-detection setting below. */
 const sonioxSpeechInputModels = Object.freeze(["stt-rt-v5", "stt-rt-v6"] as const);
 
-/** Soniox real-time text-to-speech models. */
-const sonioxSpeechOutputModels = Object.freeze(["tts-rt-v2"] as const);
+/** The one Soniox real-time text-to-speech model. */
+const sonioxSpeechOutputModel = "tts-rt-v2";
 
-/** The Cerebras models Cascade may run on. */
-const cerebrasModels = Object.freeze(["qwen-3.8-27b"] as const);
+/** The one Cerebras model Cascade runs on. */
+const cerebrasModel = "qwen-3.8-27b";
 
 /** The reasoning efforts `qwen-3.8-27b` takes; it refuses `minimal` and `xhigh`. */
-export const cerebrasReasoningEfforts = Object.freeze(["none", "low", "medium", "high"] as const);
+const cerebrasReasoningEfforts = Object.freeze(["none", "low", "medium", "high"] as const);
 
 export type CerebrasReasoningEffort = (typeof cerebrasReasoningEfforts)[number];
 
@@ -53,7 +53,7 @@ export type SonioxSpeechInputSettings = typeof sonioxSpeechInputSettingsSchema.T
 
 export const cerebrasSettingsSchema = Schema.Struct({
   provider: Schema.Literal("cerebras"),
-  model: Schema.Literals(cerebrasModels),
+  model: Schema.Literal(cerebrasModel),
   reasoningEffort: Schema.Literals(cerebrasReasoningEfforts),
 });
 
@@ -61,7 +61,7 @@ export type CerebrasSettings = typeof cerebrasSettingsSchema.Type;
 
 export const sonioxSpeechOutputSettingsSchema = Schema.Struct({
   provider: Schema.Literal("soniox"),
-  model: Schema.Literals(sonioxSpeechOutputModels),
+  model: Schema.Literal(sonioxSpeechOutputModel),
   voice: Schema.Literals(sonioxSpeechOutputVoices),
 });
 

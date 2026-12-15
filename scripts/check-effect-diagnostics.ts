@@ -391,6 +391,14 @@ export const effectEdges: readonly EffectEdge[] = [
       "messages re-enter the pass loop from native callbacks, which read the host's clock.",
   },
   {
+    file: "worker/runtime-core/host/executions/cascade.ts",
+    crossings: ["launch"],
+    reason:
+      "Cascade's providers' streams and the page's media attachment: their messages re-enter the " +
+      "pass loop from native callbacks, which read the host's clock, and each provider operation " +
+      "and pacing tick runs in a fiber of its own on the host's runtime.",
+  },
+  {
     file: "worker/runtime-core/host/alarm.ts",
     crossings: ["promise"],
     reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",

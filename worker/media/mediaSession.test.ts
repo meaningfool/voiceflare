@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 import { outputPlayedText, readObjectControl } from "../shared/contracts/wsMedia.ts";
-import { mediaSession, pacingCushionMs, type AttachmentSocket } from "./mediaSession.ts";
+import { mediaSession, type AttachmentSocket } from "./mediaSession.ts";
+
+/** The cushion of audio, in ms, each burst leaves at once: the page's jitter buffer's worth. */
+const pacingCushionMs = 60;
 
 type Listener = (event: MessageEvent) => void;
 

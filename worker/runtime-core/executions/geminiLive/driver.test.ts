@@ -9,7 +9,7 @@ import type { GeminiLiveConnection } from "../../../providers/geminiLive/connect
 
 type GeminiListener = Parameters<GeminiLiveConnection["open"]>[0]["listener"];
 import type { GeminiClientMessage, GeminiEvent } from "../../../providers/geminiLive/wire.ts";
-import { pacingCushionMs, type AttachmentSocket } from "../../../media/mediaSession.ts";
+import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import { geminiLiveDriver } from "./driver.ts";
 import type { GeminiLiveRaw } from "./messages.ts";
 
@@ -92,8 +92,11 @@ const settings = {
 /** A second of 24 kHz PCM16. */
 const second = () => new Uint8Array(48_000);
 
-/** The 20 ms frames of the media session's cushion, which leave as a stretch of audio is written. */
-const cushion = Array.from({ length: pacingCushionMs / 20 + 1 }, () => 960);
+/**
+ * The 20 ms frames of the media session's 60 ms cushion, which leave as a stretch of audio is
+ * written: those that start playing within it.
+ */
+const cushion = Array.from({ length: 4 }, () => 960);
 
 function driven() {
   let now = 10_000;

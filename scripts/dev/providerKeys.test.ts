@@ -54,19 +54,29 @@ describe("saved provider keys", () => {
     );
   });
 
-  it("asks for OpenAI's and Google's keys and leaves a retired provider's key on disk, unread", () => {
+  it("asks for OpenAI's, Google's, Soniox's and Cerebras's keys and leaves a provider's key it does not read on disk, unread", () => {
     const root = project();
-    writeFileSync(join(root, devVarsFile), "SONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY=csk-1\n");
+    writeFileSync(join(root, devVarsFile), "GRADIUM_API_KEY=gd-1\nSONIOX_API_KEY=soniox-1\n");
 
-    expect(providerKeyNames).toEqual(["OPENAI_API_KEY", "GEMINI_API_KEY"]);
-    expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(new Map());
-    writeDevVars(root, withKeys(readDevVars(root), new Map([["OPENAI_API_KEY", "sk-1"]])));
+    expect(providerKeyNames).toEqual([
+      "OPENAI_API_KEY",
+      "GEMINI_API_KEY",
+      "SONIOX_API_KEY",
+      "CEREBRAS_API_KEY",
+    ]);
+    expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(
+      new Map([["SONIOX_API_KEY", "soniox-1"]]),
+    );
+    writeDevVars(root, withKeys(readDevVars(root), new Map([["CEREBRAS_API_KEY", "csk-1"]])));
 
     expect(readDevVars(root)).toBe(
-      "SONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY=csk-1\nOPENAI_API_KEY='sk-1'\n",
+      "GRADIUM_API_KEY=gd-1\nSONIOX_API_KEY=soniox-1\nCEREBRAS_API_KEY='csk-1'\n",
     );
     expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(
-      new Map([["OPENAI_API_KEY", "sk-1"]]),
+      new Map([
+        ["SONIOX_API_KEY", "soniox-1"],
+        ["CEREBRAS_API_KEY", "csk-1"],
+      ]),
     );
   });
 

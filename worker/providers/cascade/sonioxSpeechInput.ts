@@ -18,7 +18,7 @@
  * Implements: none
  * I/O: Soniox's speech-to-text WebSocket.
  */
-import { Effect, Option, Schema } from "effect";
+import { Effect } from "effect";
 import type { SonioxSpeechInputSettings } from "./settings.ts";
 import {
   closeOf,
@@ -28,19 +28,13 @@ import {
   type Opening,
   type ProviderSocket,
 } from "./socket.ts";
+import {
+  readRecognitionMessage,
+  sonioxRecognitionConfiguration,
+  type RecognitionPiece,
+} from "./sonioxWire.ts";
 
-export const sonioxSpeechInputUrl = "https://stt-rt.soniox.com/transcribe-websocket";
-
-/** One piece of what Soniox heard, in order. */
-export type RecognitionPiece =
-  /** Final words of the participant's turn. */
-  | Readonly<{ kind: "final"; text: string }>
-  /** What Soniox hears so far and may still revise: the message's non-final words. */
-  | Readonly<{ kind: "provisional"; text: string }>
-  /** The participant's turn ended (`<end>`). */
-  | Readonly<{ kind: "endpoint" }>
-  /** The audio sent before a `finalize` is final (`<fin>`). */
-  | Readonly<{ kind: "finalized" }>;
+const sonioxSpeechInputUrl = "https://stt-rt.soniox.com/transcribe-websocket";
 
 /** What a recognition stream tells its owner. */
 export type RecognitionListener = Readonly<{
@@ -59,82 +53,6 @@ export type RecognitionLink = Readonly<{
   /** Ends the stream for good: nothing is reported after this. */
   close: () => void;
 }>;
-
-/** The configuration message that opens a recognition stream. */
-export function sonioxRecognitionConfiguration(
-  settings: SonioxSpeechInputSettings,
-  language: string,
-) {
-  return {
-    model: settings.model,
-    audio_format: "pcm_s16le",
-    sample_rate: 16_000,
-    num_channels: 1,
-    language_hints: [language],
-    enable_endpoint_detection: true,
-    endpoint_sensitivity: settings.endpointSensitivity,
-    max_endpoint_delay_ms: settings.maxEndpointDelayMs,
-    endpoint_latency_adjustment_level: settings.endpointLatencyAdjustmentLevel,
-  };
-}
-
-/** Soniox marks the end of a turn and a finalization with these final tokens. */
-const endToken = "<end>";
-const finalizedToken = "<fin>";
-
-/**
- * Soniox's speech-to-text messages, which evolve independently of Runtime: tokens, with whether
- * the stream finished, or an error. Fields the adapter does not read are ignored.
- */
-const RecognitionMessage = Schema.Union([
-  Schema.Struct({ error_type: Schema.NonEmptyString }),
-  Schema.Struct({
-    tokens: Schema.Array(Schema.Struct({ text: Schema.String, is_final: Schema.Boolean })),
-    finished: Schema.optional(Schema.Boolean),
-  }),
-]);
-
-const decodeRecognition = Schema.decodeUnknownOption(Schema.fromJsonString(RecognitionMessage));
-
-/** What one of Soniox's messages says: its pieces and whether the stream finished, or its error. */
-export type RecognitionRead =
-  | Readonly<{ ok: true; pieces: readonly RecognitionPiece[]; finished: boolean }>
-  | Readonly<{ ok: false; code: string }>;
-
-/** One of Soniox's messages, read once. */
-export function readRecognitionMessage(data: unknown): RecognitionRead {
-  return Option.match(decodeRecognition(data), {
-    onNone: () => ({ ok: false, code: "soniox_message_unreadable" }),
-    onSome: (message): RecognitionRead => {
-      if ("error_type" in message) return { ok: false, code: `soniox_${message.error_type}` };
-      const pieces: RecognitionPiece[] = [];
-      let final = "";
-      let provisional = "";
-
-      const flush = () => {
-        if (final !== "") pieces.push({ kind: "final", text: final });
-        final = "";
-      };
-
-      for (const token of message.tokens) {
-        if (!token.is_final) provisional += token.text;
-        else if (token.text === endToken) {
-          flush();
-          pieces.push({ kind: "endpoint" });
-        } else if (token.text === finalizedToken) {
-          flush();
-          pieces.push({ kind: "finalized" });
-        } else final += token.text;
-      }
-
-      flush();
-
-      if (provisional !== "") pieces.push({ kind: "provisional", text: provisional });
-
-      return { ok: true, pieces, finished: message.finished === true };
-    },
-  });
-}
 
 /** Wraps an accepted socket as a recognition stream reporting to `listener`. */
 function recognitionOver(socket: ProviderSocket, listener: RecognitionListener): RecognitionLink {

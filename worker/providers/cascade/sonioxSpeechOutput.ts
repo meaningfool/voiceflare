@@ -19,7 +19,7 @@
  * Implements: none
  * I/O: Soniox's text-to-speech WebSocket.
  */
-import { Effect, Option, Schema } from "effect";
+import { Effect } from "effect";
 import type { SonioxSpeechOutputSettings } from "./settings.ts";
 import {
   closeOf,
@@ -29,11 +29,16 @@ import {
   type Opening,
   type ProviderSocket,
 } from "./socket.ts";
+import {
+  readSynthesisMessage,
+  sonioxSynthesisConfiguration,
+  synthesisStreamId,
+  wordGrouper,
+  type SpokenWord,
+  type SynthesisRequest,
+} from "./sonioxWire.ts";
 
-export const sonioxSpeechOutputUrl = "https://tts-rt.soniox.com/tts-websocket";
-
-/** A word of an output's audio: its text, and when it starts and ends there, in milliseconds. */
-export type SpokenWord = Readonly<{ text: string; startMs: number; endMs: number }>;
+const sonioxSpeechOutputUrl = "https://tts-rt.soniox.com/tts-websocket";
 
 /** What a synthesis stream tells its owner. */
 export type SynthesisListener = Readonly<{
@@ -56,152 +61,6 @@ export type SynthesisLink = Readonly<{
   /** Stops the stream at Soniox and closes it: nothing is reported after this. */
   cancel: () => void;
 }>;
-
-/** Each stream's id on its connection: one stream per connection. */
-const streamId = "cascade-output";
-
-/** A message the adapter sends on its stream: its configuration, or a piece of its text. */
-type SynthesisRequest =
-  | ReturnType<typeof sonioxSynthesisConfiguration>
-  | Readonly<{ stream_id: string; text: string; text_end: boolean }>;
-
-/** The configuration that opens a synthesis stream, sent with its first text. */
-export function sonioxSynthesisConfiguration(
-  settings: SonioxSpeechOutputSettings,
-  language: string,
-) {
-  return {
-    stream_id: streamId,
-    model: settings.model,
-    language,
-    voice: settings.voice,
-    audio_format: "pcm_s16le",
-    sample_rate: 24_000,
-    return_timestamps: true,
-  };
-}
-
-const Timestamps = Schema.Struct({
-  characters: Schema.Array(Schema.String),
-  character_start_times_seconds: Schema.Array(Schema.Finite),
-  character_end_times_seconds: Schema.Array(Schema.Finite),
-});
-
-/**
- * Soniox's text-to-speech messages, which evolve independently of Runtime: an error, audio with
- * its end flag and timestamps, or the stream's termination. Fields the adapter does not read are
- * ignored.
- */
-const SynthesisMessage = Schema.Union([
-  Schema.Struct({
-    stream_id: Schema.optional(Schema.NullOr(Schema.String)),
-    error_type: Schema.NonEmptyString,
-  }),
-  Schema.Struct({
-    stream_id: Schema.String,
-    audio: Schema.String.check(Schema.isBase64()),
-    audio_end: Schema.optional(Schema.Boolean),
-    timestamps: Schema.optional(Timestamps),
-  }),
-  Schema.Struct({ stream_id: Schema.String, terminated: Schema.Literal(true) }),
-]);
-
-const decodeSynthesis = Schema.decodeUnknownOption(Schema.fromJsonString(SynthesisMessage));
-
-/** A character of the output's audio, timed. */
-type TimedCharacter = Readonly<{ character: string; startMs: number; endMs: number }>;
-
-/** What one of Soniox's messages says. */
-export type SynthesisRead =
-  | Readonly<{
-      kind: "audio";
-      streamId: string;
-      pcm: Uint8Array;
-      end: boolean;
-      characters: readonly TimedCharacter[];
-    }>
-  | Readonly<{ kind: "terminated"; streamId: string }>
-  | Readonly<{ kind: "error"; code: string }>;
-
-function decodeBase64(text: string): Uint8Array {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-
-  return bytes;
-}
-
-const toMs = (seconds: number) => Math.round(seconds * 1000);
-
-/** One of Soniox's messages, read once. */
-export function readSynthesisMessage(data: unknown): SynthesisRead {
-  return Option.match(decodeSynthesis(data), {
-    onNone: (): SynthesisRead => ({ kind: "error", code: "soniox_message_unreadable" }),
-    onSome: (message): SynthesisRead => {
-      if ("error_type" in message) return { kind: "error", code: `soniox_${message.error_type}` };
-
-      if ("terminated" in message) return { kind: "terminated", streamId: message.stream_id };
-      const timestamps = message.timestamps;
-
-      const characters =
-        timestamps === undefined
-          ? []
-          : timestamps.characters.flatMap((character, index) => {
-              const start = timestamps.character_start_times_seconds[index];
-              const end = timestamps.character_end_times_seconds[index];
-
-              return start === undefined || end === undefined
-                ? []
-                : [{ character, startMs: toMs(start), endMs: toMs(end) }];
-            });
-
-      return {
-        kind: "audio",
-        streamId: message.stream_id,
-        pcm: decodeBase64(message.audio),
-        end: message.audio_end === true,
-        characters,
-      };
-    },
-  });
-}
-
-/**
- * Groups timed characters into words: a word ends at whitespace, and what follows its last
- * whitespace stays open until more characters come, or the stream ends (`flush`).
- */
-export function wordGrouper() {
-  let open: { text: string; startMs: number; endMs: number } | null = null;
-
-  return {
-    add(characters: readonly TimedCharacter[]): readonly SpokenWord[] {
-      const words: SpokenWord[] = [];
-
-      for (const { character, startMs, endMs } of characters) {
-        if (character.trim() === "") {
-          if (open !== null) words.push(open);
-          open = null;
-          continue;
-        }
-
-        if (open === null) open = { text: character, startMs, endMs };
-        else {
-          open.text += character;
-          open.endMs = Math.max(open.endMs, endMs);
-        }
-      }
-
-      return words;
-    },
-    flush(): readonly SpokenWord[] {
-      const last = open;
-      open = null;
-
-      return last === null ? [] : [last];
-    },
-  };
-}
 
 /** Wraps an accepted socket as a synthesis stream reporting to `listener`. */
 function synthesisOver(
@@ -240,7 +99,7 @@ function synthesisOver(
 
     if (read.kind === "error") return lose(read.code, "");
 
-    if (read.streamId !== streamId) return lose("soniox_tts_stream_unknown", "");
+    if (read.streamId !== synthesisStreamId) return lose("soniox_tts_stream_unknown", "");
 
     if (read.kind === "terminated") {
       if (!textEnded || !audioEnded) return lose("soniox_tts_stream_terminated", "");
@@ -292,7 +151,7 @@ function synthesisOver(
         if (!send(configuration)) return false;
       }
 
-      return send({ stream_id: streamId, text: piece, text_end: false });
+      return send({ stream_id: synthesisStreamId, text: piece, text_end: false });
     },
     end: () => {
       if (textEnded) return !settled;
@@ -308,13 +167,14 @@ function synthesisOver(
         return true;
       }
 
-      return send({ stream_id: streamId, text: "", text_end: true });
+      return send({ stream_id: synthesisStreamId, text: "", text_end: true });
     },
     cancel: () => {
       if (settled) return;
       settled = true;
 
-      if (configured) sendOn(socket, JSON.stringify({ stream_id: streamId, cancel: true }));
+      if (configured)
+        sendOn(socket, JSON.stringify({ stream_id: synthesisStreamId, cancel: true }));
       closeSocket(socket, "synthesis_cancelled");
     },
   };

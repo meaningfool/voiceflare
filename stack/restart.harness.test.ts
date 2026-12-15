@@ -1,6 +1,7 @@
 // A restart of the local stage: every Worker stops while a Run is live and starts again from the
 // state it kept, as under `alchemy dev` after Ctrl-C. The Run is ended on waking, as a restart
-// always ends it (invariant 4 of docs/invariants.md), and its result reaches Lab.
+// always ends it (invariant 4 of docs/invariants.md), and its result reaches Lab: a Realtime Run,
+// and a Cascade Run, whose media and providers' streams die with the Workers.
 import * as Core from "@alchemy.run/test/Core";
 import { afterAll, expect, it } from "@effect/vitest";
 import type { StackEffect } from "alchemy/Stack";
@@ -9,6 +10,7 @@ import Stack from "../alchemy.run.ts";
 import {
   decodeUrls,
   goLive,
+  goLiveOnCascade,
   harnessOptions,
   labRun,
   request,
@@ -43,14 +45,17 @@ const whileRunning = <A>(body: (urls: Urls) => Effect.Effect<A>) =>
 
 afterAll(() => Effect.runPromise(Core.destroy(options, Stack).pipe(inSidecar)), 60_000);
 
-it.live(
-  "a Run live at a restart is ended on waking, and its result is delivered to Lab",
-  () =>
+it.live.each([
+  ["Realtime", goLive],
+  ["Cascade", goLiveOnCascade],
+] as const)(
+  "a Run live on %s at a restart is ended on waking, and its result is delivered to Lab",
+  ([, live]) =>
     Effect.gen(function* () {
-      // Every Worker stops while the Run is live on the Realtime stand-in, within its presence
-      // grace: nothing ends the Run before the stop.
+      // Every Worker stops while the Run is live on the stand-in, within its presence grace:
+      // nothing ends the Run before the stop.
       const before = yield* whileRunning((urls) =>
-        Effect.map(goLive(urls), (run) => ({ urls, run })),
+        Effect.map(live(urls), (run) => ({ urls, run })),
       );
 
       expect(before.run.phase).toBe("live");

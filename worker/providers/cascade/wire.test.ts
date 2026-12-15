@@ -4,22 +4,19 @@
  * and Cerebras's request and streamed chunks; and the settings a Start may give them.
  */
 import { describe, expect, it } from "vitest";
-import {
-  cerebrasOutputTokenCaps,
-  cerebrasRequestBody,
-  readCompletionData,
-} from "./cerebrasChatCompletions.ts";
+import { cerebrasRequestBody, readCompletionData } from "./cerebrasWire.ts";
 import {
   cascadeModelSummary,
   cascadeRecommendedSettings,
   decodeCascadeExecutionSettings,
 } from "./settings.ts";
-import { readRecognitionMessage, sonioxRecognitionConfiguration } from "./sonioxSpeechInput.ts";
 import {
+  readRecognitionMessage,
   readSynthesisMessage,
+  sonioxRecognitionConfiguration,
   sonioxSynthesisConfiguration,
   wordGrouper,
-} from "./sonioxSpeechOutput.ts";
+} from "./sonioxWire.ts";
 
 const token = (text: string, final: boolean) => ({ text, is_final: final, start_ms: 0 });
 
@@ -201,12 +198,6 @@ describe("Cerebras's Chat Completions", () => {
     expect(body).not.toHaveProperty("tools");
     expect(body.messages.at(-1)).toEqual({ role: "user", content: "Hi." });
     expect(body.max_completion_tokens).toBe(4_096);
-    expect(cerebrasOutputTokenCaps).toEqual({
-      none: 1_024,
-      low: 1_024,
-      medium: 2_048,
-      high: 4_096,
-    });
   });
 
   it("reads a chunk's text, whole tool calls, finish reason and usage, and the end marker", () => {

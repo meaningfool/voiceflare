@@ -15,8 +15,8 @@ import {
   cerebrasReply,
   type LanguageModelEvent,
   type LanguageModelFailed,
-  type LanguageModelRequest,
 } from "./cerebrasChatCompletions.ts";
+import type { LanguageModelRequest } from "./cerebrasWire.ts";
 import type {
   CerebrasSettings,
   SonioxSpeechInputSettings,
