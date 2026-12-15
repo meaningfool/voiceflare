@@ -1595,7 +1595,7 @@ describe("Interview Lab editors and execution panels", () => {
       "cascadeReasoningEffort",
       "cascadeVoice",
     ]);
-    expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("stt-rt-v5");
+    expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("stt-rt-v6");
     expect(textField(page.root, "#cascade-endpoint-sensitivity").value).toBe("-1");
     expect(textField(page.root, "#cascade-max-endpoint-delay").value).toBe("3000");
     expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
@@ -1631,7 +1631,7 @@ describe("Interview Lab editors and execution panels", () => {
       executionSettings: {
         speechInput: {
           provider: "soniox",
-          model: "stt-rt-v5",
+          model: "stt-rt-v6",
           endpointSensitivity: -1,
           maxEndpointDelayMs: 3_000,
           endpointLatencyAdjustmentLevel: 0,
@@ -1652,7 +1652,7 @@ describe("Interview Lab editors and execution panels", () => {
       }),
     );
 
-    await chooseSetting(page.root, "cascadeSpeechInputModel", "stt-rt-v6");
+    await chooseSetting(page.root, "cascadeSpeechInputModel", "stt-rt-v5");
     await chooseSetting(page.root, "endpointLatencyAdjustmentLevel", "2");
     await chooseSetting(page.root, "cascadeReasoningEffort", "medium");
     await chooseSetting(page.root, "cascadeVoice", "Manon");
@@ -1679,7 +1679,7 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.wsMedia.startRequests[1]?.runtimeConfig.executionSettings).toEqual({
       speechInput: {
         provider: "soniox",
-        model: "stt-rt-v6",
+        model: "stt-rt-v5",
         endpointSensitivity: 0.4,
         maxEndpointDelayMs: 1_500,
         endpointLatencyAdjustmentLevel: 2,

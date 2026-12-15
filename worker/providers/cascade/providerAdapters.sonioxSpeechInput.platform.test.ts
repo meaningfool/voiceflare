@@ -45,7 +45,7 @@ describe("Soniox speech-to-text on workerd", () => {
         },
         {
           message: {
-            model: "stt-rt-v5",
+            model: "stt-rt-v6",
             audio_format: "pcm_s16le",
             sample_rate: 16_000,
             num_channels: 1,

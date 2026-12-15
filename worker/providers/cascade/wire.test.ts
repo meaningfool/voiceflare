@@ -23,7 +23,7 @@ const token = (text: string, final: boolean) => ({ text, is_final: final, start_
 describe("Soniox's speech-to-text messages", () => {
   it("configures a stream with pcm_s16le at 16 kHz, the Run's language and the turn detection", () => {
     expect(sonioxRecognitionConfiguration(cascadeRecommendedSettings.speechInput, "fr")).toEqual({
-      model: "stt-rt-v5",
+      model: "stt-rt-v6",
       audio_format: "pcm_s16le",
       sample_rate: 16_000,
       num_channels: 1,
@@ -253,7 +253,7 @@ describe("Cascade's execution settings", () => {
 
     expect(settings).toEqual(cascadeRecommendedSettings);
     expect(cascadeModelSummary(cascadeRecommendedSettings)).toBe(
-      "soniox/stt-rt-v5 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2",
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2",
     );
   });
 

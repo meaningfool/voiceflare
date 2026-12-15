@@ -285,7 +285,7 @@ describe("Cascade's driver", () => {
             {
               componentRole: "speech_to_text",
               provider: "soniox",
-              model: "stt-rt-v5",
+              model: "stt-rt-v6",
               measure: "input_audio",
               unit: "audio_millisecond",
               quantity: 20,

@@ -77,14 +77,15 @@ export const cascadeExecutionSettingsSchema = Schema.Struct({
 export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type;
 
 /**
- * Soniox speech-to-text's recommended settings: its v5 model, with turn detection as patient as
+ * Soniox speech-to-text's recommended settings: its v6 model, the current one (Soniox retires v5 on
+ * 2027-02-01 and sends its requests to v6), with turn detection as patient as
  * Soniox allows: the least sensitivity, no latency adjustment, and up to 3 s after speech, the
  * hard bound on its wait. A participant's 1.5 s hesitation then does not end their answer, as the
  * live voice suite checks; at -0.3, Soniox ended the turn in that pause.
  */
 export const sonioxSpeechInputRecommended: SonioxSpeechInputSettings = Object.freeze({
   provider: "soniox",
-  model: "stt-rt-v5",
+  model: "stt-rt-v6",
   endpointSensitivity: -1,
   maxEndpointDelayMs: 3_000,
   endpointLatencyAdjustmentLevel: 0,
@@ -139,7 +140,7 @@ export function decodeCascadeExecutionSettings(
 
 /**
  * The three parts' providers and models, as the Run's summary names them, such as
- * `soniox/stt-rt-v5 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`.
+ * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`.
  */
 export function cascadeModelSummary(settings: CascadeExecutionSettings): string {
   return [settings.speechInput, settings.languageModel, settings.speechOutput]

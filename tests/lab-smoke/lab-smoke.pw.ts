@@ -136,7 +136,7 @@ test("Lab lets Provider-led · Cascade be inspected without its keys: its three 
 
   // Cascade's panel, from its parts' providers in the catalog: the values each recommends.
   await expect(page.locator('[data-lab-run-setting="cascadeSpeechInputModel"]')).toHaveText(
-    "stt-rt-v5",
+    "stt-rt-v6",
   );
   await expect(page.locator("#cascade-endpoint-sensitivity")).toHaveValue("-1");
   await expect(page.locator("#cascade-max-endpoint-delay")).toHaveValue("3000");
