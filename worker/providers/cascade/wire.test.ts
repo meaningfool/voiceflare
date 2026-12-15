@@ -29,7 +29,7 @@ describe("Soniox's speech-to-text messages", () => {
       num_channels: 1,
       language_hints: ["fr"],
       enable_endpoint_detection: true,
-      endpoint_sensitivity: -0.3,
+      endpoint_sensitivity: -1,
       max_endpoint_delay_ms: 3_000,
       endpoint_latency_adjustment_level: 0,
     });

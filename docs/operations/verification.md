@@ -371,7 +371,7 @@ its check is the same as Realtime's. Gemini Live and Cascade add one scenario:
 
 5. The participant's answer holds a 1.5 s hesitation, with interruption `not_allowed`: the
    provider's turn detection, Gemini's voice detection (low end-of-speech sensitivity, 2 s of
-   silence) or Soniox's endpoint detection (sensitivity -0.3, up to 3 s), does not take the pause
+   silence) or Soniox's endpoint detection (its least sensitivity, -1, waiting up to 3 s), does not take the pause
    for the end of the turn, the agent stays silent through the whole answer, and the answer counts
    as one turn.
 

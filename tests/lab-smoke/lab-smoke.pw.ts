@@ -138,7 +138,7 @@ test("Lab lets Provider-led · Cascade be inspected without its keys: its three 
   await expect(page.locator('[data-lab-run-setting="cascadeSpeechInputModel"]')).toHaveText(
     "stt-rt-v5",
   );
-  await expect(page.locator("#cascade-endpoint-sensitivity")).toHaveValue("-0.3");
+  await expect(page.locator("#cascade-endpoint-sensitivity")).toHaveValue("-1");
   await expect(page.locator("#cascade-max-endpoint-delay")).toHaveValue("3000");
   const reasoningEffort = page.locator('[data-lab-run-setting="cascadeReasoningEffort"]');
   await expect(reasoningEffort).toHaveText("none");

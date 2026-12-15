@@ -471,7 +471,7 @@ const sonioxSpeechOutputSchema = {
 const sonioxSpeechInputRecommended = {
   provider: "soniox",
   model: "stt-rt-v5",
-  endpointSensitivity: -0.3,
+  endpointSensitivity: -1,
   maxEndpointDelayMs: 3_000,
   endpointLatencyAdjustmentLevel: 0,
 };
