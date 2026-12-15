@@ -1,6 +1,7 @@
 // Soniox's and Cerebras's endpoints on workerd, as their wires answer, for Cascade's provider
 // adapter tests (`providerAdapters.*.platform.test.ts`). Each request names its scenario in its
-// `x-scenario` header; what each endpoint received is kept under it and read back at `/evidence`:
+// key (`Authorization: Bearer probe-key-<scenario>`); what each endpoint received is kept under it
+// and read back at `/evidence?scenario=<scenario>`:
 //
 // - `/transcribe-websocket`, Soniox's speech-to-text: it reads the configuration, then the audio
 //   frames, hears what Soniox would hear so far after the first and the turn's end after the
@@ -248,9 +249,9 @@ function completion(scenario: string): Response {
 export default {
   async fetch(request) {
     const url = new URL(request.url);
-    const scenario = request.headers.get("x-scenario") ?? url.searchParams.get("scenario") ?? "";
-
-    if (url.pathname === "/evidence") return Response.json(kept(scenario));
+    if (url.pathname === "/evidence")
+      return Response.json(kept(url.searchParams.get("scenario") ?? ""));
+    const scenario = (request.headers.get("Authorization") ?? "").replace("Bearer probe-key-", "");
     const body = request.method === "POST" ? await request.text() : null;
 
     note(scenario, {

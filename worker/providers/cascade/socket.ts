@@ -75,12 +75,14 @@ export function upgradeSocket(
     prefix: string;
   }>,
 ): Effect.Effect<Opening<ProviderSocket>> {
-  const { prefix } = input;
+  // Called as a plain function: the platform's `fetch` refuses any other `this` (Illegal
+  // invocation), as a method of `input` would give it.
+  const { transport, prefix } = input;
 
   return callUntilDeadline({
     deadlineAt: input.deadlineAt,
     operation: (signal) =>
-      input.transport(input.url, {
+      transport(input.url, {
         headers: { Upgrade: "websocket", Authorization: `Bearer ${input.apiKey}` },
         signal,
       }),

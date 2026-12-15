@@ -38,7 +38,7 @@ describe("Soniox speech-to-text on workerd", () => {
         {
           path: "/transcribe-websocket",
           method: "GET",
-          authorization: "Bearer soniox-probe-key",
+          authorization: "Bearer probe-key-stt",
           upgrade: "websocket",
           accept: null,
           body: null,

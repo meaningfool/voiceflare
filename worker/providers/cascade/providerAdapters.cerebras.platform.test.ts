@@ -15,10 +15,11 @@ afterAll(async () => {
   await platform?.dispose();
 });
 
-const request = {
+/** The request a scenario's reply sends, its key naming the scenario. */
+const request = (scenario: string) => ({
   path: "/v1/chat/completions",
   method: "POST",
-  authorization: "Bearer cerebras-probe-key",
+  authorization: `Bearer probe-key-${scenario}`,
   upgrade: null,
   accept: "text/event-stream",
   body: {
@@ -42,7 +43,7 @@ const request = {
     reasoning_effort: "medium",
     max_completion_tokens: 2048,
   },
-};
+});
 
 const reply = [
   { kind: "text", text: "Bonjour, " },
@@ -54,14 +55,17 @@ const reply = [
 describe("Cerebras Chat Completions on workerd", () => {
   it("streams a reply's text, tool call and usage from the request it sends", async () => {
     expect(await platform.probe({ probe: "llm", scenario: "cerebras" })).toEqual({ events: reply });
-    expect(await platform.received("cerebras")).toEqual([request]);
+    expect(await platform.received("cerebras")).toEqual([request("cerebras")]);
   });
 
   it("asks again after a capacity refusal's wait", async () => {
     expect(await platform.probe({ probe: "llm", scenario: "cerebras-queue" })).toEqual({
       events: [{ kind: "retry", refusal: "queue_exceeded", attempt: 1, waitMs: 500 }, ...reply],
     });
-    expect(await platform.received("cerebras-queue")).toEqual([request, request]);
+    expect(await platform.received("cerebras-queue")).toEqual([
+      request("cerebras-queue"),
+      request("cerebras-queue"),
+    ]);
   });
 
   it.each([
@@ -70,6 +74,6 @@ describe("Cerebras Chat Completions on workerd", () => {
     { scenario: "cerebras-cut", failed: "cerebras_stream_closed" },
   ])("fails a reply on $failed", async ({ scenario, failed }) => {
     expect(await platform.probe({ probe: "llm", scenario })).toEqual({ failed });
-    expect(await platform.received(scenario)).toEqual([request]);
+    expect(await platform.received(scenario)).toEqual([request(scenario)]);
   });
 });

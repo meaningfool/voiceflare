@@ -15,14 +15,15 @@ afterAll(async () => {
   await platform?.dispose();
 });
 
-const upgrade = {
+/** The upgrade a scenario's stream opens with, its key naming the scenario. */
+const upgrade = (scenario: string) => ({
   path: "/tts-websocket",
   method: "GET",
-  authorization: "Bearer soniox-probe-key",
+  authorization: `Bearer probe-key-${scenario}`,
   upgrade: "websocket",
   accept: null,
   body: null,
-};
+});
 
 const configuration = {
   stream_id: "cascade-output",
@@ -50,7 +51,7 @@ describe("Soniox text-to-speech on workerd", () => {
       ended: true,
     });
     expect(await platform.received("tts")).toEqual([
-      upgrade,
+      upgrade("tts"),
       { message: configuration },
       { message: { stream_id: "cascade-output", text: "Bonjour ", text_end: false } },
       { message: { stream_id: "cascade-output", text: "le monde.", text_end: false } },
@@ -65,7 +66,7 @@ describe("Soniox text-to-speech on workerd", () => {
     // The cancel reaches Soniox after the probe answered.
     await vi.waitFor(async () =>
       expect(await platform.received("tts-cancel")).toEqual([
-        upgrade,
+        upgrade("tts-cancel"),
         { message: configuration },
         { message: { stream_id: "cascade-output", text: "Bonjour ", text_end: false } },
         { message: { stream_id: "cascade-output", cancel: true } },

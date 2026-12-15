@@ -1,8 +1,9 @@
 // Cascade's real provider adapters on workerd, as Runtime's Worker runs them, for the provider
-// adapter tests (`providerAdapters.*.platform.test.ts`). Each request names one probe and the
-// fake providers' origin (`fakeProviders.worker.testing.ts`): the adapter's transport is the
-// platform's own `fetch`, with each provider's host replaced by that origin and the probe's
-// scenario named in a header, and the probe answers with what the adapter reported.
+// adapter tests (`providerAdapters.*.platform.test.ts`). Each request names one probe and its
+// scenario. The adapters use their default transport, the platform's own `fetch`, which the
+// platform sends to the fake providers (`fakeProviders.worker.testing.ts`) as the Worker's outbound
+// service; the scenario travels as the key, which the fake reads, and the probe answers with what
+// the adapter reported.
 //
 // - `stt`: a recognition stream in French, sent two frames, finalized, then closed.
 // - `tts`: one output's speech in French, sent its text in two pieces, then ended; or, with
@@ -13,27 +14,16 @@ import { cascadeConnector, CascadeConnector } from "./connection.ts";
 import { cascadeRecommendedSettings } from "./settings.ts";
 import type { RecognitionPiece } from "./sonioxWire.ts";
 
-/** The platform's `fetch`, with each provider's host replaced by the fake providers' origin. */
-function towards(origin: string, scenario: string): typeof fetch {
-  return (input, init) => {
-    const requested = new URL(input instanceof Request ? input.url : input);
-    const target = new URL(requested.pathname, origin);
-    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
-    headers.set("x-scenario", scenario);
+/** The key a scenario's requests carry, which names the scenario to the fake providers. */
+const keyOf = (scenario: string) => `probe-key-${scenario}`;
 
-    return input instanceof Request
-      ? fetch(new Request(target, input), { ...init, headers })
-      : fetch(target, { ...init, headers });
-  };
-}
-
-const connectionOver = (transport: typeof fetch) =>
-  Effect.runPromise(Effect.provide(Effect.service(CascadeConnector), cascadeConnector(transport)));
+const connection = () =>
+  Effect.runPromise(Effect.provide(Effect.service(CascadeConnector), cascadeConnector()));
 
 const deadline = () => Date.now() + 5_000;
 
-async function recognize(transport: typeof fetch): Promise<Response> {
-  const connection = await connectionOver(transport);
+async function recognize(scenario: string): Promise<Response> {
+  const cascade = await connection();
   const heard: RecognitionPiece[] = [];
   const lost: string[] = [];
   let ended: () => void = () => undefined;
@@ -42,8 +32,8 @@ async function recognize(transport: typeof fetch): Promise<Response> {
   const settled = new Promise<void>((resolve) => (finalized = resolve));
 
   const opening = await Effect.runPromise(
-    connection.openRecognition({
-      apiKey: "soniox-probe-key",
+    cascade.openRecognition({
+      apiKey: keyOf(scenario),
       settings: cascadeRecommendedSettings.speechInput,
       language: "fr",
       deadlineAt: deadline(),
@@ -70,8 +60,8 @@ async function recognize(transport: typeof fetch): Promise<Response> {
   return Response.json({ sent, finalizing, heard, lost });
 }
 
-async function speak(transport: typeof fetch, cancel: boolean): Promise<Response> {
-  const connection = await connectionOver(transport);
+async function speak(scenario: string, cancel: boolean): Promise<Response> {
+  const cascade = await connection();
   const audio: number[] = [];
   const words: unknown[] = [];
   const lost: string[] = [];
@@ -79,8 +69,8 @@ async function speak(transport: typeof fetch, cancel: boolean): Promise<Response
   const ended = new Promise<void>((resolve) => (end = resolve));
 
   const opening = await Effect.runPromise(
-    connection.openSynthesis({
-      apiKey: "soniox-probe-key",
+    cascade.openSynthesis({
+      apiKey: keyOf(scenario),
       settings: { ...cascadeRecommendedSettings.speechOutput, voice: "Manon" },
       language: "fr",
       deadlineAt: deadline(),
@@ -109,13 +99,13 @@ async function speak(transport: typeof fetch, cancel: boolean): Promise<Response
   return Response.json({ audio, words, lost, ended: true });
 }
 
-async function reply(transport: typeof fetch): Promise<Response> {
-  const connection = await connectionOver(transport);
+async function reply(scenario: string): Promise<Response> {
+  const cascade = await connection();
 
   const outcome = await Effect.runPromise(
     Stream.runCollect(
-      connection.respond({
-        apiKey: "cerebras-probe-key",
+      cascade.respond({
+        apiKey: keyOf(scenario),
         settings: { ...cascadeRecommendedSettings.languageModel, reasoningEffort: "medium" },
         request: {
           instructions: "<instructions>",
@@ -138,15 +128,15 @@ async function reply(transport: typeof fetch): Promise<Response> {
 export default {
   async fetch(request) {
     const params = new URL(request.url).searchParams;
-    const transport = towards(params.get("fake") ?? "", params.get("scenario") ?? "");
+    const scenario = params.get("scenario") ?? "";
 
     switch (params.get("probe") ?? "") {
       case "stt":
-        return await recognize(transport);
+        return await recognize(scenario);
       case "tts":
-        return await speak(transport, params.get("cancel") === "yes");
+        return await speak(scenario, params.get("cancel") === "yes");
       case "llm":
-        return await reply(transport);
+        return await reply(scenario);
       default:
         return new Response("no such probe", { status: 400 });
     }
