@@ -1,6 +1,6 @@
 /**
  * Throwaway probe for #136 (Realtime SFU Buffer Mode barge-in latency). Never deployed: it runs
- * under `wrangler dev` on a GitHub-hosted runner, reached through a cloudflared quick tunnel.
+ * under `wrangler dev` on a GitHub-hosted runner, reached through a named Cloudflare Tunnel.
  *
  * One Durable Object plays the agent. Its audio goes through voiceflare's real media session
  * (`worker/media/mediaSession.ts`), so it is paced at 1x real time in 20 ms frames with the 60 ms

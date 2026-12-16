@@ -3,10 +3,12 @@ name: SFU barge-in probe
 # Throwaway probe for #136, on the probe branch only: it never merges and never gets a pull
 # request. Realtime SFU Buffer Mode barge-in latency, measured on a GitHub-hosted runner because
 # WebRTC needs outbound UDP. The probe Worker and its Durable Object run locally under
-# `wrangler dev` behind a cloudflared quick tunnel: nothing is deployed. The agent's audio is a
-# synthetic tone: no AI provider and no provider key. Only the two SFU secrets come in, and only to
-# the steps that need them. Every line printed is sanitized: no token, App ID, tunnel address,
-# SFU session or adapter ID, SDP or IP address.
+# `wrangler dev`, behind the connector of the maintainer's named Cloudflare Tunnel, which this job
+# only runs with its token: nothing is deployed and no Cloudflare resource is created or changed.
+# The agent's audio is a synthetic tone: no AI provider and no provider key. Only the two SFU
+# secrets and the two tunnel secrets come in, and only to the steps that need them. Every line
+# printed is sanitized: no token, App ID, tunnel hostname, tunnel or connector ID, SFU session or
+# adapter ID, SDP or IP address.
 on:
   push:
     branches:
@@ -24,19 +26,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check the SFU secrets
+      - name: Check the SFU and tunnel secrets
         env:
           APP_ID: ${{ secrets.REALTIME_SFU_APP_ID }}
           APP_TOKEN: ${{ secrets.REALTIME_SFU_APP_TOKEN }}
+          TUNNEL_TOKEN_SET: ${{ secrets.SFU_PROBE_TUNNEL_TOKEN != '' }}
+          TUNNEL_HOSTNAME_SET: ${{ secrets.SFU_PROBE_TUNNEL_HOSTNAME != '' }}
         run: |
           missing=""
           [ -n "$APP_ID" ] || missing="$missing REALTIME_SFU_APP_ID"
           [ -n "$APP_TOKEN" ] || missing="$missing REALTIME_SFU_APP_TOKEN"
+          [ "$TUNNEL_TOKEN_SET" = "true" ] || missing="$missing SFU_PROBE_TUNNEL_TOKEN"
+          [ "$TUNNEL_HOSTNAME_SET" = "true" ] || missing="$missing SFU_PROBE_TUNNEL_HOSTNAME"
           if [ -n "$missing" ]; then
             echo "::error::missing repository secrets:$missing"
             exit 1
           fi
-          echo "Both SFU secrets are set."
+          echo "All four secrets are set."
 
       - name: Checkout
         uses: actions/checkout@v5
@@ -62,9 +68,13 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Install cloudflared
+        env:
+          CLOUDFLARED_VERSION: "2025.11.1"
+          CLOUDFLARED_SHA256: 991dffd8889ee9f0147b6b48933da9e4407e68ea8c6d984f55fa2d3db4bb431d
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+            "https://github.com/cloudflare/cloudflared/releases/download/$CLOUDFLARED_VERSION/cloudflared-linux-amd64"
+          echo "$CLOUDFLARED_SHA256  $RUNNER_TEMP/cloudflared" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" --version
 
@@ -72,6 +82,8 @@ jobs:
         env:
           REALTIME_SFU_APP_ID: ${{ secrets.REALTIME_SFU_APP_ID }}
           REALTIME_SFU_APP_TOKEN: ${{ secrets.REALTIME_SFU_APP_TOKEN }}
+          SFU_PROBE_TUNNEL_TOKEN: ${{ secrets.SFU_PROBE_TUNNEL_TOKEN }}
+          SFU_PROBE_TUNNEL_HOSTNAME: ${{ secrets.SFU_PROBE_TUNNEL_HOSTNAME }}
           CLOUDFLARED: ${{ runner.temp }}/cloudflared
           WRANGLER_SEND_METRICS: "false"
         run: node probe/sfu-barge-in/run.ts

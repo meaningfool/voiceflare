@@ -1,5 +1,5 @@
 // Throwaway probe for #136: run locally with `wrangler dev` on a GitHub-hosted runner only, behind
-// a cloudflared quick tunnel. Never deployed. Lives on the probe branch, never on `main`.
+// a named Cloudflare Tunnel. Never deployed. Lives on the probe branch, never on `main`.
 {
   "name": "voiceflare-sfu-probe",
   "main": "worker.ts",

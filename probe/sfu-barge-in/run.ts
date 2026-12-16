@@ -2,24 +2,27 @@
  * Throwaway probe for #136: drives the whole rig on a GitHub-hosted runner.
  *
  * 1. Starts the probe Worker and its Durable Object with `wrangler dev` (local, nothing deployed),
- *    and a cloudflared quick tunnel in front of it: the public `wss://` endpoint.
- * 2. Opens the probe page in Chromium and measures the `ws-media-v1` baseline through the tunnel.
+ *    and the connector of the maintainer's named Cloudflare Tunnel in front of it: the public
+ *    `wss://` endpoint. The tunnel and its published route already exist; this only runs the
+ *    connector with the tunnel's token, so nothing on the account is created or changed.
+ * 2. Opens the probe page in Chromium, times WebSocket round trips through the tunnel (the extra
+ *    hop this rig adds), and measures the `ws-media-v1` baseline through the tunnel.
  * 3. Creates a Realtime SFU WebSocket ingest adapter that dials the object through the tunnel,
  *    subscribes the page to its track over WebRTC, and measures Strategy A (stop sending, and
  *    silence frames), Strategy C (mute on out-of-band `output.cancelled`) and the Stop check.
  * 4. Writes `probe-results/results.json`: numbers only.
  *
  * Only this process sees the SFU App ID and App Token, from `REALTIME_SFU_APP_ID` and
- * `REALTIME_SFU_APP_TOKEN`. Nothing it prints or writes holds them, the tunnel's address, the
- * object's token, SFU session or adapter IDs, SDP or any IP address: every line goes through
- * `sanitize`, and GitHub masks the values it was told of.
+ * `REALTIME_SFU_APP_TOKEN`, and the tunnel's token and hostname, from `SFU_PROBE_TUNNEL_TOKEN` and
+ * `SFU_PROBE_TUNNEL_HOSTNAME`. The connector alone gets the tunnel token (as `TUNNEL_TOKEN`);
+ * `wrangler dev` gets none of the four. Nothing it prints or writes holds them, the object's
+ * token, SFU session or adapter IDs, tunnel or connector IDs, SDP or any IP address: every line
+ * goes through `sanitize`, and GitHub masks the values it was told of.
  *
  * `PROBE_LOCAL_ONLY=1` rehearses the baseline over loopback, with no tunnel and no SFU.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { Resolver } from "node:dns/promises";
-import { request as httpsRequest } from "node:https";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,7 +64,7 @@ function sanitize(text: string): string {
   for (const value of secrets) out = out.split(value).join("<redacted>");
 
   return out
-    .replace(/[a-z0-9-]+\.trycloudflare\.com/gi, "<tunnel>")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<uuid>")
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "<ip>")
     .replace(/\b(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi, "<ip>");
 }
@@ -88,8 +91,36 @@ async function waitFor<T>(what: string, timeoutMs: number, probe: () => Promise<
   throw new Blocked(what);
 }
 
-function startProcess(command: string, args: readonly string[], lines: string[]): ChildProcess {
-  const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+/** The four secrets' variables: no child process gets them, save the connector its token. */
+const secretVariables = [
+  "REALTIME_SFU_APP_ID",
+  "REALTIME_SFU_APP_TOKEN",
+  "SFU_PROBE_TUNNEL_TOKEN",
+  "SFU_PROBE_TUNNEL_HOSTNAME",
+];
+
+/** What a child gets on top of the scrubbed environment: the connector, its token. */
+type ExtraEnv = Readonly<{ TUNNEL_TOKEN?: string }>;
+
+function childEnv(extra: ExtraEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+
+  for (const name of secretVariables) delete env[name];
+
+  return { ...env, ...extra };
+}
+
+function startProcess(
+  command: string,
+  args: readonly string[],
+  lines: string[],
+  extraEnv: ExtraEnv = {},
+): ChildProcess {
+  const child = spawn(command, args, {
+    cwd: root,
+    env: childEnv(extraEnv),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const keep = (chunk: Buffer) => {
     for (const line of chunk.toString().split("\n")) if (line.trim() !== "") lines.push(line);
   };
@@ -182,92 +213,67 @@ async function sfu(credentials: Credentials, request: SfuRequest): Promise<SfuRe
 
 // --- Local processes -----------------------------------------------------------------------------
 
-/**
- * The tunnel's IPv4 address, asked of trycloudflare.com's authoritative nameservers. A resolver
- * asked before the name exists caches the miss for a long while (this broke the first runs), so
- * no caching resolver is asked about the name at all, and the SFU's own first lookup comes only
- * once the name exists.
- */
-async function resolveTunnel(host: string): Promise<string> {
-  const system = new Resolver();
-  const nameservers = await system.resolveNs("trycloudflare.com");
-  const addresses = (await Promise.all(nameservers.map((name) => system.resolve4(name)))).flat();
+type Tunnel = Readonly<{ token: string; host: string }>;
 
-  if (addresses.length === 0) throw new Blocked("trycloudflare.com has no reachable nameserver");
-  const authority = new Resolver({ timeout: 2_000, tries: 1 });
-  authority.setServers(addresses);
-  let lastError = "";
+/** The named tunnel's token and public hostname, from the workflow's secrets. */
+function tunnelSecrets(): Tunnel {
+  const token = secret(process.env.SFU_PROBE_TUNNEL_TOKEN ?? "");
+  const host = secret((process.env.SFU_PROBE_TUNNEL_HOSTNAME ?? "").trim().toLowerCase());
 
-  return await waitFor("the quick tunnel's name never resolved", 180_000, async () => {
-    const found = await authority.resolve4(host).catch((error: NodeJS.ErrnoException) => {
-      const code = error.code ?? "error";
+  if (token === "" || host === "")
+    throw new Blocked("missing SFU_PROBE_TUNNEL_TOKEN or SFU_PROBE_TUNNEL_HOSTNAME");
 
-      if (code !== lastError) log(`tunnel name: authoritative answer ${code}`);
-      lastError = code;
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host))
+    throw new Blocked("SFU_PROBE_TUNNEL_HOSTNAME is not a bare hostname (no scheme, no path)");
+  // The hostname's zone too, should a log line name it on its own.
+  secret(host.slice(host.indexOf(".") + 1));
 
-      return [];
-    });
-
-    return found[0] ?? null;
-  });
-}
-
-/** A GET over HTTPS to `host` at `address`, past the runner's own resolver. */
-function healthAt(host: string, address: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const request = httpsRequest(
-      {
-        host,
-        path: "/health",
-        timeout: 5_000,
-        lookup: (_hostname, _options, callback) => callback(null, [{ address, family: 4 }]),
-      },
-      (response) => {
-        response.resume();
-        resolve(response.statusCode === 200);
-      },
-    );
-    request.on("error", () => resolve(false));
-    request.on("timeout", () => request.destroy());
-    request.end();
-  });
+  return { token, host };
 }
 
 /**
- * The quick tunnel's hostname and the address it resolves to. The runner's resolver caches a
- * negative answer for a name looked up before it exists, so the probe asks public resolvers
- * directly, and Chromium is pinned to the address they give.
+ * Runs the named tunnel's connector with its token, waits for it to register with the edge, then
+ * for `GET https://<hostname>/health` to reach `wrangler dev` through it. Only then may the SFU
+ * dial the hostname.
  */
 async function openTunnel(
+  tunnel: Tunnel,
   children: ChildProcess[],
   tunnelLog: string[],
-): Promise<Readonly<{ host: string; address: string }>> {
+): Promise<void> {
   children.push(
     startProcess(
       process.env.CLOUDFLARED ?? "cloudflared",
-      ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`],
+      ["tunnel", "--no-autoupdate", "run"],
       tunnelLog,
+      { TUNNEL_TOKEN: tunnel.token },
     ),
   );
-  const host = secret(
-    await waitFor("cloudflared printed no quick tunnel address", 60_000, () => {
-      const found = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/i.exec(tunnelLog.join("\n"));
-
-      return Promise.resolve(found?.[1] ?? null);
-    }),
-  );
-  await waitFor("the quick tunnel registered no connection", 60_000, () =>
+  await waitFor("the named tunnel's connector registered no connection", 60_000, () =>
     Promise.resolve(
       tunnelLog.some((line) => line.includes("Registered tunnel connection")) || null,
     ),
   );
-  const address = secret(await resolveTunnel(host));
-  await waitFor("the quick tunnel never answered", 120_000, async () =>
-    (await healthAt(host, address)) ? true : null,
-  );
-  log("quick tunnel: reachable");
+  log("named tunnel: connector registered");
+  let lastStatus = "";
+  await waitFor("the named tunnel's hostname never answered /health", 120_000, async () => {
+    const status = await fetch(`https://${tunnel.host}/health`, {
+      signal: AbortSignal.timeout(5_000),
+    }).then(
+      (response) => `HTTP ${response.status}`,
+      (error: Error) => {
+        const cause = error.cause instanceof Error ? error.cause : error;
 
-  return { host, address };
+        return `${cause.name}: ${cause.message}`;
+      },
+    );
+
+    if (status !== lastStatus) log(`named tunnel: /health ${status}`);
+    lastStatus = status;
+
+    return status === "HTTP 200" ? true : null;
+  });
+  log("named tunnel: reachable");
 }
 
 async function openPage(browser: Browser): Promise<Page> {
@@ -344,6 +350,7 @@ type Results = {
   reason?: string | null;
   chromium?: string;
   clock?: unknown;
+  tunnelHop?: unknown;
   ice?: unknown;
   series?: unknown[];
   stop?: unknown;
@@ -373,6 +380,7 @@ async function main(): Promise<void> {
   try {
     if (!localOnly && (credentials.appId === "" || credentials.appToken === ""))
       throw new Blocked("missing REALTIME_SFU_APP_ID or REALTIME_SFU_APP_TOKEN");
+    const tunnel = localOnly ? null : tunnelSecrets();
     const probeToken = secret(randomUUID().replaceAll("-", ""));
     const runId = `run-${randomUUID().slice(0, 8)}`;
 
@@ -400,7 +408,7 @@ async function main(): Promise<void> {
       return response.ok ? true : null;
     });
     log("probe Worker: up on loopback");
-    const tunnel = localOnly ? null : await openTunnel(children, tunnelLog);
+    if (tunnel !== null) await openTunnel(tunnel, children, tunnelLog);
     const host = tunnel?.host ?? `127.0.0.1:${port}`;
     const base = `${localOnly ? "ws" : "wss"}://${host}/run/${runId}`;
     const url = (route: string) => `${base}/${route}?k=${probeToken}`;
@@ -413,7 +421,6 @@ async function main(): Promise<void> {
         "--disable-features=LocalNetworkAccessChecks",
         // The rehearsal's container proxies HTTPS; loopback must stay direct.
         ...(localOnly ? ["--no-proxy-server"] : []),
-        ...(tunnel === null ? [] : [`--host-resolver-rules=MAP ${tunnel.host} ${tunnel.address}`]),
       ],
     });
     results.chromium = browser.version();
@@ -429,10 +436,18 @@ async function main(): Promise<void> {
       rttMs: best === undefined ? null : Math.round(best.rttMs * 10) / 10,
       offsets: summary(clock.map((sample) => sample.offsetMs)),
     };
+    // The extra hop: WebSocket round trips from the page to the object through the tunnel
+    // (runner, Cloudflare's edge, back to the runner), against the loopback ones above.
+    const hop = await api.clockSync(url("clock"));
+    results.tunnelHop = {
+      note: "page to object WebSocket round trips through the tunnel (runner -> Cloudflare edge -> runner); 20 pings",
+      rttMs: summary(hop.map((sample) => sample.rttMs)),
+      loopbackRttMs: summary(clock.map((sample) => sample.rttMs)),
+    };
     const series: unknown[] = [];
     results.series = series;
 
-    // The baseline: ws-media-v1 through the same tunnel.
+    // The baseline: ws-media-v1 through the same tunnel (over loopback in the rehearsal).
     await api.startWsMedia(url("media"));
     await sleep(500);
     const run = async (shape: SeriesShape, trials: number, gapMs: number) => {
