@@ -113,6 +113,7 @@ import {
 import { emptyLedger, ledgerOf, nextLedger, terminalResult, transcriptTurns } from "./result.ts";
 import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./services.ts";
 import { RunStore, type Loaded, type RunStoreService, type Undecodable } from "./store.ts";
+import { speechIgnoredBy } from "./ignoredSpeech.ts";
 import { createRunSummary } from "./runSummary.ts";
 import type { StoredDiagnosticsContext, StoredFailure, StoredStart } from "./storedState.ts";
 
@@ -802,18 +803,12 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         const failure = result.report.failure;
 
         if (failure !== null) degrade(failure.code, was, at);
-        const fact = result.recordChange?.fact;
 
-        // A commit spoken over the agent in a Run that does not allow interruption (D9).
-        if (
-          fact?.kind === "participant_commit" &&
-          fact.ignored &&
-          result.report.event === "participant_turn_ended"
-        )
-          record("run.participant_speech_ignored", at, {
-            commitId: fact.commitId,
-            step: fact.step,
-          });
+        // A commit spoken over the agent in a Run that does not allow interruption (D9), once,
+        // from whichever pass filed it ignored.
+        for (const ignored of speechIgnoredBy(before.stored.record, result.run.stored.record))
+          record("run.participant_speech_ignored", at, ignored);
+        const fact = result.recordChange?.fact;
 
         if (fact?.kind === "tool_call") {
           const call = execution.toolCall(fact.callId);
