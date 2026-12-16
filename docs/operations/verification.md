@@ -219,10 +219,13 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;
-  - every override names the core, its folders and Runtime's entry files by a glob that matches
-    under any folder (`**/worker/runtime-core/**`, `**/worker/runtimeHost.ts`), and the rules
-    match relative imports, so the fence and the import rules hold the same where an application
-    mirrors voiceflare under a folder of its own ([vendoring](vendoring.md));
+  - the fence's and these rules' overrides, and the Effect rules' override, name the core, its
+    folders and Runtime's vendored modules by a glob that matches under any folder
+    (`**/worker/runtime-core/**`, `**/worker/runtimeHost.ts`), and the rules match relative
+    imports, so they hold the same where an application mirrors voiceflare under a folder of its
+    own ([vendoring](vendoring.md)). What no application vendors, Lab, the stand-ins' selection
+    (`worker/runtimeLocalConfiguration.ts`) and test code such as the oracle's, keeps paths from
+    the repository's root;
 - no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the

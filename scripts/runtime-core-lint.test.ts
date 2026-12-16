@@ -213,6 +213,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       // Climbing out of the core and back in counts as leaving it.
       ['import { phases } from "../../runtime-core/lifecycle/phases.ts";', [edges]],
       ['import { stages } from "../../../stack/stages.ts";', [edges]],
+      // Re-exports and dynamic imports alike.
+      ['export { controller as reexported } from "../../runtimeController.ts";', [edges]],
+      ['export * from "../../labWorker.ts";', [edges]],
+      ['export const loadLab = () => import("../../labWorker.ts");', [edges]],
       ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
       ['import { fakeDrivers } from "../executions/realtime/fakeDrivers.testing.ts";', [imports]],
       ['import type { AttachmentSocket } from "../../media/mediaSession.ts";', []],

@@ -25,16 +25,19 @@ No test code is vendored: no test or spec file, `*.testing.*` helper, `*.typeche
 (`worker/runtime/cloudflareWorkersTestShim.ts`). Neither are Lab (`worker/lab/`, `src/apps/lab/`),
 the stack, the tests, the documentation, or Runtime's local entry and configuration
 (`worker/runtime.dev.ts`, `worker/runtimeLocalConfiguration.ts`), which select the test
-stand-ins. `scripts/vendoring-lock.test.ts` holds the vendored Worker modules to exactly what
-Runtime's production project (`worker/tsconfig.runtime.json`) builds, and every relative import
-of a vendored file to a vendored file.
+stand-ins. `scripts/vendoring-lock.test.ts` holds the vendored Worker modules to exactly the
+modules Runtime's production project (`worker/tsconfig.runtime.json`) includes, its generated
+Worker types and compile contract aside, and every relative import of a vendored file to a
+vendored file.
 
 ## The mirror
 
 The application copies the lock's files, at the same paths, into a folder of its own, such as
 `vendor/voiceflare/`, with the lock at its root. Its own wiring stays outside that folder: the
 entry file that builds its Runtime with `runtimeEntry` and `runtimeWorkerProps`
-(`worker/runtimeHost.ts`), its stack and its Worker. Nothing inside the folder is edited: a fix
+(`worker/runtimeHost.ts`), its stack and its Worker. So do the Workers runtime's types the
+folder's code compiles against: voiceflare generates its own (`worker/generated/runtime.d.ts`,
+`pnpm worker:types:generate`), which are not vendored, and the application generates its own. Nothing inside the folder is edited: a fix
 lands in voiceflare first, then the folder is mirrored again from voiceflare with a new lock.
 
 The application's lint policy carries the runtime core's overrides from voiceflare's
