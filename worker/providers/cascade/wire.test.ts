@@ -8,7 +8,10 @@ import { cerebrasRequestBody, readCompletionData } from "./cerebrasWire.ts";
 import {
   cascadeModelSummary,
   cascadeRecommendedSettings,
+  cerebrasRecommended,
   decodeCascadeExecutionSettings,
+  sonioxSpeechInputRecommended,
+  sonioxSpeechOutputRecommended,
 } from "./settings.ts";
 import {
   readRecognitionMessage,
@@ -22,7 +25,7 @@ const token = (text: string, final: boolean) => ({ text, is_final: final, start_
 
 describe("Soniox's speech-to-text messages", () => {
   it("configures a stream with pcm_s16le at 16 kHz, the Run's language and the turn detection", () => {
-    expect(sonioxRecognitionConfiguration(cascadeRecommendedSettings.speechInput, "fr")).toEqual({
+    expect(sonioxRecognitionConfiguration(sonioxSpeechInputRecommended, "fr")).toEqual({
       model: "stt-rt-v6",
       audio_format: "pcm_s16le",
       sample_rate: 16_000,
@@ -79,7 +82,7 @@ describe("Soniox's speech-to-text messages", () => {
 
 describe("Soniox's text-to-speech messages", () => {
   it("configures a stream with pcm_s16le at 24 kHz, the voice, the Run's language and timestamps", () => {
-    expect(sonioxSynthesisConfiguration(cascadeRecommendedSettings.speechOutput, "en")).toEqual({
+    expect(sonioxSynthesisConfiguration(sonioxSpeechOutputRecommended, "en")).toEqual({
       stream_id: "cascade-output",
       model: "tts-rt-v2",
       language: "en",
@@ -170,7 +173,7 @@ describe("Soniox's text-to-speech messages", () => {
 
 describe("Cerebras's Chat Completions", () => {
   it("asks with the instructions, the conversation, the tools and an effort-scaled cap", () => {
-    const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
+    const body = cerebrasRequestBody(cerebrasRecommended, {
       instructions: "<instructions>",
       history: [
         { role: "agent", text: "Hello." },
@@ -217,7 +220,7 @@ describe("Cerebras's Chat Completions", () => {
   });
 
   it("follows an opening the model already said with the empty user turn while the participant said nothing", () => {
-    const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
+    const body = cerebrasRequestBody(cerebrasRecommended, {
       instructions: "<instructions>",
       history: [{ role: "agent", text: "Hello." }],
       tools: [],

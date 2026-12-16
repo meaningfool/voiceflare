@@ -16,6 +16,7 @@ export const runtimeSecretNames = [
   "GEMINI_API_KEY",
   "SONIOX_API_KEY",
   "CEREBRAS_API_KEY",
+  "GRADIUM_API_KEY",
 ] as const;
 
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];

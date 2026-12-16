@@ -12,7 +12,7 @@
 import { Effect, Stream } from "effect";
 import { cascadeConnector, CascadeConnector } from "./connection.ts";
 import { cascadeRecommendedSettings } from "./settings.ts";
-import type { RecognitionPiece } from "./sonioxWire.ts";
+import type { RecognitionPiece } from "./speech.ts";
 
 /** The key a scenario's requests carry, which names the scenario to the fake providers. */
 const keyOf = (scenario: string) => `probe-key-${scenario}`;

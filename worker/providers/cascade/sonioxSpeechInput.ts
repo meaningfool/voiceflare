@@ -28,31 +28,10 @@ import {
   type Opening,
   type ProviderSocket,
 } from "./socket.ts";
-import {
-  readRecognitionMessage,
-  sonioxRecognitionConfiguration,
-  type RecognitionPiece,
-} from "./sonioxWire.ts";
+import { readRecognitionMessage, sonioxRecognitionConfiguration } from "./sonioxWire.ts";
+import type { RecognitionLink, RecognitionListener } from "./speech.ts";
 
 const sonioxSpeechInputUrl = "https://stt-rt.soniox.com/transcribe-websocket";
-
-/** What a recognition stream tells its owner. */
-export type RecognitionListener = Readonly<{
-  /** One message's pieces, in order. */
-  heard: (pieces: readonly RecognitionPiece[]) => void;
-  /** The stream ended without its owner asking: its code and reason. */
-  lost: (code: string, reason: string) => void;
-}>;
-
-/** An open recognition stream. */
-export type RecognitionLink = Readonly<{
-  /** Sends one frame of the participant's 16 kHz PCM; false when the stream cannot take it. */
-  send: (pcm: Uint8Array) => boolean;
-  /** Asks Soniox to settle the audio sent so far; `<fin>` answers it. */
-  finalize: () => boolean;
-  /** Ends the stream for good: nothing is reported after this. */
-  close: () => void;
-}>;
 
 /** Wraps an accepted socket as a recognition stream reporting to `listener`. */
 function recognitionOver(socket: ProviderSocket, listener: RecognitionListener): RecognitionLink {
@@ -114,6 +93,7 @@ export function openSonioxRecognition(
       transport,
       url: sonioxSpeechInputUrl,
       apiKey: input.apiKey,
+      keyHeader: "bearer",
       deadlineAt: input.deadlineAt,
       prefix: "soniox_stt",
     }),

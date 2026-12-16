@@ -21,11 +21,15 @@
  * Implements: none
  */
 import { Effect, Layer, Stream } from "effect";
-import type { LanguageModelEvent } from "../cerebrasChatCompletions.ts";
 import { CascadeConnector, type CascadeConnectorLayer } from "../connection.ts";
-import type { RecognitionLink, RecognitionListener } from "../sonioxSpeechInput.ts";
-import type { SynthesisLink, SynthesisListener } from "../sonioxSpeechOutput.ts";
-import type { SpokenWord } from "../sonioxWire.ts";
+import type { LanguageModelEvent } from "../languageModel.ts";
+import type {
+  RecognitionLink,
+  RecognitionListener,
+  SpokenWord,
+  SynthesisLink,
+  SynthesisListener,
+} from "../speech.ts";
 
 /** The marker in the instructions that has the model call `finish` with its answer. */
 const finishMarker = "[stand-in:finish]";
