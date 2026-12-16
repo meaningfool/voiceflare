@@ -461,27 +461,38 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on `7a783f6` (2026-12-16), in a 4-CPU cloud session:
+Measured on `17bdc41` (2026-12-16), in a 4-CPU cloud session, each stage alone, on a fresh
+checkout with its dependencies installed. The times leave out the checkout and the install, which
+the budget counts:
 
 | Stage                | Time       |
 | -------------------- | ---------- |
-| `lint`               | 12 s       |
-| `architecture:check` | 13 s       |
-| `effect:check`       | 2 s        |
-| `knip:check`         | 4 s        |
-| `worker:types:check` | 6 s        |
-| `typecheck`          | 6 s        |
-| `build`              | 2 s        |
-| `test:run`           | 71 s       |
-| `test:stack`         | 125 s      |
-| **Total**            | **~240 s** |
+| `lint`               | 6 s        |
+| `architecture:check` | 9 s        |
+| `effect:check`       | 1 s        |
+| `knip:check`         | 3 s        |
+| `worker:types:check` | 4 s        |
+| `typecheck`          | 5 s        |
+| `build`              | 1 s        |
+| `test:run`           | 46 s       |
+| `test:stack`         | 53 s       |
+| **Total**            | **~130 s** |
+
+On the same machine the Lab smoke test took about 24 s, its page's build and its stage included.
+The earlier measurement, about 240 s on `7a783f6`, came from a slower session: on this machine,
+`aa94f27`, before the stack tests shared one stage
+([#156](https://github.com/meaningfool/voiceflare/issues/156)), took about 170 s, 90 s of it in
+`test:stack`.
 
 Notes on the largest stages:
 
 - `test:run` includes the property-based oracle at its committed depth. On its own, that file
-  takes about 40 s; it runs beside the other files.
-- The stack tests are half of the total. Their restart test alone, with one case per execution,
-  each starting the stack twice, takes about 50 s.
+  takes about 25 s; it runs beside the other files. The stage also holds the restart test of each
+  execution on workerd (`worker/runtime-core/host/host.platform.test.ts`). From one run to the
+  next it took 45 to 53 s.
+- The stack tests are about 40% of the total. The steady files share one stage, started once, and
+  run at once. The restart test, one Cascade case on a stage of its own, which it starts twice,
+  takes about 23 s.
 
 ### The rules
 
