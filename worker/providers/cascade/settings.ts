@@ -77,17 +77,24 @@ export const cascadeExecutionSettingsSchema = Schema.Struct({
 export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type;
 
 /**
- * Soniox speech-to-text's recommended settings: its v6 model, the current one (Soniox retires v5 on
- * 2027-02-01 and sends its requests to v6), with turn detection as patient as Soniox allows, as its
- * docs advise for speakers who pause: the least sensitivity, no latency adjustment, and up to 3 s
- * after speech, the hard bound on its wait. Soniox's endpointing is semantic, though: on v5 and v6
- * alike it ends a complete sentence about 0.3 s into a pause at any of these settings, so a 1.5 s
- * hesitation after one ends the participant's turn (#109's paid voice runs).
+ * Soniox speech-to-text's recommended settings, a starting point for an interview, whose
+ * participant often pauses mid-answer to think, from Soniox's docs
+ * (https://soniox.com/docs/stt/rt/endpoint-detection, https://soniox.com/docs/stt/models):
+ * - `stt-rt-v6`, its latest model: Soniox removes v5 on 2027-02-01 and sends its requests to v6.
+ * - Sensitivity -0.3: a negative sensitivity makes an endpoint less likely, and Soniox suggests one,
+ *   such as -0.3, for speakers who pause often mid-sentence.
+ * - Latency adjustment 0, Soniox's default semantic endpointing: Soniox advises against a negative
+ *   sensitivity with a higher level, as the two work against each other.
+ * - Up to 3000 ms after speech, the longest Soniox allows: a higher bound gives its model more time
+ *   to decide whether the participant has finished.
+ *
+ * Soniox's endpointing is semantic: its model, not Runtime, decides from pauses, intonation and
+ * context when the participant's turn ends. A caller tunes these settings to its participants.
  */
 export const sonioxSpeechInputRecommended: SonioxSpeechInputSettings = Object.freeze({
   provider: "soniox",
   model: "stt-rt-v6",
-  endpointSensitivity: -1,
+  endpointSensitivity: -0.3,
   maxEndpointDelayMs: 3_000,
   endpointLatencyAdjustmentLevel: 0,
 });

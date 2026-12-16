@@ -1596,7 +1596,7 @@ describe("Interview Lab editors and execution panels", () => {
       "cascadeVoice",
     ]);
     expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("stt-rt-v6");
-    expect(textField(page.root, "#cascade-endpoint-sensitivity").value).toBe("-1");
+    expect(textField(page.root, "#cascade-endpoint-sensitivity").value).toBe("-0.3");
     expect(textField(page.root, "#cascade-max-endpoint-delay").value).toBe("3000");
     expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
     expect(settingShown(page.root, "cascadeVoice")).toBe("Adrian");
@@ -1632,7 +1632,7 @@ describe("Interview Lab editors and execution panels", () => {
         speechInput: {
           provider: "soniox",
           model: "stt-rt-v6",
-          endpointSensitivity: -1,
+          endpointSensitivity: -0.3,
           maxEndpointDelayMs: 3_000,
           endpointLatencyAdjustmentLevel: 0,
         },

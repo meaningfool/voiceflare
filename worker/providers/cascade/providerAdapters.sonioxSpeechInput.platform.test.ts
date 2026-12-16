@@ -51,7 +51,7 @@ describe("Soniox speech-to-text on workerd", () => {
             num_channels: 1,
             language_hints: ["fr"],
             enable_endpoint_detection: true,
-            endpoint_sensitivity: -1,
+            endpoint_sensitivity: -0.3,
             max_endpoint_delay_ms: 3000,
             endpoint_latency_adjustment_level: 0,
           },
