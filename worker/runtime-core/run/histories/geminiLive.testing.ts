@@ -14,8 +14,9 @@
  * reply when it hears a turn end, interrupts its own reply when its session lets speech interrupt,
  * and, as a leak the Runtime must still handle, reports speech during its own turn under
  * `NO_INTERRUPTION`. Gemini answers each history its own way all along (`GeminiAnswers`): in one
- * history in three it starts the turns it was asked for only past the Runtime's 10 s wait for
- * them; in one in six it refuses the tools by closing its session, and in one in six it streams
+ * history in six it starts the turns it was asked for late, within the Runtime's 10 s wait for
+ * them, and in one in six past it; in one in six it refuses the tools by closing its session, and
+ * in one in six it streams
  * its turns' words without their audio; and its session, when it fails, ends with any of the codes
  * the driver reports. Every message type the driver delivers is in a coverage table the compiler
  * holds to `GeminiLiveRaw` (`../histories.typecheck.ts`), and the histories must feed it.
@@ -123,8 +124,11 @@ const weighted: readonly Weighted<Action<GeminiAction>>[] = [
 /** How Gemini answers a history all along: how it misbehaves, if it does. */
 type GeminiAnswers = GeminiFaults;
 
-/** Past Gemini Live's 10 s wait for a reply to start, as the plan's defaults say. */
-const lateReplyMs = 12_000;
+/** Late, yet within Gemini Live's 10 s wait for a reply to start, as the plan's defaults say. */
+const lateReplyMs = 4_000;
+
+/** Past Gemini Live's 10 s wait for a reply to start. */
+const overdueReplyMs = 12_000;
 
 /** The codes the driver reports when Gemini's session ends without the Run asking. */
 const lostCodes = [
@@ -138,14 +142,17 @@ const lostCodes = [
 const roll = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })));
 
 /**
- * Histories on Gemini Live: in one history in three Gemini starts the turns it was asked for late;
- * in one in six it refuses the tools, and in one in six its turns' audio never reaches the page.
+ * Histories on Gemini Live: in one history in six Gemini starts the turns it was asked for late,
+ * within the Runtime's wait for them, and in one in six past it; in one in six it refuses the
+ * tools, and in one in six its turns' audio never reaches the page.
  * Shrinking a roll towards zero makes Gemini behave.
  */
 export const geminiHistories = histories<GeminiAction, GeminiAnswers>({
   actions: weighted,
   answers: Arbitrary.all({
-    replyDelayMs: Arbitrary.map(roll, (late) => (late >= 4 ? lateReplyMs : 0)),
+    replyDelayMs: Arbitrary.map(roll, (late) =>
+      late === 5 ? overdueReplyMs : late === 4 ? lateReplyMs : 0,
+    ),
     refusesTools: Arbitrary.map(roll, (refused) => refused === 5),
     audio: Arbitrary.map(roll, (missing) => missing !== 5),
     lostWith: Arbitrary.map(roll, (code) => pick(lostCodes, code)),
@@ -211,7 +218,7 @@ type CallSeen = Readonly<{
   heard: boolean;
 }>;
 
-/** The Runtime gave Gemini's session its tools, as the world saw it then. */
+/** The Runtime gave Gemini's session its tools, as the pass that gave them left the Run. */
 type ToolsGiven = Readonly<{
   phase: Phase;
   /** Gemini had ended or cut a turn, or reported speech that counts. */
@@ -257,8 +264,8 @@ function geminiWorld<State, Input, Timer>(
 ): World<GeminiLiveCommand, GeminiAction, GeminiObserved> {
   const simulated = onGeminiLive(design, input, interruption);
   const fed = new Set<string>();
-  const given: ToolsGiven[] = [];
-  let openingOver = false;
+  /** How many passes had run when Gemini's message ended the opening, or null while it has not. */
+  let openingOverAt: number | null = null;
   /** How many passes had run when the driver answered each Ending operation, by its directive. */
   const endingAnswered = new Map<string, number>();
   /** How many passes had run before each restart. */
@@ -278,17 +285,31 @@ function geminiWorld<State, Input, Timer>(
     raw(...messages) {
       for (const message of messages) {
         fed.add(variantOf(message));
-        openingOver ||= endsOpening(message);
+
+        if (openingOverAt === null && endsOpening(message))
+          openingOverAt = simulated.passes().length;
 
         if (message.type === "ending.answered" && !endingAnswered.has(message.directiveId))
           endingAnswered.set(message.directiveId, simulated.passes().length);
       }
 
       simulated.raw(...messages);
-
-      while (given.length < timesGiven()) given.push({ phase: phase(), openingOver });
     },
   };
+
+  /**
+   * Each time the Runtime gave Gemini's session its tools: the phase the pass that gave them left
+   * the Run in, and whether Gemini had ended the opening by then.
+   */
+  const given = (): readonly ToolsGiven[] =>
+    sim.passes().flatMap((pass, index) =>
+      pass.commands
+        .filter((command) => command.op === "tools_on")
+        .map(() => ({
+          phase: pass.stored.lifecycle.phase,
+          openingOver: openingOverAt !== null && openingOverAt <= index,
+        })),
+    );
 
   const gemini = fakeGemini(sim, interruption, answers);
   const calls: CallSeen[] = [];
@@ -297,9 +318,16 @@ function geminiWorld<State, Input, Timer>(
   let commits = 0;
   const phase = () => sim.run().stored.lifecycle.phase;
 
+  /** The output the Runtime asked the page to play Gemini's turn as, if it asked. */
+  const outputOfTurn = (turn: number): string | null => {
+    for (const command of sim.commands())
+      if (command.op === "open_output" && command.turn === turn) return command.outputId;
+
+    return null;
+  };
+
   /** Whether the Runtime asked the page to play Gemini's turn. */
-  const openedAtPage = (turn: number) =>
-    sim.commands().some((command) => command.op === "open_output" && command.turn === turn);
+  const openedAtPage = (turn: number) => outputOfTurn(turn) !== null;
 
   /** Whether the Runtime cleared the output among its first `sent` commands. */
   const cleared = (outputId: string, sent = sim.commands().length) =>
@@ -359,13 +387,12 @@ function geminiWorld<State, Input, Timer>(
           tools: timesGiven() > 0,
         });
 
-        // Gemini cut its own turn on hearing it, its session interrupting.
-        if (wasOpen && open.interrupted && open.opened !== null)
-          cuts.push({
-            replyId: open.opened,
-            phase: at,
-            runtimeFirst: cleared(open.opened, sent),
-          });
+        // Gemini cut its own turn on hearing it, its session interrupting: the output the Runtime
+        // opened it as, whether or not the page had it yet.
+        const cutOutput = wasOpen && open.interrupted ? outputOfTurn(open.turn) : null;
+
+        if (cutOutput !== null)
+          cuts.push({ replyId: cutOutput, phase: at, runtimeFirst: cleared(cutOutput, sent) });
 
         return;
       }
@@ -419,8 +446,10 @@ function geminiWorld<State, Input, Timer>(
         sim.raw({ type: "model.interrupted", turn: open.turn, at: sim.now() });
         gemini.finish();
 
-        if (open.opened !== null)
-          cuts.push({ replyId: open.opened, phase: at, runtimeFirst: cleared(open.opened, sent) });
+        const cutOutput = outputOfTurn(open.turn);
+
+        if (cutOutput !== null)
+          cuts.push({ replyId: cutOutput, phase: at, runtimeFirst: cleared(cutOutput, sent) });
 
         return;
       }
@@ -492,7 +521,7 @@ function geminiWorld<State, Input, Timer>(
     fed: () => [...fed],
     observed: () => ({
       calls,
-      given,
+      given: given(),
       speech,
       cuts,
       setting: interruption,

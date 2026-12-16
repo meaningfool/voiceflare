@@ -350,9 +350,11 @@ export function fakeCascade(
         faults.refusesReply !== null &&
         answering[faults.refusesReply - 1] === output
       ) {
-        // The model refuses it: the reply never starts, and its operation is lost.
+        // The model refuses it: the reply never starts, its operation is lost, and there is no
+        // speech to play.
         output.replied = true;
         output.text = "";
+        output.spoken = true;
         feed({ type: "provider.lost", part: "language_model", code: refusalCode });
 
         return null;

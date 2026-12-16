@@ -359,8 +359,8 @@ included, with two jobs in parallel on Node 24. Neither gets a secret.
 - **Lab smoke test.** It installs Chromium and runs `pnpm test:lab-smoke`.
 
 The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep`
-nightly on `main`, on every pull request into `main` that changes `worker/runtime-core/`, and on
-demand, where its `seed` input repeats a seed. It gets no secret, and its log prints the seed
+nightly on `main`, on every pull request into `main` that changes `worker/runtime-core/` or the
+deep oracle's own script or workflow, and on demand, where its `seed` input repeats a seed. It gets no secret, and its log prints the seed
 first.
 
 ## Live voice suite

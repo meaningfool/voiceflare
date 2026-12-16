@@ -221,12 +221,18 @@ describe.each(executions)("the conversation's transitions on %s", (_, start) => 
 });
 
 describe("the conversation's transitions, from Lifecycle states made by hand", () => {
-  const ran = executions[0]?.[1]();
+  /** A live Run's Lifecycle state, from a Run on Realtime. */
+  function liveLifecycle(): LifecycleState {
+    const start = executions[0]?.[1];
 
-  if (ran === undefined) throw new Error("no execution to run on");
-  const atLive: LifecycleState = ran.stored().lifecycle;
+    if (start === undefined) throw new Error("no execution to run on");
+
+    return start().stored().lifecycle;
+  }
 
   it("records a move to another step while live, and nothing for a pass that stays on its step", () => {
+    const atLive = liveLifecycle();
+
     expect(conversationTransition(atLive, "first", atLive, "second")).toEqual({
       from: { phase: "live", step: "first" },
       to: { phase: "live", step: "second" },
@@ -235,6 +241,8 @@ describe("the conversation's transitions, from Lifecycle states made by hand", (
   });
 
   it("records nothing from a Run that was not yet live", () => {
+    const atLive = liveLifecycle();
+
     expect(conversationTransition({ ...atLive, phase: "starting" }, null, atLive, step)).toBeNull();
   });
 });
