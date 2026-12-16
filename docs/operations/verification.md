@@ -100,15 +100,24 @@ stops at the first failure:
    ([testing policy](testing-policy.md#the-property-based-oracle)). The
    [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
 
-9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
-   Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
-   on stand-ins for OpenAI Realtime, Gemini Live and Cascade, and checks Lab-to-Runtime health, the prompt
-   library, a Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused
-   Start recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required
-   stop, with Runtime's result, `failed_to_start`, stored in Lab, a restart's recovery as
-   `runtime_failed`, delivered to Lab, and a Gemini Live Run over `ws-media-v1`: the page's media
-   WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
-   `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
+9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
+   and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
+   Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
+   (`labWithoutPage` in `stack/environment.ts`); `pnpm dev` and the Lab smoke test still build and
+   serve the page. Its configuration (`stack/vitest.config.ts`) has two Vitest projects, run one
+   after the other (`groupOrder`):
+   - `steady`: Vitest's global setup (`stack/harness.globalSetup.ts`) starts the stack once, on the
+     shared stage `harness-shared`, before any of these files, gives them its URLs, and destroys
+     it after the last. The three files run at once, on the same Workers, each on Runs of its own,
+     by their run ids, and none starts a Worker, so none takes a local port another freed.
+   - `restart`: the restart test stops and starts its own stage's Workers once the steady files are
+     done, so that no other Worker takes a port its stopped Runtime freed (#1316).
+
+   They check Lab-to-Runtime health, the prompt library, a Realtime Run going Start, Live and Stop
+   with its result delivered to Lab, a refused Start recorded as `failed_to_start`, Lab's startup
+   deadline ending a Run through its required stop, with Runtime's result, `failed_to_start`,
+   stored in Lab, and a Gemini Live Run over `ws-media-v1`: the page's media WebSocket reaching
+   the Run through Lab, the agent's audio as binary frames between its `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
    attachment closes, and Lab's record of the agent's end; Gemini's session opened with the
    Start's execution settings (its voice, end-of-speech sensitivity and silence) and language
    (`FR` as `fr-FR`), and Lab's record of the model, `gemini-4-live`, with no output cap; and
@@ -116,20 +125,24 @@ stops at the first failure:
    session, settings Gemini Live does not take or a Start that leaves one out, a language it does
    not support and one that is no language tag; and a Cascade Run over `ws-media-v1`: Lab starts
    it with Cascade's settings, one group per part, the opening's speech reaches the page as 20 ms
-   binary frames paced at real time between its control messages, the input gate opens a cushion
-   after the opening played (`GateOpen`), the page's audio reaches a fresh recognition stream that
-   hears the turn, the model answers it and calls `finish`, the farewell plays, `media.ending`
-   comes before the attachment closes, and Lab records the three parts' models,
+   binary frames paced at real time between its control messages, the page's audio reaches the
+   recognition, which hears the turn, the model answers it and calls `finish`, the farewell plays,
+   `media.ending` comes before the attachment closes, and Lab records the three parts' models,
    `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; the same
    Run on each part's second provider, Gradium's speech and OpenAI Responses' model, which Lab
    records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
    a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
-   Cascade Run whose page never attaches failing at Lab's startup deadline; and a restart's recovery of a
-   live Cascade Run as `runtime_failed`. Every Start names all of its execution's settings
-   and its language, as Runtime requires. They read a Run's state
-   strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
-   reads as no Run, and any other answer, or a body that does not decode, fails the test.
+   Cascade Run whose page never attaches failing at Lab's startup deadline; and, in the restart
+   test, a live Cascade Run whose Workers stop, its media WebSocket, its providers' streams and its
+   Durable Object with them, ended on waking as `runtime_failed` and delivered to Lab as
+   interrupted. The Cascade tests judge what the page and Lab see and how Runtime opened the
+   providers, never the order of Runtime's internal passes. A restart on each execution, Realtime,
+   Gemini Live and Cascade, is checked on workerd too
+   (`worker/runtime-core/host/host.platform.test.ts`): the Run ends as `runtime_failed` and its
+   interrupted result is delivered (invariant 4). Every Start names all of its execution's settings
+   and its language, as Runtime requires. They read a Run's state strictly (`runState` in
+   `stack/harness.ts`): only Runtime's `runtime_controller_not_started` reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side

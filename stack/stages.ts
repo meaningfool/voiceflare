@@ -1,7 +1,8 @@
 // VoiceFlare's stages. Every stage VoiceFlare's commands run is local: `pnpm dev` runs the stack
-// under `alchemy dev` on the `local` stage, and each harness test file on a stage of its own
-// (stack/harness.ts). None deploys: outside Alchemy's local mode the stack declares the standalone
-// Runtime alone (alchemy.run.ts), which only the stack's tests plan, offline.
+// under `alchemy dev` on the `local` stage, the steady harness tests on one shared stage and the
+// restart test on a stage of its own (stack/harness.ts). None deploys: outside Alchemy's local mode
+// the stack declares the standalone Runtime alone (alchemy.run.ts), which only the stack's tests
+// plan, offline.
 
 /** The stack's name (alchemy.run.ts), under which `.alchemy/state` keeps each stage's state. */
 export const stackName = "VoiceFlare";

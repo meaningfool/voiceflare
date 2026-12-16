@@ -63,8 +63,10 @@ Alchemy runs only locally here:
   Runtime on a provider's stand-in binds a placeholder for that execution's keys instead, since
   Runtime starts an execution only with its keys held; `pnpm dev` selects no stand-in.
 - Besides `local`, the Lab smoke test runs on the stage `lab-smoke`, the live voice suite on
-  `voice-tools` and `voice-gate`, and each harness test file of `pnpm test:stack` on a stage of its
-  own.
+  `voice-tools` and `voice-gate`, the steady harness tests of `pnpm test:stack` on the shared stage
+  `harness-shared`, and its restart test on `harness-restart`. The harness's stages start Lab
+  without its page's built files, so `pnpm test:stack` needs no `pnpm build` first; `pnpm dev` and
+  the Lab smoke test build the page and serve it.
 
 A Realtime interview sends audio directly between your browser and OpenAI over WebRTC, which needs
 outbound UDP. A cloud session without it, such as a Claude Code cloud container, cannot make a

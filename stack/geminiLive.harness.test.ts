@@ -1,19 +1,18 @@
-// A Gemini Live Run over `ws-media-v1` on the stack's local stage, run by Alchemy's harness as
-// `alchemy dev` runs it, on the stand-in at Google's edge (stack/harness.setup.ts): Lab starts the
+// A Gemini Live Run over `ws-media-v1` on the harness's shared stage, which runs the stack as
+// `alchemy dev` runs it (stack/harness.globalSetup.ts), on the stand-in at Google's edge
+// (stack/harness.setup.ts): Lab starts the
 // Run with Gemini Live's execution settings, Gemini's session opens with them, the page's media
 // WebSocket reaches the Run through Lab, the agent's audio arrives as binary frames between its
 // control messages, Gemini gets its tools after the opening, the agent finishes once the
 // participant answered, the farewell plays, the attachment is told how the media
 // ends before it closes, and Lab records the result and the model. Settings Gemini Live does not
 // take are refused before any Run.
-import * as Test from "@alchemy.run/test/Vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
-import Stack from "../alchemy.run.ts";
 import {
-  decodeUrls,
-  harnessOptions,
+  sharedStageUrls,
+  test,
   jsonBody,
   labRun,
   postJson,
@@ -22,13 +21,7 @@ import {
   until,
 } from "./harness.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make(harnessOptions("harness-gemini"));
-
-const deployed = beforeAll(deploy(Stack), { timeout: 180_000 });
-
-afterAll(destroy(Stack), { timeout: 60_000 });
-
-const urls = Effect.flatMap(deployed, decodeUrls);
+const urls = sharedStageUrls;
 
 /**
  * The stand-in's marker: given `finish` after its opening, it hears an answer and calls it
