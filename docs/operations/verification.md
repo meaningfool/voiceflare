@@ -431,7 +431,7 @@ execution over `ws-media-v1` runs in the session instead, as above: do not run o
 workflow, and do not wire its keys into it.
 
 The Voice workflow (`.github/workflows/voice.yml`) runs `pnpm test:voice` with the repository's
-`OPENAI_API_KEY` and `GEMINI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
+`OPENAI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
 nor read the key. It starts only on demand (`workflow_dispatch`), on a reviewed branch or naming a
 reviewed commit: from the repository's Actions tab, or through GitHub's REST API. An agent, a
 Claude Code cloud session included, starts it itself that way once the maintainer approved the run,
@@ -451,14 +451,13 @@ after it, and with `pr` its report arrives as a comment on that pull request. It
   starts on.
 - `pr`: a pull request number; the run posts its result, commit, execution, run link and report
   table on that pull request.
-- `execution`: the executions whose scenarios run, passed to the suite as `VOICE_EXECUTION`:
-  `realtime` by default, `gemini-live`, or `all`. The workflow binds no Soniox, Cerebras or
-  Gradium key, so `all`, which now includes `cascade`, finds Cascade's keys not set: run it on
-  `realtime`.
+- `execution`: the execution whose scenarios run, passed to the suite as `VOICE_EXECUTION`. Its
+  only choice is `realtime`: the workflow offers no execution over `ws-media-v1` and binds no key
+  but OpenAI's.
 - `known_gaps`: also run the known gaps' tests (off by default).
 
 The workflow file is read from the branch the run starts on, while `sha` only picks the commit it
-checks out: start it on a branch whose `voice.yml` offers the `execution` you want.
+checks out.
 
 Only the suite's step sees the keys. The job that posts on the pull request checks nothing out,
 never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. The suite's own
