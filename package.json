@@ -20,6 +20,7 @@
     "test:run": "vitest run",
     "test:stack": "VITEST_MAX_WORKERS=1 vitest run --config stack/vitest.config.ts",
     "test:lab-smoke": "node tests/lab-smoke/run.ts",
+    "test:oracle:deep": "node scripts/oracle-deep.ts",
     "test:voice": "node tests/voice/run.ts",
     "worker:types:generate": "node scripts/worker-runtime-types.ts",
     "worker:types:check": "node scripts/worker-runtime-types.ts --check",
