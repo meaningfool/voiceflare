@@ -157,8 +157,11 @@ export async function describeStacks(
   });
 
   child.stdin.end(JSON.stringify(requests));
-  const [stdout, stderr] = await Promise.all([text(child.stdout), text(child.stderr)]);
-  const code = await exited;
+  const [stdout, stderr, code] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    exited,
+  ]);
 
   if (code !== 0) throw new Error(`stack/describe.ts exited with ${String(code)}: ${stderr}`);
 

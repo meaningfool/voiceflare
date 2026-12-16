@@ -33,8 +33,9 @@ function described(planned: PlannedStage | undefined): StackDescription {
 }
 
 beforeAll(async () => {
+  // The plain deploy's stage comes after the one in Europe, so that a variable left from one
+  // stage's environment to the next would show in its bindings.
   const planned = await describeStacks([
-    { stage: "standalone", mode: { kind: "deploy" } },
     {
       stage: "standalone-eu",
       mode: {
@@ -42,6 +43,7 @@ beforeAll(async () => {
         variables: { [stageVariables.runtimeJurisdiction]: "eu", GEMINI_API_KEY: placeholderKey },
       },
     },
+    { stage: "standalone", mode: { kind: "deploy" } },
     {
       stage: "standalone-elsewhere",
       mode: { kind: "deploy", variables: { [stageVariables.runtimeJurisdiction]: "mars" } },
@@ -54,8 +56,8 @@ beforeAll(async () => {
   ]);
   const refusal = planned[2];
 
-  standalone = described(planned[0]);
-  inEurope = described(planned[1]);
+  inEurope = described(planned[0]);
+  standalone = described(planned[1]);
   elsewhere = refusal !== undefined && "refused" in refusal ? refusal.refused : undefined;
   local = described(planned[3]);
   withoutPage = described(planned[4]);
