@@ -127,6 +127,14 @@ stops at the first failure:
    it, through the build constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`,
    the Lab smoke test and the live voice suite never do.
 
+   No stand-in reads a key, but Runtime has no exception for them: its catalog reports, and its
+   input check and Start require, each provider's key as on the providers. A stage that selects a
+   stand-in binds a non-empty placeholder for each key of that stand-in's execution
+   (`stack/environment.ts`), and a real key the caller passes stays as it is: `OPENAI_API_KEY` for
+   Realtime's, `GEMINI_API_KEY` for Gemini Live's, and `SONIOX_API_KEY`, `CEREBRAS_API_KEY`,
+   `GRADIUM_API_KEY` and `OPENAI_API_KEY` for Cascade's, every provider of each of its parts. The
+   harness selects all three, so Runtime reports every key held.
+
    The Gemini Live stand-in sits at Google's edge alone
    (`worker/providers/geminiLive/testing/standIn.ts`): it answers in Gemini's own frames, which
    the real reader reads, setting up the session, answering each user turn of text with a short
@@ -296,8 +304,9 @@ staged files. Do not bypass it.
 suite's testkit runs it, rather than Playwright's headless shell, so that the page loads as in a
 browser, its favicon request included, with its fake microphone granted. It builds the Lab page,
 starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no provider key,
-Gemini Live on its stand-in at Google's edge, and Realtime and Cascade on their providers, which the
-missing keys keep from starting, and checks that:
+Gemini Live on its stand-in at Google's edge, with the placeholder for `GEMINI_API_KEY` its stage
+binds (`stack/environment.ts`), and Realtime and Cascade on their providers, which the missing keys
+keep from starting, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
 - the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,

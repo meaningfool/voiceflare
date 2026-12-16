@@ -18,18 +18,14 @@ const { realtimeStandIn, geminiLiveStandIn, cascadeStandIn, gateTestOptions } =
 
 /**
  * Realtime on OpenAI, Gemini Live on Google and Cascade on Soniox and Cerebras, each or on the
- * stand-in at its edge a local build selects, which needs no key.
+ * stand-in at its edge a local build selects. A stand-in reads no key, but its execution still
+ * starts only with its providers' keys held, as on the providers: the local stage binds
+ * placeholders for them (`stack/environment.ts`).
  */
 const executions = [
-  realtimeStandIn === undefined
-    ? hostedRealtimeOn({ standIn: false })
-    : hostedRealtimeOn({ standIn: true, driver: realtimeStandIn }),
-  geminiLiveStandIn === undefined
-    ? hostedGeminiLiveOn({ standIn: false })
-    : hostedGeminiLiveOn({ standIn: true, connection: geminiLiveStandIn }),
-  cascadeStandIn === undefined
-    ? hostedCascadeOn({ standIn: false })
-    : hostedCascadeOn({ standIn: true, connection: cascadeStandIn }),
+  hostedRealtimeOn(realtimeStandIn === undefined ? {} : { driver: realtimeStandIn }),
+  hostedGeminiLiveOn(geminiLiveStandIn === undefined ? {} : { connection: geminiLiveStandIn }),
+  hostedCascadeOn(cascadeStandIn === undefined ? {} : { connection: cascadeStandIn }),
 ];
 
 /** The full Runtime's declaration, which tests also host with some of the host's Layers replaced. */

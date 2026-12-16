@@ -114,8 +114,6 @@ type RunOn = <Raw, Command, Own extends ExecutionDiagnostics>(
 /** An execution as a Runtime's entry plugs it into the host. */
 export type HostedExecution = Readonly<{
   selection: ExecutionSelection;
-  /** Whether it runs on stand-ins, which need no credential: only a local or test Runtime's. */
-  standIns: boolean;
   /**
    * Whether its part stores a provider call before the Run's Start is decoded (`StoredCall`): a
    * restart then releases that call through this part even when the stored Start no longer

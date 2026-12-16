@@ -12,6 +12,9 @@ import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { hostedCascadeOn } from "./runtime-core/host/executions/cascade.ts";
 import { hostedGeminiLiveOn } from "./runtime-core/host/executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./runtime-core/host/executions/realtime.ts";
+import { cascadeStandIn } from "./providers/cascade/testing/standIn.ts";
+import { geminiLiveStandIn } from "./providers/geminiLive/testing/standIn.ts";
+import { realtimeStandInDriver } from "./providers/openaiRealtime/testing/standInDriver.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
@@ -47,9 +50,12 @@ function atOnce<Value>(call: Effect.Effect<Value, RuntimeRefused>): Answer<Value
   );
 }
 
-/** Runtime's own operations with these credentials, as Lab's typed stub reaches them over RPC. */
-function runtimeWith(env: RuntimeCredentials) {
-  const operations = runtimeOperations(fullRuntime, Effect.succeed(env));
+/**
+ * Runtime's own operations with these credentials, as Lab's typed stub reaches them over RPC: the
+ * full Runtime's, unless a test declares another.
+ */
+function runtimeWith(env: RuntimeCredentials, declaration = fullRuntime) {
+  const operations = runtimeOperations(declaration, Effect.succeed(env));
 
   return runtimeStub<RuntimeOperations>({
     listConversationSelections: () => overTheBridge(operations.listConversationSelections()),
@@ -97,7 +103,7 @@ it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade
 // declarations are complete, each one once, and are what Runtime publishes, and its input check
 // accepts its format's sample and refuses every other format's.
 // Whether each combination can start follows Runtime's credentials: each provider needs the
-// credential it declares, a part needs one provider's, and the stand-ins need none. The catalog
+// credential it declares, and a part needs one provider's, on the stand-ins too. The catalog
 // lists every part whatever Runtime holds, and names each key Runtime holds, never its value.
 const cascadeParts = ["speechInput", "languageModel", "speechOutput"];
 
@@ -134,20 +140,49 @@ it.each([
   expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test|soniox-test|csk-test|gd-test/);
 });
 
-it("reports every combination on the stand-ins as able to start without credentials, its parts and settings still listed", () => {
-  const onStandIn = [
-    hostedRealtimeOn({ standIn: true }),
-    hostedGeminiLiveOn({ standIn: true }),
-    hostedCascadeOn({ standIn: true }),
-  ];
+// A local build's stand-ins read no key, but Runtime reports and checks their combinations by the
+// same credentials as on the providers: the local stage binds placeholders for them
+// (`stack/environment.ts`).
+it("reports and checks every combination on the stand-ins by the credentials Runtime holds, as on the providers", async () => {
+  const onStandIns = declareRuntime({
+    "provider-led": [
+      hostedRealtimeOn({ driver: realtimeStandInDriver }),
+      hostedGeminiLiveOn({ connection: geminiLiveStandIn }),
+      hostedCascadeOn({ connection: cascadeStandIn }),
+    ],
+  });
 
-  const runtime = declareRuntime({ "provider-led": onStandIn });
-
-  expect(selectionCatalog(runtime, {}).selections).toEqual([
-    realtimeEntry({ held: false, standIns: true }),
-    geminiLiveEntry({ held: false, standIns: true }),
-    cascadeEntry({ soniox: false, cerebras: false, standIns: true }),
+  expect(selectionCatalog(onStandIns, {}).selections).toEqual([
+    realtimeEntry({ held: false }),
+    geminiLiveEntry({ held: false }),
+    cascadeEntry({ soniox: false, cerebras: false }),
   ]);
+  expect(selectionCatalog(onStandIns, allCredentials).selections).toEqual(
+    selectionCatalog(fullRuntime, allCredentials).selections,
+  );
+
+  const checkWith = (credentials: RuntimeCredentials) =>
+    Promise.all(
+      entries.map(({ selection, inputContract }) =>
+        answer(
+          runtimeWith(credentials, onStandIns).checkConversationInput({
+            selection,
+            agentInput: conversationInputSamples[inputContract],
+            ...checkOf(selection),
+          }),
+        ),
+      ),
+    );
+
+  expect(await checkWith({})).toEqual(
+    entries.map(({ selection }) => ({
+      refused: {
+        status: 400,
+        error: `missing_credentials:${caseOf(selection.execution.id).keys.join(",")}`,
+      },
+    })),
+  );
+  expect(await checkWith(allCredentials)).toEqual(entries.map(() => ({ value: null })));
 });
 
 /** The Runtime worker's catalog entries, as it lists them. */

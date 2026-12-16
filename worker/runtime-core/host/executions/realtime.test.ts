@@ -109,7 +109,7 @@ describe("Realtime's side connection, under the host's clock", () => {
         const layer = hostLayer(
           memoryHostState(),
           { OPENAI_API_KEY: "test-key" },
-          declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false, driver })] }),
+          declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           { delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
 

@@ -49,7 +49,7 @@ type HostTestEnvironment = TestRuntimeEnvironment &
  * Provider-led on Realtime, as the composition's Runtime lists it; each Run's host serves it on the
  * OpenAI its name scripts (`TestHost`).
  */
-const onRealtime = declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] });
+const onRealtime = declareRuntime({ "provider-led": [hostedRealtimeOn()] });
 
 /** The test's time, which every host reads once the first object opened. */
 let clockAt: number | null = null;
@@ -378,7 +378,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
     // reader.
     // Realtime on the test's OpenAI, which the Run's name scripts.
     const declaration = declareRuntime({
-      "provider-led": [hostedRealtimeOn({ standIn: false, driver })],
+      "provider-led": [hostedRealtimeOn({ driver })],
     });
 
     if (name.includes("production-log"))

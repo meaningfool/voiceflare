@@ -64,8 +64,8 @@ function sideConnection() {
   return { connect: async () => providerSuccess(socket), listening };
 }
 
-/** What a test may change of the host: its environment's provider keys, and Realtime's stand-in. */
-type HostOptions = Readonly<{ keys?: HostEnvironment; standIn?: boolean }>;
+/** What a test may change of the host: its environment's provider keys. */
+type HostOptions = Readonly<{ keys?: HostEnvironment }>;
 
 /**
  * A host with its Run started: OpenAI accepts the call and its side connection opens. The
@@ -94,7 +94,7 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: Hos
         memoryHostState(),
         options.keys ?? { OPENAI_API_KEY: "test-key" },
         declareRuntime({
-          "provider-led": [hostedRealtimeOn({ standIn: options.standIn ?? false, driver })],
+          "provider-led": [hostedRealtimeOn({ driver })],
         }),
         {
           delivery: Layer.succeed(HostDelivery, delivery),
@@ -299,7 +299,7 @@ describe("the host's operations decode their requests", () => {
   );
 
   it.effect(
-    "a Start reads the provider key its execution declares, by name: without it, empty, or with only another provider's key, it is refused as missing that key; on stand-ins it needs none",
+    "a Start reads the provider key its execution declares, by name: without it, empty, or with only another provider's key, it is refused as missing that key, though the driver its entry gives it reads none",
     () =>
       Effect.gen(function* () {
         /** The Start's refusal on a host with these keys, or none when it was accepted. */
@@ -321,7 +321,6 @@ describe("the host's operations decode their requests", () => {
           missing,
         );
         expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "test-key" } })).toBeNull();
-        expect(yield* refusalWith({ keys: {}, standIn: true })).toBeNull();
       }),
   );
 });

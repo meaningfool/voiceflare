@@ -1,7 +1,7 @@
 /**
  * Cascade's stand-in at its providers' edge, for the stack's harness tests: recognition, the model
- * and speech in memory, whichever provider each part's settings name, needing no key and calling
- * no provider. Only a local
+ * and speech in memory, whichever provider each part's settings name, reading no key, not even the
+ * placeholders its stage binds (`stack/environment.ts`), and calling no provider. Only a local
  * build selects it, through the build constant `LOCAL_CASCADE_STAND_IN`
  * (`worker/runtimeLocalConfiguration.ts`); `pnpm dev`, the Lab smoke test and the live voice suite
  * never do. Everything above it, from the driver and the media session to Lab, runs as in a real

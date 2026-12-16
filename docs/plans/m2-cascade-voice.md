@@ -312,7 +312,10 @@ building it:
   credential, whether Runtime holds it (`held`), its `settingsSchema`, its `recommended` settings
   and its `languages`, and says apart whether the combination runs on stand-ins (`standIns`), in
   place of the former `availability`, which stand-ins emptied. A combination can start on
-  stand-ins, or when each part has a provider whose credential Runtime holds.
+  stand-ins, or when each part has a provider whose credential Runtime holds. (Superseded by
+  [#151](https://github.com/meaningfool/voiceflare/issues/151): the catalog has no `standIns`, and
+  a combination starts only when each part has a provider whose credential Runtime holds; a stage
+  that selects a stand-in binds placeholder keys for it.)
 - `settingsSchema` and `executionSettings.schema` are generated once from the Effect Schema the
   execution decodes a Start's settings with (`worker/runtime-core/host/executionSettings.ts`),
   which also checks that they describe a strict object with every field required, its references'

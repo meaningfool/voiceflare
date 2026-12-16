@@ -134,8 +134,8 @@ const geminiLiveRecommended = {
 /** The languages every execution's providers support: English and French. */
 const englishAndFrench = { supported: ["en", "fr"] };
 
-/** Whether Runtime holds the provider's credential, and whether it runs on stand-ins. */
-export type EntryState = Readonly<{ held: boolean; standIns?: boolean }>;
+/** Whether Runtime holds the provider's credential. */
+export type EntryState = Readonly<{ held: boolean }>;
 
 /** An execution's entry, with its one part, the model, on its one provider. */
 function entry(
@@ -143,7 +143,7 @@ function entry(
   provider: Readonly<{ provider: string; credential: string }>,
   settings: CatalogEntry["executionSettings"],
   declarations: Readonly<{ usage: CatalogEntry["usage"]; warnings: CatalogEntry["warnings"] }>,
-  { held, standIns = false }: EntryState,
+  { held }: EntryState,
 ): CatalogEntry {
   return {
     id: `provider-led-${execution.id}`,
@@ -171,7 +171,6 @@ function entry(
         ],
       },
     ],
-    standIns,
     executionSettings: settings,
   };
 }
@@ -561,16 +560,12 @@ const gradiumVoicesByLanguage = {
   voicesByLanguage: { en: ["Everly"], fr: ["Manon"] },
 };
 
-/**
- * Whether Runtime holds Soniox's, Cerebras's, Gradium's and OpenAI's keys, and whether it runs on
- * stand-ins.
- */
+/** Whether Runtime holds Soniox's, Cerebras's, Gradium's and OpenAI's keys. */
 export type CascadeEntryState = Readonly<{
   soniox: boolean;
   cerebras: boolean;
   gradium?: boolean;
   openai?: boolean;
-  standIns?: boolean;
 }>;
 
 /**
@@ -582,7 +577,6 @@ export function cascadeEntry({
   cerebras,
   gradium = false,
   openai = false,
-  standIns = false,
 }: CascadeEntryState): CatalogEntry {
   return {
     id: "provider-led-cascade",
@@ -659,7 +653,6 @@ export function cascadeEntry({
         ],
       },
     ],
-    standIns,
     executionSettings: {
       schema: {
         type: "object",

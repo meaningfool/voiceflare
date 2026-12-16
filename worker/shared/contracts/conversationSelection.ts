@@ -113,12 +113,6 @@ export const conversationCatalogSchema = Schema.Struct({
         Schema.isMinLength(1),
         uniqueBy(({ part }: { readonly part: string }) => part, "each part appears once"),
       ),
-      /**
-       * Whether Runtime runs the combination on stand-ins, which need no credential: only a local
-       * or test Runtime does. On stand-ins it can start whatever credentials it holds; otherwise
-       * when each part has a provider whose credential Runtime holds.
-       */
-      standIns: Schema.Boolean,
       executionSettings: executionSettingsDeclarationSchema,
     }),
   ),
