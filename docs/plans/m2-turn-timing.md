@@ -4,9 +4,37 @@ Parent roadmap: [m1-m2-provider-led-core.md](m1-m2-provider-led-core.md). Preced
 [m2-ws-media-gemini-live.md](m2-ws-media-gemini-live.md) (`#91`) and
 [m2-cascade-voice.md](m2-cascade-voice.md) (`#107`).
 
-Status: boundary shape and single-PR refinement confirmed on 2026-12-10; tracked in
-[#117](https://github.com/meaningfool/voiceflare/issues/117). Keeps all nine
-[runtime invariants](../invariants.md) and keeps all `#30` testing guardrails at `0`.
+Status: **parked on 2026-12-15.** The boundary shape and single-PR refinement below were confirmed
+on 2026-12-10, tracked in [#117](https://github.com/meaningfool/voiceflare/issues/117), and
+built in [#121](https://github.com/meaningfool/voiceflare/pull/121), which was not merged. They stay as the record of
+what was planned; the [outcome](#outcome-2026-12-15) says what the build and its paid runs showed
+and why the work was parked.
+
+## Outcome (2026-12-15)
+
+- **Built, not merged.** [#121](https://github.com/meaningfool/voiceflare/pull/121) implements this plan on branch
+  `claude/beautiful-galileo-5q85xl-117` (head `2354d03`; the PR is a draft). Its keyless checks
+  and the paid voice suite on `realtime` and `gemini-live` passed.
+- **The pairing rule below was wrong for Gemini Live.** It assumed Realtime's order, where a turn's
+  commit is filed by the pass that ends it. Gemini Live files the commit when the participant's
+  words are first heard, so the first build (`7cbc303`) never timed a Gemini Live turn; `5372248`
+  fixed it on the branch.
+- **The measure does not hold.** Neither provider tells Runtime when the participant stopped
+  speaking: both "turn end" marks are provider messages sent after end-of-speech detection, which
+  is most of what the participant waits.
+  - Gemini Live's `activity_end` arrives in the same burst as the reply's first audio: both timed
+    turns read 5 ms, while the participant waited about 2.2 s after the microphone went quiet,
+    2 s of it the Run's own `silenceDurationMs`.
+  - Realtime's `input_audio_buffer.committed` does precede the reply, but no scenario of the voice
+    suite has a live turn answered by live audio, so its report always reads `n/a (0 turns)`.
+  - So the two numbers are neither meaningful nor comparable, and shaping decision 2's "same
+    physical milestone on every voice execution" does not hold.
+- **Decision.** The maintainer parked the work ([#121](https://github.com/meaningfool/voiceflare/pull/121#issuecomment-7742870089),
+  [#117](https://github.com/meaningfool/voiceflare/issues/117#issuecomment-7742873342)). Latency is approached
+  from the browser instead, as part of the eval work: end of participant speech to first agent
+  audio heard, measured in the voice suite for any setup, which this plan had left out of scope.
+  The branch's `host/turnTiming.ts` and its tests remain available if Cascade's stages ever need
+  timing inside Runtime.
 
 ## Shaping decisions (2026-12-10)
 

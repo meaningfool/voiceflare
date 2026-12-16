@@ -107,8 +107,8 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
 runs only with the maintainer's approval: in the session itself for Gemini Live and Cascade, which
-carry their audio over WebSockets, and through the Voice workflow, started by hand on a reviewed commit, only
-for Realtime, which needs outbound UDP.
+carry their audio over WebSockets, and through the Voice workflow, which an agent or the maintainer
+starts on a reviewed commit, only for Realtime, which needs outbound UDP.
 [Verification](docs/operations/verification.md) says what each check covers and when the paid
 suite runs.
 
