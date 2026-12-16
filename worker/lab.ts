@@ -1,8 +1,8 @@
 // Lab (#1328), an Effect Worker in Alchemy's class form, which runs only on a local stage: it serves
-// `/_api` as an `HttpApi` and its page (worker/lab/labApi.ts), calls Runtime's RPC methods for Lab,
-// receives Runtime's deliveries for its Runs as RPC methods (worker/lab/labDeliveries.ts), and
-// hosts each Run's startup deadline as an Effect Durable Object on Alchemy's callbacks
-// (worker/lab/labStartupDeadline.ts). Its classes are worker/labWorker.ts.
+// `/_api` as an `HttpApi` and its page (worker/lab/labApi.ts), calls Runtime's RPC methods for its
+// application, receives Runtime's deliveries for its Runs as the application's RPC methods
+// (worker/lab/labDeliveries.ts), and hosts each Run's startup deadline as an Effect Durable Object
+// on Alchemy's callbacks (worker/lab/labStartupDeadline.ts). Its classes are worker/labWorker.ts.
 //
 // Its bindings: Lab's database, yielded and read through Effect SQL; Runtime, which it calls and
 // which binds it back; its startup-deadline objects; and its page's built files. Its props on the

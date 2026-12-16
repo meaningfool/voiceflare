@@ -78,8 +78,8 @@ const fromFields = (failure: typeof FailureFields.Type): TransportFailure => ({
 class CallbackTimedOut extends Data.TaggedError("CallbackTimedOut") {}
 
 /**
- * A receiver's acknowledgement: Lab's `{ ok: true }` for a failed-start or lost result, and
- * nothing else, or a version 2 receipt, whose snapshot holds nothing else either.
+ * A receiver's acknowledgement: the application's `{ ok: true }` for a failed-start or lost
+ * result, and nothing else, or a version 2 receipt, whose snapshot holds nothing else either.
  */
 const decodeReceipt = Schema.decodeUnknownSync(
   Schema.Union([

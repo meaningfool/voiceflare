@@ -2,7 +2,8 @@
 // controller with, given what the entry wires (`runtimeEntry`): the combinations it declares, the
 // one application Worker it serves (1:1), its Worker's props, an optional jurisdiction for its Run
 // controllers, optional host Layers, and whether it answers a Run's state and diagnostics over
-// HTTP. VoiceFlare's local entry is `worker/runtime.ts`. The classes are `worker/runtimeController.ts`.
+// HTTP. VoiceFlare's local entry is `worker/runtime.ts`. The classes are
+// `worker/runtimeController.ts`.
 //
 // Each Run controller instance hosts one Run (`worker/runtime-core/host/hostLayer.ts`) and serves its
 // operations as typed RPC methods (`worker/runtime-core/host/operations.ts`); its `fetch` serves only
