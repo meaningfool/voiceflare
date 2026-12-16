@@ -3,7 +3,8 @@
  * which the test calls over RPC as Lab's typed stub calls them, through the composition's caller
  * (./runtimeCaller.worker.testing.ts). Runtime's Worker (./host.worker.testing.ts) binds the host
  * as the Run's controller, with OpenAI replaced by the Realtime test driver and its fake side
- * connection. The test process plays OpenAI's side of the side connection: it answers each
+ * connection, and Google and Cascade's providers by their stand-ins, on which a restart is checked
+ * on every execution. The test process plays OpenAI's side of the side connection: it answers each
  * command Carry out sends as OpenAI does, and speaks the replies a scenario needs. Time is the
  * test's: the host's clock reads a value the test sets, and the test fires the alarm when it moves
  * the clock past a deadline. The application's receivers are a stand-in at the delivery
@@ -42,6 +43,8 @@ import {
   realtimeRecommendedSettings,
   type RealtimeExecutionSettings,
 } from "../../providers/openaiRealtime/settings.ts";
+import { cascadeRecommendedSettings } from "../../providers/cascade/settings.ts";
+import { geminiLiveRecommendedSettings } from "../../providers/geminiLive/settings.ts";
 import {
   createProviderLedInput,
   sampleFarewell,
@@ -75,6 +78,11 @@ function createPlatform() {
         durableObjects: { RUN_CONTROLLER: "TestHost" },
         bindings: {
           OPENAI_API_KEY: "test-key",
+          // The keys Gemini Live's and Cascade's recommended providers need, which their stand-ins
+          // never read.
+          GEMINI_API_KEY: "test-key",
+          SONIOX_API_KEY: "test-key",
+          CEREBRAS_API_KEY: "test-key",
           TEST_CLOCK_START: clockStart,
           // Cloudflare's version metadata, as the Runtime's `version_metadata` binding gives it.
           VERSION_METADATA: {
@@ -594,6 +602,51 @@ async function goLive<Input>(
   await openai.settle();
 
   return { openai, events, accepted };
+}
+
+/** The settings each `ws-media-v1` execution recommends, which its Starts here name. */
+const wsMediaSettings = {
+  "gemini-live": geminiLiveRecommendedSettings,
+  cascade: cascadeRecommendedSettings,
+} as const;
+
+type WsMediaExecution = keyof typeof wsMediaSettings;
+
+/** A `ws-media-v1` Start of `execution`, on its stand-in, with the settings it recommends. */
+function wsMediaStartBody(runId: string, execution: WsMediaExecution) {
+  return {
+    runId,
+    profile: "ws-media-v1",
+    selection: {
+      conversation: { id: "provider-led", version: 1 },
+      execution: { id: execution, version: 1 },
+    },
+    connection: { exchangeId: `exchange-${runId}` },
+    execution: { agentInput: withoutFarewellInput() },
+    startupExpiresAt: now + 30_000,
+    executionSettings: wsMediaSettings[execution],
+    language: "en",
+  };
+}
+
+/**
+ * Start over `ws-media-v1`, the page's media attached and ready, as the page attaches it: the Run
+ * is live on its execution's stand-in.
+ */
+async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+  const started = await answer(runtime.startRun(wsMediaStartBody(runId, execution)));
+
+  expect(started).toMatchObject({ value: { acceptance: "accepted" } });
+  const attached = await platform.dispatchFetch(controller(runId, "attachment"), {
+    headers: { Upgrade: "websocket" },
+  });
+  const media = attached.webSocket;
+
+  if (media === null) throw new Error(`no media attachment: ${String(attached.status)}`);
+  media.accept();
+  openSockets.push(media);
+  await answer(runtime.reportMediaReady(runId));
+  await expect.poll(async () => (await state(runId)).phase).toBe("live");
 }
 
 /**
@@ -1690,6 +1743,42 @@ function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"
     )
     .at(-1);
 }
+
+describe("Restarts on every execution through the host", () => {
+  /** How a Run goes live on each execution, its opening asked for. */
+  const liveOn = [
+    [
+      "Realtime",
+      async (runId: string) => {
+        const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+        openai.reply(openai.latest(), "<opening>");
+        await openai.settle();
+      },
+    ],
+    ["Gemini Live", (runId: string) => goLiveOverWsMedia(runId, "gemini-live")],
+    ["Cascade", (runId: string) => goLiveOverWsMedia(runId, "cascade")],
+  ] as const;
+
+  it.each(liveOn)(
+    "%s · a restart while live ends the Run as runtime_failed, never resuming it, and delivers its interrupted result to the Start's receiver (Invariant 4)",
+    async (execution, live) => {
+      const runId = `host-restarted-${execution.toLowerCase().replace(" ", "-")}`;
+      await setClock(runId, now);
+      await live(runId);
+
+      await restartRuntime();
+      await setClock(runId, now + 1_000);
+      expect(await state(runId)).toMatchObject({
+        phase: "ended",
+        completion: { endReason: "runtime_failed" },
+      });
+      await expect
+        .poll(async () => completions(await evidence(runId)))
+        .toMatchObject([{ runId, outcome: "interrupted", reason: "runtime_failed" }]);
+    },
+    15_000,
+  );
+});
 
 describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
   it("#76 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
