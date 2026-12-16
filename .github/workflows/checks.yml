@@ -18,7 +18,8 @@ jobs:
   check:
     name: pnpm check
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A ceiling, not the budget: the time budget (docs/operations/verification.md) is 5 minutes.
+    timeout-minutes: 8
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -52,7 +53,8 @@ jobs:
   lab-smoke:
     name: Lab smoke test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A ceiling, not the budget: the time budget (docs/operations/verification.md) is 2 minutes.
+    timeout-minutes: 6
     steps:
       - name: Checkout
         uses: actions/checkout@v5

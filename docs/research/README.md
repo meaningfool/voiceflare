@@ -11,6 +11,15 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
+## Realtime SFU barge-in (2026-12-16)
+
+- [cf-realtime-sfu-barge-in-probe-2026-12-16.md](cf-realtime-sfu-barge-in-probe-2026-12-16.md):
+  blocker check for [#136](https://github.com/meaningfool/voiceflare/issues/136). Measures
+  Cloudflare Realtime SFU Buffer Mode barge-in latency against invariant 8 and the 250 ms bar, with
+  the `ws-media-v1` baseline on the same rig. Verdict: no blocker found, provided the adapter clocks
+  its own feed to the SFU at 1x real time. Also covers instant Stop, the missing flush API,
+  Strategy C's stale-audio leak, GA status and routing the SFU to a Durable Object.
+
 ## Operating model, benchmarks, audio limits, and DO SQLite (2026-12-16)
 
 - [operating-model-benchmarks-2026-12-16.md](operating-model-benchmarks-2026-12-16.md): dated
@@ -90,6 +99,10 @@ Wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89) and
 
 ## Sources
 
+- `cf-realtime-sfu-barge-in-probe-2026-12-16.md` was written in voiceflare for
+  [#136](https://github.com/meaningfool/voiceflare/issues/136). It draws on three runs of a probe on
+  GitHub-hosted runners against `main` at `c3402cc`, and on Cloudflare's docs read the same day. The
+  probe stays out of `main`, on branch `claude/inspiring-noether-1x68q6-136-probe` at `12a4ae5`.
 - `operating-model-benchmarks-2026-12-16.md` was compiled on 2026-12-15 and 2026-12-16 from vendor
   documentation, live web checks, code inspection of `main` at `0aad2dc` (pre-PR `#123` and
   `#124`), and a scratch `workerd` (1.20260730) `cursor.rowsWritten` probe run outside the
