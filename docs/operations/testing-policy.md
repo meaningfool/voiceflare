@@ -137,9 +137,9 @@ the compile-time cases of the three tables, Realtime's, Gemini Live's and Cascad
 - `pnpm check` runs the oracle at a committed depth and seed, 300 histories per invariant and
   pairing and five times as many for Ending's cutoff, on seed 1087, so that it gives the same
   answer on every run. The deep oracle, `pnpm test:oracle:deep`, runs it at 2000 histories on a
-  fresh seed each time, which it prints first, nightly and on every pull request that changes
-  `worker/runtime-core/` ([verification](verification.md#deep-oracle)). Its failure is handled as
-  any oracle failure, below: `ORACLE_SEED=<seed>` repeats it.
+  fresh seed each time, which it prints first. It runs on demand, when a change can alter what the
+  oracle judges ([verification](verification.md#when-to-run-the-deep-oracle)). Its failure is
+  handled as any oracle failure, below: `ORACLE_SEED=<seed>` repeats it.
 - Invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of the
   [runtime invariants](../invariants.md), as the oracle's do (`restart_ends_run` cites
   Invariant 4). They never cite the `D*`, `R*`, `X*` and `E*` identifiers of the retired
