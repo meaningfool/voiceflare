@@ -11,8 +11,13 @@
  * - `sfu`: a stand-in `cf-realtime-sfu` adapter. The SFU's ingest adapter dials `/ingest`; each
  *   24 kHz mono frame the media session sends is resampled to 48 kHz stereo and wrapped in the
  *   adapter's protobuf `Packet`. The session's text controls (`output.*`) go out of band to the
- *   page over the `/control` WebSocket. With `silenceFill`, the adapter feeds 20 ms zero frames
- *   whenever no output is sending, rather than stopping packets.
+ *   page over the `/control` WebSocket. The adapter feeds the SFU one of three ways (`feed`):
+ *   - `stop`: each frame as the media session sends it, and nothing between outputs.
+ *   - `silence`: the same, plus a 20 ms zero frame on a 20 ms timer whenever no output is sending.
+ *   - `clocked`: the adapter owns the clock. It sends exactly one 20 ms frame per 20 ms of wall
+ *     clock, the next frame of agent audio when it holds one and silence otherwise, so the SFU's
+ *     buffer neither grows nor runs dry. The media session's frames wait in the adapter's own short
+ *     queue, which `output.cancelled` empties.
  *
  * The page drives it over `/control` (start, cancel, configure) and gets marks back with the
  * object's clock, `Date.now()`, which is the runner's wall clock.
@@ -26,6 +31,8 @@ type Env = Readonly<{ PROBE: DurableObjectNamespace<ProbeAgent>; PROBE_TOKEN: st
 
 type Session = ReturnType<typeof mediaSession>;
 
+type Feed = "stop" | "silence" | "clocked";
+
 /** What the object tells the page over `/control`, besides the media session's `output.*`. */
 type ProbeMark = Readonly<{
   type: string;
@@ -36,7 +43,7 @@ type ProbeMark = Readonly<{
   playedMs?: number;
   opened?: boolean;
   written?: boolean;
-  silenceFill?: boolean;
+  feed?: Feed;
   transport?: string;
   reason?: string;
 }>;
@@ -51,7 +58,7 @@ const CommandSchema = Schema.Union([
   Schema.Struct({
     cmd: Schema.Literal("configure"),
     transport: Schema.Literal("sfu"),
-    silenceFill: Schema.Boolean,
+    feed: Schema.Literals(["stop", "silence", "clocked"]),
   }),
   Schema.Struct({
     cmd: Schema.Literal("start"),
@@ -145,6 +152,8 @@ export class ProbeAgent extends DurableObject<Env> {
   /** The last 24 kHz sample resampled, for linear interpolation across frames. */
   private previousSample = 0;
   private filler: ReturnType<typeof setInterval> | null = null;
+  /** `clocked`: agent frames waiting for their 20 ms slot, already resampled. */
+  private pending: Uint8Array[] = [];
 
   override async fetch(request: Request): Promise<Response> {
     const kind = routePattern.exec(new URL(request.url).pathname)?.[2];
@@ -230,7 +239,7 @@ export class ProbeAgent extends DurableObject<Env> {
 
     switch (command.cmd) {
       case "configure":
-        return this.configureSfu(command.silenceFill);
+        return this.configureSfu(command.feed);
       case "start":
         return this.start(command.outputId, command.freq, command.durationMs);
       case "cancel":
@@ -238,19 +247,24 @@ export class ProbeAgent extends DurableObject<Env> {
     }
   }
 
-  private configureSfu(silenceFill: boolean): void {
+  private configureSfu(feed: Feed): void {
     const session = this.newSession();
     const attachment: AttachmentSocket = {
       binaryType: "arraybuffer",
       accept: () => undefined,
       send: (data) => {
         if (typeof data === "string") {
+          // A real adapter drops its own queue on a cut, as the media session drops its own.
+          if (feed === "clocked" && data.includes('"type":"output.cancelled"')) this.pending = [];
           // The media session's `output.*` controls go to the page out of band.
           this.sendText(data);
           return;
         }
         this.lastAudioAt = Date.now();
-        this.sendToSfu(this.resample(new Uint8Array(data)));
+        const frame = this.resample(new Uint8Array(data));
+
+        if (feed === "clocked") this.pending.push(frame);
+        else this.sendToSfu(frame);
       },
       close: () => undefined,
       addEventListener: () => undefined,
@@ -261,12 +275,29 @@ export class ProbeAgent extends DurableObject<Env> {
 
     if (this.filler !== null) clearInterval(this.filler);
     this.filler = null;
+    this.pending = [];
 
-    if (silenceFill)
+    if (feed === "silence")
       this.filler = setInterval(() => {
         if (Date.now() - this.lastAudioAt >= 30) this.sendSilence();
       }, 20);
-    this.mark({ type: "probe.configured", transport: "sfu", silenceFill });
+
+    if (feed === "clocked") {
+      const startedAt = Date.now();
+      let slots = 0;
+      // Catches up on the wall clock, so a late timer sends two frames, not fewer frames.
+      this.filler = setInterval(() => {
+        const due = Math.floor((Date.now() - startedAt) / 20);
+
+        for (; slots < due; slots += 1) {
+          const frame = this.pending.shift();
+
+          if (frame === undefined) this.sendSilence();
+          else this.sendToSfu(frame);
+        }
+      }, 5);
+    }
+    this.mark({ type: "probe.configured", transport: "sfu", feed });
   }
 
   /** A few frames of silence once the adapter connects, so its publication carries media. */

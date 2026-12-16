@@ -500,7 +500,7 @@ async function main(): Promise<void> {
       return dump.marks.some((m) => m.type === "probe.ingest" && m.state === "open") ? true : null;
     });
     log("ingest adapter: connected to the object through the tunnel");
-    await api.send({ cmd: "configure", transport: "sfu", silenceFill: false });
+    await api.send({ cmd: "configure", transport: "sfu", feed: "stop" });
     await api.prepareSfu();
     const subscriber = await sfu(credentials, { path: "/sessions/new", body: null });
 
@@ -530,27 +530,37 @@ async function main(): Promise<void> {
 
     const runSfu = async (
       shape: Omit<SeriesShape, "transport">,
-      silenceFill: boolean,
+      feed: "stop" | "silence" | "clocked",
       trials: number,
       gapMs: number,
     ) => {
-      await api.send({ cmd: "configure", transport: "sfu", silenceFill });
+      await api.send({ cmd: "configure", transport: "sfu", feed });
       await sleep(1_000);
       const result = await run({ ...shape, transport: "sfu" }, trials, gapMs);
       log(`${shape.name}: done`);
 
-      return { ...result, silenceFill };
+      return { ...result, feed };
     };
     const pause = { mode: "pause", mute: false } as const;
     const chain = { mode: "chain", mute: true } as const;
-    await runSfu({ ...pause, name: "warm-sfu" }, false, 3, 0);
-    series.push(await runSfu({ ...pause, name: "sfu-a-stop" }, false, trialsPerSeries, 0));
-    series.push(await runSfu({ ...pause, name: "sfu-a-silence" }, true, trialsPerSeries, 0));
-    series.push(await runSfu({ ...chain, name: "sfu-c-gap0" }, false, trialsPerSeries, 0));
-    series.push(await runSfu({ ...chain, name: "sfu-c-gap250" }, false, trialsPerSeries, 250));
+    // The clocked feed first, while the SFU's buffer and the receiver's jitter buffer are fresh:
+    // a clocked stream holds whatever backlog it starts with.
+    await runSfu({ ...pause, name: "warm-sfu-clocked" }, "clocked", 3, 0);
+    series.push(await runSfu({ ...pause, name: "sfu-a-clocked" }, "clocked", trialsPerSeries, 0));
+    series.push(
+      await runSfu({ ...chain, name: "sfu-c-clocked-gap0" }, "clocked", trialsPerSeries, 0),
+    );
+    // Let the clocked stream's buffers drain before the unclocked feeds.
+    await api.send({ cmd: "configure", transport: "sfu", feed: "stop" });
+    await sleep(3_000);
+    await runSfu({ ...pause, name: "warm-sfu" }, "stop", 3, 0);
+    series.push(await runSfu({ ...pause, name: "sfu-a-stop" }, "stop", trialsPerSeries, 0));
+    series.push(await runSfu({ ...pause, name: "sfu-a-silence" }, "silence", trialsPerSeries, 0));
+    series.push(await runSfu({ ...chain, name: "sfu-c-gap0" }, "stop", trialsPerSeries, 0));
+    series.push(await runSfu({ ...chain, name: "sfu-c-gap250" }, "stop", trialsPerSeries, 250));
 
     // Stop: the page mutes the remote track mid-output.
-    await api.send({ cmd: "configure", transport: "sfu", silenceFill: false });
+    await api.send({ cmd: "configure", transport: "sfu", feed: "stop" });
     await sleep(1_000);
     const stops = await api.stopCheck(5);
     const stopEvents = (await api.dump()).toneEvents;

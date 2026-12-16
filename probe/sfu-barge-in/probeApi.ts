@@ -88,7 +88,7 @@ export type NextOutput = Readonly<{
 
 /** What the page tells the object over `/control`. */
 export type Command =
-  | Readonly<{ cmd: "configure"; transport: "sfu"; silenceFill: boolean }>
+  | Readonly<{ cmd: "configure"; transport: "sfu"; feed: "stop" | "silence" | "clocked" }>
   | Readonly<{ cmd: "start"; outputId: string; freq: number; durationMs: number }>
   | Readonly<{ cmd: "cancel"; outputId: string; next: NextOutput | null }>;
 
