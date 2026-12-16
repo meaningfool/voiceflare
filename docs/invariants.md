@@ -6,9 +6,7 @@ a fix. Everything else, from exact timeout values to the list of end reasons, is
 [changeable default](#changeable-defaults) kept in code and configuration.
 
 The runtime core is `worker/runtime-core/`. Its I/O edges are `host/` and the execution drivers.
-Its comments and test names cite identifiers such as `D12`, `R4` or `X3` from the runtime target
-design inherited from EventPulse. M1 retired that design; it stays readable in
-[`docs/plans/` at the `alchemy-cutover-baseline` tag](https://github.com/meaningfool/voiceflare/tree/alchemy-cutover-baseline/docs/plans).
+Its comments, lint messages and tests cite these rules by number, such as `Invariant 4`.
 
 1. **Single ordered pass per event.** Every event enters one ordered inbox and runs one synchronous
    pass (`Translate -> Design -> Lifecycle -> Carry out -> Record`) before the next event begins.

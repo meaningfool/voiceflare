@@ -209,12 +209,14 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `testing/` folders, the test folders and the stack harness's own modules.
   - oxlint's Vitest plugin, on test files (`*.test.ts`, `*.test.tsx`): no focused or skipped
     test, no test whose body shows no assertion (`expect` or `assert`), no async assertion left
-    unawaited, no commented-out or conditionally declared test, no repeated title, valid titles
-    and `describe` callbacks, `expect.poll` awaited, and no `node:test`. Four of its default rules
-    are off. Two are about conditional assertions and assertions outside a test: the plugin does
-    not see a test written as an Effect, such as `@effect/vitest`'s `it.effect` or the stack's
-    `test(…, Effect.gen(…))`, as a test, so it misreads both, and landmines'
-    `no-conditional-expect` checks conditional assertions instead. The other two,
+    unawaited, no commented-out or conditionally declared test, no repeated title, valid titles,
+    none of which cites an identifier of the retired EventPulse target design (`valid-title`'s
+    `mustNotMatch`, `/(?:^|·\s*)[DRXE]\d+\s*·/`; Cloudflare's `D1` and `R2`, the pass stages `S1`
+    to `S5` and `Invariant 4` do not match it), valid `describe` callbacks, `expect.poll` awaited,
+    and no `node:test`. Four of its default rules are off. Two are about conditional assertions
+    and assertions outside a test: the plugin does not see a test written as an Effect, such as
+    `@effect/vitest`'s `it.effect` or the stack's `test(…, Effect.gen(…))`, as a test, so it
+    misreads both, and landmines' `no-conditional-expect` checks conditional assertions instead. The other two,
     `require-mock-type-parameters` and `require-to-throw-message`, are about style rather than
     false confidence.
   - [landmines](https://github.com/interfere-inc/landmines) (`@interfere/landmines`):
@@ -241,8 +243,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     (`worker/runtime/testing/runtimeRoutes.ts`) with the test bindings that spoke them
     (`localRuntime.ts`, `labRuntimeBinding.ts` and `runtimeWorkerBinding.ts` in the same folder).
     The routes and their bindings are retired and deleted
-    ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and their ban stays, with no
-    module frozen for it: tests reach Runtime through its typed RPC methods.
+    ([#50](https://github.com/meaningfool/voiceflare/issues/50)). Both bans stay, with no module
+    frozen for either: tests reach Runtime through its typed RPC methods, and the last modules that
+    imported `node:assert` assert with `expect` since
+    [#142](https://github.com/meaningfool/voiceflare/issues/142).
   - a fence around the property-based oracle (`no-restricted-imports`): its test code
     (`worker/runtime-core/run/histories*` and the `histories/` folder there) imports nothing from
     `executions/` but the execution contract (`executions/contract/`), an execution's raw and
@@ -273,12 +277,13 @@ that the debt can only shrink:
   `no-weak-negative-assertion` burned to 0 in
   [#52](https://github.com/meaningfool/voiceflare/issues/52), and the last of `no-unused-vars`, in
   `worker/lab/labDeliveries.ts`, in [#53](https://github.com/meaningfool/voiceflare/issues/53);
-- the `node:assert` ban is lifted for the modules that already imported it, in one override, and
-  `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
-  same way. These 18 test modules of `worker/runtime-core/` are the one debt left: Checkpoint #1
-  deferred them, so no module joins them, and one leaves when a change converts it to `expect`.
-  No override lifts the ban of Runtime's former routes, and one that bans more for some test
-  code, as the oracle's fence does, keeps both bans whole.
+- a quarantined import would be allowed in an override that lifts its ban for the frozen modules
+  alone, and `scripts/lint-freezes.test.ts` would hold each of them to its number of quarantined
+  imports in the same way. None is left: the 18 test modules of `worker/runtime-core/` that kept
+  `node:assert` were converted to `expect` in
+  [#142](https://github.com/meaningfool/voiceflare/issues/142), and their override removed. No
+  override lifts either ban, and one that bans more for some test code, as the oracle's fence
+  does, keeps both bans whole.
 
 `scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 
