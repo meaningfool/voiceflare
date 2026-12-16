@@ -11,6 +11,16 @@ The EventPulse files are copied verbatim. Their relative links point into EventP
 plans, other research and code) and may not resolve here; follow them in EventPulse at the revision
 named under [Sources](#sources).
 
+## Operating model, benchmarks, audio limits, and DO SQLite (2026-12-16)
+
+- [operating-model-benchmarks-2026-12-16.md](operating-model-benchmarks-2026-12-16.md): dated
+  comparison of VoiceFlare against LiveKit Agents, Pipecat, and Cloudflare `agents/voice` (unit
+  economics, burst elasticity, EU residency, text vs. audio eval behavior), Cloudflare Workers audio
+  WASM and Workers AI capabilities (`Silero VAD v5`, `@cf/pipecat-ai/smart-turn-v2`), and a
+  code-level plus `workerd` `cursor.rowsWritten` audit of DO SQLite writes, `diagnostic_log`,
+  cleanup, and Cloudflare Workers Logs/Traces OTLP limits. Backs
+  [operating-model-and-evals-direction.md](../plans/operating-model-and-evals-direction.md).
+
 ## WebSocket speech-to-speech providers (2026-12-08, 2026-12-10)
 
 Wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89) and
@@ -80,6 +90,10 @@ Wire probes under [#89](https://github.com/meaningfool/voiceflare/issues/89) and
 
 ## Sources
 
+- `operating-model-benchmarks-2026-12-16.md` was compiled on 2026-12-15 and 2026-12-16 from vendor
+  documentation, live web checks, code inspection of `main` at `0aad2dc` (pre-PR `#123` and
+  `#124`), and a scratch `workerd` (1.20260730) `cursor.rowsWritten` probe run outside the
+  repository.
 - `gemini-4-live-late-tools-probe-2026-12-10.md` was written in voiceflare for
   [#114](https://github.com/meaningfool/voiceflare/issues/114) from a standalone Node 24 probe run
   against `main` at `3b05dc0`; the temporary probe script was deleted after the runs.
