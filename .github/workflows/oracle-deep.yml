@@ -2,29 +2,16 @@ name: Deep oracle
 
 # The property-based oracle run deep (`pnpm test:oracle:deep`): 2000 histories per invariant and
 # pairing, on a fresh seed each run, which the log prints first so a failure reproduces. It runs
-# nightly on main, and on every pull request into main that changes the runtime core, the oracle's
-# own test code included, or the deep oracle's script or workflow. It needs no provider key and no
-# Cloudflare account, and gets no secret.
+# only when started: an agent runs the deep oracle when its change calls for it, in its own session
+# where it can (docs/operations/verification.md says when), and starts this workflow on its branch
+# only when it cannot. It needs no provider key and no Cloudflare account, and gets no secret.
 on:
-  schedule:
-    - cron: "17 3 * * *"
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "worker/runtime-core/**"
-      - "scripts/oracle-deep.ts"
-      - ".github/workflows/oracle-deep.yml"
   workflow_dispatch:
     inputs:
       seed:
         description: "A seed to repeat; empty for a fresh one"
         required: false
         default: ""
-
-concurrency:
-  group: oracle-deep-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -33,7 +20,8 @@ jobs:
   deep:
     name: Deep oracle
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A ceiling: a run takes 1.5 to 3.5 minutes (docs/operations/verification.md, Time budget).
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5

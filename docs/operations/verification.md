@@ -4,12 +4,12 @@ What checks voiceflare has, what each one covers, and when it runs. Setting up a
 stack on your machine is in [local development](local-dev.md), and what to do when a test rule, a
 ratchet or the property-based oracle fires is in the [testing policy](testing-policy.md).
 
-| Check            | Command                 | Provider key     | Cost | On GitHub                                                   |
-| ---------------- | ----------------------- | ---------------- | ---- | ----------------------------------------------------------- |
-| Keyless checks   | `pnpm check`            | none             | free | every pull request into `main`                              |
-| Lab smoke test   | `pnpm test:lab-smoke`   | none             | free | every pull request into `main`                              |
-| Deep oracle      | `pnpm test:oracle:deep` | none             | free | nightly, and pull requests into `main` that change the core |
-| Live voice suite | `pnpm test:voice`       | each execution's | paid | on demand, on a reviewed commit                             |
+| Check            | Command                 | Provider key     | Cost | On GitHub                             |
+| ---------------- | ----------------------- | ---------------- | ---- | ------------------------------------- |
+| Keyless checks   | `pnpm check`            | none             | free | every pull request into `main`        |
+| Lab smoke test   | `pnpm test:lab-smoke`   | none             | free | every pull request into `main`        |
+| Deep oracle      | `pnpm test:oracle:deep` | none             | free | on demand, when a change calls for it |
+| Live voice suite | `pnpm test:voice`       | each execution's | paid | on demand, on a reviewed commit       |
 
 ## `pnpm check`
 
@@ -353,6 +353,30 @@ committed depth; nothing is retried. A failure it finds is handled as the
 fake caused is fixed there; a defect in the runtime core is recorded with its seed and shrunk
 counterexample and filed for a dedicated fix.
 
+### When to run the deep oracle
+
+Nothing runs the deep oracle on its own; the agent making a change decides. Run it when the change
+can alter how a Run behaves in the runtime core, or what the oracle can see:
+
+- code in `worker/runtime-core/`, other than comments, docs and test titles: the Lifecycle,
+  Ending, the pass, the Designs, an execution's state, translation, carry-out or performer, and
+  the host's handling of a Run;
+- an execution's raw or command messages (`worker/runtime-core/executions/*/messages.ts`);
+- the oracle and its fakes: `worker/runtime-core/run/histories*` and the `*.testing.ts` worlds
+  and fake providers under `worker/runtime-core/run/`.
+
+Skip it for a change that touches none of these:
+
+- comments, docs and renames that change no behavior;
+- the Lab and the browser client;
+- the provider connections' wire code outside the core;
+- tests outside the oracle.
+
+Run it once on the pull request's final head. Run it again if a later commit touches its scope.
+Run it in your own session: it needs no key and takes a few minutes. Start the Deep oracle workflow
+on your branch only when your session cannot run it. The pull request says whether it ran, with
+its seed and result, or why it was skipped.
+
 ## Checks on GitHub
 
 The Checks workflow (`.github/workflows/checks.yml`) runs on every pull request into `main`, drafts
@@ -363,10 +387,74 @@ included, with two jobs in parallel on Node 24. Neither gets a secret.
   `pnpm check`.
 - **Lab smoke test.** It installs Chromium and runs `pnpm test:lab-smoke`.
 
-The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep`
-nightly on `main`, on every pull request into `main` that changes `worker/runtime-core/` or the
-deep oracle's own script or workflow, and on demand, where its `seed` input repeats a seed. It gets no secret, and its log prints the seed
-first.
+The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep` only
+when started, on the branch it is started on. Its `seed` input repeats a seed. It gets no secret,
+and its log prints the seed first. Start it only as
+[When to run the deep oracle](#when-to-run-the-deep-oracle) says:
+
+```bash
+gh api -X POST repos/meaningfool/voiceflare/actions/workflows/oracle-deep.yml/dispatches \
+  -f ref=<branch>
+```
+
+## Time budget
+
+The checks that run on every pull request keep to a time budget, so that what they cost is
+decided, not discovered afterwards. Each budget counts the Checks job's whole duration on GitHub's
+runner, checkout and install included:
+
+| Job            | Budget    | On GitHub (#93 to #150) |
+| -------------- | --------- | ----------------------- |
+| pnpm check     | 5 minutes | 123 to 241 s            |
+| Lab smoke test | 2 minutes | 46 to 97 s              |
+
+The same code can take twice as long from one run to the next, so no timer checks the budget. It
+is a rule each pull request answers to, with these measurements as its reference.
+
+### What `pnpm check` spends
+
+Measured on `7a783f6` (2026-12-16), in a 4-CPU cloud session:
+
+| Stage                | Time       |
+| -------------------- | ---------- |
+| `lint`               | 12 s       |
+| `architecture:check` | 13 s       |
+| `effect:check`       | 2 s        |
+| `knip:check`         | 4 s        |
+| `worker:types:check` | 6 s        |
+| `typecheck`          | 6 s        |
+| `build`              | 2 s        |
+| `test:run`           | 71 s       |
+| `test:stack`         | 125 s      |
+| **Total**            | **~240 s** |
+
+Notes on the largest stages:
+
+- `test:run` includes the property-based oracle at its committed depth. On its own, that file
+  takes about 40 s; it runs beside the other files.
+- The stack tests are half of the total. Their restart test alone, with one case per execution,
+  each starting the stack twice, takes about 50 s.
+
+### The rules
+
+- **State the cost.** A pull request that adds a check, or makes one measurably slower, states
+  its cost in its description:
+  - the stage;
+  - its time before and after, measured on the same machine;
+  - the job's total against its budget.
+
+  It updates the table above.
+
+- **Over budget is a decision.** A change that would take a job over its budget either pays the
+  time back in the same pull request, by speeding up a check or removing a duplicate, or asks the
+  maintainer to raise the budget. An agent never raises a budget itself.
+- **Timeouts are ceilings, not budgets.**
+  - Each job's `timeout-minutes` sits well above its budget: 8 minutes for pnpm check, 6 for the
+    Lab smoke test, and 10 for the deep oracle.
+  - A ceiling catches a check that hangs or explodes, not slow growth; the budget is for that.
+  - Raising a ceiling needs the maintainer, as raising a budget does.
+- **On-demand checks are outside the budget.** The deep oracle and the live voice suite run on
+  demand, not on every pull request. The deep oracle takes 1.5 to 3.5 minutes on GitHub.
 
 ## Live voice suite
 

@@ -13,6 +13,16 @@ Cloudflare account.
   harness tests. It must pass before you push.
 - `pnpm test:lab-smoke` runs the keyless Lab smoke test in Chromium. Run it when you change the
   Lab page, a Worker or the stack.
+- `pnpm test:oracle:deep` runs the property-based oracle deep, on a fresh seed. It is keyless and
+  takes a few minutes, but nothing runs it on its own: decide from your change. Run it in your
+  session when the change can alter what the oracle judges, and say in the pull request whether it
+  ran, with its seed, or why not.
+  [When to run the deep oracle](docs/operations/verification.md#when-to-run-the-deep-oracle)
+  says which changes call for it.
+- `pnpm check` and the smoke test keep to a
+  [time budget](docs/operations/verification.md#time-budget). A pull request that adds a check,
+  or makes one slower, states the measured cost. Going over the budget, or raising a job's
+  timeout, needs the maintainer's decision.
 - The commit hook formats and lints the staged files. Do not bypass it.
 - `pnpm test:voice`, the live voice suite, is **paid**: each test is a real provider call.
   Do not run it, locally or on GitHub, without the maintainer's approval. It is for changes that
