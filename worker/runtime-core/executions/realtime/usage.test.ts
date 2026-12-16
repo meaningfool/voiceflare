@@ -4,7 +4,7 @@ import {
   normalizeTranscriptionUsage,
 } from "../../../providers/openaiRealtime/usage.ts";
 import { sealUsage } from "../../record/usage.ts";
-import { claim, repeated } from "../../run/claims.testing.ts";
+import { claim, repeated, type Claims } from "../../run/claims.testing.ts";
 import {
   feed,
   goLive,
@@ -119,26 +119,45 @@ function delivered(event: OpenAiEvent): RealtimeRaw {
   }
 }
 
+/** Claims what the Run sent since the last claims, commands and writes, and returns it. */
+function sent(claims: Claims) {
+  return { commands: claims.commands(), writes: claims.writes() };
+}
+
 /**
- * A Run goes live and OpenAI's events are delivered to it. OpenAI starts the replies in them on
- * its own, so nothing more goes out; each pass that changed the Lifecycle or the Record writes.
+ * A Run goes live and OpenAI's events are delivered to it. Returns what the Run sent as it went
+ * live and as the events came, for the test to compare with `liveWithSent`.
  */
-function liveWith(events: readonly OpenAiEvent[], writes: readonly string[]) {
+function liveWith(events: readonly OpenAiEvent[]) {
   const sim = onSteps();
   const claims = claim(sim, label);
   goLive(sim);
-  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
-  expect(claims.writes()).toEqual(["start", "execution_connected", "browser_audio_ready"]);
+  const live = sent(claims);
   feed(sim, events.map(delivered));
-  expect(claims.commands()).toEqual([]);
-  expect(claims.writes()).toEqual(writes);
 
-  return { sim, claims };
+  return { sim, claims, sent: { live, fed: sent(claims) } };
 }
 
-/** The usage the Record keeps for the same events, delivered to a live Run. */
-function recordedUsage(events: readonly OpenAiEvent[], writes: readonly string[]) {
-  return sealUsage(liveWith(events, writes).sim.stored().record.usage);
+/**
+ * What `liveWith` sends: the call and the opening asked for as the Run goes live. OpenAI starts
+ * the replies in the events on its own, so nothing more goes out; each pass that changed the
+ * Lifecycle or the Record writes, as `writes`.
+ */
+function liveWithSent(writes: readonly string[]) {
+  return {
+    live: {
+      commands: ["call create", "respond reply-1.3"],
+      writes: ["start", "execution_connected", "browser_audio_ready"],
+    },
+    fed: { commands: [], writes },
+  };
+}
+
+/** What the Run sent, and the usage the Record keeps, for the same events delivered live. */
+function recordedUsage(events: readonly OpenAiEvent[]) {
+  const live = liveWith(events);
+
+  return { sent: live.sent, usage: sealUsage(live.sim.stored().record.usage) };
 }
 
 const answered: readonly OpenAiEvent[] = [
@@ -212,9 +231,9 @@ const answeredObservations = [
 }));
 
 test("D29 · Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
-  expect(recordedUsage(answered, answeredWrites)).toStrictEqual({
-    completeness: "complete",
-    observations: answeredObservations,
+  expect(recordedUsage(answered)).toStrictEqual({
+    sent: liveWithSent(answeredWrites),
+    usage: { completeness: "complete", observations: answeredObservations },
   });
 });
 
@@ -260,25 +279,25 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
     },
   ];
 
-  const usage = cases.map(({ added, writes }) =>
-    recordedUsage([...answered, ...added], [...answeredWrites, ...writes]),
-  );
+  const usage = cases.map(({ added }) => recordedUsage([...answered, ...added]));
 
   expect(usage).toStrictEqual(
-    cases.map(() => ({
-      completeness: "incomplete",
-      observations: answeredObservations,
+    cases.map(({ writes }) => ({
+      sent: liveWithSent([...answeredWrites, ...writes]),
+      usage: { completeness: "incomplete", observations: answeredObservations },
     })),
   );
 });
 
 test("D29 · Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
-  const { sim: closed, claims: closedClaims } = liveWith(answered, answeredWrites);
+  const { sim: closed, claims: closedClaims, sent: closedSent } = liveWith(answered);
+  expect(closedSent).toStrictEqual(liveWithSent(answeredWrites));
   feed(closed, recorded.sessionClosed());
   expect(closedClaims.commands()).toEqual(releaseCommands);
   // The close reports first that what was still unreported is unknown.
   expect(closedClaims.writes()).toEqual(["usage_reported", "connection_lost"]);
-  const { sim: restarted, claims: restartedClaims } = liveWith(answered, answeredWrites);
+  const { sim: restarted, claims: restartedClaims, sent: restartedSent } = liveWith(answered);
+  expect(restartedSent).toStrictEqual(liveWithSent(answeredWrites));
   restarted.restart();
   expect(restartedClaims.commands()).toEqual(releaseCommands);
   expect(restartedClaims.writes()).toEqual(["restart"]);
@@ -302,9 +321,9 @@ test("D29 · Realtime · each reply's end gives its output OpenAI's output token
     },
   ];
 
-  const { sim } = liveWith(
-    [...answered, ...refused],
-    [...answeredWrites, ...repeated("usage_reported", 2), "output_ended"],
+  const { sim, sent: arranged } = liveWith([...answered, ...refused]);
+  expect(arranged).toStrictEqual(
+    liveWithSent([...answeredWrites, ...repeated("usage_reported", 2), "output_ended"]),
   );
 
   // The reply the Run asked for keeps its own output id; OpenAI's own replies are their responses.

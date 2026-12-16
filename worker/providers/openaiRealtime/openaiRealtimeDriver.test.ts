@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 import {
   openAiRealtimeDriver,
   RealtimeDriver,
+  type ProviderWebSocket,
   type RealtimeProviderDriver,
   type RealtimeSidebandRequest,
 } from "./openaiRealtimeDriver.ts";
@@ -125,6 +126,58 @@ function bodyLost(cause: Error): ReadableStream<Uint8Array> {
   });
 }
 
+/** The call's identity, as the driver reports it to `onCallIdentified`. */
+type CallIdentity = Parameters<NonNullable<RealtimeCallRequest["onCallIdentified"]>>[0];
+
+/**
+ * The application's `onCallIdentified`, as a test plays it: each identity reported is kept, in
+ * order (`identities`), and the report settles when `persisted` does.
+ */
+function identityReports(persisted: () => Promise<void> = async () => undefined) {
+  const identities: CallIdentity[] = [];
+
+  const onCallIdentified = (identity: CallIdentity) => {
+    identities.push(identity);
+
+    return persisted();
+  };
+
+  return { onCallIdentified, identities };
+}
+
+/**
+ * The side connection's socket as the platform hands it over, which keeps what the driver did to
+ * it (`used`): how often it was accepted, and each close. `onAccept` runs at each accept, and
+ * `releasesListeners` gives it the optional `removeEventListener`.
+ */
+function providerSocket(
+  options: Readonly<{ onAccept?: () => void; releasesListeners?: boolean }> = {},
+) {
+  const used: {
+    accepts: number;
+    closes: (readonly [code: number | undefined, reason: string | undefined])[];
+  } = {
+    accepts: 0,
+    closes: [],
+  };
+
+  const socket: ProviderWebSocket = {
+    readyState: 1,
+    accept: () => {
+      used.accepts += 1;
+      options.onAccept?.();
+    },
+    send: () => undefined,
+    addEventListener: () => undefined,
+    ...(options.releasesListeners === true ? { removeEventListener: () => undefined } : {}),
+    close: (code, reason) => {
+      used.closes.push([code, reason]);
+    },
+  };
+
+  return { socket, used };
+}
+
 /** Starts `operation` in a fiber of its own, which the test joins or interrupts. */
 const begin = <A>(operation: Effect.Effect<A>) =>
   Effect.forkChild(operation, { startImmediately: true });
@@ -238,7 +291,7 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
 
-      const onCallIdentified = vi.fn(async () => undefined);
+      const { onCallIdentified, identities } = identityReports();
 
       const result = yield* begin(
         createCall({
@@ -253,14 +306,16 @@ describe("OpenAI Realtime provider driver", () => {
         }),
       );
 
-      yield* waitFor(() => expect(onCallIdentified).toHaveBeenCalledOnce());
-      expect(onCallIdentified).toHaveBeenCalledWith({
-        status: 201,
-        responseContentType: "application/sdp",
-        sessionLocation: "https://api.openai.com/v1/realtime/calls/rtc_early_identity",
-        sessionId: "rtc_early_identity",
-        upstreamRequestId: "req_early_identity",
-      });
+      yield* waitFor(() => expect(identities).toHaveLength(1));
+      expect(identities).toEqual([
+        {
+          status: 201,
+          responseContentType: "application/sdp",
+          sessionLocation: "https://api.openai.com/v1/realtime/calls/rtc_early_identity",
+          sessionId: "rtc_early_identity",
+          upstreamRequestId: "req_early_identity",
+        },
+      ]);
       answer.resolve("answer-sdp");
       expect(yield* Fiber.join(result)).toMatchObject({
         ok: true,
@@ -284,7 +339,7 @@ describe("OpenAI Realtime provider driver", () => {
         });
 
         let requestSignal: AbortSignal | null = null;
-        const onCallIdentified = vi.fn(async () => undefined);
+        const { onCallIdentified, identities } = identityReports();
 
         const result = yield* begin(
           createCall({
@@ -304,7 +359,7 @@ describe("OpenAI Realtime provider driver", () => {
           }),
         );
 
-        yield* waitFor(() => expect(onCallIdentified).toHaveBeenCalledOnce());
+        yield* waitFor(() => expect(identities).toHaveLength(1));
         yield* advance(500);
         expect(yield* Fiber.join(result)).toMatchObject({
           ok: false,
@@ -325,7 +380,7 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
 
-      const onCallIdentified = vi.fn(async () => undefined);
+      const { onCallIdentified, identities } = identityReports();
 
       expect(
         yield* createCall({
@@ -345,9 +400,7 @@ describe("OpenAI Realtime provider driver", () => {
           requestId: "req_failed_answer",
         },
       });
-      expect(onCallIdentified).toHaveBeenCalledWith(
-        expect.objectContaining({ sessionId: "rtc_failed_answer" }),
-      );
+      expect(identities).toEqual([expect.objectContaining({ sessionId: "rtc_failed_answer" })]);
     }),
   );
 
@@ -660,16 +713,12 @@ describe("OpenAI Realtime provider driver", () => {
     "cancels acquisition and releases an ignored-abort late upgrade during %s",
     (trigger) =>
       Effect.gen(function* () {
-        const socket = {
-          readyState: 1,
-          accept: vi.fn(() => {
+        const { socket, used } = providerSocket({
+          onAccept: () => {
             if (trigger === "accept_failure") throw new Error("native_late_accept_failed");
-          }),
-          send: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          close: vi.fn(),
-        };
+          },
+          releasesListeners: true,
+        });
 
         let finish: (response: Response) => void = () => {};
         let requestSignal: AbortSignal | null | undefined;
@@ -699,9 +748,9 @@ describe("OpenAI Realtime provider driver", () => {
         Object.defineProperty(response, "webSocket", { value: socket });
         finish(response);
         yield* waitFor(() =>
-          expect(socket.close).toHaveBeenCalledWith(1000, "sideband_acquisition_cancelled"),
+          expect(used.closes).toContainEqual([1000, "sideband_acquisition_cancelled"]),
         );
-        expect(socket.accept).toHaveBeenCalledOnce();
+        expect(used.accepts).toBe(1);
       }),
   );
 
@@ -733,13 +782,7 @@ describe("OpenAI Realtime provider driver", () => {
       Effect.gen(function* () {
         const clock = heldClock(1_000);
 
-        const socket = {
-          readyState: 1,
-          accept: vi.fn(),
-          send: vi.fn(),
-          addEventListener: vi.fn(),
-          close: vi.fn(),
-        };
+        const { socket, used } = providerSocket();
 
         const reply = acceptanceDeferred<Response>();
         const { fetchImpl, requests } = openAiEdge(() => reply.promise);
@@ -772,7 +815,7 @@ describe("OpenAI Realtime provider driver", () => {
             retryable: false,
           },
         });
-        expect(socket.close.mock.calls).toEqual([[1000, "sideband_acquisition_cancelled"]]);
+        expect(used.closes).toEqual([[1000, "sideband_acquisition_cancelled"]]);
       }),
   );
 
@@ -813,13 +856,7 @@ describe("OpenAI Realtime provider driver", () => {
 
   it.effect("releases an accepted sideband socket when its admission diagnostic throws", () =>
     Effect.gen(function* () {
-      const socket = {
-        readyState: 1,
-        accept: vi.fn(),
-        send: vi.fn(),
-        addEventListener: vi.fn(),
-        close: vi.fn(),
-      };
+      const { socket, used } = providerSocket();
 
       const response = new Response(null);
       Object.defineProperty(response, "webSocket", { value: socket });
@@ -841,19 +878,13 @@ describe("OpenAI Realtime provider driver", () => {
         new Error("admission_diagnostic_failed"),
       );
       expect(requests).toHaveLength(1);
-      expect(socket.close).toHaveBeenCalledWith(1000, "sideband_acquisition_failed");
+      expect(used.closes).toContainEqual([1000, "sideband_acquisition_failed"]);
     }),
   );
 
   it.effect("accepts and returns a provider sideband socket", () =>
     Effect.gen(function* () {
-      const socket = {
-        readyState: 1,
-        accept: vi.fn(),
-        send: vi.fn(),
-        addEventListener: vi.fn(),
-        close: vi.fn(),
-      };
+      const { socket, used } = providerSocket();
 
       const response = new Response(null, {
         status: 200,
@@ -871,7 +902,7 @@ describe("OpenAI Realtime provider driver", () => {
       });
 
       expect(result).toEqual({ ok: true, value: socket });
-      expect(socket.accept).toHaveBeenCalledTimes(1);
+      expect(used.accepts).toBe(1);
 
       const acceptedEvent = events.find(
         ({ event }) => event === "sideband.connect_attempt_accepted",
@@ -898,8 +929,7 @@ describe("OpenAI Realtime provider driver", () => {
           },
         });
 
-        const read = vi.spyOn(response, "arrayBuffer");
-        const identify = vi.fn(async () => undefined);
+        const { onCallIdentified, identities } = identityReports();
         const retained: Promise<void>[] = [];
         const { fetchImpl, requests } = openAiEdge(() => headers.promise);
 
@@ -913,7 +943,7 @@ describe("OpenAI Realtime provider driver", () => {
             }),
             deadlineAt: 1_010,
             fetchImpl,
-            onCallIdentified: identify,
+            onCallIdentified,
             retainCallIdentity: (task) => retained.push(task),
           }),
         );
@@ -923,13 +953,12 @@ describe("OpenAI Realtime provider driver", () => {
           ok: false,
           failure: { code: "provider_call_request_failed" },
         });
-        expect(identify).not.toHaveBeenCalled();
+        expect(identities).toEqual([]);
         headers.resolve(response);
         yield* Effect.promise(() => Promise.all(retained));
-        expect(identify.mock.calls).toEqual([
-          [expect.objectContaining({ sessionId: "rtc_late_headers" })],
-        ]);
-        expect(read).not.toHaveBeenCalled();
+        expect(identities).toEqual([expect.objectContaining({ sessionId: "rtc_late_headers" })]);
+        // The late answer's SDP is never read.
+        expect(response.bodyUsed).toBe(false);
         expect(requests).toHaveLength(1);
       }),
   );
@@ -946,8 +975,7 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
 
-      const read = vi.spyOn(response, "arrayBuffer");
-      const identify = vi.fn(() => persistence.promise);
+      const { onCallIdentified, identities } = identityReports(() => persistence.promise);
       const retained: Promise<void>[] = [];
 
       const result = yield* begin(
@@ -960,7 +988,7 @@ describe("OpenAI Realtime provider driver", () => {
           }),
           deadlineAt: 1_010,
           fetchImpl: openAiEdge(async () => response).fetchImpl,
-          onCallIdentified: identify,
+          onCallIdentified,
           retainCallIdentity: (task) => retained.push(task),
         }),
       );
@@ -972,8 +1000,9 @@ describe("OpenAI Realtime provider driver", () => {
       });
       persistence.resolve();
       yield* Effect.promise(() => Promise.all(retained));
-      expect(identify).toHaveBeenCalledTimes(1);
-      expect(read).not.toHaveBeenCalled();
+      expect(identities).toHaveLength(1);
+      // The answer's SDP is never read once the caller stopped waiting.
+      expect(response.bodyUsed).toBe(false);
     }),
   );
 
@@ -1010,7 +1039,6 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("finishes hangup from headers with an unused stalled body", () =>
     Effect.gen(function* () {
       const response = new Response(new ReadableStream({ start() {} }), { status: 200 });
-      const read = vi.spyOn(response, "arrayBuffer");
       const received: Readonly<{ url: string; headers: Record<string, string>; body: unknown }>[] =
         [];
 
@@ -1040,7 +1068,8 @@ describe("OpenAI Realtime provider driver", () => {
           body: null,
         },
       ]);
-      expect(read).not.toHaveBeenCalled();
+      // The stalled body is never read: the hang-up finishes from the headers.
+      expect(response.bodyUsed).toBe(false);
     }),
   );
 

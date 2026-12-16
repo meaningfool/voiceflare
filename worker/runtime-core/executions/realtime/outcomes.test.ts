@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { claim, repeated } from "../../run/claims.testing.ts";
+import { claim, repeated, type Claims } from "../../run/claims.testing.ts";
 import {
   fakeOpenAi,
   feed,
@@ -14,10 +14,14 @@ import {
 import type { Interruption } from "../contract/interruption.ts";
 import type { RealtimeRaw } from "./messages.ts";
 
+/** Claims what the Run sent since the last claims, commands and writes, and returns it. */
+function sent(claims: Claims) {
+  return { commands: claims.commands(), writes: claims.writes() };
+}
+
 /**
  * The Run goes live and the opening is asked for; OpenAI starts speaking it. What the Run sent so
- * far is claimed: the call, the opening asked for, and a write for each pass that changed the
- * Lifecycle or the Record, the opening's usage report when OpenAI created it among them.
+ * far is claimed and returned as `opening`, for the test to compare with `openingSent`.
  */
 function openingSpoken(interruption: Interruption = "not_allowed") {
   const sim = onSteps(interruption);
@@ -26,26 +30,40 @@ function openingSpoken(interruption: Interruption = "not_allowed") {
   goLive(sim);
   openai.settle();
   openai.speak(openai.latest(), ["<question 1, half>"]);
-  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
-  expect(claims.writes()).toEqual([
+
+  return { sim, openai, claims, opening: sent(claims) };
+}
+
+/**
+ * What `openingSpoken` sends: the call, the opening asked for, and a write for each pass that
+ * changed the Lifecycle or the Record, the opening's usage report when OpenAI created it among
+ * them.
+ */
+const openingSent = {
+  commands: ["call create", "respond reply-1.3"],
+  writes: [
     "start",
     "execution_connected",
     "browser_audio_ready",
     "usage_reported",
     "output_words_produced",
-  ]);
+  ],
+};
 
-  return { sim, openai, claims };
-}
-
-/** The participant answers the opening; OpenAI starts its reply on its own. */
-function answered({ openai, claims }: ReturnType<typeof openingSpoken>): void {
+/**
+ * The participant answers the opening; OpenAI starts its reply on its own. Returns what the Run
+ * sent meanwhile, for the test to compare with `answeredSent`.
+ */
+function answered({ openai, claims }: ReturnType<typeof openingSpoken>) {
   openai.reply(openai.latest(), ["<question 1>"]);
   openai.turn("<answer 1>");
   openai.settle();
-  expect(claims.commands()).toEqual([]);
-  expect(claims.writes()).toEqual(["usage_reported", "output_ended", ...turnWrites]);
+
+  return sent(claims);
 }
+
+/** What `answered` sends: no command, and the writes of the opening's end and the answer. */
+const answeredSent = { commands: [], writes: ["usage_reported", "output_ended", ...turnWrites] };
 
 /** Ending while the opening is spoken: it stops the opening, then settles input and hangs up. */
 const endingCommands = ["cancel resp-1", "clear output ending:stop_output#1", ...releaseCommands];
@@ -70,7 +88,8 @@ function lastSent(sim: RealtimeSimulation, type: string): string {
 test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on its own fails the Run; one already cut ends nothing", () => {
   // Each ends the conversation (#1150).
   const ended = (["failed", "incomplete", "cancelled"] as const).map((status) => {
-    const { sim, openai, claims } = openingSpoken();
+    const { sim, openai, claims, opening } = openingSpoken();
+    expect(opening).toStrictEqual(openingSent);
     feed(sim, recorded.responseDone(openai.latest(), null, status));
     expect(claims.commands()).toEqual(endingCommands);
     expect(claims.writes()).toEqual(["usage_reported", "provider_failure"]);
@@ -98,7 +117,8 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
 
   // A reply cut by speech over it, interruption allowed, ends failed after Carry out cancelled it.
   const cut = openingSpoken("allowed");
-  answered(cut);
+  expect(cut.opening).toStrictEqual(openingSent);
+  expect(answered(cut)).toStrictEqual(answeredSent);
   const reply = cut.openai.latest();
   cut.openai.speak(reply, ["<reply so far>"]);
   cut.openai.startSpeaking();
@@ -118,7 +138,8 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
 test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure fails the Run; an error naming no command of it changes nothing", () => {
   const opened = openingSpoken();
   const { sim, openai, claims } = opened;
-  answered(opened);
+  expect(opened.opening).toStrictEqual(openingSent);
+  expect(answered(opened)).toStrictEqual(answeredSent);
   const moving = openai.latest();
   openai.call(moving, "next_question");
   openai.finish(moving);
@@ -142,20 +163,18 @@ test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure
 
 /**
  * Stop while the opening is spoken, after the participant started speaking over it when
- * `speaking`; OpenAI then answers Ending's commands as given, and those answers make `writes`.
- * Speech started holds the hang-up until the last answer settles.
+ * `speaking`; OpenAI then answers Ending's commands as given. Returns what the Run sent at the
+ * opening, at Stop and as OpenAI answered, the phase it ended in, and the results it delivered.
  */
-function warningsAfterStop(
+function stopWhileOpening(
   answers: (ids: Readonly<{ cancel: string; commit: string }>) => readonly RealtimeRaw[],
-  writes: readonly string[],
   speaking = false,
-): readonly string[] {
-  const { sim, claims } = openingSpoken();
+) {
+  const { sim, claims, opening } = openingSpoken();
 
   if (speaking) feed(sim, recorded.speechStarted("item-last"));
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  expect(claims.commands()).toEqual(speaking ? endingCommands.slice(0, -1) : endingCommands);
-  expect(claims.writes()).toEqual([...(speaking ? ["participant_started_speaking"] : []), "stop"]);
+  const stopped = sent(claims);
 
   const ids = {
     cancel: lastSent(sim, "response.cancel"),
@@ -163,66 +182,92 @@ function warningsAfterStop(
   };
 
   feed(sim, answers(ids), recorded.cleared(null), recorded.inputCleared(), recorded.hungUp());
-  expect(sim.stored().lifecycle.phase).toBe("ended");
-  expect(claims.commands()).toEqual(speaking ? ["hang up call-1"] : []);
-  expect(claims.writes()).toEqual(writes);
-  expect(claims.deliveries(({ outcome, endReason }) => ({ outcome, endReason }))).toEqual([
-    { outcome: "ended", endReason: "participant_stopped" },
-  ]);
 
-  return sim.deliveries()[0]?.warnings ?? [];
+  return {
+    opening,
+    stopped,
+    answered: sent(claims),
+    phase: sim.stored().lifecycle.phase,
+    delivered: claims.deliveries(({ outcome, endReason, warnings }) => ({
+      outcome,
+      endReason,
+      warnings,
+    })),
+  };
+}
+
+/**
+ * What `stopWhileOpening` returns when OpenAI's answers make `writes` and the result warns of
+ * `warnings`. Speech started holds the hang-up until the last answer settles.
+ */
+function stoppedWhileOpening(
+  writes: readonly string[],
+  warnings: readonly string[],
+  speaking = false,
+) {
+  return {
+    opening: openingSent,
+    stopped: {
+      commands: speaking ? endingCommands.slice(0, -1) : endingCommands,
+      writes: [...(speaking ? ["participant_started_speaking"] : []), "stop"],
+    },
+    answered: { commands: speaking ? ["hang up call-1"] : [], writes },
+    phase: "ended",
+    delivered: [{ outcome: "ended", endReason: "participant_stopped", warnings }],
+  };
 }
 
 /** Each of Ending's five operations settles. */
 const settled = repeated("ending_operation_outcome", 5);
 
 test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do as done; any other refusal, or a failed transcription of the last answer, keeps its warning", () => {
-  const nothingToDo = warningsAfterStop(
-    ({ cancel, commit }) => [
-      ...recorded.providerError(cancel, "response_cancel_not_active"),
-      ...recorded.providerError(commit, "input_audio_buffer_commit_empty"),
-    ],
-    settled,
-  );
+  const nothingToDo = stopWhileOpening(({ cancel, commit }) => [
+    ...recorded.providerError(cancel, "response_cancel_not_active"),
+    ...recorded.providerError(commit, "input_audio_buffer_commit_empty"),
+  ]);
 
-  const refused = warningsAfterStop(
-    ({ cancel, commit }) => [
-      ...recorded.providerError(cancel, "invalid_value"),
-      ...recorded.providerError(commit, "invalid_value"),
-    ],
-    settled,
-  );
+  const refused = stopWhileOpening(({ cancel, commit }) => [
+    ...recorded.providerError(cancel, "invalid_value"),
+    ...recorded.providerError(commit, "invalid_value"),
+  ]);
 
   // The last answer, spoken before Stop: its item reports its usage when committed and when its
   // transcription fails; the Record keeps that it came back with no words.
-  const untranscribed = warningsAfterStop(
+  const untranscribed = stopWhileOpening(
     ({ cancel }) => [
       ...recorded.providerError(cancel, "response_cancel_not_active"),
       ...recorded.committed("item-last"),
       ...recorded.transcriptionFailed("item-last"),
     ],
-    [
-      "ending_operation_outcome",
-      "usage_reported",
-      "participant_turn_ended",
-      "usage_reported",
-      "participant_text_final",
-      ...repeated("ending_operation_outcome", 4),
-    ],
     true,
   );
 
   expect({ nothingToDo, refused, untranscribed }).toStrictEqual({
-    nothingToDo: [],
-    refused: ["post_end_output_leaked", "final_input_may_be_incomplete"],
-    untranscribed: ["participant_transcription_failed"],
+    nothingToDo: stoppedWhileOpening(settled, []),
+    refused: stoppedWhileOpening(settled, [
+      "post_end_output_leaked",
+      "final_input_may_be_incomplete",
+    ]),
+    untranscribed: stoppedWhileOpening(
+      [
+        "ending_operation_outcome",
+        "usage_reported",
+        "participant_turn_ended",
+        "usage_reported",
+        "participant_text_final",
+        ...repeated("ending_operation_outcome", 4),
+      ],
+      ["participant_transcription_failed"],
+      true,
+    ),
   });
 });
 
 test("X4 · S5 · Realtime · each tool call is recorded once, under the step of the reply that made it", () => {
   const opened = openingSpoken();
   const { sim, openai, claims } = opened;
-  answered(opened);
+  expect(opened.opening).toStrictEqual(openingSent);
+  expect(answered(opened)).toStrictEqual(answeredSent);
   openai.call(openai.latest(), "next_question");
   openai.finish(openai.latest());
   openai.settle();

@@ -485,6 +485,16 @@ type IntoEnding = Readonly<{
   itemId: string;
   /** How many commands were sent before the pass that started Ending. */
   before: number;
+  /**
+   * What the Run sent until the answer was committed, until Ending's cause came, and at the pass
+   * that started Ending, and the phase that pass left: `intoEndingSent` says what it should be.
+   */
+  arranged: Readonly<{
+    answered: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+    caused: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+    phase: string;
+    started: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+  }>;
 }>;
 
 /** The writes of the pass that starts Ending, and of the passes before it at the same time. */
@@ -501,7 +511,7 @@ const endingStartWrites = {
  * before the answer's transcript arrives. A design that answers the time limit with no close, the
  * fake asking for a reply, ends with it (D6); `finish` without a farewell closes with no
  * farewell, so the closing ends once the reply played and the margin passed. What the Run sent
- * until Ending started is claimed.
+ * until Ending started is claimed and returned as `arranged`.
  */
 function runFor(cause: EndCause): RealtimeSimulation {
   if (cause === "the time limit")
@@ -521,8 +531,7 @@ function intoEnding(cause: EndCause): IntoEnding {
   const itemId = openai.startSpeaking("<last answer>");
   openai.endTurn(itemId, null);
   openai.settle();
-  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
-  expect(claims.writes()).toEqual(untranscribedWrites);
+  const answered = sent(claims);
   const reply = openai.latest();
   const closing = cause === "the closing's end";
 
@@ -535,15 +544,7 @@ function intoEnding(cause: EndCause): IntoEnding {
     openai.play(reply);
   }
 
-  expect(claims.commands()).toEqual(
-    closing ? ["answer call-1", "update closing.0: -, input closed"] : [],
-  );
-  expect(claims.writes()).toEqual(
-    closing
-      ? ["output_words_produced", "tool_call", "usage_reported", "output_ended", "output_played"]
-      : [],
-  );
-
+  const caused = sent(claims);
   const before = sim.commands().length;
 
   switch (cause) {
@@ -565,17 +566,48 @@ function intoEnding(cause: EndCause): IntoEnding {
       break;
   }
 
-  expect(sim.stored().lifecycle.phase).toBe("ending");
-  // Settling the last answer commits nothing: the answer committed awaits its transcript (D19).
-  // The reply OpenAI started is cancelled, unless it already played.
-  expect(claims.commands()).toEqual([
-    ...(cause === "the closing's end" ? [] : ["cancel resp-2"]),
-    "update ending:settle_last_answer#1.turns: -, input closed",
-    "clear input ending:discard_later_input#1",
-  ]);
-  expect(claims.writes()).toEqual(endingStartWrites[cause]);
+  const arranged = {
+    answered,
+    caused,
+    phase: sim.stored().lifecycle.phase,
+    started: sent(claims),
+  };
 
-  return { sim, openai, claims, itemId, before };
+  return { sim, openai, claims, itemId, before, arranged };
+}
+
+/** Claims what the Run sent since the last claims, commands and writes, and returns it. */
+function sent(claims: Claims) {
+  return { commands: claims.commands(), writes: claims.writes() };
+}
+
+/**
+ * What `intoEnding` arranged for the cause: the call and the opening asked for; for the closing's
+ * end, the finish answered and the closing's reply played; then Ending started. Settling the last
+ * answer commits nothing: the answer committed awaits its transcript. The reply OpenAI started is
+ * cancelled, unless it already played.
+ */
+function intoEndingSent(cause: EndCause): IntoEnding["arranged"] {
+  const closing = cause === "the closing's end";
+
+  return {
+    answered: { commands: ["call create", "respond reply-1.3"], writes: untranscribedWrites },
+    caused: {
+      commands: closing ? ["answer call-1", "update closing.0: -, input closed"] : [],
+      writes: closing
+        ? ["output_words_produced", "tool_call", "usage_reported", "output_ended", "output_played"]
+        : [],
+    },
+    phase: "ending",
+    started: {
+      commands: [
+        ...(closing ? [] : ["cancel resp-2"]),
+        "update ending:settle_last_answer#1.turns: -, input closed",
+        "clear input ending:discard_later_input#1",
+      ],
+      writes: endingStartWrites[cause],
+    },
+  };
 }
 
 /**
@@ -605,7 +637,8 @@ const endedBy = {
 
 test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts: nothing is committed, the call stays up, and its transcript puts the answer in the transcript; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, itemId, before } = intoEnding(cause);
+    const { sim, openai, claims, itemId, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     openai.settle();
     // OpenAI answered every command Ending sent; only the answer's transcript is owed.
     const whileOwed = {
@@ -657,7 +690,8 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
 
 test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribed when Ending starts, whose transcript never arrives: at the drain checkpoint the call is hung up with the answer pending, and the result warns of it, before Ending's cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, before } = intoEnding(cause);
+    const { sim, openai, claims, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     const endingStartedAt = sim.now();
     const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
     openai.settle();
@@ -889,7 +923,8 @@ test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcrib
 
 test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts, with no speech buffered, when OpenAI refuses the session update settling it sends: its settlement is uncertain at once for that commit, and the call is hung up then, before Ending's drain checkpoint and cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, before } = intoEnding(cause);
+    const { sim, openai, claims, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     const endingAt = sim.now();
     const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
     // Settling the answer sends only the session update that stops automatic turns, as no speech
