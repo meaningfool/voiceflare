@@ -315,7 +315,7 @@ export function commandDebts(
 }
 
 /** An output the page played, and when its playhead says its audio ended, as the fake says. */
-export type PlaybackSeen = Readonly<{ outputId: string; endsAt: number }>;
+type PlaybackSeen = Readonly<{ outputId: string; endsAt: number }>;
 
 /**
  * One design on one execution, with the execution's fake provider: what the runner needs to drive

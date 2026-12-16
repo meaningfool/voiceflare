@@ -61,7 +61,7 @@ export type CascadeFaults = Readonly<{
 }>;
 
 /** Cascade's providers as they behave when nothing goes wrong. */
-export const steadyCascade: CascadeFaults = {
+const steadyCascade: CascadeFaults = {
   finalization: "settled",
   refusesReply: null,
   lost: { part: "speech_input", code: "soniox_closed_1011" },

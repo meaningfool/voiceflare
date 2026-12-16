@@ -69,7 +69,7 @@ export type GeminiFaults = Readonly<{
 }>;
 
 /** Gemini as it behaves when nothing goes wrong. */
-export const steadyGemini: GeminiFaults = {
+const steadyGemini: GeminiFaults = {
   replyDelayMs: 0,
   refusesTools: false,
   audio: true,
