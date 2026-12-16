@@ -182,6 +182,48 @@ async function sfu(credentials: Credentials, request: SfuRequest): Promise<SfuRe
 
 // --- Local processes -----------------------------------------------------------------------------
 
+const DohAnswer = Schema.Struct({
+  Status: Schema.Finite,
+  Answer: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ type: Schema.Finite, data: Schema.String })),
+  ),
+});
+const decodeDoh = Schema.decodeUnknownOption(Schema.fromJsonString(DohAnswer));
+
+/**
+ * The tunnel's IPv4 address, from Cloudflare's resolver over HTTPS and from public resolvers over
+ * UDP, whichever answers first. Logs how each failed (status codes only) while it waits.
+ */
+async function resolveTunnel(host: string): Promise<string> {
+  const resolver = new Resolver({ timeout: 3_000, tries: 1 });
+  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+  const seen = new Set<string>();
+  const note = (what: string) => {
+    if (!seen.has(what)) log(`tunnel name: ${what}`);
+    seen.add(what);
+  };
+  // The name exists a few seconds after the tunnel registers; asking earlier only caches a miss.
+  await sleep(5_000);
+
+  return await waitFor("the quick tunnel's name never resolved", 180_000, async () => {
+    const response = await fetch(`https://cloudflare-dns.com/dns-query?name=${host}&type=A`, {
+      headers: { accept: "application/dns-json" },
+    }).catch(() => null);
+    const doh = response === null ? null : Option.getOrNull(decodeDoh(await response.text()));
+    note(`DoH status ${doh === null ? "unreadable" : String(doh.Status)}`);
+    const viaDoh = doh?.Answer?.find((answer) => answer.type === 1)?.data;
+
+    if (viaDoh !== undefined) return viaDoh;
+    const viaUdp = await resolver.resolve4(host).catch((error: NodeJS.ErrnoException) => {
+      note(`UDP DNS ${error.code ?? "error"}`);
+
+      return [];
+    });
+
+    return viaUdp[0] ?? null;
+  });
+}
+
 /** A GET over HTTPS to `host` at `address`, past the runner's own resolver. */
 function healthAt(host: string, address: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -231,15 +273,7 @@ async function openTunnel(
       tunnelLog.some((line) => line.includes("Registered tunnel connection")) || null,
     ),
   );
-  const resolver = new Resolver();
-  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
-  const address = secret(
-    await waitFor("the quick tunnel's name never resolved", 120_000, async () => {
-      const [first] = await resolver.resolve4(host);
-
-      return first ?? null;
-    }),
-  );
+  const address = secret(await resolveTunnel(host));
   await waitFor("the quick tunnel never answered", 120_000, async () =>
     (await healthAt(host, address)) ? true : null,
   );
@@ -534,7 +568,7 @@ async function main(): Promise<void> {
     for (const line of wranglerLog.slice(-15)) log(line);
     log("--- cloudflared (last lines) ---");
 
-    for (const line of tunnelLog.slice(-10)) log(line);
+    for (const line of tunnelLog.slice(-30)) log(line);
     await finish(error instanceof Blocked ? "blocked" : "failed", reason);
     process.exitCode = error instanceof Blocked ? 3 : 1;
   } finally {
