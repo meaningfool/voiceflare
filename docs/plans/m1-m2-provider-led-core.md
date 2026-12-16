@@ -220,6 +220,6 @@ part of this goal until they were parked on 2026-12-15 (item 3).
 **M2 exit gate:** `pnpm check` passes (including `pnpm test:stack` across `realtime`, `gemini-live`,
 and `cascade` stand-ins), keyless `pnpm test:lab-smoke` passes (Realtime missing-key state,
 keyless `ws-media-v1` call on Gemini Live stand-in, and Cascade catalog-driven settings plus
-missing-credential state), and approved paid live voice runs (`voice.yml`) pass on `realtime`,
-`gemini-live`, and `cascade` (Soniox + Cerebras full suite, plus a Gradium + OpenAI Responses
-spot-check). Turn timing diagnostics left the gate when item 3 was parked on 2026-12-15.
+missing-credential state), and approved paid live voice runs pass on `realtime` (through
+`voice.yml`), and on `gemini-live` and `cascade` (in the session itself: Soniox + Cerebras full
+suite, plus a Gradium + OpenAI Responses spot-check). Turn timing diagnostics left the gate when item 3 was parked on 2026-12-15.

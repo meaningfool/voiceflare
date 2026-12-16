@@ -1,9 +1,10 @@
 name: Voice
 
-# Paid live voice runs, with the repository secrets OPENAI_API_KEY and GEMINI_API_KEY: the live
-# voice suite, `pnpm test:voice` (tests/voice/), on the executions the `execution` input selects:
-# OpenAI Realtime (`realtime`, the default), Gemini Live (`gemini-live`), or both (`all`); the
-# suite binds only the keys the selected executions name. Started by hand only: there is no pull_request or
+# Paid live voice runs of OpenAI Realtime, with the repository secret OPENAI_API_KEY: the live voice
+# suite, `pnpm test:voice` (tests/voice/), on `realtime` alone, the one execution a cloud session
+# cannot run, since WebRTC needs outbound UDP. Every execution over ws-media-v1 (Gemini Live,
+# Cascade) runs its paid suite in the session itself and never here (AGENTS.md), so this workflow
+# offers no other execution and binds no other key. Started by hand only: there is no pull_request or
 # pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
 # Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
 # on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
@@ -25,8 +26,6 @@ on:
         type: choice
         options:
           - realtime
-          - gemini-live
-          - all
         required: false
         default: realtime
       known_gaps:
@@ -89,7 +88,6 @@ jobs:
       - name: Run the live voice suite
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VOICE_EXECUTION: ${{ inputs.execution }}
           VOICE_KNOWN_GAPS: ${{ inputs.known_gaps && '1' || '' }}
         run: pnpm test:voice
