@@ -6,6 +6,8 @@ import {
   canStartLabConversation,
   labLanguages,
   labPartProvider,
+  labPartProviders,
+  type LabChosenProviders,
   type LabConversationOption,
   type LabConversationStore,
 } from "./data/conversationCatalog";
@@ -38,10 +40,13 @@ import {
   type LiveInterviewPromptState,
 } from "./conversationEditors";
 import {
+  applyCascadeLanguage,
   applyCascadeSettingsChange,
   applyGeminiLiveSettingsChange,
   applyRealtimeSettingsChange,
+  cascadeChosenProviders,
   cascadeExecutionPanel,
+  cascadeExecutionSettings,
   cascadeSettingsReady,
   createCascadeRunSettings,
   createGeminiLiveRunSettings,
@@ -157,21 +162,29 @@ function languageLabel(tag: string): string {
   }
 }
 
-/** The languages the page offers for an entry, as its providers support them. */
+/**
+ * The languages the page offers for an entry, as its providers support them: of each part whose
+ * provider the page chose, that provider's.
+ */
 function labLanguageOptions(
   option: LabConversationOption | undefined,
+  providers: LabChosenProviders = {},
 ): readonly Readonly<{ label: string; value: LabLanguage }>[] {
   return option === undefined
     ? []
-    : labLanguages(option).map((tag) => ({ label: languageLabel(tag), value: tag }));
+    : labLanguages(option, providers).map((tag) => ({ label: languageLabel(tag), value: tag }));
 }
 
 /**
- * The language for an entry: the one chosen, while the entry supports it; else English, or the
- * first it supports.
+ * The language for an entry: the one chosen, while the entry's providers support it; else
+ * English, or the first they support.
  */
-function languageFor(option: LabConversationOption | undefined, chosen: LabLanguage): LabLanguage {
-  const supported = labLanguageOptions(option).map(({ value }) => value);
+function languageFor(
+  option: LabConversationOption | undefined,
+  chosen: LabLanguage,
+  providers: LabChosenProviders = {},
+): LabLanguage {
+  const supported = labLanguageOptions(option, providers).map(({ value }) => value);
 
   if (supported.includes(chosen)) return chosen;
 
@@ -193,8 +206,8 @@ function modelSettings(
 }
 
 /**
- * The settings of Cascade's three parts, as the first Cascade entry in the catalog declares their
- * providers; none when it lacks one or Lab cannot read one.
+ * The settings of each provider of Cascade's three parts, as the first Cascade entry in the
+ * catalog declares them, those Lab can read; none without a Cascade entry.
  */
 function cascadePartSettings(
   options: readonly LabConversationOption[],
@@ -202,18 +215,21 @@ function cascadePartSettings(
   const entry = options.find(({ selection }) => selection.execution.id === "cascade");
 
   if (entry === undefined) return null;
-  const read = (part: string) => {
-    const provider = labPartProvider(entry, part);
+  const read = (part: string) =>
+    labPartProviders(entry, part).flatMap((declared) => {
+      const settings = readProviderSettings(declared);
+      const { provider, held, languages } = declared;
 
-    return provider === undefined ? null : readProviderSettings(provider);
+      return settings === null
+        ? []
+        : [{ provider, held, settings, ...(languages === undefined ? {} : { languages }) }];
+    });
+
+  return {
+    speechInput: read("speechInput"),
+    languageModel: read("languageModel"),
+    speechOutput: read("speechOutput"),
   };
-  const speechInput = read("speechInput");
-  const languageModel = read("languageModel");
-  const speechOutput = read("speechOutput");
-
-  return speechInput === null || languageModel === null || speechOutput === null
-    ? null
-    : { speechInput, languageModel, speechOutput };
 }
 
 /** The panel values an execution's catalog entry gives, or none when it cannot be read. */
@@ -549,7 +565,8 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
             interruptionOptions: labInterruptionOptions,
             selectedInterruption: state.selectedInterruption,
             onInterruptionChange: selectInterruption,
-            languageOptions: labLanguageOptions(selectedOption()),
+            chosenProviders: chosenProviders(),
+            languageOptions: labLanguageOptions(selectedOption(), chosenProviders()),
             selectedLanguage: state.selectedLanguage,
             onLanguageChange: selectLanguage,
             onStartInterview() {
@@ -629,17 +646,25 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       const options = catalog.selections.filter(
         (entry) => findLabConversationEditor(entry) !== undefined,
       );
+      // Each panel starts from the settings its execution's entry recommends; Cascade's on the
+      // first provider of each part whose key Runtime holds.
+      const cascade = panelValues(cascadePartSettings(options), createCascadeRunSettings);
+      const chosen = (option: LabConversationOption | undefined) =>
+        option?.selection.execution.id === "cascade" && cascade !== null
+          ? cascadeChosenProviders(cascade)
+          : {};
       // The first entry Runtime can start; the first entry when it can start none.
-      const selected = options.find(canStartLabConversation) ?? options[0];
+      const selected =
+        options.find((option) => canStartLabConversation(option, chosen(option))) ?? options[0];
+      const language = languageFor(selected, state.selectedLanguage, chosen(selected));
 
       setState({
         conversationOptions: options,
         selectedConversationId: selected?.id ?? null,
-        selectedLanguage: languageFor(selected, state.selectedLanguage),
-        // Each panel starts from the settings its execution's entry recommends.
+        selectedLanguage: language,
         realtime: panelValues(modelSettings(options, "realtime"), createRealtimeRunSettings),
         geminiLive: panelValues(modelSettings(options, "gemini-live"), createGeminiLiveRunSettings),
-        cascade: panelValues(cascadePartSettings(options), createCascadeRunSettings),
+        cascade: cascade === null ? null : applyCascadeLanguage(cascade, language),
         conversationError:
           options.length === 0 ? "No supported conversation selections are available." : null,
       });
@@ -725,9 +750,16 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
   }
 
   function selectLanguage(value: string): void {
-    const choice = labLanguageOptions(selectedOption()).find((option) => option.value === value);
+    const choice = labLanguageOptions(selectedOption(), chosenProviders()).find(
+      (option) => option.value === value,
+    );
 
-    if (choice !== undefined) setState({ selectedLanguage: choice.value });
+    if (choice !== undefined)
+      setState({
+        selectedLanguage: choice.value,
+        // Cascade's voice follows the language.
+        cascade: state.cascade === null ? null : applyCascadeLanguage(state.cascade, choice.value),
+      });
   }
 
   function changeRealtimeSettings(change: RealtimeSettingsChange): void {
@@ -740,20 +772,38 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       setState({ geminiLive: applyGeminiLiveSettingsChange(state.geminiLive, change) });
   }
 
+  /**
+   * Applies an edit of Cascade's panel. A provider chosen may support other languages: the
+   * language stays while they support it, and the voice follows the language.
+   */
   function changeCascadeSettings(change: CascadeSettingsChange): void {
-    if (state.cascade !== null)
-      setState({ cascade: applyCascadeSettingsChange(state.cascade, change) });
+    if (state.cascade === null) return;
+    const cascade = applyCascadeSettingsChange(state.cascade, change, state.selectedLanguage);
+    const language = languageFor(
+      selectedOption(),
+      state.selectedLanguage,
+      cascadeChosenProviders(cascade),
+    );
+
+    setState({ selectedLanguage: language, cascade: applyCascadeLanguage(cascade, language) });
   }
 
   function selectedOption(): LabConversationOption | undefined {
     return state.conversationOptions.find((option) => option.id === state.selectedConversationId);
   }
 
-  /** Whether an entry is selected and Runtime reports it can start. */
+  /** The providers the page chose for the selected entry's parts: Cascade's panel's. */
+  function chosenProviders(option = selectedOption()): LabChosenProviders {
+    return option?.selection.execution.id === "cascade" && state.cascade !== null
+      ? cascadeChosenProviders(state.cascade)
+      : {};
+  }
+
+  /** Whether an entry is selected and Runtime reports it can start on the chosen providers. */
   function selectedCanStart(): boolean {
     const option = selectedOption();
 
-    return option !== undefined && canStartLabConversation(option);
+    return option !== undefined && canStartLabConversation(option, chosenProviders(option));
   }
 
   /** The selected Conversation's editor; the provider-led one until an entry is selected. */
@@ -828,12 +878,13 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
 
         if (values === null) return unreadable(option.name);
         const wsClient = dependencies.labWsMediaClient ?? null;
-        // One group per part, as Runtime's catalog composes them.
-        const executionSettings = { ...values.settings };
+        // One group per part, its chosen provider's, as Runtime's catalog composes them.
+        const executionSettings = cascadeExecutionSettings(values);
 
         return {
           panel: cascadeExecutionPanel({
             values,
+            language: state.selectedLanguage,
             disabled: areRunSettingsDisabled(),
             onChange: changeCascadeSettings,
           }),
@@ -909,9 +960,12 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     const option = state.conversationOptions.find((entry) => entry.id === id);
 
     if (option === undefined) return;
+    const language = languageFor(option, state.selectedLanguage, chosenProviders(option));
+
     setState({
       selectedConversationId: id,
-      selectedLanguage: languageFor(option, state.selectedLanguage),
+      selectedLanguage: language,
+      cascade: state.cascade === null ? null : applyCascadeLanguage(state.cascade, language),
     });
   }
 

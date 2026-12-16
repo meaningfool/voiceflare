@@ -3,8 +3,8 @@ import type { ProviderDeclaration } from "../../../../worker/shared/contracts/co
 
 /**
  * What Lab's execution panels read of a provider's settings in Runtime's catalog: for each
- * setting, the values its JSON Schema allows, as choices, or the bounds of its number, and the
- * settings the provider recommends to start from. Each panel names its settings, labels and steps
+ * setting, the values its JSON Schema allows, as choices, text or numbers, or the bounds of its
+ * number, and the settings the provider recommends to start from. Each panel names its settings, labels and steps
  * itself (`executionPanels.tsx`); the catalog decides what each may be.
  */
 
@@ -34,6 +34,8 @@ export type LabSettingBounds = Readonly<{ minimum: number; maximum: number }>;
 export type LabProviderSettings = Readonly<{
   /** The values a setting allows that are text, such as a voice's names; none for no setting. */
   choices(setting: string): readonly string[];
+  /** The values a setting allows that are numbers, such as Gradium's delays; none for no setting. */
+  numberChoices(setting: string): readonly number[];
   /** The bounds of a setting's number, or of its alternative that is a number; null without. */
   bounds(setting: string): LabSettingBounds | null;
   /** The settings the provider recommends, as Runtime's catalog gives them. */
@@ -55,6 +57,10 @@ export function readProviderSettings(provider: ProviderDeclaration): LabProvider
         choices: (setting) =>
           alternatives(setting).flatMap((schema) =>
             (schema.enum ?? []).filter((value) => typeof value === "string"),
+          ),
+        numberChoices: (setting) =>
+          alternatives(setting).flatMap((schema) =>
+            (schema.enum ?? []).filter((value) => typeof value === "number"),
           ),
         bounds: (setting) => {
           const bounded = alternatives(setting).find(

@@ -1,6 +1,7 @@
 import {
   describeMissingCredentials,
   labMissingParts,
+  type LabChosenProviders,
   type LabConversationOption,
 } from "./data/conversationCatalog";
 import { CheckCircle2Icon, CircleAlertIcon, LoaderCircleIcon } from "lucide-react";
@@ -53,6 +54,8 @@ type LiveInterviewSurfaceProps = {
   selectedConversationId: string | null;
   conversationError: string | null;
   onConversationChange: (id: string) => void;
+  /** The providers the page chose for the selected combination's parts, such as Cascade's. */
+  chosenProviders: LabChosenProviders;
   canStartInterview: boolean;
   isLiveSessionActive: boolean;
   isRunSettingsDisabled: boolean;
@@ -91,6 +94,7 @@ export function LiveInterviewSurface({
   selectedConversationId,
   conversationError,
   onConversationChange,
+  chosenProviders,
   canStartInterview,
   isLiveSessionActive,
   isRunSettingsDisabled,
@@ -153,9 +157,10 @@ export function LiveInterviewSurface({
   const shouldShowEndButton = isLiveSessionActive && runtimeStatus.phase !== "ending";
 
   // The parts of the selected combination Runtime cannot serve, each with the keys that would
-  // let it, any one of which serves the part.
+  // let it, any one of which serves the part: the chosen provider's, when the page chose one.
   const selectedOption = conversationOptions.find((option) => option.id === selectedConversationId);
-  const missingParts = selectedOption === undefined ? [] : labMissingParts(selectedOption);
+  const missingParts =
+    selectedOption === undefined ? [] : labMissingParts(selectedOption, chosenProviders);
 
   // The closing says whether it speaks a farewell, which the voice suite checks.
   const conversationState =
