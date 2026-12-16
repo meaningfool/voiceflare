@@ -2516,6 +2516,51 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
     expect(kinds.size).toBeGreaterThan(0);
     expect(names.filter((name) => kinds.has(name))).toEqual([]);
   });
+
+  it("Invariant 8 · Realtime · speech leaked over the agent's reply while interruption is not allowed is recorded once as ignored, by the pass of its turn's end, naming its commit and step; its words and a turn that counted record none", async () => {
+    const runId = "host-speech-ignored";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    openai.reply(openai.latest(), "<question>");
+    openai.turn("item-1", "<answer>");
+    // OpenAI's turn detection starts the reply on its own (automatic replies), which speaks.
+    openai.send({ type: "response.created", response: { id: "auto-1", metadata: null } });
+    openai.speak("auto-1", "<reply so far>");
+    await openai.settle();
+    openai.turn("item-2", "<leaked words>");
+    await openai.settle();
+
+    const records = await diagnosticRecords(runId);
+
+    /** The event of the last pass recorded before a record: the pass that recorded it. */
+    const passOf = (index: number) =>
+      records
+        .slice(0, index)
+        .flatMap(({ type, payloadJson }) =>
+          type === "run.pass" ? [passSchema.pipe(read)(JSON.parse(payloadJson)).event] : [],
+        )
+        .at(-1);
+
+    expect(
+      records.flatMap(({ type, payloadJson }, index) =>
+        type === "run.participant_speech_ignored"
+          ? [
+              {
+                pass: passOf(index),
+                payload: hostDiagnostics["run.participant_speech_ignored"].pipe(read)(
+                  JSON.parse(payloadJson),
+                ),
+              },
+            ]
+          : [],
+      ),
+    ).toEqual([
+      {
+        pass: "participant_turn_ended",
+        payload: { commitId: "item-2", step: "conversation" },
+      },
+    ]);
+  });
 });
 
 /** Lab's diagnostics context for a Run, as Lab's Start names it (`worker/lab/routes/labRuntime.ts`). */
