@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Schema } from "effect";
 import {
   isKnownGap,
-  scenariosOf,
+  scenarios,
   type ExecutionId,
   type Scenario,
   type ScenarioId,
@@ -75,8 +75,8 @@ function formatExecution(
     return `| ${scenario.title} | ${statusLabels[result.status]} (${minutes} min) | ${cell(result.finding)} |`;
   };
 
-  const checked = scenariosOf(execution).filter((scenario) => !isKnownGap(scenario));
-  const gaps = scenariosOf(execution).filter(isKnownGap);
+  const checked = scenarios.filter((scenario) => !isKnownGap(scenario));
+  const gaps = scenarios.filter(isKnownGap);
   const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
   return [
@@ -97,11 +97,16 @@ function formatExecution(
   ].join("\n");
 }
 
-/** Key-shaped text: OpenAI's API keys and ephemeral client secrets, and Google's API keys. */
+/**
+ * Key-shaped text: OpenAI's API keys and ephemeral client secrets, Google's API keys, Soniox's API
+ * keys and Cerebras's.
+ */
 const keyShapes = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bek_[A-Za-z0-9_-]{16,}/g,
   /\bAIza[A-Za-z0-9_-]{20,}/g,
+  /\bsnx_[A-Za-z0-9._-]{16,}/g,
+  /\bcsk-[A-Za-z0-9]{16,}/g,
 ];
 
 /** `text` with every secret in `secrets`, and anything shaped like a key, replaced. */

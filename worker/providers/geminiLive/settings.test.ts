@@ -22,7 +22,7 @@ describe("Gemini Live's execution settings", () => {
     });
   });
 
-  it("recommends the voice Kore, low sensitivity and 2 s of silence, so a 1.5 s hesitation ends no turn", () => {
+  it("recommends the voice Kore, low sensitivity and 2 s of silence", () => {
     expect(geminiLiveRecommendedSettings).toEqual({
       model: "gemini-4-live",
       voice: "Kore",

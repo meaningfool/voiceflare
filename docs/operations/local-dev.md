@@ -19,10 +19,12 @@ to approve.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 
-Real interviews need a provider's key: OpenAI's, `OPENAI_API_KEY`, for Realtime, and Google AI
+Real interviews need a provider's key: OpenAI's, `OPENAI_API_KEY`, for Realtime, Google AI
 Studio's, `GEMINI_API_KEY`, for Gemini Live, on its paid tier, since the free tier may use the input
-it receives. These are the provider keys Runtime reads: it reads the keys its declared executions
-name, which `runtimeSecretNames` in `stack/environment.ts` lists.
+it receives, and both Soniox's, `SONIOX_API_KEY`, and Cerebras's, `CEREBRAS_API_KEY`, for Cascade,
+whose speech input and output run on Soniox and whose language model runs on Cerebras. These are
+the provider keys Runtime reads: it reads the keys its declared executions name, which
+`runtimeSecretNames` in `stack/environment.ts` lists.
 
 `pnpm dev` first asks for each key it has not saved yet. Type or paste it, or press Enter to skip
 it; input is hidden. It is saved in `.dev.vars`, which git ignores; never commit it. A skipped key
@@ -32,10 +34,9 @@ environment.
 `pnpm keys` changes the saved keys; `pnpm keys OPENAI_API_KEY` changes that one. Press Enter to
 keep a key as it is, or type `-` to remove it. Restart `pnpm dev` to use the change.
 
-Cascade, the execution that also read `SONIOX_API_KEY`, `GRADIUM_API_KEY` and `CEREBRAS_API_KEY`,
-is retired. Those keys stay in `.dev.vars` as they are, untouched on disk: neither `pnpm dev` nor
-`pnpm keys` asks for, binds or removes them. Delete their lines yourself if you no longer want
-them.
+A key Runtime does not read, such as `GRADIUM_API_KEY`, which an earlier Cascade read, stays in
+`.dev.vars` as it is, untouched on disk: neither `pnpm dev` nor `pnpm keys` asks for, binds or
+removes it. Delete its line yourself if you no longer want it.
 
 The live voice suite is the one exception: `pnpm test:voice` takes the keys of the executions it
 runs from the environment first, and from `.dev.vars` otherwise.
@@ -62,10 +63,11 @@ A Realtime interview sends audio directly between your browser and OpenAI over W
 outbound UDP. A cloud session without it, such as a Claude Code cloud container, cannot make a
 Realtime call, neither in the Lab nor in the live voice suite; run the suite through the
 [Voice workflow](verification.md#the-voice-workflow) instead, which such a session starts itself
-through GitHub's REST API. A Gemini Live interview carries its audio over a WebSocket through
-Runtime, which needs no UDP, so such a session can make one, and can run the live voice suite on
-`gemini-live` with `GEMINI_API_KEY` in its environment: it is still paid, and runs only with the
-maintainer's approval. The keyless checks run there as anywhere else.
+through GitHub's REST API. A Gemini Live or Cascade interview carries its audio over a WebSocket
+through Runtime, which paces the agent's audio to the page at real time and needs no UDP, so such a
+session can make one, and can run the live voice suite on `gemini-live` with `GEMINI_API_KEY`, or on
+`cascade` with `SONIOX_API_KEY` and `CEREBRAS_API_KEY`, in its environment: it is still paid, and
+runs only with the maintainer's approval. The keyless checks run there as anywhere else.
 
 ## Local state and resetting `.alchemy/`
 

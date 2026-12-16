@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatReport, readResults, redactFiles, type ScenarioResult } from "./report.ts";
 
-// The Voice workflow uploads the suite's evidence and posts its report on a public pull request:
-// neither may carry OpenAI's or Google's key, and the report must show every scenario of each selected
-// execution, run or not.
+// A run's evidence is uploaded and its report posted on a public pull request: neither may carry
+// a provider's key, OpenAI's, Google's, Soniox's or Cerebras's, and the report must show every
+// scenario of each selected execution, run or not.
 
 const folders: string[] = [];
 
@@ -27,6 +27,10 @@ describe("the evidence of a run", () => {
       join(folder, "report.md"),
       "client secret ek_0123456789abcdefghijkl and Google key AIzaSyA0123456789abcdefghijklmnop in a finding",
     );
+    await writeFile(
+      join(folder, "cascade.log"),
+      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op and Cerebras key csk-0123456789abcdefghij0123 refused",
+    );
     await writeFile(join(nested, "capture.webm"), key);
 
     await redactFiles(folder, [key]);
@@ -36,6 +40,9 @@ describe("the evidence of a run", () => {
     );
     expect(await readFile(join(folder, "report.md"), "utf8")).toBe(
       "client secret [redacted] and Google key [redacted] in a finding",
+    );
+    expect(await readFile(join(folder, "cascade.log"), "utf8")).toBe(
+      "Soniox key [redacted] and Cerebras key [redacted] refused",
     );
     expect(await readFile(join(nested, "capture.webm"), "utf8")).toBe(key);
   });

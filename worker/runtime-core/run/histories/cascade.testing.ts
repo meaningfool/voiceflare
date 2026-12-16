@@ -1,0 +1,675 @@
+/**
+ * Test support: Cascade's world for the property-based oracle (`runner.testing.ts`). Its histories
+ * feed what the Cascade driver delivers, through the fake Cascade driver (`../cascade.testing.ts`),
+ * and its own invariants judge what only Cascade has: interruption enforced by its own input gate
+ * (Invariant 8), the gate opening only a cushion after the agent's output played, a cut output
+ * filed with the words its speech's timestamps say played, the conversation the model reads
+ * agreeing with the Record, no tool offered before the participant has said anything, a finish
+ * call from a reply offered it closing the Run, and an output heard as played only once the page's
+ * playhead says it played.
+ *
+ * The world delivers what Cascade's providers could: a reply's events only for a reply asked for,
+ * a tool call only from a reply whose request offered tools, speech only for an output whose text
+ * is known, the participant's speech only while a
+ * recognition stream is open and the page's audio reaches it, and nothing once a provider's
+ * operation is lost or the Runtime restarted. As a leak the Runtime must still handle, a closed
+ * recognition stream can report speech late, over the agent. Every message type the driver
+ * delivers is in a coverage table the compiler holds to `CascadeRaw`, and the histories must feed
+ * it.
+ *
+ * Every design runs with interruption not allowed, and one also with it allowed. The expected
+ * values come from what the fake says: when each output's audio started and ended on the
+ * playhead, its words, and whether an output was in flight when the participant spoke.
+ *
+ * Piece: run (test support)
+ * Implements: none
+ */
+import { Arbitrary, Schema } from "effect";
+import type { DesignInput } from "../../catalog.ts";
+import type { Design } from "../../designs/api/design.ts";
+import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
+import { providerLedDesign } from "../../designs/providerLed/design.ts";
+import type { CascadeCommand, CascadeRaw } from "../../executions/cascade/messages.ts";
+import type { Interruption } from "../../executions/contract/interruption.ts";
+import type { Phase } from "../../lifecycle/phases.ts";
+import {
+  fakeCascade,
+  onCascade,
+  type CascadeSimulation,
+  type FakeOutput,
+} from "../cascade.testing.ts";
+import { nextDueAt } from "../clock.ts";
+import type { SimulatedPass } from "../simulation.testing.ts";
+import {
+  agentEntry,
+  defaultClosingCapMs,
+  firstFailure,
+  histories,
+  lifecycle,
+  participantEntries,
+  participantEntry,
+  passName,
+  pick,
+  record,
+  shortened,
+  type Action,
+  type ClosingPlan,
+  type Coverage,
+  type Invariant,
+  type Pairing,
+  type Weighted,
+  type World,
+} from "./runner.testing.ts";
+
+type ToolName = "finish" | "unknown_tool";
+
+/** What a history does on Cascade besides the lifecycle's actions. */
+type CascadeAction =
+  /** The page attached. */
+  | Readonly<{ kind: "connect" }>
+  /** The driver answers every command sent since it last did. */
+  | Readonly<{ kind: "provider" }>
+  /** The model answers the oldest reply asked for, with words or none. */
+  | Readonly<{ kind: "model"; words: boolean }>
+  /**
+   * The model answers a reply with words and a tool call. Only a reply asked for once the
+   * participant said something offers tools, so when the reply the model owes offered none, the
+   * participant answers first (`reachTools`).
+   */
+  | Readonly<{ kind: "call"; tool: ToolName }>
+  /** The oldest output whose text is known and whose speech has not started starts it. */
+  | Readonly<{ kind: "play"; timestamps: boolean }>
+  /** The oldest output whose speech started and has not completed completes it. */
+  | Readonly<{ kind: "complete" }>
+  /** The participant starts speaking; with `leak`, a closed recognition stream reports it late. */
+  | Readonly<{ kind: "speech"; leak: boolean }>
+  /** The recognition stream takes the participant's turn as ended, with its words or none. */
+  | Readonly<{ kind: "turn_end"; words: boolean }>
+  /** A provider's operation is lost. */
+  | Readonly<{ kind: "failure" }>
+  /**
+   * The clock moves on by `ms`, firing what falls due: part of an output plays, so that speech or
+   * a Stop can cut it between two words.
+   */
+  | Readonly<{ kind: "wait"; ms: number }>;
+
+const tools: readonly ToolName[] = ["finish", "unknown_tool"];
+
+/** A reply's words: enough for a cut to fall between two of them. */
+const replyWords = "One two three four five six";
+
+/** How often each action is generated on Cascade, lifecycle's included, out of the total. */
+const weighted: readonly Weighted<Action<CascadeAction>>[] = [
+  [16, () => ({ kind: "provider" })],
+  [3, () => ({ kind: "connect" })],
+  [3, lifecycle.audioReady],
+  [8, (arg) => ({ kind: "model", words: arg !== 5 })],
+  [10, (arg) => ({ kind: "play", timestamps: arg !== 5 })],
+  [8, () => ({ kind: "complete" })],
+  [9, (arg) => ({ kind: "speech", leak: arg % 3 === 0 })],
+  [8, (arg) => ({ kind: "turn_end", words: arg !== 5 })],
+  [5, (arg) => ({ kind: "call", tool: pick(tools, arg) })],
+  [12, lifecycle.advance],
+  [6, (arg) => ({ kind: "wait", ms: (arg + 1) * 170 })],
+  [3, lifecycle.presence],
+  [1, lifecycle.stop],
+  [1, () => ({ kind: "failure" })],
+  [1, lifecycle.restart],
+  [2, lifecycle.delivery],
+];
+
+/** Cascade's providers answer no differently from one history to the next. */
+type CascadeAnswers = Readonly<{ steady: true }>;
+
+export const cascadeHistories = histories<CascadeAction, CascadeAnswers>({
+  actions: weighted,
+  answers: Arbitrary.map(
+    Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0 }))),
+    () => ({ steady: true as const }),
+  ),
+  describeAnswers: () => "Cascade's providers answer the same way in every history",
+});
+
+/**
+ * One entry per message type the Cascade driver delivers: a type added to `CascadeRaw` fails to
+ * compile until the histories feed it or its entry says why they do not (`histories.typecheck.ts`).
+ */
+export type CascadeCoverage = { readonly [Type in CascadeRaw["type"]]: Coverage };
+
+export const cascadeCoverage: CascadeCoverage = {
+  "session.ready": { fedBy: "`connect`, and every opening but none" },
+  "provider.lost": { fedBy: "`failure`, and a history that ends with one" },
+  "input.started": { fedBy: "`speech`" },
+  "input.ended": { fedBy: "`turn_end`" },
+  "input.finalized": { fedBy: "the driver's answer to settling the last answer, in Ending" },
+  "reply.started": { fedBy: "`model`, `call`, and winding down" },
+  "reply.text": { fedBy: "`model` with words, `call`, and winding down" },
+  "reply.tool_call": { fedBy: "`call` on a reply whose request offered tools" },
+  "reply.completed": { fedBy: "`model`, `call`, and winding down" },
+  "speech.audio": { fedBy: "`play`, and winding down" },
+  "speech.words": { fedBy: "`play` with timestamps, and winding down" },
+  "speech.ended": { fedBy: "`complete`, and winding down" },
+  usage: { fedBy: "a recognition stream closing: `deafen`, a fresh `listen`, the release" },
+  "ending.answered": { fedBy: "the driver's answer to every other Ending operation" },
+};
+
+/** Speech the fake reported, as the world saw it then. */
+type SpeechSeen = Readonly<{
+  /** The commit the Runtime gives it: the next `input-<n>`. */
+  commitId: string;
+  phase: Phase;
+  at: number;
+  /** An output was in flight, as the fake says: asked for, and neither cut nor played to its end. */
+  over: boolean;
+  /** The outputs in flight whose audio had started playing. */
+  playing: readonly string[];
+  /** Whether the Runtime cut an output as the speech started. */
+  stopped: boolean;
+}>;
+
+/** A tool call the model made, and the phase it found and left. */
+type CallSeen = Readonly<{
+  outputId: string;
+  tool: ToolName;
+  phase: Phase;
+  after: Phase;
+  /** The request of the reply that made it offered that tool. */
+  offered: boolean;
+  /** The Runtime had not cut the reply that made it. */
+  uncut: boolean;
+}>;
+
+export type CascadeObserved = Readonly<{
+  speech: readonly SpeechSeen[];
+  calls: readonly CallSeen[];
+  setting: Interruption;
+  /** Every output, as the fake says it went. */
+  outputs: readonly FakeOutput[];
+  /** The passes, as the trace's are, with the commands each sent. */
+  passes: readonly SimulatedPass<CascadeCommand>[];
+}>;
+
+/** The shortest cushion after an output played before the gate may open: 150 ms, as planned. */
+const shortestCushionMs = 150;
+
+/** The longest cushion after an output played before the gate opens: 200 ms, as planned. */
+const longestCushionMs = 200;
+
+function cascadeWorld<State, Input, Timer>(
+  design: Design<State, Input, Timer>,
+  input: DesignInput,
+  interruption: Interruption,
+): World<CascadeCommand, CascadeAction, CascadeObserved> {
+  const simulated = onCascade(design, input, interruption);
+  const fed = new Set<string>();
+
+  const sim: CascadeSimulation = {
+    ...simulated,
+    raw(...messages) {
+      for (const message of messages) fed.add(message.type);
+      simulated.raw(...messages);
+    },
+  };
+
+  const cascade = fakeCascade(sim);
+  const speech: SpeechSeen[] = [];
+  const calls: CallSeen[] = [];
+  let commits = 0;
+  const phase = () => sim.run().stored.lifecycle.phase;
+
+  /** Whether the Runtime cut the output among its first `sent` commands. */
+  const cut = (outputId: string, sent = sim.commands().length) =>
+    sim
+      .commands()
+      .slice(0, sent)
+      .some((command) => command.op === "cancel_output" && command.outputId === outputId);
+
+  /**
+   * The participant starts speaking, if the fake reports it, and the world keeps what it saw as
+   * they did. Returns whether they were heard.
+   */
+  const startSpeaking = (leak: boolean): boolean => {
+    const pending = cascade.pending();
+    const at = phase();
+    const now = sim.now();
+    const sent = sim.commands().length;
+
+    if (!cascade.speakUp("<words>", leak)) return false;
+    commits += 1;
+    speech.push({
+      commitId: `input-${String(commits)}`,
+      phase: at,
+      at: now,
+      over: pending.length > 0,
+      playing: pending
+        .filter((output) => output.startsAt !== null && output.startsAt <= now)
+        .map((output) => output.outputId),
+      stopped: sim
+        .commands()
+        .slice(sent)
+        .some((command) => command.op === "cancel_output"),
+    });
+
+    return true;
+  };
+
+  /**
+   * Brings the model to a reply whose request offered tools, as only an answer of the
+   * participant's does. When the reply the model owes offered none, or it owes none, the model
+   * answers that reply with words and its speech plays to its end, the clock moving on past the
+   * gate's cushion, and the participant then answers, heard by any recognition stream open, their
+   * turn ending with words.
+   */
+  const reachTools = (): void => {
+    cascade.answer();
+    const owed = cascade.outputs().find((output) => output.kind === "reply" && !output.replied);
+
+    if ((owed?.request?.tools.length ?? 0) > 0) return;
+
+    if (owed !== undefined) {
+      cascade.reply(replyWords);
+      cascade.answer();
+      cascade.speak(owed.outputId);
+      cascade.answer();
+    }
+
+    const quietAt = Math.max(
+      sim.now(),
+      ...cascade
+        .pending()
+        .flatMap((output) => (output.endsAt === null ? [] : [output.endsAt + longestCushionMs])),
+    );
+
+    if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
+    cascade.answer();
+
+    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn("<answer>");
+    cascade.answer();
+  };
+
+  const act = (action: CascadeAction): void => {
+    switch (action.kind) {
+      case "connect":
+        return cascade.ready();
+      case "provider":
+        return cascade.answer();
+      case "model":
+        cascade.reply(action.words ? replyWords : "");
+
+        return;
+      case "call": {
+        reachTools();
+        const before = phase();
+        const sent = sim.commands().length;
+        const outputId = cascade.reply(replyWords, action.tool);
+        const output = cascade.outputs().find((candidate) => candidate.outputId === outputId);
+
+        if (outputId !== null && output?.called === action.tool)
+          calls.push({
+            outputId,
+            tool: action.tool,
+            phase: before,
+            after: phase(),
+            offered: output.request?.tools.some(({ name }) => name === action.tool) === true,
+            uncut: !cut(outputId, sent),
+          });
+
+        return;
+      }
+
+      case "play": {
+        const next = cascade
+          .outputs()
+          .find((output) => output.replied && output.startsAt === null && !output.cancelled);
+
+        if (next !== undefined) cascade.play(next.outputId, action.timestamps);
+
+        return;
+      }
+
+      case "complete": {
+        const next = cascade
+          .outputs()
+          .find((output) => output.replied && !output.spoken && !output.cancelled);
+
+        if (next !== undefined) cascade.complete(next.outputId);
+
+        return;
+      }
+
+      case "speech":
+        startSpeaking(action.leak);
+
+        return;
+
+      case "turn_end":
+        return cascade.endTurn(action.words ? "<answer>" : "");
+      case "failure":
+        return cascade.lose();
+      case "wait":
+        return sim.advance(action.ms);
+    }
+  };
+
+  return {
+    host: sim,
+    nextDue: () => nextDueAt(sim.run().memory.clock, sim.run().stored.lifecycle.timers),
+    phase,
+    opening: {
+      connected: [{ kind: "provider" }, { kind: "connect" }],
+      live: [
+        { kind: "provider" },
+        { kind: "connect" },
+        lifecycle.audioReady(),
+        { kind: "provider" },
+      ],
+    },
+    act,
+    fail: () => cascade.lose(),
+    carryOn() {
+      cascade.answer();
+
+      while (cascade.reply("Winding down now.") !== null) cascade.answer();
+
+      for (const output of cascade.outputs()) cascade.speak(output.outputId);
+      cascade.answer();
+    },
+    restart(downtimeMs) {
+      cascade.restarted();
+      sim.restart(downtimeMs);
+    },
+    speaks: (command) => command.op === "respond" || command.op === "say",
+    stops: (command) => command.op === "cancel_output",
+    // Cascade's providers never cut an output on their own.
+    providerCuts: () => [],
+    fed: () => [...fed],
+    observed: () => ({
+      speech,
+      calls,
+      setting: interruption,
+      outputs: cascade.outputs(),
+      passes: sim.passes(),
+    }),
+  };
+}
+
+/** The words of an output heard by `at`: each word whose middle played, all without timestamps. */
+function heardBy(output: FakeOutput, at: number): string {
+  if (output.startsAt === null || output.startsAt > at) return "";
+
+  if (!output.timestamps) return output.text ?? "";
+
+  return output.words
+    .filter(({ startMs, endMs }) => (startMs + endMs) / 2 <= at - (output.startsAt ?? at))
+    .map(({ text }) => text)
+    .join(" ");
+}
+
+/** Each command the Run sent, with the index of the pass that sent it and when. */
+function commandsOf(observed: CascadeObserved) {
+  return observed.passes.flatMap((pass, index) =>
+    pass.commands.map((command) => ({ command, index, at: pass.at })),
+  );
+}
+
+/** The invariants of Cascade alone, by name. */
+export const cascadeInvariants = {
+  /**
+   * Invariant 8 · allowed, speech over the agent while live counts and cuts every output playing
+   * at once, filed cut; not allowed, the Runtime cuts nothing for speech, and speech over an output
+   * in flight is filed ignored and never heard by the Design.
+   */
+  interruption_enforcement: {
+    check: (trace) => {
+      const { speech, setting } = trace.observed;
+      const final = trace.final;
+      const overAgent = speech.filter(({ phase, over }) => phase === "live" && over);
+
+      if (setting === "allowed") {
+        const ignored = participantEntries(final).find((entry) => entry.ignored);
+
+        if (ignored !== undefined)
+          return `interruption is allowed, yet ${ignored.commitId} was filed ignored`;
+
+        return firstFailure(overAgent, ({ commitId, playing, stopped }) =>
+          firstFailure(playing, (outputId) => {
+            const allowed = `interruption is allowed, yet ${commitId}, spoken over ${outputId} while live,`;
+
+            if (!stopped) return `${allowed} had the Runtime cut nothing`;
+
+            return agentEntry(final, outputId)?.cut === true
+              ? null
+              : `${allowed} left it uncut in the Record`;
+          }),
+        );
+      }
+
+      const cutForSpeech = firstFailure(trace.passes, (passRecord, index) =>
+        passRecord.pass.report.event === "participant_started_speaking" && passRecord.stopped
+          ? `${passName(passRecord, index)}: interruption is not allowed, yet the Runtime cut the agent when speech started`
+          : null,
+      );
+
+      if (cutForSpeech !== null) return cutForSpeech;
+
+      return firstFailure(overAgent, ({ commitId }) => {
+        const leaked = `${commitId}, spoken over the agent while live with interruption not allowed`;
+
+        if (participantEntry(final, commitId)?.ignored === false)
+          return `${leaked}, was filed as a participant turn`;
+
+        const heardBy = trace.passes.findIndex(
+          ({ before, pass }) =>
+            pass.report.stages.includes("S2") &&
+            JSON.stringify(participantEntry(before, commitId)) !==
+              JSON.stringify(participantEntry(pass.stored, commitId)) &&
+            participantEntry(pass.stored, commitId)?.ignored === false,
+        );
+
+        const heard = trace.passes[heardBy];
+
+        return heard === undefined
+          ? null
+          : `${passName(heard, heardBy)}: the Design heard ${leaked}`;
+      });
+    },
+  },
+
+  /**
+   * Invariant 8 · not allowed, a recognition stream opens while live only once every output asked
+   * for before it was cut, or played to its end at least the cushion (150 ms) before, as the fake's
+   * playhead says (`GateOpen`).
+   */
+  gate_opens_after_playback: {
+    check: (trace) => {
+      if (trace.observed.setting === "allowed") return null;
+      const outputs = trace.observed.outputs;
+      const asked: string[] = [];
+      const cutIds = new Set<string>();
+
+      return firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
+        if (command.op === "respond" || command.op === "say") asked.push(command.outputId);
+
+        if (command.op === "cancel_output") cutIds.add(command.outputId);
+
+        if (command.op !== "listen") return null;
+        const passRecord = trace.passes[index];
+
+        if (passRecord === undefined || passRecord.pass.stored.lifecycle.phase !== "live")
+          return null;
+
+        return firstFailure(asked, (outputId) => {
+          if (cutIds.has(outputId)) return null;
+          const output = outputs.find((candidate) => candidate.outputId === outputId);
+          const endsAt = output?.endsAt ?? null;
+
+          if (output?.spoken === true && (endsAt === null || endsAt + shortestCushionMs <= at))
+            return null;
+
+          return `${passName(passRecord, index)}: a recognition stream opened while ${outputId} ${
+            output?.spoken === true ? `played until ${String(endsAt)} ms` : "was still in flight"
+          }`;
+        });
+      });
+    },
+  },
+
+  /**
+   * Invariant 8 · a cut output is filed with the words heard by its cut: each word whose middle had
+   * played by the playhead, by its speech's timestamps, or its whole text when its speech gave none,
+   * and nothing when its audio had not started.
+   */
+  cut_keeps_words_heard: {
+    check: (trace) => {
+      const { outputs } = trace.observed;
+      const commands = commandsOf(trace.observed);
+
+      return firstFailure(trace.final.record.transcript, (entry) => {
+        if (entry.role !== "agent" || !entry.cut) return null;
+        const output = outputs.find((candidate) => candidate.outputId === entry.outputId);
+        const cutAt = commands.find(
+          ({ command }) => command.op === "cancel_output" && command.outputId === entry.outputId,
+        )?.at;
+
+        if (output === undefined || cutAt === undefined) return null;
+        const expected = heardBy(output, cutAt);
+
+        return entry.text === expected
+          ? null
+          : `${entry.outputId}, cut at ${String(cutAt)} ms, was filed with "${entry.text}" rather than "${expected}"`;
+      });
+    },
+  },
+
+  /**
+   * The conversation each reply asks the model with agrees with the Record: the agent's words in
+   * it are the words the Record filed for its outputs, played or cut, in order, and the
+   * participant's are its counted turns' words, in order.
+   */
+  history_agrees_with_record: {
+    check: (trace) => {
+      const filed = trace.final.record.transcript;
+      const agent = filed.flatMap((entry) =>
+        entry.role === "agent" && entry.text.trim() !== "" ? [entry.text] : [],
+      );
+      const participant = filed.flatMap((entry) =>
+        entry.role === "participant" && !entry.ignored && entry.text.trim() !== ""
+          ? [entry.text]
+          : [],
+      );
+
+      return firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
+        if (command.op !== "respond") return null;
+        const history = command.request.history;
+        const said = (role: "agent" | "participant") =>
+          history.filter((turn) => turn.role === role).map(({ text }) => text);
+
+        const agrees = (asked: readonly string[], kept: readonly string[]) =>
+          asked.every((text, position) => kept[position] === text);
+
+        return agrees(said("agent"), agent) && agrees(said("participant"), participant)
+          ? null
+          : `pass ${String(index)} at ${String(at)} ms: ${command.outputId} asked the model with a conversation the Record does not hold`;
+      });
+    },
+  },
+
+  /**
+   * A reply asked for before the participant said anything offers the model no tool, so the model
+   * cannot end the call before it starts (#114, which Cascade had too): the conversation its
+   * request carries holds no words of the participant's, which `history_agrees_with_record` holds
+   * to the Record.
+   */
+  opening_offers_no_tools: {
+    check: (trace) =>
+      firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
+        if (command.op !== "respond") return null;
+        const { history, tools: offered } = command.request;
+
+        return offered.length > 0 && history.every((turn) => turn.role !== "participant")
+          ? `pass ${String(index)} at ${String(at)} ms: ${command.outputId} offered ${offered
+              .map(({ name }) => name)
+              .join(", ")} before the participant said anything`
+          : null;
+      }),
+  },
+
+  /**
+   * A `finish` call while live closes the Run when the reply that made it was offered it and the
+   * Runtime had not cut it.
+   */
+  offered_finish_closes: {
+    check: (trace) =>
+      firstFailure(trace.observed.calls, ({ outputId, tool, phase, after, offered, uncut }) =>
+        tool === "finish" && phase === "live" && offered && uncut && after === "live"
+          ? `${outputId}'s finish call, which its request offered, left the Run live`
+          : null,
+      ),
+  },
+
+  /**
+   * The Lifecycle counts the final output played only once the page's playhead says its audio
+   * ended: an output's `PlaybackEnd` timer is the only signal that it played.
+   */
+  played_at_playhead_end: {
+    check: (trace) => {
+      const ends = new Map(
+        trace.observed.outputs.flatMap((output) =>
+          output.endsAt === null || output.cancelled ? [] : [[output.outputId, output.endsAt]],
+        ),
+      );
+
+      return firstFailure(trace.passes, (passRecord, index) => {
+        const { before, pass } = passRecord;
+        const final = pass.stored.lifecycle.finalOutput;
+        const earlier = before.lifecycle.finalOutput;
+
+        if (final?.played !== true || earlier?.played === true || final.outputId === null)
+          return null;
+        const endsAt = ends.get(final.outputId);
+
+        return endsAt === undefined || pass.at >= endsAt
+          ? null
+          : `${passName(passRecord, index)}: ${final.outputId} counted played before its audio ended at ${String(endsAt)} ms`;
+      });
+    },
+  },
+} satisfies Readonly<Record<string, Invariant<CascadeObserved>>>;
+
+type CascadePairing = Pairing<CascadeAction, CascadeAnswers, CascadeObserved>;
+
+function pairingOf<State, Input, Timer>(
+  name: string,
+  design: Design<State, Input, Timer>,
+  input: DesignInput,
+  closing: ClosingPlan,
+  interruption: Interruption = "not_allowed",
+): CascadePairing {
+  return {
+    execution: "Cascade",
+    design: name,
+    run: (history) => record(cascadeWorld(design, input, interruption), history, closing),
+  };
+}
+
+/**
+ * Every design the catalog runs on Cascade: provider-led without a farewell and with one, each
+ * with interruption not allowed, and with a farewell, interruption allowed.
+ */
+export const cascadePairings: readonly CascadePairing[] = [
+  pairingOf("Provider-led without farewell", providerLedDesign, shortened(withoutFarewell), {
+    capMs: defaultClosingCapMs,
+    farewell: false,
+  }),
+  pairingOf("Provider-led with farewell", providerLedDesign, shortened(withFarewell, 8_000), {
+    capMs: 8_000,
+    farewell: true,
+  }),
+  pairingOf(
+    "Provider-led with farewell, interruption allowed",
+    providerLedDesign,
+    shortened(withFarewell, 8_000),
+    { capMs: 8_000, farewell: true },
+    "allowed",
+  ),
+];

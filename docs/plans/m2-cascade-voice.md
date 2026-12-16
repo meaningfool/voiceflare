@@ -209,7 +209,7 @@ manual paid spot-check for Gradium + OpenAI Responses.
     plumbing and no `cascade-stand-in` target in `pnpm test:voice`)
   - MODIFIED Run paid live voice suite: produces **Verification run** · observes **Local dev and
     test stage** (registers `cascade` in `#97`'s shared `execution` switcher alongside `realtime`,
-    `gemini-live`, and `all`, adds `cascade` to `hesitation-not-allowed`, wires `SONIOX_API_KEY`,
+    `gemini-live`, and `all`, wires `SONIOX_API_KEY`,
     `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY` into `stack/environment.ts` but not `voice.yml`,
     which stays Realtime-only, adds report redaction for their keys, and supports dynamic override
     keys for Gradium + OpenAI spot-checks; Cascade's paid runs happen in the session itself)
@@ -407,6 +407,52 @@ building it:
 
 ### Slice 2 (`#109`): 1x `Media Session` pacing and vertical Cascade voice with Soniox and Cerebras
 
+Built in [#109](https://github.com/meaningfool/voiceflare/issues/109). Decisions taken while
+building it:
+
+- `Media Session` cuts the agent's audio into 20 ms frames (960 bytes at 24 kHz) and sends each
+  when its place on the playhead is less than 60 ms away; control messages wait in the same queue,
+  so they keep their order among the frames, and `output.ended` leaves after the output's last
+  frame. A cut removes the output's queued frames and sends `output.cancelled` or `output.failed`
+  only when the page was sent `output.started`; a graceful close flushes the queue, any other
+  drops it. Its port gains `after(delayMs, tick)`, which each host part runs on Effect's clock.
+- The execution contract gains two driver events, which only make a pass run Carry out at that
+  moment (one row of the route table): `output_audio_complete`, an output's speech arrived whole,
+  ahead of its playback, and `input_gate_opened`, the `GateOpen` timer fired. `GateOpen` names
+  its output and fires 180 ms after its `PlaybackEnd`; only `not_allowed` sets it.
+- Cascade files an output at its `PlaybackEnd`: `output_ended` with its whole text once it played
+  uncut, then `output_played`. A cut keeps the words whose middle the page played, from Soniox's
+  timestamps and the output's start on the playhead, all of its text without timestamps, and none
+  when no audio reached the page; the same text goes into the model's history.
+- Each Soniox text-to-speech stream is a connection of its own, with one stream id
+  (`cascade-output`), configured with its first text. Under `allowed`, Carry out asks for a fresh
+  recognition stream (`listen`) at each turn's end.
+- Lab's voice picker offers the recommended voice first, under "Recommended", then the others
+  grouped by initial; `LabSelectField` takes labelled groups.
+- Ending sends settling the last answer and the release in one pass. Cascade holds the release
+  while Soniox's finalization is awaited, as Realtime holds its hang-up, bounded by a `last_answer`
+  `Wait` of 5 s whose expiry fails the settlement, timed out; releasing at once closed the stream
+  before `<fin>` and lost the answer.
+- Soniox speech-to-text is recommended at `stt-rt-v6` (Soniox removes v5 on 2027-02-01) with the
+  turn detection Soniox's docs suggest for speakers who pause mid-sentence, as an interview's
+  participant does: sensitivity -0.3, latency adjustment 0, up to 3000 ms.
+- The maintainer removed `hesitation-not-allowed` from the live voice suite on 2026-12-16, on every
+  execution, Gemini Live included: under `provider-led-input/v1` the provider decides when the
+  participant's turn ends, as Realtime's semantic VAD does, and no requirement asks Runtime to hold
+  a turn through a pause. Soniox's endpointing is semantic and ended a complete sentence about
+  0.3 s into a pause at every setting tried. Each execution keeps its provider's turn-detection
+  settings, whose recommended values are starting points; Runtime adds no hold.
+- The opening offers no tools. A live run on `6bc5976` found Cerebras calling `finish` on the
+  opening request, before the participant had spoken, as Gemini Live once did
+  ([#114](https://github.com/meaningfool/voiceflare/issues/114)). A reply whose conversation holds
+  no words of the participant's is now offered no tools, and every later reply the view's, one
+  that takes the place of a cut or dropped opening included. Each output records what its own
+  request offered, and the voice Gate's `noTools` still withholds them all. The opening keeps its
+  empty `user` message: Cerebras's API reference requires `messages` and says nothing of their
+  roles, the pre-M1 adapter recorded that qwen refuses a request with no user message, and the
+  maintainer approved the empty one on 2026-11-05.
+- `#117` was parked on 2026-12-15, so Cascade's host part has no `firstAudioOutput(raw)`.
+
 - **Depends on:** Slice 1 (`#108`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (`provider-led-cascade` catalog
   entry, Start, 1x-paced `ws-media-v1` streaming, Stop with STT flush); `Diagnostics Consumer <->
@@ -414,7 +460,7 @@ building it:
   selection, catalog-driven settings panel, nested settings in `labWsMediaClient.ts`, jitter-tail
   safety in `wsMediaSession.ts`); `Operator / Automated Verification Suites <-> Local Runtime & Lab`
   (`histories/` world, `LOCAL_CASCADE_STAND_IN` with one built-in synthetic turn, `SONIOX_API_KEY`,
-  `CEREBRAS_API_KEY`, `cascade` in `pnpm test:voice` and `hesitation-not-allowed`); Level 2 `Run
+  `CEREBRAS_API_KEY`, `cascade` in `pnpm test:voice`); Level 2 `Run
   Controller` (core `GateOpen` timer), `Media Session` (1x real-time pacing), `Execution (cascade)`,
   `Execution (cascade) <-> Soniox`, and `Execution (cascade) <-> Cerebras`.
 - **Expected behavior:**
@@ -472,8 +518,8 @@ building it:
     keyless `ws-media-v1` call on Gemini Live (exercising 1x pacing), and Cascade's selectable
     catalog-driven panel plus missing-credential state.
   - After maintainer approval, `VOICE_EXECUTION=cascade pnpm test:voice`, run in the session
-    itself (never in GitHub Actions), passes all shared scenarios plus `hesitation-not-allowed` on
-    real Soniox STT, Cerebras LLM, and Soniox TTS.
+    itself (never in GitHub Actions), passes all shared scenarios on real Soniox STT, Cerebras
+    LLM, and Soniox TTS.
 - **Design decisions:**
   - Rebuild `worker/runtime-core/executions/cascade/` and
     `worker/runtime-core/host/executions/cascade.ts` (including `HostGate` for `noTools: true` /
@@ -489,7 +535,7 @@ building it:
   - Keep `LOCAL_CASCADE_STAND_IN` lean with one built-in synthetic turn for `pnpm test:stack` and
     zero `LOCAL_CASCADE_STAND_IN_UTTERANCES` env plumbing or `cascade-stand-in` target in
     `pnpm test:voice`.
-  - Register `cascade` (and include it in `all` and `hesitation-not-allowed`) in
+  - Register `cascade` (and include it in `all`) in
     `tests/voice/scenarios.ts`, generalize `leaked-speech-ignored` and `checks.ts` (`cancel_output`)
     beyond hardcoded `gemini-live`, wire `SONIOX_API_KEY` and `CEREBRAS_API_KEY` into
     `stack/environment.ts`, `pnpm keys`, and `docs/operations/local-dev.md`, and add secret

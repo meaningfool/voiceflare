@@ -92,6 +92,12 @@ const settings = {
 /** A second of 24 kHz PCM16. */
 const second = () => new Uint8Array(48_000);
 
+/**
+ * The 20 ms frames of the media session's 60 ms cushion, which leave as a stretch of audio is
+ * written: those that start playing within it.
+ */
+const cushion = Array.from({ length: 4 }, () => 960);
+
 function driven() {
   let now = 10_000;
   const delivered: GeminiLiveRaw[] = [];
@@ -104,6 +110,8 @@ function driven() {
       deliver: (raw) => delivered.push(raw),
       queue: (raw) => delivered.push(raw),
       now: () => now,
+      // The clock never moves on by itself: only the media session's cushion leaves.
+      after: () => undefined,
       strategy: () => "graceful_agent_completion",
       observeFrame: () => undefined,
       observeTurn: () => undefined,
@@ -203,10 +211,11 @@ describe("Gemini Live's driver", () => {
         outputTokens: null,
       },
     ]);
-    // The page got the output's start and its second frame: the first came before it opened.
+    // The page got the output's start and its second second's first frames: the first came
+    // before it opened.
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.started", outputId: "reply-1" }),
-      48_000,
+      ...cushion,
     ]);
   });
 
@@ -228,7 +237,7 @@ describe("Gemini Live's driver", () => {
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.started", outputId: "turn-1" }),
       JSON.stringify({ type: "output.started", outputId: "closing" }),
-      48_000,
+      ...cushion,
     ]);
   });
 
@@ -243,7 +252,7 @@ describe("Gemini Live's driver", () => {
 
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.started", outputId: "turn-1" }),
-      48_000,
+      ...cushion,
       JSON.stringify({ type: "output.cancelled", outputId: "turn-1" }),
     ]);
   });

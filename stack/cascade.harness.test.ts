@@ -1,0 +1,268 @@
+// A Cascade Run over `ws-media-v1` on the stack's local stage, run by Alchemy's harness as
+// `alchemy dev` runs it, on the stand-in at Soniox's and Cerebras's edge (stack/harness.setup.ts),
+// which hears one built-in turn: Lab starts the Run with Cascade's settings, the page's media
+// WebSocket reaches the Run through Lab, the opening's speech arrives as binary frames paced at
+// real time between its control messages, the input gate opens a cushion after the opening
+// played, the page's audio reaches a fresh recognition stream which hears the turn, the model,
+// offered no tools for its opening, answers the turn and finishes, the farewell plays, the
+// attachment is told how the media ends before it closes, and Lab records the result and the three
+// parts' models. A Stop ends a live Run; settings Cascade does not take are refused before any
+// Run; and a Run whose page never attaches fails at Lab's startup deadline.
+import * as Test from "@alchemy.run/test/Vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { expect } from "vitest";
+import Stack from "../alchemy.run.ts";
+import {
+  attachMedia,
+  cascadeSettings,
+  decodeUrls,
+  goLiveOnCascade,
+  harnessOptions,
+  jsonBody,
+  labRun,
+  postJson,
+  request,
+  runState,
+  startCascadeRun,
+  until,
+  type Heard,
+} from "./harness.ts";
+import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make(harnessOptions("harness-cascade"));
+
+const deployed = beforeAll(deploy(Stack), { timeout: 180_000 });
+
+afterAll(destroy(Stack), { timeout: 60_000 });
+
+const urls = Effect.flatMap(deployed, decodeUrls);
+
+/**
+ * The stand-in's marker: its model calls `finish` with any reply offered it, so only its answer to
+ * the one turn it hears can, the opening being offered no tools.
+ */
+const finishMarker = "[stand-in:finish]";
+
+const Reply = Schema.Struct({
+  acceptance: Schema.Literal("accepted"),
+  reply: Schema.Struct({
+    formats: Schema.Struct({
+      input: Schema.Struct({ sampleRateHz: Schema.Finite }),
+      output: Schema.Struct({ sampleRateHz: Schema.Finite }),
+    }),
+  }),
+});
+
+const Refusal = Schema.Struct({ error: Schema.String });
+
+/** Runtime's records of a Run, each payload as JSON text. */
+const Diagnostics = Schema.Struct({
+  records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
+});
+
+/** Runtime's records of the Run, by kind, each payload decoded as JSON. */
+const records = (runtime: string, runId: string) =>
+  Effect.gen(function* () {
+    const read = yield* request(`${runtime}/_runtime/controllers/${runId}/diagnostics`);
+    const { records: all } = yield* jsonBody(Diagnostics)(read.body);
+
+    return yield* Effect.forEach(all, ({ kind, payload }) =>
+      Effect.map(jsonBody(Schema.Json)(payload), (decoded) => ({ kind, payload: decoded })),
+    );
+  }).pipe(Effect.orDie);
+
+/** The control messages' types, in order. */
+const controls = (heard: Heard) =>
+  heard.messages.flatMap(({ data }) =>
+    typeof data === "string" ? [/"type":"([^"]+)"/u.exec(data)?.[1] ?? data] : [],
+  );
+
+/** When each of the first output's audio frames arrived, in ms, from the page's clock. */
+const firstOutputFrames = (heard: Heard) => {
+  const ended = heard.messages.findIndex(
+    ({ data }) => typeof data === "string" && data.includes('"output.ended"'),
+  );
+
+  return heard.messages
+    .slice(0, ended)
+    .filter(({ data }) => typeof data === "number")
+    .map(({ at }) => at);
+};
+
+test(
+  "a Cascade Run on the stand-in goes live over ws-media-v1, paces its speech at real time, hears one turn once its gate opened, finishes with its farewell and leaves its result and models in Lab",
+  Effect.gen(function* () {
+    const { lab, runtime } = yield* urls;
+    const { started, runId } = yield* startCascadeRun(lab, `<agent instructions> ${finishMarker}`);
+
+    expect(started.status).toBe(200);
+    expect((yield* jsonBody(Reply)(started.body)).reply.formats).toEqual({
+      input: { sampleRateHz: 16_000 },
+      output: { sampleRateHz: 24_000 },
+    });
+
+    const heard = yield* attachMedia(lab, runId);
+    yield* postJson(`${lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
+
+    const stored = yield* until(
+      labRun(lab, runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+      "40 seconds",
+    );
+
+    expect(stored?.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "agent_requested_end",
+    });
+    expect((yield* runState(runtime, runId))?.completion?.endReason).toBe("agent_requested_end");
+    // The opening, the answer that calls `finish` and the farewell, each started and ended; then
+    // how the media ends.
+    expect(controls(heard)).toEqual([
+      "output.started",
+      "output.ended",
+      "output.started",
+      "output.ended",
+      "output.started",
+      "output.ended",
+      "media.ending",
+    ]);
+    expect(heard.messages.at(-1)?.data).toBe(
+      JSON.stringify({ type: "media.ending", strategy: "graceful_agent_completion" }),
+    );
+
+    // The opening's second of speech came in 20 ms frames spread over its playing time, though the
+    // stand-in synthesized it at once: the media session paced it at real time.
+    const frames = firstOutputFrames(heard);
+    expect(frames.length).toBe(50);
+    expect((frames.at(-1) ?? 0) - (frames[0] ?? 0)).toBeGreaterThan(600);
+
+    const kept = yield* records(runtime, runId);
+    const opened = kept.find(({ kind }) => kind === "cascade.session_opened")?.payload;
+    expect(opened).toEqual({
+      speechInput: "soniox/stt-rt-v6",
+      languageModel: "cerebras/qwen-3.8-27b",
+      reasoningEffort: "low",
+      speechOutput: "soniox/tts-rt-v2",
+      voice: "Manon",
+      language: "fr",
+    });
+
+    // The input gate opened a cushion after the opening played, with a fresh recognition stream,
+    // which heard the page's audio.
+    const kinds = kept.map(({ kind, payload }) =>
+      kind === "run.pass" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      "event" in payload &&
+      typeof payload.event === "string"
+        ? `pass:${payload.event}`
+        : kind,
+    );
+    const gateOpened = kinds.indexOf("pass:input_gate_opened");
+    expect(gateOpened).toBeGreaterThan(kinds.indexOf("pass:output_played"));
+    expect(kinds.indexOf("cascade.recognition_opened")).toBeGreaterThan(gateOpened);
+    expect(kinds).toContain("pass:participant_turn_ended");
+
+    expect(stored?.executionModel).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2",
+    );
+    expect(stored).not.toHaveProperty("maxOutputTokens");
+  }),
+  60_000,
+);
+
+test(
+  "a live Cascade Run stops when the participant presses End, and Lab records its result",
+  Effect.gen(function* () {
+    const deployedUrls = yield* urls;
+    const run = yield* goLiveOnCascade(deployedUrls);
+
+    expect(run.phase).toBe("live");
+
+    const stopped = yield* postJson(`${deployedUrls.lab}/_api/runtime/runs/${run.runId}/complete`, {
+      endReason: "participant_stopped",
+    });
+
+    const stored = yield* until(
+      labRun(deployedUrls.lab, run.runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+    );
+
+    expect(stopped.status).toBe(202);
+    expect(stored?.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "participant_stopped",
+    });
+    expect(controls(run.heard).at(-1)).toBe("media.ending");
+  }),
+  60_000,
+);
+
+test(
+  "a Cascade Start with settings Cascade does not take, or without each of them, or in a language it does not support, is refused before any Run, with Runtime's code",
+  Effect.gen(function* () {
+    const { lab } = yield* urls;
+    const { languageModel: _languageModel, ...withoutModel } = cascadeSettings;
+
+    for (const [choices, error] of [
+      [
+        {
+          executionSettings: {
+            ...cascadeSettings,
+            languageModel: { ...cascadeSettings.languageModel, reasoningEffort: "xhigh" },
+          },
+        },
+        "invalid_execution_settings",
+      ],
+      [
+        {
+          executionSettings: {
+            ...cascadeSettings,
+            speechOutput: { ...cascadeSettings.speechOutput, voice: "Kore" },
+          },
+        },
+        "invalid_execution_settings",
+      ],
+      [{ executionSettings: withoutModel }, "invalid_execution_settings"],
+      [{}, "invalid_execution_settings"],
+      [{ executionSettings: cascadeSettings, language: "de" }, "unsupported_language:de"],
+      [{ executionSettings: cascadeSettings, language: "english" }, "invalid_language"],
+    ] as const) {
+      const { started } = yield* startCascadeRun(lab, "<agent instructions>", {
+        language: "en",
+        ...choices,
+      });
+
+      expect(started.status).toBe(400);
+      expect(yield* jsonBody(Refusal)(started.body)).toEqual({ error });
+    }
+  }),
+  30_000,
+);
+
+test(
+  "a Cascade Run whose page never attaches fails at Lab's startup deadline, whose required stop ends it in Runtime",
+  Effect.gen(function* () {
+    const { lab, runtime } = yield* urls;
+    const { started, runId } = yield* startCascadeRun(lab);
+
+    expect(started.status).toBe(200);
+    expect((yield* runState(runtime, runId))?.phase).toBe("starting");
+
+    const ended = yield* until(
+      runState(runtime, runId),
+      (state) => state?.completion !== undefined,
+      harnessStartupBudgetMs + 10_000,
+    );
+
+    const stored = yield* until(
+      labRun(lab, runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+    );
+
+    expect(ended?.completion?.endReason).toBe("runtime_failed");
+    expect(stored?.terminalResult).toEqual({ outcome: "failed_to_start" });
+  }),
+  30_000,
+);

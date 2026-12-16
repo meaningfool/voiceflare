@@ -15,7 +15,8 @@
   "files": [
     "providers/openaiRealtime/testing/standInDriver.ts",
     "providers/openaiRealtime/testing/testDriver.ts",
-    "providers/geminiLive/testing/standIn.ts"
+    "providers/geminiLive/testing/standIn.ts",
+    "providers/cascade/testing/standIn.ts"
   ],
   "include": [
     "runtime-core/**/*.ts",

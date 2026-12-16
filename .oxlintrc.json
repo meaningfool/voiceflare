@@ -921,7 +921,8 @@
                   "**/*.typecheck.ts",
                   "**/testing/**",
                   "!./providers/openaiRealtime/testing/standInDriver.ts",
-                  "!./providers/geminiLive/testing/standIn.ts"
+                  "!./providers/geminiLive/testing/standIn.ts",
+                  "!./providers/cascade/testing/standIn.ts"
                 ],
                 "message": "A module imports no test code."
               },

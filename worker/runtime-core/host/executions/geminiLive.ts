@@ -10,7 +10,7 @@
  * - The Start's execution settings name every setting: the model, `gemini-4-live`, the one Gemini
  *   Live has, the voice and the voice activity detection's end-of-speech sensitivity and silence
  *   (`providers/geminiLive/settings.ts`); the catalog recommends the voice `Kore`, low sensitivity
- *   and 2 s of silence, so a hesitation does not end a turn. Settings Gemini Live does not take,
+ *   and 2 s of silence, a patient starting point. Settings Gemini Live does not take,
  *   or a Start that leaves one out, are refused before any socket opens, as is a language it does
  *   not support. Its thinking stays pinned, `MINIMAL`, with `finish` as `BLOCKING`, and Gemini's
  *   language comes from the Start's, whatever its case (`en` as `en-US`, `fr` as `fr-FR`).
@@ -267,7 +267,12 @@ function geminiLiveHost(
   const { store, credentials, background } = services;
   const geminiKey = () => credentials.credential(geminiKeyName);
   const runSync = Effect.runSyncWith(services.runtime);
+  const runFork = Effect.runForkWith(services.runtime);
   const clockNow = () => runSync(Effect.clockWith((clock) => clock.currentTimeMillis));
+  // The media session's pacing: each tick on the host's clock, in a fiber of its own.
+  const after = (delayMs: number, tick: () => void) => {
+    runFork(Effect.andThen(Effect.sleep(delayMs), Effect.sync(tick)));
+  };
 
   return (context) => {
     let sessionId: string | null = null;
@@ -280,6 +285,7 @@ function geminiLiveHost(
         deliver: (raw) => runSync(context.deliver(raw)),
         queue: (raw) => context.queue(raw),
         now: clockNow,
+        after,
         strategy: () =>
           context.lifecycle()?.finalOutput?.played === true
             ? "graceful_agent_completion"

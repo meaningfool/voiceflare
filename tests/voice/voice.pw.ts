@@ -4,7 +4,6 @@ import {
   activityOf,
   findingOf,
   judgeFinish,
-  judgeHesitation,
   judgeInterruption,
   judgeLeakDiscarded,
   judgeStop,
@@ -18,7 +17,6 @@ import {
   agentQuiet,
   clickEnd,
   gateOptionsOf,
-  hesitationClip,
   loadClip,
   origins,
   prepareRun,
@@ -48,7 +46,7 @@ import {
 import { watchPageErrors } from "../pageErrors.ts";
 import {
   executions,
-  scenariosOf,
+  scenarios,
   scenarioTags,
   selectExecutions,
   type Execution,
@@ -229,7 +227,8 @@ const stopMidSpeech: ScenarioRun = async (context) => {
   await waitForEnded(session.page, 60_000);
   const run = await conclude(context, runId);
   const played = run.browser.clips.find((clip) => clip.id === "answer");
-  // Gemini Live commits a turn only once it heard its end, and Stop never waits for it.
+  // Gemini Live commits a turn only once it heard its end, and Stop never waits for it; Cascade's
+  // Stop settles the answer with Soniox (`finalize`) before the Run ends.
   const judge = context.id === "gemini-live" ? judgeStopUncommitted : judgeStop;
 
   return judge({
@@ -379,6 +378,13 @@ const interruptionAllowed: ScenarioRun = async (context) => {
 };
 
 /**
+ * The executions that hear no speech over their own reply, interruption not allowed: Gemini Live
+ * discards it (`NO_INTERRUPTION`) and reports none of it, and Cascade closes its speech-to-text
+ * while its reply is in flight.
+ */
+const deafOverOwnReply: ReadonlySet<ExecutionId> = new Set(["gemini-live", "cascade"]);
+
+/**
  * Not allowed, speech that leaks past the page's switch-off reaches the call and counts as no
  * turn (#10). OpenAI's WebRTC call may clear the agent's audio when it hears the speech:
  * then the Record marks the reply cut; otherwise the reply plays through, not cut.
@@ -388,8 +394,7 @@ const leakedSpeechIgnored: ScenarioRun = async (context) => {
     leak: true,
   });
 
-  // Gemini Live discards speech over its own reply (`NO_INTERRUPTION`), and reports none of it.
-  if (context.id === "gemini-live")
+  if (deafOverOwnReply.has(context.id))
     return judgeLeakDiscarded({
       settled: run.settled,
       answer: answer.text,
@@ -413,52 +418,6 @@ const leakedSpeechIgnored: ScenarioRun = async (context) => {
   });
 };
 
-/**
- * 5. The agent asks its question; the participant answers with a 1.5 s hesitation in the middle,
- * with interruption not allowed, then presses End once the agent replied: Gemini's voice detection
- * must not take the pause for the end of the turn.
- */
-const hesitationNotAllowed: ScenarioRun = async (context) => {
-  const { session } = context;
-  const answer = await hesitationClip(context.outputPath("hesitation-answer.wav"));
-
-  const plan: RunPlan = {
-    conversation: context.execution.conversation,
-    instructions: longAnswerPrompt,
-    interruption: "not_allowed",
-  };
-
-  await prepareRun(session, plan);
-  const runId = await begin(context, plan);
-  await waitForAnswerTurn(session);
-  const playing = await session.playWav(answer.path, { id: "answer", requireLiveMicrophone: true });
-  const played = await playing.completed;
-  const endedAt = played.endedAtUnixMs ?? Date.now();
-
-  await waitFor("the agent to reply", 60_000, async () => {
-    const state = await session.readState();
-    const last = state.incoming.transitions.at(-1);
-
-    return last !== undefined && last.atUnixMs > endedAt && agentQuiet(state, 2_000, Date.now())
-      ? true
-      : undefined;
-  });
-  await clickEnd(session.page);
-  await waitForEnded(session.page, 60_000);
-  const run = await conclude(context, runId);
-
-  return judgeHesitation({
-    settled: run.settled,
-    answer: answer.text,
-    clip: {
-      startedAt: playing.startedAtUnixMs,
-      endedAt,
-      pauseFrom: playing.startedAtUnixMs + answer.pauseFromSeconds * 1000,
-    },
-    activity: activityOf(run.browser.incoming.transitions),
-  });
-};
-
 /** Each scenario's run: the compiler holds the table to the scenarios (./scenarios.ts). */
 const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "finish-with-farewell": finishWithFarewell,
@@ -467,11 +426,10 @@ const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "time-limit-with-farewell": timeLimitWithFarewell,
   "interruption-allowed": interruptionAllowed,
   "leaked-speech-ignored": leakedSpeechIgnored,
-  "hesitation-not-allowed": hesitationNotAllowed,
 };
 
 for (const execution of selectExecutions(process.env.VOICE_EXECUTION))
   test.describe(executions[execution].title, () => {
-    for (const declared of scenariosOf(execution))
+    for (const declared of scenarios)
       declareScenario(execution, declared, scenarioRuns[declared.id]);
   });

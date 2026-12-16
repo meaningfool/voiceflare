@@ -8,7 +8,9 @@
  *   for the whole live phase, in both interruption modes. A disabled track keeps sending silence.
  * - Playback: each output's 24 kHz PCM16 LE frames, between its `output.started` and its
  *   `output.ended` or `output.cancelled`, queued back to back into an `<audio>` element. A
- *   cancelled output stops at once, and its later frames are dropped.
+ *   cancelled output stops at once, and its later frames are dropped. An output that ended plays
+ *   its last frames out when the next one starts, its jitter tail included, and the next plays
+ *   after it: a reply followed at once by the farewell is never cut short.
  * - Under `not_allowed` the microphone's track is off from each `output.started` until that output
  *   has drained from the page's playback: defence in depth only, since Runtime assumes speech
  *   leaks past it.
@@ -193,6 +195,8 @@ export class WsMediaSession {
   private socket: MediaSocket | null = null;
   private setup: Promise<void> | null = null;
   private output: Output | null = null;
+  /** Ended outputs a later one followed while their last frames still play here. */
+  private readonly draining = new Set<Output>();
   private readyTransport: ((signal: AbortSignal) => Promise<boolean>) | null = null;
   private readinessStarted = false;
   private readinessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -408,12 +412,20 @@ export class WsMediaSession {
   }
 
   private startOutput(outputId: string): void {
-    if (this.output !== null) this.cancelOutput(this.output.outputId);
+    const previous = this.output;
     const now = this.audio?.now() ?? 0;
+    let startsAt = now + jitterSeconds;
+
+    // An ended output plays out what it has; one that never ended is cut short.
+    if (previous?.ended === true) {
+      this.draining.add(previous);
+      startsAt = Math.max(startsAt, previous.endsAt);
+    } else if (previous !== null) this.cancelOutput(previous.outputId);
+
     this.output = {
       outputId,
       scheduled: [],
-      endsAt: now + jitterSeconds,
+      endsAt: startsAt,
       ended: false,
       timer: null,
     };
@@ -452,6 +464,15 @@ export class WsMediaSession {
 
     if (output.timer !== null) clearTimeout(output.timer);
     output.timer = setTimeout(() => {
+      if (this.draining.delete(output)) {
+        this.sendControl(outputPlayedText(output.outputId));
+
+        if (this.output === null && this.ending === "graceful_agent_completion")
+          this.notifySettled();
+
+        return;
+      }
+
       if (this.output !== output) return;
       this.output = null;
       this.sendControl(outputPlayedText(output.outputId));
@@ -460,6 +481,15 @@ export class WsMediaSession {
   }
 
   private cancelOutput(outputId: string): void {
+    const drained = [...this.draining].find((output) => output.outputId === outputId);
+
+    if (drained !== undefined) {
+      this.silence(drained);
+      this.draining.delete(drained);
+
+      return;
+    }
+
     const output = this.output;
 
     if (output?.outputId !== outputId) return;
@@ -483,7 +513,7 @@ export class WsMediaSession {
   }
 
   private notifySettled(): void {
-    if (this.output !== null) return;
+    if (this.output !== null || this.draining.size > 0) return;
     this.options.onPlaybackSettled?.();
   }
 
@@ -517,6 +547,9 @@ export class WsMediaSession {
   stopPlayback(): void {
     if (this.output !== null) this.silence(this.output);
     this.output = null;
+
+    for (const output of this.draining) this.silence(output);
+    this.draining.clear();
 
     if (this.playing) {
       this.playing = false;

@@ -402,6 +402,8 @@ function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
     case "delivery_outcome":
     case "ending_operation_outcome":
     case "execution_connected":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "output_cut":
     case "output_played":
     case "output_text_final":
@@ -486,6 +488,8 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "restart":
       return event;
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "output_ended":
     case "output_started":
     case "output_text_final":
@@ -702,6 +706,8 @@ function recordFactOf(
     case "connection_lost":
     case "delivery_outcome":
     case "execution_connected":
+    case "input_gate_opened":
+    case "output_audio_complete":
     // Filed as a cut, with the text it had then (recordStage).
     case "output_cut":
     case "output_played":

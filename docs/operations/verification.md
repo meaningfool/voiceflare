@@ -80,7 +80,7 @@ stops at the first failure:
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
-   on stand-ins for OpenAI Realtime and Gemini Live, and checks Lab-to-Runtime health, the prompt
+   on stand-ins for OpenAI Realtime, Gemini Live and Cascade, and checks Lab-to-Runtime health, the prompt
    library, a Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused
    Start recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required
    stop, with Runtime's result, `failed_to_start`, stored in Lab, a restart's recovery as
@@ -92,7 +92,16 @@ stops at the first failure:
    (`FR` as `fr-FR`), and Lab's record of the model, `gemini-4-live`, with no output cap; and
    Runtime refusing, before any Run, a Gemini Live conversation that would outlast one Gemini
    session, settings Gemini Live does not take or a Start that leaves one out, a language it does
-   not support and one that is no language tag. Every Start names all of its execution's settings
+   not support and one that is no language tag; and a Cascade Run over `ws-media-v1`: Lab starts
+   it with Cascade's settings, one group per part, the opening's speech reaches the page as 20 ms
+   binary frames paced at real time between its control messages, the input gate opens a cushion
+   after the opening played (`GateOpen`), the page's audio reaches a fresh recognition stream that
+   hears the turn, the model answers it and calls `finish`, the farewell plays, `media.ending`
+   comes before the attachment closes, and Lab records the three parts' models,
+   `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; a Stop ending
+   a live Cascade Run; Runtime refusing settings Cascade does not take before any Run; a Cascade
+   Run whose page never attaches failing at Lab's startup deadline; and a restart's recovery of a
+   live Cascade Run as `runtime_failed`. Every Start names all of its execution's settings
    and its language, as Runtime requires. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
    reads as no Run, and any other answer, or a body that does not decode, fails the test.
@@ -114,6 +123,18 @@ stops at the first failure:
    calling `finish` once Runtime has given it that tool, after the opening. It hears no other
    participant. The harness and the Lab smoke test select it, through the build
    constant `LOCAL_GEMINI_LIVE_STAND_IN`; `pnpm dev` and the live voice suite never do.
+
+   The Cascade stand-in sits at Soniox's and Cerebras's edge alone
+   (`worker/providers/cascade/testing/standIn.ts`): recognition hears one built-in turn, once per
+   Run, after 400 ms of the page's audio, and answers a finalization at once; the model opens with
+   a greeting and answers each turn, calling `finish` with any reply whose request offers it when
+   the instructions hold `[stand-in:finish]`, so it would end the Run on its opening if Runtime
+   offered the opening any tools; speech says each word as 200 ms of a quiet tone,
+   faster than real time as Soniox sends it, with each word's timestamps. Only the harness selects
+   it, through the build constant `LOCAL_CASCADE_STAND_IN`; `pnpm dev`, the Lab smoke test and the
+   live voice suite never do. Cascade's adapters themselves are checked against Soniox's and
+   Cerebras's wires on workerd (`worker/providers/cascade/providerAdapters.*.platform.test.ts`), with
+   a fake providers Worker in their place.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
@@ -142,7 +163,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     also import the provider connections, the media session (`worker/media/`, never its test
     code) and Runtime's delivery code;
   - `host/` keeps generic hosting at its top level, and each execution's part of the host in
-    `host/executions/`, such as Realtime's `realtime.ts` and Gemini Live's `geminiLive.ts`, under
+    `host/executions/`, such as Realtime's `realtime.ts`, Gemini Live's `geminiLive.ts` and
+    Cascade's `cascade.ts`, under
     the same rules, in an override of
     its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
     way;
@@ -152,8 +174,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
 - no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
-  build-gated stand-ins, Realtime's and Gemini Live's, which `worker/runtimeLocalConfiguration.ts`
-  alone imports.
+  build-gated stand-ins, Realtime's, Gemini Live's and Cascade's, which
+  `worker/runtimeLocalConfiguration.ts` alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
   imports pass and which fail, and what the fence refuses in the core and allows outside it;
@@ -244,29 +266,36 @@ staged files. Do not bypass it.
 `pnpm test:lab-smoke` runs the Lab in Chromium with Playwright: the full browser, as the live voice
 suite's testkit runs it, rather than Playwright's headless shell, so that the page loads as in a
 browser, its favicon request included, with its fake microphone granted. It builds the Lab page,
-starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no provider key and
-Gemini Live on its stand-in at Google's edge, and checks that:
+starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no provider key,
+Gemini Live on its stand-in at Google's edge, and Realtime and Cascade on their providers, which the
+missing keys keep from starting, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
 - the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
+  Provider-led · Cascade, as `(missing SONIOX_API_KEY; CEREBRAS_API_KEY)` and still selectable,
   and Provider-led · Gemini Live, which the page selects;
 - Provider-led · Realtime, selected, shows its settings from Runtime's catalog, at the values it
   recommends, every reasoning effort its models take, `none` included, and the languages its
   provider supports, names the key its model lacks, and keeps Start disabled;
+- Provider-led · Cascade, selected, shows its three parts' settings from Runtime's catalog, at the
+  values each recommends: Soniox's speech-to-text model and turn detection, Cerebras's reasoning
+  efforts and Soniox's voices, the recommended voice first and the others grouped by initial; the
+  languages both Soniox parts support; the key each part lacks; and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
 - Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
   and silence duration, from Runtime's catalog, at the values it recommends;
 - a whole Gemini Live call over `ws-media-v1` with a voice, a silence duration and a language the
-  page changed, which the Start carries with every other setting: the Run goes live, the agent's audio plays in the page's
-  playback element, End removes that playback at once, the Run ends, and Lab records it on
+  page changed, which the Start carries with every other setting: the Run goes live, the opening
+  reaches the page as 20 ms frames paced at real time though the stand-in sends it at once, the
+  agent's audio plays in the page's playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;
 - the page reports no error: no uncaught exception, no console error, no response with an error
   status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
   an event stream it closes, is no error.
 
-It starts no Realtime Run: the stack tests run one end to end on the stand-in, and the live voice
-suite on OpenAI. It reaches no provider and no Cloudflare account. Install the browser once with
+It starts no Realtime or Cascade Run: the stack tests run each end to end on its stand-in, and the
+live voice suite on their providers. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 
 ## Checks on GitHub
@@ -289,18 +318,21 @@ plays. **It is paid**: every test is a provider call on the key's account.
 It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution registry
 (`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, the default
 when `VOICE_EXECUTION` is unset or empty; `gemini-live`, Provider-led · Gemini Live on
-`models/gemini-4-live`; or `all`, both. Any other name fails before anything starts. Every shared
-scenario runs on each selected execution, an execution's own scenarios on it alone, and the run
-binds only the provider keys the selected executions name.
+`models/gemini-4-live`; `cascade`, Provider-led · Cascade on Soniox and Cerebras, at the settings
+its catalog entry recommends; or `all`, the three. Any other name fails before anything starts.
+Every scenario runs on each selected execution, and the run binds only the provider keys the
+selected executions name.
 
-`realtime` needs `OPENAI_API_KEY` and `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
-paid tier, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for
+`realtime` needs `OPENAI_API_KEY`, `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
+paid tier, and `cascade` needs `SONIOX_API_KEY` and `CEREBRAS_API_KEY`, each from the environment or
+else from `.dev.vars`; Realtime also needs outbound UDP for
 WebRTC. Only the stack gets the keys; Playwright and the browser run without them.
 
-Where a run happens depends on the execution's transport. An execution over `ws-media-v1`, such as
-`gemini-live`, carries its audio over WebSockets, so it runs in the session itself, a Claude Code
-cloud container included, with its keys in the session's environment:
-`VOICE_EXECUTION=gemini-live pnpm test:voice`, still paid and only with the maintainer's approval.
+Where a run happens depends on the execution's transport. An execution over `ws-media-v1`,
+`gemini-live` and `cascade`, carries its audio over WebSockets, so it runs in the session itself, a
+Claude Code cloud container included, with its keys in the session's environment:
+`VOICE_EXECUTION=gemini-live pnpm test:voice` or `VOICE_EXECUTION=cascade pnpm test:voice`, still
+paid and only with the maintainer's approval.
 It never goes through GitHub Actions. Realtime alone cannot run in a cloud session without outbound
 UDP: it goes through the [Voice workflow](#the-voice-workflow).
 
@@ -328,18 +360,19 @@ cover four behaviors, on each selected execution:
    hearing it, as Realtime WebRTC does even with `interrupt_response` off, the transcript marks the
    agent's reply cut; if it did not, the reply plays through, not cut
    ([#10](https://github.com/meaningfool/voiceflare/issues/10)). On Gemini Live, Gemini's
-   `NO_INTERRUPTION` discards speech over its own reply: Runtime cuts nothing, the reply plays
-   through, not cut, and the answer counts as no turn.
+   `NO_INTERRUPTION` discards speech over its own reply, and Cascade closes its speech-to-text
+   while its reply is in flight: on either, Runtime cuts nothing, the reply plays through, not cut,
+   and the answer counts as no turn.
 
 On Gemini Live, Stop in the middle of a long answer never waits for Gemini to commit the turn: its
 check is the microphone off with the click, no agent audio after it, and a truthful final input,
 the transcript holding no more than was said and naming the words since the last committed turn
-pending. Gemini Live adds one scenario of its own:
+pending. On Cascade, Stop settles the answer with Soniox (`finalize`) during the Run's ending,
+before the release closes the stream, so its check is the same as Realtime's.
 
-5. The participant's answer holds a 1.5 s hesitation, with interruption `not_allowed`: Gemini's
-   voice detection (low end-of-speech sensitivity, 2 s of silence) does not take the pause for the
-   end of the turn, the agent stays silent through the whole answer, and the answer counts as one
-   turn.
+No scenario judges when the provider ends the participant's turn: under `provider-led-input/v1`
+the provider decides it, from its own turn-detection settings, whose recommended values are a
+starting point.
 
 The suite leaves the rest to cheaper layers
 ([#97](https://github.com/meaningfool/voiceflare/issues/97)): closings without a farewell, at the
@@ -390,14 +423,17 @@ after it, and with `pr` its report arrives as a comment on that pull request. It
 - `pr`: a pull request number; the run posts its result, commit, execution, run link and report
   table on that pull request.
 - `execution`: the executions whose scenarios run, passed to the suite as `VOICE_EXECUTION`:
-  `realtime` by default, `gemini-live`, or `all`.
+  `realtime` by default, `gemini-live`, or `all`. The workflow binds no Soniox or Cerebras key,
+  so `all`, which now includes `cascade`, finds Cascade's keys not set: run it on `realtime`.
 - `known_gaps`: also run the known gaps' tests (off by default).
 
 The workflow file is read from the branch the run starts on, while `sha` only picks the commit it
 checks out: start it on a branch whose `voice.yml` offers the `execution` you want.
 
 Only the suite's step sees the keys. The job that posts on the pull request checks nothing out,
-never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. Runs go one at a time. Each keeps its
+never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. The suite's own
+report and evidence also redact Soniox's and Cerebras's keys, by value and by shape
+(`tests/voice/report.ts`). Runs go one at a time. Each keeps its
 evidence as the `voice-evidence` artifact for 14 days.
 
 Run it on `realtime` for a change that can affect a Realtime call, such as Runtime's behavior or

@@ -9,13 +9,14 @@ import {
   withoutFarewell,
 } from "./runtime-core/designs/api/inputSamples.testing.ts";
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
+import { hostedCascadeOn } from "./runtime-core/host/executions/cascade.ts";
 import { hostedGeminiLiveOn } from "./runtime-core/host/executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./runtime-core/host/executions/realtime.ts";
 import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
 import type { RuntimeStartExecution } from "./shared/contracts/runtimeStart.ts";
-import { geminiLiveEntry, realtimeEntry } from "./shared/testing/catalogEntries.ts";
+import { cascadeEntry, geminiLiveEntry, realtimeEntry } from "./shared/testing/catalogEntries.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
@@ -25,7 +26,12 @@ import { geminiLiveEntry, realtimeEntry } from "./shared/testing/catalogEntries.
  */
 
 /** Runtime's credentials in its environment, as the tests set them. */
-type RuntimeCredentials = Readonly<{ OPENAI_API_KEY?: string; GEMINI_API_KEY?: string }>;
+type RuntimeCredentials = Readonly<{
+  OPENAI_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  SONIOX_API_KEY?: string;
+  CEREBRAS_API_KEY?: string;
+}>;
 
 /**
  * One of Runtime's own operations, answered at once: `runSync` throws for an Effect that awaits
@@ -53,7 +59,12 @@ function runtimeWith(env: RuntimeCredentials) {
 }
 
 // Runtime's credentials when it has every one a registered provider declares.
-const allCredentials = { OPENAI_API_KEY: "sk-test", GEMINI_API_KEY: "AIza-test" };
+const allCredentials = {
+  OPENAI_API_KEY: "sk-test",
+  GEMINI_API_KEY: "AIza-test",
+  SONIOX_API_KEY: "soniox-test",
+  CEREBRAS_API_KEY: "csk-test",
+};
 
 /** Runtime's catalog over RPC, which Runtime answers at once, as its own operation lists it. */
 async function discover(env: RuntimeCredentials = allCredentials) {
@@ -69,9 +80,13 @@ async function discover(env: RuntimeCredentials = allCredentials) {
 // Runtime's catalog, written out (`worker/shared/testing/catalogEntries.ts`): each entry's
 // parts, its providers' settings as strict JSON Schemas, the settings they recommend and their
 // languages, and the Start's settings whole. Lab's page tests read the same entries.
-it("discovers the provider-led combinations on Realtime and on Gemini Live without native acquisition", async () => {
+it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade without native acquisition", async () => {
   expect(await discover()).toEqual({
-    selections: [realtimeEntry({ held: true }), geminiLiveEntry({ held: true })],
+    selections: [
+      realtimeEntry({ held: true }),
+      geminiLiveEntry({ held: true }),
+      cascadeEntry({ soniox: true, cerebras: true }),
+    ],
   });
 });
 
@@ -82,11 +97,14 @@ it("discovers the provider-led combinations on Realtime and on Gemini Live witho
 // Whether each combination can start follows Runtime's credentials: each provider needs the
 // credential it declares, a part needs one provider's, and the stand-ins need none. The catalog
 // lists every part whatever Runtime holds, and names each key Runtime holds, never its value.
+const cascadeParts = ["speechInput", "languageModel", "speechOutput"];
+
 it.each([
-  [{}, [["model"], ["model"]]],
-  [{ OPENAI_API_KEY: "" }, [["model"], ["model"]]],
-  [{ GEMINI_API_KEY: "AIza-test" }, [["model"], []]],
-  [allCredentials, [[], []]],
+  [{}, [["model"], ["model"], cascadeParts]],
+  [{ OPENAI_API_KEY: "" }, [["model"], ["model"], cascadeParts]],
+  [{ GEMINI_API_KEY: "AIza-test" }, [["model"], [], cascadeParts]],
+  [{ SONIOX_API_KEY: "soniox-test" }, [["model"], ["model"], ["languageModel"]]],
+  [allCredentials, [[], [], []]],
 ])("reports which combinations can start with credentials %j", async (env, unservedParts) => {
   const catalog = await discover(env);
   const holds = (name: string) =>
@@ -94,6 +112,7 @@ it.each([
   expect(catalog.selections).toEqual([
     realtimeEntry({ held: holds("OPENAI_API_KEY") }),
     geminiLiveEntry({ held: holds("GEMINI_API_KEY") }),
+    cascadeEntry({ soniox: holds("SONIOX_API_KEY"), cerebras: holds("CEREBRAS_API_KEY") }),
   ]);
 
   const unserved = catalog.selections.map(({ parts }) =>
@@ -103,17 +122,22 @@ it.each([
   );
 
   expect(unserved).toEqual(unservedParts);
-  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test/);
+  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test|soniox-test|csk-test/);
 });
 
 it("reports every combination on the stand-ins as able to start without credentials, its parts and settings still listed", () => {
-  const onStandIn = [hostedRealtimeOn({ standIn: true }), hostedGeminiLiveOn({ standIn: true })];
+  const onStandIn = [
+    hostedRealtimeOn({ standIn: true }),
+    hostedGeminiLiveOn({ standIn: true }),
+    hostedCascadeOn({ standIn: true }),
+  ];
 
   const runtime = declareRuntime({ "provider-led": onStandIn });
 
   expect(selectionCatalog(runtime, {}).selections).toEqual([
     realtimeEntry({ held: false, standIns: true }),
     geminiLiveEntry({ held: false, standIns: true }),
+    cascadeEntry({ soniox: false, cerebras: false, standIns: true }),
   ]);
 });
 
@@ -247,9 +271,25 @@ const labGeminiLiveSettings = {
   silenceDurationMs: 1_500,
 };
 
-/** Each execution's settings as an application sends them, those it refuses, and the key it needs. */
+// Cascade takes every part's settings, every one, as Lab sends them.
+const labCascadeSettings = {
+  speechInput: {
+    provider: "soniox",
+    model: "stt-rt-v6",
+    endpointSensitivity: 0.2,
+    maxEndpointDelayMs: 1_500,
+    endpointLatencyAdjustmentLevel: 2,
+  },
+  languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "medium" },
+  speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Manon" },
+};
+
+/** Each execution's settings as an application sends them, those it refuses, and its keys. */
 const executionCases: Readonly<
-  Record<string, Readonly<{ accepted: object; refused: readonly object[]; key: string }>>
+  Record<
+    string,
+    Readonly<{ accepted: object; refused: readonly object[]; keys: readonly string[] }>
+  >
 > = {
   realtime: {
     accepted: labRealtimeSettings,
@@ -259,7 +299,7 @@ const executionCases: Readonly<
       { ...labRealtimeSettings, extra: true },
       labGeminiLiveSettings,
     ],
-    key: "OPENAI_API_KEY",
+    keys: ["OPENAI_API_KEY"],
   },
   "gemini-live": {
     accepted: labGeminiLiveSettings,
@@ -272,7 +312,35 @@ const executionCases: Readonly<
       { ...labGeminiLiveSettings, silenceDurationMs: 6_000 },
       { ...labGeminiLiveSettings, reasoningEffort: "low" },
     ],
-    key: "GEMINI_API_KEY",
+    keys: ["GEMINI_API_KEY"],
+  },
+  cascade: {
+    accepted: labCascadeSettings,
+    refused: [
+      labGeminiLiveSettings,
+      { ...labCascadeSettings, extra: true },
+      {
+        ...labCascadeSettings,
+        speechInput: { ...labCascadeSettings.speechInput, provider: "gradium" },
+      },
+      {
+        ...labCascadeSettings,
+        speechInput: { ...labCascadeSettings.speechInput, maxEndpointDelayMs: 4_000 },
+      },
+      {
+        ...labCascadeSettings,
+        languageModel: { ...labCascadeSettings.languageModel, reasoningEffort: "xhigh" },
+      },
+      {
+        ...labCascadeSettings,
+        speechOutput: { ...labCascadeSettings.speechOutput, voice: "marin" },
+      },
+      {
+        ...labCascadeSettings,
+        speechOutput: { ...labCascadeSettings.speechOutput, speed: 1 },
+      },
+    ],
+    keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY"],
   },
 };
 
@@ -320,7 +388,9 @@ it.each(entries)(
         { selection, agentInput, executionSettings: settings.accepted, language: "en" },
         {},
       ),
-    ).toEqual({ refused: { status: 400, error: `missing_credentials:${settings.key}` } });
+    ).toEqual({
+      refused: { status: 400, error: `missing_credentials:${settings.keys.join(",")}` },
+    });
   },
 );
 
@@ -358,11 +428,17 @@ it.each(entries)(
   "refuses catalog entry $id when Runtime lacks its provider's key, as at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
-    const { key } = caseOf(selection.execution.id);
-    const refusal = { refused: { status: 400, error: `missing_credentials:${key}` } };
+    const { keys } = caseOf(selection.execution.id);
     const body = { selection, agentInput, ...checkOf(selection) };
-    expect(await checkInput(body, { ...allCredentials, [key]: "" })).toEqual(refusal);
-    expect(await checkInput(body, {})).toEqual(refusal);
+
+    for (const key of keys)
+      expect(await checkInput(body, { ...allCredentials, [key]: "" })).toEqual({
+        refused: { status: 400, error: `missing_credentials:${key}` },
+      });
+
+    expect(await checkInput(body, {})).toEqual({
+      refused: { status: 400, error: `missing_credentials:${keys.join(",")}` },
+    });
   },
 );
 

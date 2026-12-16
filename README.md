@@ -17,8 +17,9 @@ This is a first version. The engine's core will be replaced in a later version.
 - Node 24 or later. The local commands run TypeScript files with Node directly.
 - pnpm 10. `package.json` names the version; `corepack enable` provides it.
 - A browser with a microphone, for interviews.
-- A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, or a Google
-  AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live. Without one, the Lab runs, but
+- A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, a Google
+  AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live, or both Soniox's,
+  `SONIOX_API_KEY`, and Cerebras's, `CEREBRAS_API_KEY`, for Cascade. Without them, the Lab runs, but
   it cannot start an interview on that provider.
 
 Every interview calls its provider with your key, at your account's prices. Google AI Studio's free
@@ -34,8 +35,8 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for `OPENAI_API_KEY` and `GEMINI_API_KEY` if it has not saved them yet; press
-Enter to skip one. Then it
+`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY` and `CEREBRAS_API_KEY`
+if it has not saved them yet; press Enter to skip one. Then it
 starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
 and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
 address. Ctrl-C stops it.
@@ -45,7 +46,7 @@ the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has two combinations, one per provider:
+The Lab's "Conversation and execution" list has three combinations, one per execution:
 
 - **Provider-led · Realtime**: the interviewer, OpenAI Realtime's one speech-to-speech model, leads
   the interview from its instructions, with audio going directly between your browser and OpenAI.
@@ -58,13 +59,21 @@ The Lab's "Conversation and execution" list has two combinations, one per provid
   end-of-speech sensitivity and the silence it waits for (low and 2000 ms recommended). A
   conversation and its closing last under 10 minutes together: Runtime refuses a longer one
   before it starts.
+- **Provider-led · Cascade**: three providers in a row, with audio going between your browser and
+  Runtime over the same WebSocket (`ws-media-v1`): Soniox's real-time speech-to-text hears the
+  participant, Cerebras's `qwen-3.8-27b` writes the interviewer's reply, and Soniox's real-time
+  text-to-speech speaks it, with each word's timing, so that a reply cut by the participant keeps
+  only the words they heard. Its settings panel chooses the speech-to-text model and when Soniox
+  takes the participant's turn as ended (its endpoint sensitivity, longest delay and latency
+  adjustment), the model's reasoning effort (`none` recommended) and the voice (Adrian
+  recommended, then the others by initial).
 
 Each panel offers what Runtime's catalog says its execution takes, and starts from the settings it
 recommends; the Language list offers the languages its providers support, English and French for
-both. Every Start names all of the execution's settings and its language: Runtime picks none on its
+each. Every Start names all of the execution's settings and its language: Runtime picks none on its
 own, and refuses a Start that leaves one out.
 
-Either ends the interview by calling its `finish` tool. One form sets the interview up:
+Each ends the interview by calling its `finish` tool. One form sets the interview up:
 
 - the instructions, from the Lab's prompt library;
 - the `finish` tool's description;
@@ -91,15 +100,15 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   the Lab build, the unit tests and the stack tests. It needs no provider key and no Cloudflare
   account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
-  Realtime as missing its key, with its settings still shown and Start disabled, and holds a whole
-  Gemini Live call on a stand-in for Google.
-- `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live or
-  both. It is paid.
+  Realtime and Cascade as missing their keys, with their settings still shown and Start disabled,
+  and holds a whole Gemini Live call on a stand-in for Google.
+- `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live,
+  Cascade or all three. It is paid.
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
-runs only with the maintainer's approval: in the session itself for Gemini Live, which carries its
-audio over WebSockets, and through the Voice workflow, which an agent or the maintainer starts on a
-reviewed commit, only for Realtime, which needs outbound UDP.
+runs only with the maintainer's approval: in the session itself for Gemini Live and Cascade, which
+carry their audio over WebSockets, and through the Voice workflow, which an agent or the maintainer
+starts on a reviewed commit, only for Realtime, which needs outbound UDP.
 [Verification](docs/operations/verification.md) says what each check covers and when the paid
 suite runs.
 

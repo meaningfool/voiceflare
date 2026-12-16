@@ -45,9 +45,11 @@ export const geminiLiveExecutionSettingsSchema = Schema.Struct({
 export type GeminiLiveExecutionSettings = typeof geminiLiveExecutionSettingsSchema.Type;
 
 /**
- * The settings Gemini Live recommends to start from: the voice Kore, and voice activity detection
- * with low end-of-speech sensitivity and 2 s of silence, so that a 1.5 s hesitation does not end a
- * turn, as the live voice suite checks.
+ * The settings Gemini Live recommends to start from: the voice Kore, and a patient voice activity
+ * detection, with low end-of-speech sensitivity, which ends speech less often, and 2 s of silence
+ * before Gemini commits the end of speech, so that a participant may pause to think. Gemini, not
+ * Runtime, decides when the participant's turn ends; a caller tunes these settings to its
+ * participants.
  */
 export const geminiLiveRecommendedSettings: GeminiLiveExecutionSettings = Object.freeze({
   model: geminiLiveModelName,

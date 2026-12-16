@@ -133,6 +133,17 @@ export type DriverEvent =
       text: string;
     }>
   | Readonly<{ source: "driver"; kind: "acknowledgement"; procedureId: string }>
+  /**
+   * All of the output's audio was produced and sent ahead of its playback, while its text is still
+   * held back until it plays uncut: the execution times its playback's end itself
+   * (`PlaybackEnd`). Reported once, never for an output already cut. It reaches only Carry out.
+   */
+  | Readonly<{ source: "driver"; kind: "output_audio_complete"; outputId: string }>
+  /**
+   * The execution's input gate opened again (`GateOpen`): a cushion after the agent's output
+   * played, the participant's audio may reach the provider again. It reaches only Carry out.
+   */
+  | Readonly<{ source: "driver"; kind: "input_gate_opened" }>
   | Readonly<{
       source: "driver";
       kind: "ending_operation_outcome";
@@ -178,6 +189,8 @@ export const driverEventKinds = [
   "output_played",
   "output_cut",
   "acknowledgement",
+  "output_audio_complete",
+  "input_gate_opened",
   "ending_operation_outcome",
   "usage_reported",
   "provider_failure",

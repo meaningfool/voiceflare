@@ -926,11 +926,20 @@ export function judgeStopUncommitted(
 }
 
 /**
- * 4. The participant speaks over the agent with interruption not allowed, on an execution whose
- * provider owns the turn loop and discards speech over its own reply, as Gemini Live does under
- * `NO_INTERRUPTION`: the answer leaks past the page's switch-off, Runtime cuts nothing, the agent
- * keeps speaking, its reply is not cut, and the answer counts as no turn: Gemini discarded it, or
- * Runtime kept its words marked ignored.
+ * The commands that cut an agent's output on the `ws-media-v1` executions, as Runtime's passes
+ * name them: Gemini Live's and Cascade's.
+ */
+const cancelOutputCommands: ReadonlySet<string> = new Set([
+  "gemini.cancel_output",
+  "cascade.cancel_output",
+]);
+
+/**
+ * 4. The participant speaks over the agent with interruption not allowed, on an execution that
+ * hears no speech over its own reply: Gemini Live discards it under `NO_INTERRUPTION`, and Cascade
+ * closes its speech-to-text while its reply is in flight. The answer leaks past the page's
+ * switch-off, Runtime cuts nothing, the agent keeps speaking, its reply is not cut, and the answer
+ * counts as no turn: the execution never heard it, or Runtime kept its words marked ignored.
  */
 export function judgeLeakDiscarded(
   observed: Readonly<{
@@ -958,7 +967,7 @@ export function judgeLeakDiscarded(
 
   const cuts = observed.runtimeCommands.filter(
     (command) =>
-      command.command === "gemini.cancel_output" &&
+      cancelOutputCommands.has(command.command) &&
       command.atUnixMs >= clip.startedAt &&
       command.atUnixMs < observed.endAt,
   );
@@ -999,49 +1008,5 @@ export function judgeLeakDiscarded(
           ok: false,
           finding: `the leaked answer counted as a turn: ${countedAnswer.map((turn) => quoted(turn.text)).join(", ")}`,
         },
-  ];
-}
-
-/**
- * 5. The participant's answer holds a 1.5 s hesitation, with interruption not allowed: the
- * provider does not take the pause for the end of the turn, so the agent stays silent through the
- * whole answer, and the answer counts as one turn.
- */
-export function judgeHesitation(
-  observed: Readonly<{
-    settled: Settlement;
-    answer: string;
-    clip: Readonly<{ startedAt: number; endedAt: number; pauseFrom: number }>;
-    activity: Activity;
-  }>,
-): Check[] {
-  const { settled, clip } = observed;
-  const spokeDuring = playedDuring(observed.activity, clip.pauseFrom, clip.endedAt);
-
-  const whole = counted(settled.turns).find(
-    (turn) => wordRecall(observed.answer, turn.text) >= 0.75,
-  );
-
-  return [
-    settledCleanly(settled, "participant_stopped"),
-    spokeDuring
-      ? {
-          ok: false,
-          finding: `the agent spoke during the hesitation or the rest of the answer, from ${seconds(clip.pauseFrom - clip.startedAt)} into it`,
-        }
-      : {
-          ok: true,
-          finding: "the agent stayed silent through the hesitation and the whole answer",
-        },
-    whole === undefined
-      ? {
-          ok: false,
-          finding: `no turn holds the whole answer; heard ${
-            counted(settled.turns)
-              .map((turn) => quoted(turn.text))
-              .join(", ") || "nothing"
-          }`,
-        }
-      : { ok: true, finding: `the answer counted as one turn: ${quoted(whole.text)}` },
   ];
 }

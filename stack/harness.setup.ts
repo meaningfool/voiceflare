@@ -2,8 +2,8 @@
 // process's environment, and the harness's sidecar inherits it: no Cloudflare credential and no
 // provider key reaches either, so nothing can reach Cloudflare or a paid provider. Telemetry is
 // off, the registry of local Workers is this checkout's own, and Runtime builds with the stand-ins
-// at OpenAI's and Google's edges, which need no key, and Lab and Runtime with a startup budget of
-// seconds rather than 30 s. `pnpm dev` and the live voice suite select neither, and run on the
+// at OpenAI's, Google's and Cascade's providers' edges, which need no key, and Lab and Runtime with
+// a startup budget of seconds rather than 30 s. `pnpm dev` and the live voice suite select neither, and run on the
 // providers' APIs with the full budget; the Lab smoke test selects the Gemini Live stand-in alone.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ if (!existsSync(join(checkout, stackAssets.directory)))
 const environment = localStageEnvironment(process.env, checkout, {
   realtimeStandIn: true,
   geminiLiveStandIn: true,
+  cascadeStandIn: true,
   startupBudgetMs: harnessStartupBudgetMs,
 });
 

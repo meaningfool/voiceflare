@@ -4,6 +4,7 @@
 export const stageVariables = {
   realtimeStandIn: "VOICEFLARE_REALTIME_STAND_IN",
   geminiLiveStandIn: "VOICEFLARE_GEMINI_LIVE_STAND_IN",
+  cascadeStandIn: "VOICEFLARE_CASCADE_STAND_IN",
   gateNoTools: "VOICEFLARE_GATE_NO_TOOLS",
   labPort: "VOICEFLARE_LAB_PORT",
   startupBudgetMs: "VOICEFLARE_STARTUP_BUDGET_MS",

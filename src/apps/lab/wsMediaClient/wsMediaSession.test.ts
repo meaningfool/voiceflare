@@ -169,6 +169,45 @@ describe("the page's ws-media-v1 session", () => {
     expect(microphone.track.enabled).toBe(true);
   });
 
+  it("lets an ended output play out its tail when the next starts, and plays the next after it", async () => {
+    vi.useFakeTimers();
+    const { attachment, audio, microphone } = await live("not_allowed");
+
+    attachment.control({ type: "output.started", outputId: "reply-1" });
+    attachment.audio(1);
+    attachment.control({ type: "output.ended", outputId: "reply-1", chunkCount: 1 });
+    // The page's clock moves on to the reply's last 60 ms, its jitter tail, as the farewell starts.
+    audio.time = 1;
+    attachment.control({ type: "output.started", outputId: "closing" });
+    attachment.audio(1);
+
+    expect(audio.played).toEqual([
+      { at: 0.06, seconds: 1, stopped: false },
+      { at: 1.06, seconds: 1, stopped: false },
+    ]);
+    expect(microphone.track.enabled).toBe(false);
+    // The reply drained, as the page's timer for it says: the farewell still plays.
+    vi.advanceTimersByTime(1_100);
+    expect(attachment.sent).toEqual([
+      JSON.stringify({ type: "output.played", outputId: "reply-1" }),
+    ]);
+    expect(microphone.track.enabled).toBe(false);
+
+    // A Stop still silences both.
+    attachment.control({ type: "output.cancelled", outputId: "closing" });
+    expect(audio.played.map(({ stopped }) => stopped)).toEqual([false, true]);
+  });
+
+  it("cuts an output that never ended when the next starts", async () => {
+    const { attachment, audio } = await live("allowed");
+
+    attachment.control({ type: "output.started", outputId: "reply-1" });
+    attachment.audio(1);
+    attachment.control({ type: "output.started", outputId: "reply-2" });
+
+    expect(audio.played).toEqual([{ at: 0.06, seconds: 1, stopped: true }]);
+  });
+
   it("Stop silences the page at once: its playback leaves the page and its microphone stops", async () => {
     const { session, attachment, audio, microphone } = await live("not_allowed");
 

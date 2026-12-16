@@ -38,8 +38,12 @@ import {
   type LiveInterviewPromptState,
 } from "./conversationEditors";
 import {
+  applyCascadeSettingsChange,
   applyGeminiLiveSettingsChange,
   applyRealtimeSettingsChange,
+  cascadeExecutionPanel,
+  cascadeSettingsReady,
+  createCascadeRunSettings,
   createGeminiLiveRunSettings,
   createRealtimeRunSettings,
   geminiLiveExecutionPanel,
@@ -47,6 +51,9 @@ import {
   realtimeExecutionPanel,
   realtimeSettingsReady,
   unavailableExecutionPanel,
+  type CascadePartSettings,
+  type CascadeRunSettings,
+  type CascadeSettingsChange,
   type GeminiLiveRunSettings,
   type GeminiLiveSettingsChange,
   type LabExecutionPanel,
@@ -87,6 +94,8 @@ type AppState = {
   realtime: RealtimeRunSettings | null;
   /** The Gemini Live panel's values, from Gemini Live's entry once the catalog is read. */
   geminiLive: GeminiLiveRunSettings | null;
+  /** The Cascade panel's values, from its parts' providers in Cascade's entry. */
+  cascade: CascadeRunSettings | null;
   livePrompt: LiveInterviewPromptState;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
@@ -102,7 +111,7 @@ export type InterviewLabDependencies = {
   appRoot: HTMLElement;
   labRunStore: LabRunStore | null;
   labRealtimeClient: LabRealtimeClient | null;
-  /** The client of the executions whose audio travels over `ws-media-v1`, such as Gemini Live. */
+  /** The client of the executions whose audio travels over `ws-media-v1`: Gemini Live, Cascade. */
   labWsMediaClient?: LabWsMediaClient | null;
   liveInterviewPrompts?: readonly LabPromptOption[];
   labPromptStore?: LabPromptStore | null;
@@ -183,10 +192,34 @@ function modelSettings(
   return provider === undefined ? null : readProviderSettings(provider);
 }
 
+/**
+ * The settings of Cascade's three parts, as the first Cascade entry in the catalog declares their
+ * providers; none when it lacks one or Lab cannot read one.
+ */
+function cascadePartSettings(
+  options: readonly LabConversationOption[],
+): CascadePartSettings | null {
+  const entry = options.find(({ selection }) => selection.execution.id === "cascade");
+
+  if (entry === undefined) return null;
+  const read = (part: string) => {
+    const provider = labPartProvider(entry, part);
+
+    return provider === undefined ? null : readProviderSettings(provider);
+  };
+  const speechInput = read("speechInput");
+  const languageModel = read("languageModel");
+  const speechOutput = read("speechOutput");
+
+  return speechInput === null || languageModel === null || speechOutput === null
+    ? null
+    : { speechInput, languageModel, speechOutput };
+}
+
 /** The panel values an execution's catalog entry gives, or none when it cannot be read. */
-function panelValues<Values>(
-  settings: LabProviderSettings | null,
-  create: (settings: LabProviderSettings) => Values | null,
+function panelValues<Settings, Values>(
+  settings: Settings | null,
+  create: (settings: Settings) => Values | null,
 ): Values | null {
   return settings === null ? null : create(settings);
 }
@@ -210,6 +243,7 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedLanguage: preferredLabLanguage,
     realtime: null,
     geminiLive: null,
+    cascade: null,
     livePrompt: createLivePromptState(selectedPrompt),
     conversationOptions: [],
     selectedConversationId: null,
@@ -605,6 +639,7 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
         // Each panel starts from the settings its execution's entry recommends.
         realtime: panelValues(modelSettings(options, "realtime"), createRealtimeRunSettings),
         geminiLive: panelValues(modelSettings(options, "gemini-live"), createGeminiLiveRunSettings),
+        cascade: panelValues(cascadePartSettings(options), createCascadeRunSettings),
         conversationError:
           options.length === 0 ? "No supported conversation selections are available." : null,
       });
@@ -705,6 +740,11 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       setState({ geminiLive: applyGeminiLiveSettingsChange(state.geminiLive, change) });
   }
 
+  function changeCascadeSettings(change: CascadeSettingsChange): void {
+    if (state.cascade !== null)
+      setState({ cascade: applyCascadeSettingsChange(state.cascade, change) });
+  }
+
   function selectedOption(): LabConversationOption | undefined {
     return state.conversationOptions.find((option) => option.id === state.selectedConversationId);
   }
@@ -741,7 +781,7 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
 
   /**
    * The selected entry's execution, by its id: its panel, from its catalog entry, and the client of
-   * its connection profile, Realtime's `realtime-v1` or Gemini Live's `ws-media-v1`. An entry whose
+   * its connection profile, Realtime's `realtime-v1` or Gemini Live's and Cascade's `ws-media-v1`. An entry whose
    * settings Lab cannot read, or none selected, starts nothing.
    */
   function selectedExecution(): LabSelectedExecution {
@@ -772,6 +812,32 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
             onChange: changeGeminiLiveSettings,
           }),
           ready: geminiLiveSettingsReady(values),
+          start:
+            wsClient === null
+              ? null
+              : (request) =>
+                  wsClient.start({
+                    ...request,
+                    runtimeConfig: { ...request.runtimeConfig, executionSettings },
+                  }),
+        };
+      }
+
+      case "cascade": {
+        const values = state.cascade;
+
+        if (values === null) return unreadable(option.name);
+        const wsClient = dependencies.labWsMediaClient ?? null;
+        // One group per part, as Runtime's catalog composes them.
+        const executionSettings = { ...values.settings };
+
+        return {
+          panel: cascadeExecutionPanel({
+            values,
+            disabled: areRunSettingsDisabled(),
+            onChange: changeCascadeSettings,
+          }),
+          ready: cascadeSettingsReady(values),
           start:
             wsClient === null
               ? null

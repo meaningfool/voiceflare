@@ -70,6 +70,8 @@ export function translate(
         ? [state, []]
         : [state, [{ source: "driver", kind: "output_played", outputId }]];
     },
+    // Gemini Live keeps no input gate of its own: Gemini's `NO_INTERRUPTION` stands in for it.
+    GateOpen: (): Translated => [state, []],
   });
 }
 
@@ -90,6 +92,8 @@ export function track(state: GeminiLiveState, event: DriverEvent): GeminiLiveSta
         pending: state.pending.filter((pending) => pending.directiveId !== event.directiveId),
       };
     case "acknowledgement":
+    case "input_gate_opened":
+    case "output_audio_complete":
     case "connection_lost":
     case "execution_connected":
     case "output_text_final":

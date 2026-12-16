@@ -62,6 +62,15 @@ export function geminiLiveExecutionPanel(props: GeminiLiveSettingsProps): LabExe
   return executionPanel(<GeminiLiveSettings {...props} />);
 }
 
+/**
+ * The Cascade panel, holding the settings of Cascade's three parts: Soniox's speech-to-text model
+ * and turn detection, Cerebras's reasoning effort and Soniox's voice. The shared language and
+ * interruption controls stay the page's.
+ */
+export function cascadeExecutionPanel(props: CascadeSettingsProps): LabExecutionPanel {
+  return executionPanel(<CascadeSettings {...props} />);
+}
+
 /** The option of a select for each value, labelled by the panel's own labels where it has one. */
 function selectOptions(
   values: readonly string[],
@@ -269,6 +278,343 @@ function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsPr
           </p>
         )}
       </Field>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cascade
+
+/** Soniox speech-to-text's settings, as the Start carries them (`worker/providers/cascade/`). */
+const LabCascadeSpeechInput = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  endpointSensitivity: Schema.Finite,
+  maxEndpointDelayMs: Schema.Int,
+  endpointLatencyAdjustmentLevel: Schema.Int,
+});
+
+/** Cerebras's settings, as the Start carries them. */
+const LabCascadeLanguageModel = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  reasoningEffort: Schema.String,
+});
+
+/** Soniox text-to-speech's settings, as the Start carries them. */
+const LabCascadeSpeechOutput = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  voice: Schema.String,
+});
+
+/** Each part's recommended settings, every one the panel shows, and no other. */
+const decodeSpeechInputRecommended = Schema.decodeUnknownOption(LabCascadeSpeechInput, {
+  onExcessProperty: "error",
+});
+
+const decodeLanguageModelRecommended = Schema.decodeUnknownOption(LabCascadeLanguageModel, {
+  onExcessProperty: "error",
+});
+
+const decodeSpeechOutputRecommended = Schema.decodeUnknownOption(LabCascadeSpeechOutput, {
+  onExcessProperty: "error",
+});
+
+/** Cascade's settings, one group per part, as the Start carries them. */
+type LabCascadeSettings = Readonly<{
+  speechInput: typeof LabCascadeSpeechInput.Type;
+  languageModel: typeof LabCascadeLanguageModel.Type;
+  speechOutput: typeof LabCascadeSpeechOutput.Type;
+}>;
+
+/** What the parts' catalog entries offer each of their settings. */
+type CascadeOptions = Readonly<{
+  speechInputModels: readonly string[];
+  endpointSensitivity: LabSettingBounds;
+  maxEndpointDelayMs: LabSettingBounds;
+  endpointLatencyAdjustmentLevel: LabSettingBounds;
+  reasoningEfforts: readonly string[];
+  voices: readonly string[];
+  /** The voice Soniox's entry recommends, which the voice picker offers first. */
+  recommendedVoice: string;
+}>;
+
+/** The Cascade panel's values. */
+export type CascadeRunSettings = Readonly<{
+  options: CascadeOptions;
+  settings: LabCascadeSettings;
+  /** The endpoint sensitivity as typed, which may not yet be a valid sensitivity. */
+  endpointSensitivityInput: string;
+  /** The longest endpoint delay as typed, which may not yet be a valid delay. */
+  maxEndpointDelayInput: string;
+}>;
+
+/** Cascade's parts' providers in Runtime's catalog, as Lab's panels read them. */
+export type CascadePartSettings = Readonly<{
+  speechInput: LabProviderSettings;
+  languageModel: LabProviderSettings;
+  speechOutput: LabProviderSettings;
+}>;
+
+/**
+ * The Cascade panel's values from its parts' catalog entries, starting from the settings each
+ * recommends; null when an entry does not describe the settings the panel shows.
+ */
+export function createCascadeRunSettings(parts: CascadePartSettings): CascadeRunSettings | null {
+  const endpointSensitivity = parts.speechInput.bounds("endpointSensitivity");
+  const maxEndpointDelayMs = parts.speechInput.bounds("maxEndpointDelayMs");
+  const endpointLatencyAdjustmentLevel = parts.speechInput.bounds("endpointLatencyAdjustmentLevel");
+  const speechInput = Option.getOrNull(decodeSpeechInputRecommended(parts.speechInput.recommended));
+  const languageModel = Option.getOrNull(
+    decodeLanguageModelRecommended(parts.languageModel.recommended),
+  );
+  const speechOutput = Option.getOrNull(
+    decodeSpeechOutputRecommended(parts.speechOutput.recommended),
+  );
+
+  if (
+    speechInput === null ||
+    languageModel === null ||
+    speechOutput === null ||
+    endpointSensitivity === null ||
+    maxEndpointDelayMs === null ||
+    endpointLatencyAdjustmentLevel === null
+  )
+    return null;
+
+  return {
+    options: {
+      speechInputModels: parts.speechInput.choices("model"),
+      endpointSensitivity,
+      maxEndpointDelayMs,
+      endpointLatencyAdjustmentLevel,
+      reasoningEfforts: parts.languageModel.choices("reasoningEffort"),
+      voices: parts.speechOutput.choices("voice"),
+      recommendedVoice: speechOutput.voice,
+    },
+    settings: { speechInput, languageModel, speechOutput },
+    endpointSensitivityInput: String(speechInput.endpointSensitivity),
+    maxEndpointDelayInput: String(speechInput.maxEndpointDelayMs),
+  };
+}
+
+/** One edit of a Cascade panel control, which `applyCascadeSettingsChange` applies. */
+export type CascadeSettingsChange = Readonly<{
+  setting:
+    | "speechInputModel"
+    | "endpointSensitivity"
+    | "maxEndpointDelayMs"
+    | "endpointLatencyAdjustmentLevel"
+    | "reasoningEffort"
+    | "voice";
+  value: string;
+}>;
+
+/** The panel's steps for the endpoint sensitivity and the longest endpoint delay: its own. */
+const endpointSensitivityStep = 0.1;
+const maxEndpointDelayStepMs = 100;
+
+/** Whether a number typed as text lies within the bounds. */
+function isNumberWithin(value: string, bounds: LabSettingBounds): boolean {
+  const parsed = Number(value);
+
+  return (
+    value.trim().length > 0 &&
+    Number.isFinite(parsed) &&
+    parsed >= bounds.minimum &&
+    parsed <= bounds.maximum
+  );
+}
+
+/** The whole numbers within the bounds, as a select offers them. */
+function wholeNumbersWithin(bounds: LabSettingBounds): readonly string[] {
+  const first = Math.ceil(bounds.minimum);
+
+  return Array.from({ length: Math.floor(bounds.maximum) - first + 1 }, (_, index) =>
+    String(first + index),
+  );
+}
+
+/** The panel's values after one edit; a value outside a control's options changes nothing. */
+export function applyCascadeSettingsChange(
+  current: CascadeRunSettings,
+  change: CascadeSettingsChange,
+): CascadeRunSettings {
+  const { options, settings } = current;
+  const speechInput = (next: Partial<LabCascadeSettings["speechInput"]>): CascadeRunSettings => ({
+    ...current,
+    settings: { ...settings, speechInput: { ...settings.speechInput, ...next } },
+  });
+
+  const chosen = (values: readonly string[], set: (value: string) => CascadeRunSettings) => {
+    const value = choose(values, change.value);
+
+    return value === undefined ? current : set(value);
+  };
+
+  switch (change.setting) {
+    case "speechInputModel":
+      return chosen(options.speechInputModels, (model) => speechInput({ model }));
+    case "endpointSensitivity":
+      return isNumberWithin(change.value, options.endpointSensitivity)
+        ? {
+            ...speechInput({ endpointSensitivity: Number(change.value) }),
+            endpointSensitivityInput: change.value,
+          }
+        : { ...current, endpointSensitivityInput: change.value };
+    case "maxEndpointDelayMs":
+      return isWholeNumberWithin(change.value, options.maxEndpointDelayMs)
+        ? {
+            ...speechInput({ maxEndpointDelayMs: Number(change.value) }),
+            maxEndpointDelayInput: change.value,
+          }
+        : { ...current, maxEndpointDelayInput: change.value };
+    case "endpointLatencyAdjustmentLevel":
+      return chosen(wholeNumbersWithin(options.endpointLatencyAdjustmentLevel), (level) =>
+        speechInput({ endpointLatencyAdjustmentLevel: Number(level) }),
+      );
+    case "reasoningEffort":
+      return chosen(options.reasoningEfforts, (reasoningEffort) => ({
+        ...current,
+        settings: { ...settings, languageModel: { ...settings.languageModel, reasoningEffort } },
+      }));
+    case "voice":
+      return chosen(options.voices, (voice) => ({
+        ...current,
+        settings: { ...settings, speechOutput: { ...settings.speechOutput, voice } },
+      }));
+  }
+}
+
+/** Whether the Cascade panel lets a run start: its typed numbers must be valid as typed. */
+export function cascadeSettingsReady({
+  options,
+  endpointSensitivityInput,
+  maxEndpointDelayInput,
+}: CascadeRunSettings): boolean {
+  return (
+    isNumberWithin(endpointSensitivityInput, options.endpointSensitivity) &&
+    isWholeNumberWithin(maxEndpointDelayInput, options.maxEndpointDelayMs)
+  );
+}
+
+/**
+ * The voice picker's groups: the recommended voice first, then every other voice by its initial,
+ * in alphabetical order.
+ */
+function voiceGroups({ voices, recommendedVoice }: CascadeOptions) {
+  const others = voices
+    .filter((voice) => voice !== recommendedVoice)
+    .toSorted((a, b) => a.localeCompare(b, "en"));
+  const initials = [...new Set(others.map((voice) => voice.charAt(0).toUpperCase()))];
+
+  return [
+    ...(voices.includes(recommendedVoice)
+      ? [{ label: "Recommended", options: selectOptions([recommendedVoice]) }]
+      : []),
+    ...initials.map((initial) => ({
+      label: initial,
+      options: selectOptions(others.filter((voice) => voice.charAt(0).toUpperCase() === initial)),
+    })),
+  ];
+}
+
+export type CascadeSettingsProps = Readonly<{
+  values: CascadeRunSettings;
+  /** Locks the settings while a run starts, is live or ends: its session keeps those it opened with. */
+  disabled: boolean;
+  onChange: (change: CascadeSettingsChange) => void;
+}>;
+
+function CascadeSettings({ values, disabled, onChange }: CascadeSettingsProps) {
+  const { options, settings, endpointSensitivityInput, maxEndpointDelayInput } = values;
+  const sensitivity = options.endpointSensitivity;
+  const delay = options.maxEndpointDelayMs;
+  const sensitivityValid = isNumberWithin(endpointSensitivityInput, sensitivity);
+  const delayValid = isWholeNumberWithin(maxEndpointDelayInput, delay);
+
+  return (
+    <>
+      <LabSelectField
+        disabled={disabled}
+        label="Speech-to-text model"
+        name="cascadeSpeechInputModel"
+        onValueChange={(value) => onChange({ setting: "speechInputModel", value })}
+        options={selectOptions(options.speechInputModels)}
+        value={settings.speechInput.model}
+      />
+      <Field className="run-setting-field">
+        <FieldLabel htmlFor="cascade-endpoint-sensitivity">Endpoint sensitivity</FieldLabel>
+        <input
+          id="cascade-endpoint-sensitivity"
+          aria-invalid={!sensitivityValid}
+          className="live-number-input"
+          type="number"
+          disabled={disabled}
+          min={sensitivity.minimum}
+          max={sensitivity.maximum}
+          step={endpointSensitivityStep}
+          value={endpointSensitivityInput}
+          onChange={(event) =>
+            onChange({ setting: "endpointSensitivity", value: event.currentTarget.value })
+          }
+        />
+        {sensitivityValid ? null : (
+          <p role="alert">
+            Enter a number from {sensitivity.minimum} to {sensitivity.maximum}.
+          </p>
+        )}
+      </Field>
+      <Field className="run-setting-field">
+        <FieldLabel htmlFor="cascade-max-endpoint-delay">Max endpoint delay (ms)</FieldLabel>
+        <input
+          id="cascade-max-endpoint-delay"
+          aria-invalid={!delayValid}
+          className="live-number-input"
+          type="number"
+          disabled={disabled}
+          min={delay.minimum}
+          max={delay.maximum}
+          step={maxEndpointDelayStepMs}
+          value={maxEndpointDelayInput}
+          onChange={(event) =>
+            onChange({ setting: "maxEndpointDelayMs", value: event.currentTarget.value })
+          }
+        />
+        {delayValid ? null : (
+          <p role="alert">
+            Enter a whole number from {delay.minimum} to {delay.maximum}.
+          </p>
+        )}
+      </Field>
+      <LabSelectField
+        disabled={disabled}
+        label="Endpoint latency adjustment"
+        name="endpointLatencyAdjustmentLevel"
+        onValueChange={(value) => onChange({ setting: "endpointLatencyAdjustmentLevel", value })}
+        options={selectOptions(wholeNumbersWithin(options.endpointLatencyAdjustmentLevel))}
+        value={String(settings.speechInput.endpointLatencyAdjustmentLevel)}
+      />
+      <p className="run-setting-note">
+        {settings.languageModel.provider}/{settings.languageModel.model}
+      </p>
+      <LabSelectField
+        disabled={disabled}
+        label="Reasoning effort"
+        name="cascadeReasoningEffort"
+        onValueChange={(value) => onChange({ setting: "reasoningEffort", value })}
+        options={selectOptions(options.reasoningEfforts)}
+        value={settings.languageModel.reasoningEffort}
+      />
+      <LabSelectField
+        disabled={disabled}
+        label="Voice"
+        name="cascadeVoice"
+        onValueChange={(value) => onChange({ setting: "voice", value })}
+        groups={voiceGroups(options)}
+        value={settings.speechOutput.voice}
+      />
     </>
   );
 }
