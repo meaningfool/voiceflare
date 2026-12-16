@@ -1,8 +1,9 @@
 // Lab's Runtime routes under `/_api/runtime` (#1328, #1376): each endpoint of the API's `runtime`
 // group answers the page with the same statuses and bodies as before, and reaches Runtime over its
-// RPC methods for its application (worker/shared/contracts/runtime.ts), as any application does. The API decodes each body
-// (worker/lab/labRequests.ts). Runtime's answers, its refusals included, are relayed as Runtime gave
-// them; a Run's media WebSocket stays an HTTP upgrade, forwarded over the binding.
+// RPC methods for its application (worker/shared/contracts/runtime.ts), as any application does.
+// The API decodes each body (worker/lab/labRequests.ts). Runtime's answers, its refusals included,
+// are relayed as Runtime gave them; a Run's media WebSocket stays an HTTP upgrade, forwarded over
+// the binding.
 import { Cause, Clock, Data, Exit, Option, Result, Schema } from "effect";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
