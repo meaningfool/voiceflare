@@ -14,7 +14,7 @@ declare const LOCAL_STARTUP_BUDGET_MS: number | undefined;
 export const applicationStartupBudgetMs =
   typeof LOCAL_STARTUP_BUDGET_MS === "number" ? LOCAL_STARTUP_BUDGET_MS : 30_000;
 
-/** The closing's cap when a Run's input sets none (D5, #1227). */
+/** The closing's cap when a Run's input sets none (#1227). */
 export const defaultMaximumClosingDurationMs = 45_000;
 
 export const runtimeFinalizationAllowanceMs = 10_000;

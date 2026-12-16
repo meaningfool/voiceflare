@@ -1,12 +1,12 @@
 /**
- * The one clock (R11). Every timer is a typed value its owner set: the Lifecycle's are stored
+ * The one clock. Every timer is a typed value its owner set: the Lifecycle's are stored
  * with the Lifecycle, the Design's and the Performer's are held here in memory and never stored.
  * When one falls due, the clock delivers one kind of event, timer fired, carrying the timer
- * unchanged; it reads only when each falls due and never interprets one (D26). No timer changes
+ * unchanged; it reads only when each falls due and never interprets one. No timer changes
  * Run or conversation state except as that event through the inbox.
  *
  * Piece: run
- * Implements: R11, R12, D26
+ * Implements: none
  */
 import type { StoredTimer } from "../lifecycle/timers.ts";
 import type { ClockEvent, FiredDesignTimer, FiredPerformerTimer } from "./events.ts";
@@ -32,7 +32,7 @@ export function clearTimer(clock: Clock, owner: MemoryTimer["timer"]["owner"], i
   };
 }
 
-/** The clock without any of one owner's timers: the Design's, when it is dropped (D4). */
+/** The clock without any of one owner's timers: the Design's, when it is dropped. */
 export function withoutOwner(clock: Clock, owner: MemoryTimer["timer"]["owner"]): Clock {
   return { timers: clock.timers.filter((held) => held.timer.owner !== owner) };
 }

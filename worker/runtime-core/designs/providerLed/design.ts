@@ -1,7 +1,7 @@
 /**
  * Provider-led: the provider's model leads the conversation from the caller's instructions, with
  * one tool, `finish`. The model speaks first. `finish` and the time limit both close the
- * conversation: the words in flight finish (D5, D6, #1227), then the closing speaks the input's
+ * conversation: the words in flight finish (#1227), then the closing speaks the input's
  * `farewell`, an exact sentence no model generates, or nothing when the input has none. The
  * closing allowance is the input's optional maximum closing duration, 45 s when it sets none.
  *
@@ -11,7 +11,7 @@
  * `worker/shared/contracts/providerLedInput.ts`.
  *
  * Piece: designs/providerLed
- * Implements: D4, D5, D6, D11
+ * Implements: none
  */
 import {
   defaultMaximumClosingDurationMs,

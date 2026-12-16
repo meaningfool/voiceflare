@@ -1,5 +1,5 @@
 /**
- * Realtime's execution handle (R12): what a fresh Performer needs to carry out Ending after a
+ * Realtime's execution handle: what a fresh Performer needs to carry out Ending after a
  * restart. The call's id, to hang up that exact call; whether the participant's speech was
  * buffered and not yet committed, and whether the side connection was open, so that the events
  * it carried during the restart may be missing; and the answer last committed while it still
@@ -12,7 +12,7 @@
  * connection.
  *
  * Piece: executions/realtime
- * Implements: R12
+ * Implements: none
  */
 import { Schema } from "effect";
 

@@ -1,6 +1,6 @@
 /**
  * End reasons and closing warnings: the Lifecycle sets the end reason from what caused the end;
- * designs never supply it (D12). A `close` in the time-limit pass ends with `timebox_reached`,
+ * designs never supply it. A `close` in the time-limit pass ends with `timebox_reached`,
  * any other with `agent_requested_end`. A Stop carries its cause, the end reason of the outside
  * request that asked for it: the participant's Stop (`participant_stopped`), a page that left
  * (`participant_disconnected`), an application whose own start failed (`runtime_failed`, its
@@ -10,7 +10,7 @@
  *
  * Once closing has set the reason, it is kept: a later Stop, failure, restart, cutoff or the end of
  * a presence grace that started while live ends the closing early and adds the warning that says
- * why the closing was not heard (R8, D20, D22); a participant who left is treated as one who
+ * why the closing was not heard; a participant who left is treated as one who
  * stopped. When the closing's final output is a reply left to finish rather than a farewell (the
  * input sets none), the warning is `agent_output_not_fully_delivered` whatever the
  * cause. After the final output has played (during the margin) the closing was heard, so no
@@ -22,7 +22,7 @@
  * design (#1154).
  *
  * Piece: lifecycle
- * Implements: D12, D20, D21, D22, R8
+ * Implements: none
  */
 import type {
   RuntimeEndReason,
@@ -35,7 +35,7 @@ export type { RuntimeEndReason, RuntimeTerminalOutcome, RuntimeWarning };
 /**
  * What a Stop names as its cause: the end reason of the request that asked for it (`/complete`
  * with its end reason, or an application's required stop as `runtime_failed`). Never
- * `agent_requested_end`: only the agent's side ends a Run as the agent (D12).
+ * `agent_requested_end`: only the agent's side ends a Run as the agent.
  */
 export type StopCause = Exclude<RuntimeEndReason, "agent_requested_end">;
 

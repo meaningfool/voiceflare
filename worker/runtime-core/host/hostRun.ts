@@ -17,7 +17,7 @@
  * and those they led to (`background.ts`).
  *
  * Piece: host
- * Implements: D14, D21
+ * Implements: none
  * I/O: the Durable Object's storage, through the Run it holds.
  */
 import { Clock, Context, Effect, Layer } from "effect";

@@ -1,5 +1,5 @@
 /**
- * Usage as an execution reports it (D29): whenever a provider reports consumption, Translate
+ * Usage as an execution reports it: whenever a provider reports consumption, Translate
  * reports a usage event:
  *
  * - `expected`: an operation started that will report usage, under its key;
@@ -13,7 +13,7 @@
  * provider, model, measure and unit.
  *
  * Piece: executions/contract
- * Implements: D29
+ * Implements: none
  */
 import type { RuntimeUsageObservation } from "../../../shared/contracts/runtimeTerminalResult.ts";
 

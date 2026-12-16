@@ -18,7 +18,7 @@
  * - The interruption setting is Cascade's own to enforce: its input gate, not a provider, keeps
  *   speech over the agent out of the conversation (`executions/cascade/carryOut.ts`).
  * - Cascade's streams die with the object, so the part stores no call: a restart has nothing to
- *   hang up, and its fresh Performer reports the last answer from the stored handle (R12).
+ *   hang up, and its fresh Performer reports the last answer from the stored handle.
  * - A provider's operation lost before the Run ends is a provider failure.
  *
  * The part brings its own connection, its providers' unless the Runtime's entry gives another, and declares its own diagnostic kinds. It applies the voice Gate's `noTools` at its
@@ -27,7 +27,7 @@
  * no key.
  *
  * Piece: host
- * Implements: R12
+ * Implements: none
  * I/O: Cascade's providers' streams and the page's media attachment.
  */
 import { Context, Effect, Fiber, Layer, Result, Schema } from "effect";

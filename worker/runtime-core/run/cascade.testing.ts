@@ -7,7 +7,10 @@
  * playhead, with their timestamps or without. It reports each recognition stream's usage as it
  * closes, answers every Ending operation, settling the last answer with the words the recognition
  * stream heard and not yet ended, and closes on the release. A recognition stream can also leak:
- * report speech after it was closed, as a late message would. As a witness it keeps every reply's
+ * report speech after it was closed, as a late message would. Its faults (`CascadeFaults`) make
+ * the providers misbehave as they can: a finalization that settles nothing or never comes back,
+ * the model refusing a reply, and a provider's operation lost on any part, with any of the codes
+ * the driver reports. As a witness it keeps every reply's
  * request, every output it spoke, when its audio started and ended on the playhead, its words and
  * whether it was cancelled, and how many recognition streams opened. Inputs are the Runtime's own
  * samples, whose wording no model receives, or placeholders.
@@ -20,6 +23,7 @@ import type { Design } from "../designs/api/design.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
 import type {
   CascadeCommand,
+  CascadePart,
   CascadeRaw,
   ReplyRequest,
   SpokenWord,
@@ -39,6 +43,32 @@ export function onCascade<State, Input, Timer>(
 
 /** How long each spoken word lasts. */
 export const wordMs = 250;
+
+/** How Cascade's providers misbehave, all along a Run. */
+export type CascadeFaults = Readonly<{
+  /**
+   * How the recognition stream answers settling the last answer: with the words it heard, with
+   * none, as when it could settle nothing, or never, its finalization lost.
+   */
+  finalization: "settled" | "empty" | "lost";
+  /**
+   * The reply the model refuses, counting the replies asked once the participant said something,
+   * from 1; its operation is lost on the model's part. Null when it refuses none.
+   */
+  refusesReply: number | null;
+  /** The part, and the code, of a provider's operation lost. */
+  lost: Readonly<{ part: CascadePart; code: string }>;
+}>;
+
+/** Cascade's providers as they behave when nothing goes wrong. */
+const steadyCascade: CascadeFaults = {
+  finalization: "settled",
+  refusesReply: null,
+  lost: { part: "speech_input", code: "soniox_closed_1011" },
+};
+
+/** The code the model's provider refuses a reply with: its rate limit. */
+const refusalCode = "cerebras_http_429_token_quota_exceeded";
 
 /** One output as the fake says it went. */
 export type FakeOutput = {
@@ -111,7 +141,10 @@ export interface CascadeFake {
   closed(): boolean;
 }
 
-export function fakeCascade(sim: CascadeSimulation): CascadeFake {
+export function fakeCascade(
+  sim: CascadeSimulation,
+  faults: CascadeFaults = steadyCascade,
+): CascadeFake {
   let answeredUpTo = 0;
   let listening = false;
   let forwarding = false;
@@ -212,10 +245,11 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
       case "ending":
         if (command.operation === "settle_last_answer") {
+          if (faults.finalization === "lost" && listening) return;
           feed({
             type: "input.finalized",
             directiveId: command.directiveId,
-            text: listening ? heard : null,
+            text: listening && faults.finalization === "settled" ? heard : null,
           });
 
           return;
@@ -230,11 +264,27 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
     }
   };
 
+  /**
+   * Whether Carry out cancelled the output: the driver stops its speech and clears it at once, so
+   * none of its audio plays after, whether or not the fake answered the cancel yet.
+   */
+  const cancelSent = (outputId: string) =>
+    sim
+      .commands()
+      .some((command) => command.op === "cancel_output" && command.outputId === outputId);
+
   const play = (outputId: string, timestamps = true) => {
     const output = outputOf(outputId);
 
     // Speech that completed, with audio or none, plays nothing more.
-    if (output === null || output.cancelled || output.startsAt !== null || output.spoken || closed)
+    if (
+      output === null ||
+      output.cancelled ||
+      cancelSent(outputId) ||
+      output.startsAt !== null ||
+      output.spoken ||
+      closed
+    )
       return;
     const spoken = (output.text ?? "").split(/\s+/u).filter((word) => word !== "");
 
@@ -289,6 +339,27 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
       const output = outputs.find((candidate) => candidate.kind === "reply" && !candidate.replied);
 
       if (output === undefined || closed) return null;
+      const answering = outputs.filter(
+        (candidate) =>
+          candidate.kind === "reply" &&
+          candidate.request?.history.some((turn) => turn.role === "participant") === true,
+      );
+
+      if (
+        !output.cancelled &&
+        faults.refusesReply !== null &&
+        answering[faults.refusesReply - 1] === output
+      ) {
+        // The model refuses it: the reply never starts, its operation is lost, and there is no
+        // speech to play.
+        output.replied = true;
+        output.text = "";
+        output.spoken = true;
+        feed({ type: "provider.lost", part: "language_model", code: refusalCode });
+
+        return null;
+      }
+
       output.replied = true;
       output.text = words;
 
@@ -337,7 +408,7 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
       feed({ type: "input.ended", text: words });
     },
     lose() {
-      feed({ type: "provider.lost", part: "speech_input", code: "soniox_closed_1011" });
+      feed({ type: "provider.lost", ...faults.lost });
     },
     restarted() {
       answeredUpTo = sim.commands().length;

@@ -1,5 +1,5 @@
 /**
- * Gemini Live's execution handle (R12): what a fresh Performer needs to carry out Ending after a
+ * Gemini Live's execution handle: what a fresh Performer needs to carry out Ending after a
  * restart. Gemini's session ends when its socket closes, and the socket dies with the object, so
  * the handle holds no call to hang up and no resumption handle: only the session's diagnostic id,
  * whether the participant's speech was heard and not yet committed, and the commit whose words
@@ -8,7 +8,7 @@
  * nothing.
  *
  * Piece: executions/geminiLive
- * Implements: R12
+ * Implements: none
  */
 import { Schema } from "effect";
 

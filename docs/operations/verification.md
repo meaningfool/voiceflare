@@ -4,11 +4,12 @@ What checks voiceflare has, what each one covers, and when it runs. Setting up a
 stack on your machine is in [local development](local-dev.md), and what to do when a test rule, a
 ratchet or the property-based oracle fires is in the [testing policy](testing-policy.md).
 
-| Check            | Command               | Provider key     | Cost | On GitHub                       |
-| ---------------- | --------------------- | ---------------- | ---- | ------------------------------- |
-| Keyless checks   | `pnpm check`          | none             | free | every pull request into `main`  |
-| Lab smoke test   | `pnpm test:lab-smoke` | none             | free | every pull request into `main`  |
-| Live voice suite | `pnpm test:voice`     | each execution's | paid | on demand, on a reviewed commit |
+| Check            | Command                 | Provider key     | Cost | On GitHub                                                   |
+| ---------------- | ----------------------- | ---------------- | ---- | ----------------------------------------------------------- |
+| Keyless checks   | `pnpm check`            | none             | free | every pull request into `main`                              |
+| Lab smoke test   | `pnpm test:lab-smoke`   | none             | free | every pull request into `main`                              |
+| Deep oracle      | `pnpm test:oracle:deep` | none             | free | nightly, and pull requests into `main` that change the core |
+| Live voice suite | `pnpm test:voice`       | each execution's | paid | on demand, on a reviewed commit                             |
 
 ## `pnpm check`
 
@@ -78,6 +79,14 @@ stops at the first failure:
    so that a test that depends on another's state fails. Each run prints its seed
    (`Running tests with seed "<n>"`); `pnpm test:run --sequence.seed=<n>` repeats that order.
 
+   Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
+   its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
+   cutoff, on the fixed seed 1087, so that it gives the same answer on every run. The invariants
+   every execution keeps run on Realtime, Gemini Live and Cascade alike, and the Gemini Live and
+   Cascade worlds refuse, fail and answer late or in part in some histories
+   ([testing policy](testing-policy.md#the-property-based-oracle)). The
+   [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
    Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
    on stand-ins for OpenAI Realtime, Gemini Live and Cascade, and checks Lab-to-Runtime health, the prompt
@@ -142,7 +151,14 @@ stops at the first failure:
    frames in a message of its own, the turn ended at the flush Cascade's turn rule sent and a
    finalization's flush, Gradium's text-to-speech sent in whole words with each word it spoke timed
    from `start_s` and `stop_s`, and OpenAI's request with literal instructions, no tool on the
-   opening, no output cap and nothing stored.
+   opening, no output cap and nothing stored. Gemini Live's connection itself is checked the same
+   way against Google's wire (`worker/providers/geminiLive/connection.platform.test.ts`), with a
+   fake Google Worker in its place: the upgrade with `Upgrade: websocket` and the key in
+   `x-goog-api-key`, never in the URL; Gemini's binary frames read as its JSON, which the socket's
+   `ArrayBuffer` frames allow; an upgrade refused (`gemini_upgrade_rejected`), a request that fails
+   (`gemini_upgrade_failed`) and one past its deadline (`gemini_upgrade_timed_out`); a frame that
+   does not read and a close the owner did not ask for, each reported once; the owner's own close;
+   and the model's resolved version, or none.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
@@ -193,12 +209,14 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `testing/` folders, the test folders and the stack harness's own modules.
   - oxlint's Vitest plugin, on test files (`*.test.ts`, `*.test.tsx`): no focused or skipped
     test, no test whose body shows no assertion (`expect` or `assert`), no async assertion left
-    unawaited, no commented-out or conditionally declared test, no repeated title, valid titles
-    and `describe` callbacks, `expect.poll` awaited, and no `node:test`. Four of its default rules
-    are off. Two are about conditional assertions and assertions outside a test: the plugin does
-    not see a test written as an Effect, such as `@effect/vitest`'s `it.effect` or the stack's
-    `test(…, Effect.gen(…))`, as a test, so it misreads both, and landmines'
-    `no-conditional-expect` checks conditional assertions instead. The other two,
+    unawaited, no commented-out or conditionally declared test, no repeated title, valid titles,
+    none of which cites an identifier of the retired EventPulse target design (`valid-title`'s
+    `mustNotMatch`, `/(?:^|·\s*)[DRXE]\d+\s*·/`; Cloudflare's `D1` and `R2`, the pass stages `S1`
+    to `S5` and `Invariant 4` do not match it), valid `describe` callbacks, `expect.poll` awaited,
+    and no `node:test`. Four of its default rules are off. Two are about conditional assertions
+    and assertions outside a test: the plugin does not see a test written as an Effect, such as
+    `@effect/vitest`'s `it.effect` or the stack's `test(…, Effect.gen(…))`, as a test, so it
+    misreads both, and landmines' `no-conditional-expect` checks conditional assertions instead. The other two,
     `require-mock-type-parameters` and `require-to-throw-message`, are about style rather than
     false confidence.
   - [landmines](https://github.com/interfere-inc/landmines) (`@interfere/landmines`):
@@ -225,8 +243,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     (`worker/runtime/testing/runtimeRoutes.ts`) with the test bindings that spoke them
     (`localRuntime.ts`, `labRuntimeBinding.ts` and `runtimeWorkerBinding.ts` in the same folder).
     The routes and their bindings are retired and deleted
-    ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and their ban stays, with no
-    module frozen for it: tests reach Runtime through its typed RPC methods.
+    ([#50](https://github.com/meaningfool/voiceflare/issues/50)). Both bans stay, with no module
+    frozen for either: tests reach Runtime through its typed RPC methods, and the last modules that
+    imported `node:assert` assert with `expect` since
+    [#142](https://github.com/meaningfool/voiceflare/issues/142).
   - a fence around the property-based oracle (`no-restricted-imports`): its test code
     (`worker/runtime-core/run/histories*` and the `histories/` folder there) imports nothing from
     `executions/` but the execution contract (`executions/contract/`), an execution's raw and
@@ -257,12 +277,13 @@ that the debt can only shrink:
   `no-weak-negative-assertion` burned to 0 in
   [#52](https://github.com/meaningfool/voiceflare/issues/52), and the last of `no-unused-vars`, in
   `worker/lab/labDeliveries.ts`, in [#53](https://github.com/meaningfool/voiceflare/issues/53);
-- the `node:assert` ban is lifted for the modules that already imported it, in one override, and
-  `scripts/lint-freezes.test.ts` holds each of them to its number of quarantined imports in the
-  same way. These 18 test modules of `worker/runtime-core/` are the one debt left: Checkpoint #1
-  deferred them, so no module joins them, and one leaves when a change converts it to `expect`.
-  No override lifts the ban of Runtime's former routes, and one that bans more for some test
-  code, as the oracle's fence does, keeps both bans whole.
+- a quarantined import would be allowed in an override that lifts its ban for the frozen modules
+  alone, and `scripts/lint-freezes.test.ts` would hold each of them to its number of quarantined
+  imports in the same way. None is left: the 18 test modules of `worker/runtime-core/` that kept
+  `node:assert` were converted to `expect` in
+  [#142](https://github.com/meaningfool/voiceflare/issues/142), and their override removed. No
+  override lifts either ban, and one that bans more for some test code, as the oracle's fence
+  does, keeps both bans whole.
 
 `scripts/lint-freezes.test.ts` also checks that every file an `allow` setting names exists.
 
@@ -313,6 +334,25 @@ It starts no Realtime or Cascade Run: the stack tests run each end to end on its
 live voice suite on their providers. It reaches no provider and no Cloudflare account. Install the browser once with
 `pnpm exec playwright install chromium`. Arguments go to Playwright, such as `--trace off`.
 
+## Deep oracle
+
+`pnpm test:oracle:deep` (`scripts/oracle-deep.ts`) runs the property-based oracle deeper than
+`pnpm check` does: 2000 histories per invariant and pairing, five times as many for Ending's
+cutoff, on a fresh seed each run, so that every run explores histories the committed seed never
+reaches. It needs no key and no network, and takes a few minutes. It prints the seed before
+anything runs, and again if it fails. `ORACLE_SEED=<seed>` repeats a seed, and `ORACLE_RUNS`
+sets another depth; other arguments go to Vitest:
+
+```bash
+ORACLE_SEED=1015963248 pnpm test:oracle:deep
+```
+
+Its tests take as long as their depth asks, so it lifts Vitest's per-test timeout, which suits the
+committed depth; nothing is retried. A failure it finds is handled as the
+[testing policy](testing-policy.md#the-property-based-oracle) says: a failure the oracle or its
+fake caused is fixed there; a defect in the runtime core is recorded with its seed and shrunk
+counterexample and filed for a dedicated fix.
+
 ## Checks on GitHub
 
 The Checks workflow (`.github/workflows/checks.yml`) runs on every pull request into `main`, drafts
@@ -322,6 +362,11 @@ included, with two jobs in parallel on Node 24. Neither gets a secret.
   file under `.agents/`, `.claude/` or `.codex/`, or any `*.local.md` file. Then it runs
   `pnpm check`.
 - **Lab smoke test.** It installs Chromium and runs `pnpm test:lab-smoke`.
+
+The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep`
+nightly on `main`, on every pull request into `main` that changes `worker/runtime-core/` or the
+deep oracle's own script or workflow, and on demand, where its `seed` input repeats a seed. It gets no secret, and its log prints the seed
+first.
 
 ## Live voice suite
 

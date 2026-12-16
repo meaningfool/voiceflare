@@ -1225,9 +1225,7 @@ describe("Interview Lab editors and execution panels", () => {
     const missingKeys = () =>
       requiredElement(page.root, '[data-testid="lab-missing-keys"]', HTMLElement);
     const missingParts = () =>
-      [...missingKeys().querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
-        (part) => part.textContent,
-      );
+      [...missingKeys().querySelectorAll<HTMLElement>("li")].map((part) => part.textContent);
     expect(missingParts()).toEqual(["model: OPENAI_API_KEY"]);
     expect(missingKeys().textContent).toContain(addMissingKeys);
 
@@ -1612,8 +1610,10 @@ describe("Interview Lab editors and execution panels", () => {
     // The voice picker offers the recommended voice first, then every other one, grouped by
     // initial in alphabetical order.
     await openSetting(page.root, "cascadeVoice");
-    const groups = [...document.querySelectorAll<HTMLElement>("[data-lab-setting-group]")].map(
-      (group) => group.dataset["labSettingGroup"],
+    // Each group is read by the label shown over it.
+    const listbox = requiredElement(document.body, '[role="listbox"]', HTMLElement);
+    const groups = [...listbox.querySelectorAll<HTMLElement>('[role="group"]')].map(
+      (group) => document.getElementById(group.getAttribute("aria-labelledby") ?? "")?.textContent,
     );
     await runInAct(() => {
       document.activeElement?.dispatchEvent(
@@ -1703,7 +1703,7 @@ describe("Interview Lab editors and execution panels", () => {
     const cascade = cascadeEntry({ soniox: true, cerebras: true });
     const page = await mountCombinations([providerLed, cascade]);
     const missingParts = () =>
-      [...page.root.querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
+      [...page.root.querySelectorAll<HTMLElement>('[data-testid="lab-missing-keys"] li')].map(
         (part) => part.textContent,
       );
 
@@ -1854,7 +1854,7 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.settingNames()).toContain("cascadeVoice");
     expect(settingTrigger(page.root, "cascadeVoice").disabled).toBe(false);
     expect(
-      [...page.root.querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
+      [...page.root.querySelectorAll<HTMLElement>('[data-testid="lab-missing-keys"] li')].map(
         (part) => part.textContent,
       ),
     ).toEqual([

@@ -5,8 +5,7 @@
  * host builds it, from the Lifecycle and the Record (`terminalResult`). Realtime names a
  * participant item by OpenAI's item id, which the core's commit carries too.
  */
-import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import type { TranscriptIncompleteReason } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
@@ -71,7 +70,9 @@ const failed = (itemId: string): TranscriptIncompleteReason => ({
   role: "participant",
 });
 
-const unresolved: TranscriptIncompleteReason = { kind: "final_input_unresolved" };
+const unresolved: TranscriptIncompleteReason = {
+  kind: "final_input_unresolved",
+};
 const gap: TranscriptIncompleteReason = { kind: "conversation_evidence_gap" };
 
 type RealtimeRun = Readonly<{ sim: RealtimeSimulation; openai: OpenAiFake }>;
@@ -208,7 +209,11 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
     },
     expected: incomplete(pending("item-1"), pending("item-2")),
   },
-  { name: "a restart while live, nothing heard", run: restart, expected: complete },
+  {
+    name: "a restart while live, nothing heard",
+    run: restart,
+    expected: complete,
+  },
   {
     name: "a restart while live, speech buffered",
     run: (run) => {
@@ -233,7 +238,11 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
     },
     expected: complete,
   },
-  { name: "the side connection lost while live, nothing heard", run: sideLost, expected: complete },
+  {
+    name: "the side connection lost while live, nothing heard",
+    run: sideLost,
+    expected: complete,
+  },
   {
     name: "the side connection lost while live, speech buffered",
     run: (run) => {
@@ -252,7 +261,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
   },
 ];
 
-test("D12 · D22 · Realtime · the result's transcript completeness and its reasons, for each way the Run ends", () => {
+test("Realtime · the result's transcript completeness and its reasons, for each way the Run ends", () => {
   const measured = realtimeCases.map(({ name, run }) => {
     const opened = realtimeOpened();
     run(opened);
@@ -260,8 +269,7 @@ test("D12 · D22 · Realtime · the result's transcript completeness and its rea
     return { name, result: realtimeEnds(opened) };
   });
 
-  assert.deepEqual(
-    measured,
+  expect(measured).toStrictEqual(
     realtimeCases.map(({ name, expected }) => ({ name, result: expected })),
   );
 });
@@ -283,7 +291,7 @@ type EndingCommit = Readonly<{
  * call waits for its words until the 9 s checkpoint, and the transcript is incomplete without
  * them.
  */
-test("D19 · D22 · Realtime · an item that Ending's commit makes with no participant speech since the answer before never leaves the transcript incomplete; an answer still being transcribed at the end is awaited, then pending", () => {
+test("Realtime · an item that Ending's commit makes with no participant speech since the answer before never leaves the transcript incomplete; an answer still being transcribed at the end is awaited, then pending", () => {
   const cases = ["the closing's end", "Stop", "Stop while speaking"] as const;
 
   const measured = cases.map((cause): EndingCommit => {
@@ -307,7 +315,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
       stop(sim);
     }
 
-    assert.equal(sim.stored().lifecycle.phase, "ending");
+    expect(sim.stored().lifecycle.phase).toBe("ending");
     openai.settle();
     const { phase } = sim.stored().lifecycle;
     const completeness = realtimeEnds(opened);
@@ -322,7 +330,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
     };
   });
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       phase: "ended",
       end: ["completed", "agent_requested_end", []],
@@ -348,7 +356,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
   ]);
 });
 
-test("D12 · D21 · Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, whatever began the closing", () => {
+test("Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, whatever began the closing", () => {
   const measured = (["finish", "the time limit"] as const).map((cause) => {
     const opened = realtimeOpened("with farewell");
     const { sim, openai } = opened;
@@ -359,7 +367,7 @@ test("D12 · D21 · Realtime · a restart during a farewell closing leaves the t
       openai.call(openai.latest(), "finish");
       openai.settle();
     } else sim.advance((timerAt(sim.stored().lifecycle, "TimeLimit") ?? sim.now()) - sim.now());
-    assert.equal(sim.stored().lifecycle.phase, "closing");
+    expect(sim.stored().lifecycle.phase).toBe("closing");
     restart(opened);
 
     return {
@@ -368,7 +376,7 @@ test("D12 · D21 · Realtime · a restart during a farewell closing leaves the t
     };
   });
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       completeness: incomplete(gap),
       warnings: ["closing_recovery_uncertain", "provider_observation_gap"],
@@ -422,9 +430,9 @@ function openAiEnds(
  * streamed words (#1150): the Run fails with `runtime_failed` and no warning, whatever the
  * status, and the transcript is complete. The reply's words are kept whether or not OpenAI sent
  * its final transcript before its end: without one, the streamed words are kept, as a cut
- * reply's are (X3).
+ * reply's are.
  */
-test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own while live fails the Run and keeps the words it produced", () => {
+test("Realtime · a reply OpenAI cancels or fails on its own while live fails the Run and keeps the words it produced", () => {
   const measured = (["cancelled", "failed"] as const).flatMap((status) =>
     ([true, false] as const).map((finalTranscript) => {
       const opened = realtimeOpened();
@@ -443,7 +451,7 @@ test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own
 
   const runtimeFailed = ["failed", "runtime_failed", []];
   const kept = ["<question>", "<answer>", "<half a reply>"];
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       status: "cancelled",
       finalTranscript: true,
@@ -537,10 +545,10 @@ function closingReplyEnds(
   if (design === "without farewell" && audio) openai.speak(answered, words);
   openai.call(answered, "finish");
 
-  // The reply that called finish ends with no words; the closing waits for it (D5).
+  // The reply that called finish ends with no words; the closing waits for it.
   if (design !== "without farewell") openai.finish(answered);
   openai.settle();
-  assert.equal(sim.stored().lifecycle.phase, "closing");
+  expect(sim.stored().lifecycle.phase).toBe("closing");
   const closing = design === "without farewell" ? answered : openai.latest();
 
   if (design !== "without farewell" && audio) openai.speak(closing, words);
@@ -566,7 +574,7 @@ function closingReplyEnds(
  * finishing reply without farewell warns `agent_output_not_fully_delivered` alone. The transcript
  * keeps the reply's words and is complete.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the conversation, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
+test("Realtime · a closing reply OpenAI cancels or fails on its own interrupts the conversation, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
   const measured = (["with farewell", "without farewell"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
@@ -587,7 +595,7 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
     turns: ["<question>", "<answer>", "<last words>"],
   };
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     { design: "with farewell", status: "cancelled", ...farewellFailed },
     { design: "with farewell", status: "failed", ...farewellFailed },
     { design: "without farewell", status: "cancelled", ...finishingFailed },
@@ -595,22 +603,21 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
   ]);
 
   // Before the closing reply's audio began, nothing leaked.
-  assert.deepEqual(
+  expect(
     (["cancelled", "failed"] as const).map(
       (status) => closingReplyEnds("with farewell", status, false).end,
     ),
-    [
-      ["interrupted", "agent_requested_end", ["closing_response_failed"]],
-      ["interrupted", "agent_requested_end", ["closing_response_failed"]],
-    ],
-  );
+  ).toStrictEqual([
+    ["interrupted", "agent_requested_end", ["closing_response_failed"]],
+    ["interrupted", "agent_requested_end", ["closing_response_failed"]],
+  ]);
 });
 
 /**
  * A Realtime reply cut before its final transcript, by Stop or by the side connection's loss,
  * keeps its streamed words and the transcript is complete (decided on #1148).
  */
-test("D12 · D22 · X3 · a reply cut before its final transcript keeps its words, delivered cut, and the transcript is complete", () => {
+test("a reply cut before its final transcript keeps its words, delivered cut, and the transcript is complete", () => {
   const realtime = (["Stop", "the side connection lost"] as const).map((end) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
@@ -632,7 +639,7 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
     };
   });
 
-  assert.deepEqual(realtime, [
+  expect(realtime).toStrictEqual([
     {
       end: "Stop",
       result: complete,
@@ -654,7 +661,7 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
  * incomplete with `conversation_evidence_gap`. A reply cut before the restart keeps its words and
  * leaves no gap.
  */
-test("D12 · D14 · D22 · a restart while the agent's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
+test("a restart while the agent's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
   const realtime = (["in progress", "cut by Stop first"] as const).map((reply) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
@@ -672,8 +679,12 @@ test("D12 · D14 · D22 · a restart while the agent's reply is in progress lose
     };
   });
 
-  assert.deepEqual(realtime, [
-    { reply: "in progress", result: incomplete(gap), turns: ["<question>", "<answer>"] },
+  expect(realtime).toStrictEqual([
+    {
+      reply: "in progress",
+      result: incomplete(gap),
+      turns: ["<question>", "<answer>"],
+    },
     {
       reply: "cut by Stop first",
       result: complete,

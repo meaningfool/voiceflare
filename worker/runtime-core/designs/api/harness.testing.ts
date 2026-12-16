@@ -1,7 +1,7 @@
 /**
  * Test support: the Design test harness, a design run as the pure functions it is, without
  * audio, a Run or an execution (requirement 5). It parses the input with the design's contract,
- * freezes it, and checks every proposal and view the way a Run does (D11, X10), so a test sees
+ * freezes it, and checks every proposal and view the way a Run does, so a test sees
  * exactly what a Run would accept; it also exposes the state, which only a design's own tests may read.
  *
  * Piece: designs/api (test support)

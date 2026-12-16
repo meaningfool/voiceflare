@@ -1,5 +1,5 @@
 /**
- * Lint rules for the runtime's pure core under `worker/runtime-core/` (R3). The fence in
+ * Lint rules for the runtime's pure core under `worker/runtime-core/` (Invariant 2). The fence in
  * `.oxlintrc.json` turns them on outside `host/` and the execution drivers.
  */
 import { defineRule, eslintCompatPlugin } from "@oxlint/plugins";
@@ -13,7 +13,7 @@ const noModuleMutableStateRule = defineRule({
     },
     messages: {
       moduleState:
-        "`{{kind}}` at module scope is mutable module state. The core is pure (R3): keep state in the values a stage receives and returns, or use `const`.",
+        "`{{kind}}` at module scope is mutable module state. The core is pure (Invariant 2): keep state in the values a stage receives and returns, or use `const`.",
     },
   },
   createOnce(context) {

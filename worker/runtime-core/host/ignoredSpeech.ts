@@ -1,5 +1,5 @@
 /**
- * The participant's speech a Run ignored (Invariant 8, D9), as the host records it in its
+ * The participant's speech a Run ignored (Invariant 8), as the host records it in its
  * diagnostics (`run.participant_speech_ignored`): each commit the Record holds as ignored is
  * recorded once, from the pass that filed it ignored, with the step it was filed under then. Which
  * event that pass handled does not matter, since each execution files an ignored commit at its own
@@ -9,7 +9,7 @@
  * restart resumes from the Record as stored, so no commit is recorded twice.
  *
  * Piece: host
- * Implements: D9
+ * Implements: none
  */
 import type { RecordState } from "../record/record.ts";
 

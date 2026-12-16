@@ -7,7 +7,7 @@
  * (`declaration.ts`), and applies the Gate's options at its own providers' edges.
  *
  * Piece: host
- * Implements: D11
+ * Implements: none
  * I/O: the Durable Object's state and environment, and the host's delivery transport.
  */
 import { Context, Effect, Layer } from "effect";
@@ -67,7 +67,7 @@ export class HostPlatform extends Context.Service<
   Readonly<{ ctx: HostState; env: HostEnvironment }>
 >()("runtime-core/host/HostPlatform") {}
 
-/** The catalog the host starts a design from, found by the design's input contract (D11). */
+/** The catalog the host starts a design from, found by the design's input contract. */
 export class HostCatalog extends Context.Service<
   HostCatalog,
   Readonly<{
@@ -79,7 +79,7 @@ export class HostCatalog extends Context.Service<
     ): CatalogStart<Raw, Command>;
   }>
 >()("runtime-core/host/HostCatalog") {
-  /** The catalog narrowed to the combinations a Runtime offers: any other is refused (D11). */
+  /** The catalog narrowed to the combinations a Runtime offers: any other is refused. */
   static offering(offers: readonly Offer[]): Layer.Layer<HostCatalog> {
     return Layer.succeed(HostCatalog, {
       start: (execution, contract, input, now) =>

@@ -3,7 +3,7 @@
  * settings and creates the OpenAI call from the browser's offer, once the Run exists;
  * the call's side connection then opens, and its server events re-enter the inbox. Commands go
  * to the side connection or the call: a command the side connection cannot carry is reported
- * unavailable, and a hang-up is bounded by its own timeout and by what is left of Ending (D19).
+ * unavailable, and a hang-up is bounded by its own timeout and by what is left of Ending.
  *
  * Every OpenAI server event is recorded as observed (`realtime.provider_event_observed`), except
  * word-by-word fragments (`*.delta`): the event that closes their message, such as its `.done`,
@@ -11,7 +11,7 @@
  * count, and the Run's summary carries the fragments of messages that never closed.
  *
  * A call created before the execution connected is stored as soon as OpenAI names it, so a
- * restart before the handle was stored hangs that call up too (E6, R12). A Run that began ending
+ * restart before the handle was stored hangs that call up too. A Run that began ending
  * while OpenAI created its call has that call hung up, and its Start fails: no answer is kept or
  * given for a call already gone. The browser joins the call through OpenAI's answer, so a separate
  * media attachment is refused.
@@ -28,7 +28,7 @@
  * then not refused for OpenAI's missing key, and the driver it reaches is the stand-in.
  *
  * Piece: host
- * Implements: R12, D19, E6
+ * Implements: none
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
 import { Context, Effect, Fiber, Layer, Result, Schema } from "effect";
@@ -293,7 +293,7 @@ function realtimeHost(
     const toolCalls = new Map<string, ToolCallSource>();
     /** The Gate's options at OpenAI's edge, from the Run's Start; none before it. */
     let gate: RealtimeGate = openRealtime;
-    /** Whether a reply was asked of OpenAI yet: the first is the opening's (E0). */
+    /** Whether a reply was asked of OpenAI yet: the first is the opening's. */
     let replied = false;
     /** Whether the side connection could not carry the opening's commands. */
     let openingUnsent = false;
@@ -437,7 +437,7 @@ function realtimeHost(
         const lifecycle = context.lifecycle();
         const cutoffAt = lifecycle === null ? null : timerAt(lifecycle, "EndingCutoff");
 
-        // Bounded by the hang-up's own timeout, and by what is left of Ending (D19).
+        // Bounded by the hang-up's own timeout, and by what is left of Ending.
         const timeoutMs = Math.max(
           1,
           Math.min(credentials.hangupTimeoutMs, cutoffAt === null ? Infinity : cutoffAt - at),

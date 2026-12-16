@@ -1,14 +1,14 @@
 /**
- * The inbox, as an explicit queue (R1). Every event enters it: raw driver messages and events
+ * The inbox, as an explicit queue. Every event enters it: raw driver messages and events
  * from the browser and the Runtime wait in arrival order; the clock's due items are taken
  * from the clock. One entry per pass. When one raw message held several events, the others wait
  * at the front and are taken first; then overdue timers, earliest first; then the
  * next outside event. A restart is the exception: it comes before any deadline that fell due
- * while the Runtime was down (D21). Each waiting event keeps the raw message it was translated
+ * while the Runtime was down. Each waiting event keeps the raw message it was translated
  * from, so its pass can name the message it handled.
  *
  * Piece: run
- * Implements: R1, R2, D21
+ * Implements: none
  */
 import type { DriverEvent } from "../executions/contract/events.ts";
 import type { StoredTimer } from "../lifecycle/timers.ts";

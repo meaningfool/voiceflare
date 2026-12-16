@@ -29,7 +29,7 @@
  * hosts it without one, so its route answers nothing.
  *
  * Piece: host
- * Implements: D15
+ * Implements: none
  * I/O: the Durable Object's SQLite storage, and a 2-second timer for the waiting records.
  */
 import { Context, Effect, Layer, Schema } from "effect";

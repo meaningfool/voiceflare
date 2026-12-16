@@ -83,7 +83,7 @@ export function labelsSince(sim: RealtimeSimulation, count: number): readonly st
 /**
  * The writes from the Run's creation until its opening has played: each pass that changed the
  * Lifecycle or the Record writes, the opening's usage report when OpenAI creates it and when it
- * ends among them (D29), and its first words.
+ * ends among them, and its first words.
  */
 export const openingWrites = [
   "start",
@@ -199,7 +199,7 @@ const hangupAnswers: Readonly<Record<HangupAnswer, readonly RealtimeRaw[]>> = {
 };
 
 /** A command the fake answered: its index among those sent, when, and what it answered. */
-export type AnsweredCommand = Readonly<{
+type AnsweredCommand = Readonly<{
   command: number;
   /** How many passes the Run had run when the fake answered it. */
   afterPasses: number;
@@ -208,7 +208,7 @@ export type AnsweredCommand = Readonly<{
 }>;
 
 /** A participant item the fake committed, and when its transcript came, in the Run's passes. */
-export type CommittedItem = Readonly<{
+type CommittedItem = Readonly<{
   itemId: string;
   /** How many passes the Run had run when the fake committed it. */
   afterPasses: number;

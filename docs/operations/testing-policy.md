@@ -51,7 +51,7 @@ yourself.
 - Do not add a module that translates a retired interface into the current one for tests.
   Runtime's former HTTP routes and their bindings were the last ones: they are deleted
   ([#50](https://github.com/meaningfool/voiceflare/issues/50)), and importing them stays banned.
-- Assert with Vitest's `expect`. `node:assert` is quarantined.
+- Assert with Vitest's `expect`. `node:assert` is banned in all test code, with no exception.
 - Helpers return values; tests call `expect(...)` on them directly. Never hide assertions inside
   custom `expect*` wrappers, and never add `assertFunctionNames` exceptions to
   `vitest/expect-expect`. The runtime core's output claims (`claims.testing.ts`) return what they
@@ -89,10 +89,11 @@ Each ratchet fails when its file breaks the rule more often, and also when it br
   [Checkpoint #1](https://github.com/meaningfool/voiceflare/issues/38): production seams first,
   then the tests, until each ratchet reaches 0.
 
-Since [#53](https://github.com/meaningfool/voiceflare/issues/53) every ratchet is at 0 but one:
-the Knip baseline and `effectFreezes` are empty, landmines' `allow` names no file, and no override
-freezes a file. The one left is the `node:assert` quarantine's 18 test modules in
-`worker/runtime-core/`, which Checkpoint #1 deferred.
+Every ratchet is at 0. Since [#53](https://github.com/meaningfool/voiceflare/issues/53) the Knip
+baseline and `effectFreezes` are empty, landmines' `allow` names no file, and no override freezes a
+file; since [#142](https://github.com/meaningfool/voiceflare/issues/142) no quarantine is left
+either: the 18 test modules of `worker/runtime-core/` that kept `node:assert` assert with `expect`,
+and its override is gone. A new freeze or quarantine needs the maintainer's review, as above.
 
 ## The property-based oracle
 
@@ -102,17 +103,27 @@ when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
 
 - `runner.testing.ts`, the shared runner: it holds the lifecycle's actions, which every execution
   has (audio ready, Stop, presence, a clock advance, a restart, a delivery outcome), runs a
-  history in an execution's world, keeps its trace and falsifies an invariant over it;
+  history in an execution's world, keeps its trace and falsifies an invariant over it. Besides
+  the commands that ask for speech or cut the agent and what the provider cut on its own, each
+  world reports two witnesses of its fake provider: what it still owed the Run, from when to when
+  (`debts`), and when each output's audio ended on the page's playhead (`playback`);
 - `coreInvariants.testing.ts`, the invariants every execution keeps, which import nothing of
-  any execution;
-- one module per execution, `realtime.testing.ts` for OpenAI Realtime and `geminiLive.testing.ts`
-  for Gemini Live: its world, with its fake provider and its own actions (`Action<ExecAction>`),
-  which feed only what its drivers deliver, its coverage table, the invariants only it has, and the
-  designs it runs.
+  any execution. Among them, from those witnesses: an Ending that runs to its 10 s cutoff waited
+  only for work its provider still owed (`ending_waits_only_for_provider`), and the final output
+  counts as played only once its audio ended (`played_at_playhead_end`). A law that holds on every
+  execution is stated here once, not copied into each execution's module; a law about what one
+  model chooses to do, such as offering no tool on the opening, stays with the execution it
+  guards;
+- one module per execution, `realtime.testing.ts` for OpenAI Realtime, `geminiLive.testing.ts`
+  for Gemini Live and `cascade.testing.ts` for Cascade: its world, with its fake provider and its
+  own actions (`Action<ExecAction>`), which feed only what its drivers deliver, how its provider
+  answers each history (its refusals, failures and late or partial answers, drawn once per
+  history, so that no world always succeeds), its coverage table, whose variants hold the
+  histories to feeding those faults, the invariants only it has, and the designs it runs.
 
-An execution added in M2 brings its own module, with its world, its coverage table and its
-compile-time check of that table (`histories.typecheck.ts` holds Realtime's), and the core
-invariants are checked on it too.
+Each execution brings its own module, with its world, its coverage table and its compile-time
+check of that table, and the core invariants are checked on it too. `histories.typecheck.ts` holds
+the compile-time cases of the three tables, Realtime's, Gemini Live's and Cascade's.
 
 - The expected values come from the plan and the invariants, and from what the fake OpenAI says
   happened, never from the core under test.
@@ -123,15 +134,23 @@ invariants are checked on it too.
   tests. A lint fence holds the oracle to this: its modules import nothing from `executions/`
   but the execution contract, an execution's raw and command messages (`messages.ts`), its
   performer and its test helpers ([verification](verification.md#pnpm-check)).
-- New invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of
-  the [runtime invariants](../invariants.md), as the oracle's do (`restart_ends_run` cites
-  Invariant 4). They do not use the `D*`, `R*` and `X*` identifiers of the retired EventPulse
-  target design that older checks still carry.
-- Every message type the Realtime drivers deliver (`RealtimeRaw`) has an entry in its coverage
-  table, which the compiler holds to the type, saying which action or answer feeds it, or why no
-  history does. A test fails when the seeded runs feed none of a variant the table expects. A
-  provider event added in M2 therefore fails `tsc` until the histories feed it, and the test until
-  they actually do.
+- `pnpm check` runs the oracle at a committed depth and seed, 300 histories per invariant and
+  pairing and five times as many for Ending's cutoff, on seed 1087, so that it gives the same
+  answer on every run. The deep oracle, `pnpm test:oracle:deep`, runs it at 2000 histories on a
+  fresh seed each time, which it prints first, nightly and on every pull request that changes
+  `worker/runtime-core/` ([verification](verification.md#deep-oracle)). Its failure is handled as
+  any oracle failure, below: `ORACLE_SEED=<seed>` repeats it.
+- Invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of the
+  [runtime invariants](../invariants.md), as the oracle's do (`restart_ends_run` cites
+  Invariant 4). They never cite the `D*`, `R*`, `X*` and `E*` identifiers of the retired
+  EventPulse target design: since [#142](https://github.com/meaningfool/voiceflare/issues/142) no
+  comment or test title of the runtime core carries one, and `vitest/valid-title` refuses a test
+  title that cites one.
+- Every message type an execution's drivers deliver (Realtime's `RealtimeRaw`, and Gemini Live's
+  and Cascade's own) has an entry in that execution's coverage table, which the compiler holds to
+  the type, saying which action or answer feeds it, or why no history does. A test fails when the
+  seeded runs feed none of a variant the table expects. A provider event added later therefore
+  fails `tsc` until the histories feed it, and the test until they actually do.
 - When a stronger oracle finds a new bug in the runtime core, do not weaken the oracle and do not
   bundle a hurried fix into the change that found it. Record the seed and the shrunk
   counterexample, stop checking only the condition that fails, with a comment that names the
@@ -146,21 +165,31 @@ invariants are checked on it too.
    order its shuffled suites take, and runs on every pull request. A rule that cannot be
    deterministic does not belong here.
 2. **Semantic linting, outside `pnpm check`.** Judgments a syntax rule cannot make, such as a test
-   that mirrors its implementation or restates a constant. None is adopted yet:
-   [#36](https://github.com/meaningfool/voiceflare/issues/36) benchmarks one, and Checkpoint #1
-   decides. If adopted, it runs on changed files only, as its own command, and never in
-   `pnpm check` or the commit hook.
+   that mirrors its implementation or restates a constant. None is adopted.
+   [Checkpoint #1](https://github.com/meaningfool/voiceflare/issues/38) dropped
+   `oxlint-plugin-jev` ([#36](https://github.com/meaningfool/voiceflare/issues/36)) and Stryker's
+   mutation testing ([#37](https://github.com/meaningfool/voiceflare/issues/37)), and
+   [Checkpoint #2](https://github.com/meaningfool/voiceflare/issues/39) kept both dropped: the
+   defects that escaped were behavior, which a test rubric does not reach, and the oracle's depth
+   is a better use of the time than mutation testing. If one is adopted later, it runs on changed
+   files only, as its own command, and never in `pnpm check` or the commit hook.
 3. **Empirical, end to end.** `pnpm test:lab-smoke` boots the Lab in Chromium without a key and
-   runs on every pull request. `pnpm test:voice` runs real interviews on OpenAI Realtime: it is
-   paid, and runs only on a reviewed commit with the maintainer's approval
-   ([the Voice workflow](verification.md#the-voice-workflow)).
+   runs on every pull request. `pnpm test:voice` runs real interviews on OpenAI Realtime, Gemini
+   Live or Cascade: it is paid, and runs only on a reviewed commit with the maintainer's approval,
+   in the session itself for Gemini Live and Cascade and through
+   [the Voice workflow](verification.md#the-voice-workflow) for Realtime.
 
 A defect belongs to the cheapest layer that can catch it. When a lower layer could have caught a
 defect that a higher one found, add the check there.
 
 ## Review cadence
 
-[Checkpoint #2](https://github.com/meaningfool/voiceflare/issues/39) reviews this policy and its
-rules after 3 to 5 Milestone 2 pull requests have merged under them: which defects escaped, which
-rules caused friction or workarounds, whether this policy was followed, and which tools to add or
-drop.
+A checkpoint reviews this policy and its rules after a run of pull requests has merged under them:
+which defects escaped, which rules caused friction or workarounds, whether this policy was
+followed, and which tools to add or drop.
+[Checkpoint #1](https://github.com/meaningfool/voiceflare/issues/38) did so before Milestone 2,
+and [Checkpoint #2](https://github.com/meaningfool/voiceflare/issues/39) after it; Checkpoint #2's
+review and triage are on [#30](https://github.com/meaningfool/voiceflare/issues/30), and its
+follow-ups are [#141](https://github.com/meaningfool/voiceflare/issues/141) (the oracle's depth,
+fault variety and shared laws) and [#142](https://github.com/meaningfool/voiceflare/issues/142)
+(this test debt).

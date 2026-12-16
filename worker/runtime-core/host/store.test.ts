@@ -62,8 +62,8 @@ function storedRun() {
   return opened;
 }
 
-describe("D30 · the Run's store", () => {
-  it("D30 · a stored row that is not text is undecodable, as a row of an unknown version is", () => {
+describe("the Run's store", () => {
+  it("a stored row that is not text is undecodable, as a row of an unknown version is", () => {
     const { store, sql } = openStore();
 
     sql.exec("INSERT INTO run_start (id, row) VALUES (1, ?)", new Uint8Array([123, 125]).buffer);
@@ -75,7 +75,7 @@ describe("D30 · the Run's store", () => {
     });
   });
 
-  it("D30 · a Run whose Start and Lifecycle are of an older version, as a deploy that moved the shapes' version finds them, still names its call", () => {
+  it("a Run whose Start and Lifecycle are of an older version, as a deploy that moved the shapes' version finds them, still names its call", () => {
     const { store, sql } = storedRun();
 
     for (const table of ["run_start", "run_lifecycle"])
@@ -93,7 +93,7 @@ describe("D30 · the Run's store", () => {
     expect(reasonOf(loaded)).toContain("version");
   });
 
-  it("D30 · a call that does not decode is reported, and the Start is kept", () => {
+  it("a call that does not decode is reported, and the Start is kept", () => {
     const { store, sql } = storedRun();
 
     sql.exec(`UPDATE run_call SET row = '{"kind":"call"'`);
@@ -107,7 +107,7 @@ describe("D30 · the Run's store", () => {
     });
   });
 
-  it("D30 · a failed Run keeps its Start, and a failure that does not decode keeps its Start and its call", () => {
+  it("a failed Run keeps its Start, and a failure that does not decode keeps its Start and its call", () => {
     const { store, sql } = storedRun();
     const failure = { kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 };
     store.keepFailure(failure);
@@ -128,7 +128,7 @@ describe("D30 · the Run's store", () => {
     expect(reasonOf(loaded)).toContain("version");
   });
 
-  it("D30 · a Run that never got its call has none stored, undecodable or failed", () => {
+  it("a Run that never got its call has none stored, undecodable or failed", () => {
     const { store, sql } = openStore();
     const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
     store.create(start, { lifecycle, record: createRecord() }, null);

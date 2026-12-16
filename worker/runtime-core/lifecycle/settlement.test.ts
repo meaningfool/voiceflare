@@ -71,7 +71,7 @@ function ended(): LifecycleState {
   ].reduce((state, id) => step(state, answer(id, "done"), 2_000).state, ending());
 }
 
-describe("X10 · a Design that faulted while the Run was created", () => {
+describe("a Design that faulted while the Run was created", () => {
   it("ends the Run at once as runtime_failed: no execution was asked to connect, so Ending has nothing to do, and the result goes out", () => {
     expect(failAtStart<never>("design_fault in start", limits, 5_000)).toEqual({
       state: {
@@ -198,7 +198,7 @@ describe("Ending's attempts", () => {
     });
   });
 
-  it("D19 · still outstanding at Ending's cutoff, fail with their timeout warnings, and the Run ends", () => {
+  it("still outstanding at Ending's cutoff, fail with their timeout warnings, and the Run ends", () => {
     const answered = step(ending(), answer("ending:cancel_reply#1", "done"), 1_500).state;
     const cutoff = timerAt(answered, "EndingCutoff");
 
@@ -242,7 +242,7 @@ describe("Ending's attempts", () => {
     });
   });
 
-  it("D22 · still outstanding when the provider fails, fail with their warnings: the Runtime failed while finalizing, and the Run ends", () => {
+  it("still outstanding when the provider fails, fail with their warnings: the Runtime failed while finalizing, and the Run ends", () => {
     const answered = step(ending(), answer("ending:cancel_reply#1", "done"), 1_500).state;
     const output = step(answered, { kind: "provider_failure", code: "server_error" }, 1_800);
 
@@ -321,7 +321,7 @@ describe("a provider session lost in Ending", () => {
   });
 });
 
-describe("D14 · a restart while starting", () => {
+describe("a restart while starting", () => {
   it("before the execution connected, ends the Run at once as runtime_failed: the connection being made died with the Runtime, so nothing is released", () => {
     const output = step(createLifecycle(limits, 0), { kind: "restart" }, 2_000);
 
@@ -375,7 +375,7 @@ describe("D14 · a restart while starting", () => {
   });
 });
 
-describe("D27 · once the result froze", () => {
+describe("once the result froze", () => {
   const outcome = (attempt: number, result: "permanent_refusal" | "temporary_failure") =>
     ({ kind: "delivery_outcome", attempt, outcome: result }) as const;
 

@@ -6,7 +6,7 @@
  * is `executions/realtime.ts`.
  *
  * Piece: host
- * Implements: D9, D11
+ * Implements: none
  * I/O: the drivers and requests each execution's part holds, as types.
  */
 import type { Effect } from "effect";
@@ -26,7 +26,7 @@ import type { StoredCall, StoredStart } from "./storedState.ts";
 
 /**
  * The Run's interruption setting, which every execution reads from the same Start field: the
- * Start's, or not allowed when it names none (D9).
+ * Start's, or not allowed when it names none.
  */
 export function interruptionOf(request: RuntimeStartRequest): Interruption {
   return request.interruption ?? defaultInterruption;
@@ -73,7 +73,7 @@ export type HostedContext<Raw, Own extends ExecutionDiagnostics = NoOwnDiagnosti
   lifecycle(): LifecycleState | null;
   /** Whether the Run's result froze: nothing of its session is needed any more. */
   completed(): boolean;
-  /** A command of the procedure named went out at `at`, for the Run's summary (D13). */
+  /** A command of the procedure named went out at `at`, for the Run's summary. */
   procedureCommand(procedure: string, at: number): void;
   /**
    * Records `runtime.live_degraded` for a failure the execution observed outside the
@@ -169,7 +169,7 @@ type ExecutionHost<Raw, Command> = Readonly<{
   close: Effect.Effect<void>;
   /**
    * The Durable Object woke with this Run stored, at `lifecycle`: its session is gone, and only
-   * the stored handle, or a call stored before it, still names it (R12).
+   * the stored handle, or a call stored before it, still names it.
    */
   restore(
     kept: StoredStart,

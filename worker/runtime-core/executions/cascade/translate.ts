@@ -2,12 +2,12 @@
  * Cascade's Translate (S1): the driver's messages become typed events, and the playback state
  * follows them.
  *
- * - Participant words (X7): the recognition stream's first word of a turn is speech heard, whose
+ * - Participant words: the recognition stream's first word of a turn is speech heard, whose
  *   commit takes its place at once (`participant_words_heard`), so words never committed are
  *   named pending; the turn's end is the commit, tagged with the step current then, with its
  *   words. Once input closed, speech is reported as it is and counts no more.
  * - Speech heard while an output is in flight, in a Run that does not allow interruption, was
- *   spoken over the agent: its commit and its words are reported ignored (D9). Cascade keeps its
+ *   spoken over the agent: its commit and its words are reported ignored. Cascade keeps its
  *   recognition stream closed then, so such speech only reaches it through a late stream.
  * - The conversation the model reads takes each counted turn's words as it ends, and each output's
  *   once it played to its end; a cut output's, as Carry out cut it.
@@ -17,9 +17,9 @@
  *   played at once. Its `PlaybackEnd` timer is it ended, with its whole text, and played: the
  *   playhead's estimate is the only signal that an output played, and an output's text is filed
  *   only once it played uncut. Nothing from an output already cut reaches the Design or the
- *   Record (X3).
+ *   Record.
  * - The `GateOpen` timer opens the input gate again (`input_gate_opened`).
- * - A procedure's `Wait` expiry is a provider failure (X8), and so is a provider's operation lost
+ * - A procedure's `Wait` expiry is a provider failure, and so is a provider's operation lost
  *   while the Run is not ending. Once Ending runs, a lost operation settles nothing but what it
  *   took.
  * - Ending's operations are answered by the driver; settling the last answer reports what the
@@ -27,12 +27,12 @@
  *   nothing to settle when there was no speech, and otherwise the commit whose words never came,
  *   failed. A finalization that does not come within its wait (`last_answer`) fails the settlement,
  *   timed out, and the release Carry out held for it goes.
- * - Usage (D29): each reply will report its usage, which its end settles with the model's account,
+ * - Usage: each reply will report its usage, which its end settles with the model's account,
  *   naming its output and output tokens; the recognition streams and speech report theirs as they
  *   settle.
  *
  * Piece: executions/cascade
- * Implements: S1, R2, X1, X3, X7, X8, D9, D22, D26, D29
+ * Implements: S1
  */
 import type { DriverEvent, EndingOutcome, ResultWarning, Settlement } from "../contract/events.ts";
 import type { TranslateInput } from "../contract/performer.ts";
@@ -78,7 +78,7 @@ export function translate(state: CascadeState, input: TranslateInput<CascadeRaw>
   });
 }
 
-/** S1's per-event half, in the event's own pass (R2). */
+/** S1's per-event half, in the event's own pass. */
 export function track(state: CascadeState, event: DriverEvent): CascadeState {
   switch (event.kind) {
     case "output_started":
@@ -365,8 +365,8 @@ function playedOut(state: CascadeState, output: CascadeOutput): Translated {
 }
 
 /**
- * Speech heard (X3). While input is open its commit takes its place now, ignored when it was
- * spoken over the agent and the Run does not allow it (D9). After Ending's settlement closed
+ * Speech heard. While input is open its commit takes its place now, ignored when it was
+ * spoken over the agent and the Run does not allow it. After Ending's settlement closed
  * input, it is not the last answer: the final input may be incomplete.
  */
 function speechStarted(state: CascadeState): Translated {
@@ -471,7 +471,7 @@ function providerLost(state: CascadeState, code: string): Translated {
 
 /**
  * The finalization that settles the last answer did not come within its wait: with speech heard,
- * the settlement failed, timed out by Cascade's own bound (X8), naming the commit whose words never
+ * the settlement failed, timed out by Cascade's own bound, naming the commit whose words never
  * came; with none, there was nothing to settle. The held release then goes (Carry out).
  */
 function lastAnswerTimedOut(state: CascadeState, directiveId: string): Translated {

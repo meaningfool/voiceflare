@@ -1,5 +1,5 @@
 /**
- * Cascade's execution handle (R12): what a fresh Performer needs to carry out Ending after a
+ * Cascade's execution handle: what a fresh Performer needs to carry out Ending after a
  * restart. Cascade's provider streams end when their sockets close, and the sockets die with the
  * object, so the handle holds no call to hang up: only the session's diagnostic id, whether the
  * participant's speech was heard and not yet committed, and the commit whose words the last
@@ -7,7 +7,7 @@
  * stores it as opaque text, through this codec. A handle the codec cannot read keeps nothing.
  *
  * Piece: executions/cascade
- * Implements: R12
+ * Implements: none
  */
 import { Schema } from "effect";
 

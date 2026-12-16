@@ -1,11 +1,11 @@
 /**
- * The Cascade Performer's state, in memory only (R12): the view the Design wants; every output,
+ * The Cascade Performer's state, in memory only: the view the Design wants; every output,
  * from when Carry out asked for it, with what it is (a reply or the farewell), how far it got, its
  * whole text once known, when its audio starts playing and the words of its speech with when each
  * plays; the conversation the model reads; whether the recognition stream hears the participant,
  * and, when the Run does not allow interruption, whether the input gate's cushion after the
  * agent's last output passed; the participant's speech heard and not yet committed, and the
- * commits, each with the step current then and whether it was spoken over the agent (D9); the
+ * commits, each with the step current then and whether it was spoken over the agent; the
  * procedure running and those waiting; Ending's operations waiting for their answer; and what
  * follows for the handle and Ending.
  *
@@ -13,7 +13,7 @@
  * it played to its end, or, cut, the words heard by then.
  *
  * Piece: executions/cascade
- * Implements: R12, X7, D9
+ * Implements: none
  */
 import type { EndingOperation, Farewell } from "../contract/directives.ts";
 import type { Interruption } from "../contract/interruption.ts";
@@ -23,7 +23,7 @@ import type { View } from "../contract/view.ts";
 import { readHandle, storedHandle } from "./handle.ts";
 import type { CascadeTurn, SpokenWord } from "./messages.ts";
 
-/** A Run's settings as the Performer reads them: whether the participant may interrupt (D9). */
+/** A Run's settings as the Performer reads them: whether the participant may interrupt. */
 export type CascadeSettings = Readonly<{ interruption: Interruption }>;
 
 export type CascadeOutput = Readonly<{
@@ -61,7 +61,7 @@ export type Intent =
 
 /**
  * A procedure as data: a reply or the closing. It waits until nothing is left to hear, asks for
- * its output, then waits until the output starts, bounded by a `Wait` (X8).
+ * its output, then waits until the output starts, bounded by a `Wait`.
  */
 export type Procedure = Readonly<{
   procedureId: string;
@@ -161,7 +161,7 @@ export function restoredState(settings: CascadeSettings, stored: string | null):
   };
 }
 
-/** The execution handle as the state now holds it: null until the session is ready (R12). */
+/** The execution handle as the state now holds it: null until the session is ready. */
 export function handleOf(state: CascadeState): string | null {
   return state.sessionId === null ? null : sessionHandle(state, state.sessionId);
 }
@@ -241,7 +241,7 @@ export function withTurn(
   return turn.text.trim() === "" ? history : [...history, turn];
 }
 
-/** A procedure's wait, bounded on the clock (X8, D26). */
+/** A procedure's wait, bounded on the clock. */
 export function waitTimer(procedureId: string): PerformerTimerValue {
   return {
     id: `wait:${procedureId}`,
@@ -254,7 +254,7 @@ export const lastAnswerWait = "last_answer";
 
 /**
  * The wait for the finalization that settles the last answer, named by the settlement's directive
- * and bounded on the clock as a procedure's wait is (X8, D26): its expiry is that settlement's
+ * and bounded on the clock as a procedure's wait is: its expiry is that settlement's
  * failure, timed out.
  */
 export function lastAnswerTimer(directiveId: string): PerformerTimerValue {

@@ -22,10 +22,10 @@
  *   recognition stream and answers with what it settled; the release closes every stream and the
  *   media session, which tells the page how the media ends. Stop never waits for a provider.
  *
- * Drivers decide nothing and never sequence (R9).
+ * Drivers decide nothing and never sequence.
  *
  * Piece: executions/cascade
- * Implements: R1, R9
+ * Implements: none
  * I/O: the providers' streams, Soniox's or Gradium's speech and Cerebras's or OpenAI's model, and
  * the page's media attachment through the media session.
  */

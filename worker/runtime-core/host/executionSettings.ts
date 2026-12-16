@@ -6,7 +6,7 @@
  * (`additionalProperties: false`).
  *
  * Piece: host
- * Implements: D11
+ * Implements: none
  * I/O: none
  */
 import { Schema } from "effect";

@@ -1,20 +1,20 @@
 /**
  * Directives as the Lifecycle decides them, and Ending's attempt records. The closing directive
- * closes input and carries the farewell, played once the output in flight has finished (D5).
+ * closes input and carries the farewell, played once the output in flight has finished.
  * Ending's operations are chosen from the playback state and the stored facts, recorded before
  * they go out, and never repeated once done; each attempt has its own directive id, so an
- * outcome for one attempt never settles another (D14).
+ * outcome for one attempt never settles another.
  *
- * Every warning an operation can leave is one of the result's warnings (D22): what may not be
+ * Every warning an operation can leave is one of the result's warnings: what may not be
  * true when it failed, when its outcome is unknown, when the execution's own bound ran out, and
- * at Ending's cutoff, where what is still outstanding fails with timeout warnings (D19). The
+ * at Ending's cutoff, where what is still outstanding fails with timeout warnings. The
  * execution's own result warnings go to the Record with its events.
  *
  * The union mirrors `executions/contract/directives.ts`, which this folder may not import; run/
  * hands these to Carry out and the compiler checks that the two agree.
  *
  * Piece: lifecycle
- * Implements: D5, D14, D19, D22, R12
+ * Implements: none
  */
 import type { RuntimeWarning } from "./endReasons.ts";
 
@@ -91,7 +91,7 @@ const uncertainWarnings = {
   release_session: ["session_release_uncertain"],
 } as const satisfies Warnings;
 
-/** At Ending's cutoff (D19): the timeout warnings for what is still outstanding. */
+/** At Ending's cutoff: the timeout warnings for what is still outstanding. */
 const cutoffWarnings = {
   ...failureWarnings,
   release_session: ["session_close_unconfirmed"],

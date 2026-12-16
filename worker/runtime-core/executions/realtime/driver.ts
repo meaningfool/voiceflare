@@ -4,21 +4,21 @@
  * - the call driver creates the OpenAI call the browser joins, with the session the first view
  *   sets up under the Run's prepared settings, reports the call's identity as soon as OpenAI
  *   names it, and hangs the exact call up (`openaiRealtimeDriver.ts`);
- * - the side driver opens the call's side connection, retrying until the starting deadline (D20)
+ * - the side driver opens the call's side connection, retrying until the starting deadline
  *   before the Run is live (`sidebandAcquisition.ts`), sends Carry out's client
  *   events on it, and delivers each server event it carries, read by `driverMessages.ts`, in
- *   arrival order (R1), after the host observes it: each frame is decoded once, and an
+ *   arrival order, after the host observes it: each frame is decoded once, and an
  *   observation that fails drops no event. Once it is open it never reconnects: a side
  *   connection lost while live, closing or ending is the call lost. An error event on it is
  *   delivered as it is (`side.error`), and the connection goes on delivering what it carries;
  *   its close, if one follows, is the call lost.
  *
- * Drivers decide nothing and never sequence (R9). Their provider I/O is bounded by its own
+ * Drivers decide nothing and never sequence. Their provider I/O is bounded by its own
  * deadlines: the call's creation by the Start's expiry, the side connection by the starting
- * deadline, the hang-up by its timeout (R11).
+ * deadline, the hang-up by its timeout.
  *
  * Piece: executions/realtime
- * Implements: R9, R11
+ * Implements: none
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
 import { Effect, Option } from "effect";

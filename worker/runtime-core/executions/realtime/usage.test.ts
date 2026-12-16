@@ -1,11 +1,10 @@
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import {
   normalizeRealtimeUsage,
   normalizeTranscriptionUsage,
 } from "../../../providers/openaiRealtime/usage.ts";
 import { sealUsage } from "../../record/usage.ts";
-import { claim, repeated } from "../../run/claims.testing.ts";
+import { claim, repeated, type Claims } from "../../run/claims.testing.ts";
 import {
   feed,
   goLive,
@@ -16,7 +15,10 @@ import {
 } from "../../run/realtime.testing.ts";
 import type { RealtimeRaw } from "./messages.ts";
 
-const models = { speechToSpeech: "<speech model>", speechToText: "<transcription model>" };
+const models = {
+  speechToSpeech: "<speech model>",
+  speechToText: "<transcription model>",
+};
 
 /** OpenAI's usage of one response. */
 const responseUsage = {
@@ -46,7 +48,10 @@ const transcriptionUsage = {
 type OpenAiEvent =
   | Readonly<{
       type: "response.created";
-      response: Readonly<{ id: string; metadata?: Readonly<{ runtime_operation_id: string }> }>;
+      response: Readonly<{
+        id: string;
+        metadata?: Readonly<{ runtime_operation_id: string }>;
+      }>;
     }>
   | Readonly<{
       type: "response.done";
@@ -83,7 +88,10 @@ function delivered(event: OpenAiEvent): RealtimeRaw {
     case "response.created":
       return {
         type: "response.created",
-        response: { id: event.response.id, metadata: event.response.metadata ?? null },
+        response: {
+          id: event.response.id,
+          metadata: event.response.metadata ?? null,
+        },
       };
     case "response.done":
       return {
@@ -111,26 +119,45 @@ function delivered(event: OpenAiEvent): RealtimeRaw {
   }
 }
 
+/** Claims what the Run sent since the last claims, commands and writes, and returns it. */
+function sent(claims: Claims) {
+  return { commands: claims.commands(), writes: claims.writes() };
+}
+
 /**
- * A Run goes live and OpenAI's events are delivered to it. OpenAI starts the replies in them on
- * its own, so nothing more goes out; each pass that changed the Lifecycle or the Record writes.
+ * A Run goes live and OpenAI's events are delivered to it. Returns what the Run sent as it went
+ * live and as the events came, for the test to compare with `liveWithSent`.
  */
-function liveWith(events: readonly OpenAiEvent[], writes: readonly string[]) {
+function liveWith(events: readonly OpenAiEvent[]) {
   const sim = onSteps();
   const claims = claim(sim, label);
   goLive(sim);
-  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
-  expect(claims.writes()).toEqual(["start", "execution_connected", "browser_audio_ready"]);
+  const live = sent(claims);
   feed(sim, events.map(delivered));
-  expect(claims.commands()).toEqual([]);
-  expect(claims.writes()).toEqual(writes);
 
-  return { sim, claims };
+  return { sim, claims, sent: { live, fed: sent(claims) } };
 }
 
-/** The usage the Record keeps for the same events, delivered to a live Run. */
-function recordedUsage(events: readonly OpenAiEvent[], writes: readonly string[]) {
-  return sealUsage(liveWith(events, writes).sim.stored().record.usage);
+/**
+ * What `liveWith` sends: the call and the opening asked for as the Run goes live. OpenAI starts
+ * the replies in the events on its own, so nothing more goes out; each pass that changed the
+ * Lifecycle or the Record writes, as `writes`.
+ */
+function liveWithSent(writes: readonly string[]) {
+  return {
+    live: {
+      commands: ["call create", "respond reply-1.3"],
+      writes: ["start", "execution_connected", "browser_audio_ready"],
+    },
+    fed: { commands: [], writes },
+  };
+}
+
+/** What the Run sent, and the usage the Record keeps, for the same events delivered live. */
+function recordedUsage(events: readonly OpenAiEvent[]) {
+  const live = liveWith(events);
+
+  return { sent: live.sent, usage: sealUsage(live.sim.stored().record.usage) };
 }
 
 const answered: readonly OpenAiEvent[] = [
@@ -140,7 +167,12 @@ const answered: readonly OpenAiEvent[] = [
   },
   {
     type: "response.done",
-    response: { id: "resp-1", status: "completed", output: [], usage: responseUsage },
+    response: {
+      id: "resp-1",
+      status: "completed",
+      output: [],
+      usage: responseUsage,
+    },
   },
   { type: "input_audio_buffer.speech_started", item_id: "item-1" },
   { type: "input_audio_buffer.committed", item_id: "item-1" },
@@ -154,7 +186,12 @@ const answered: readonly OpenAiEvent[] = [
   { type: "response.created", response: { id: "resp-2" } },
   {
     type: "response.done",
-    response: { id: "resp-2", status: "completed", output: [], usage: responseUsage },
+    response: {
+      id: "resp-2",
+      status: "completed",
+      output: [],
+      usage: responseUsage,
+    },
   },
 ];
 
@@ -193,15 +230,18 @@ const answeredObservations = [
   quantity,
 }));
 
-test("D29 · Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
-  assert.deepEqual(recordedUsage(answered, answeredWrites), {
-    completeness: "complete",
-    observations: answeredObservations,
+test("Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
+  expect(recordedUsage(answered)).toStrictEqual({
+    sent: liveWithSent(answeredWrites),
+    usage: { completeness: "complete", observations: answeredObservations },
   });
 });
 
-test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
-  const cases: readonly Readonly<{ added: readonly OpenAiEvent[]; writes: readonly string[] }>[] = [
+test("Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
+  const cases: readonly Readonly<{
+    added: readonly OpenAiEvent[];
+    writes: readonly string[];
+  }>[] = [
     {
       added: [
         { type: "input_audio_buffer.committed", item_id: "item-2" },
@@ -223,7 +263,12 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
         { type: "response.created", response: { id: "resp-3" } },
         {
           type: "response.done",
-          response: { id: "resp-3", status: "completed", output: [], usage: { total_tokens: 1 } },
+          response: {
+            id: "resp-3",
+            status: "completed",
+            output: [],
+            usage: { total_tokens: 1 },
+          },
         },
       ],
       writes: [...repeated("usage_reported", 2), "output_ended"],
@@ -234,54 +279,59 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
     },
   ];
 
-  const usage = cases.map(({ added, writes }) =>
-    recordedUsage([...answered, ...added], [...answeredWrites, ...writes]),
-  );
+  const usage = cases.map(({ added }) => recordedUsage([...answered, ...added]));
 
-  assert.deepEqual(
-    usage,
-    cases.map(() => ({ completeness: "incomplete", observations: answeredObservations })),
+  expect(usage).toStrictEqual(
+    cases.map(({ writes }) => ({
+      sent: liveWithSent([...answeredWrites, ...writes]),
+      usage: { completeness: "incomplete", observations: answeredObservations },
+    })),
   );
 });
 
-test("D29 · Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
-  const { sim: closed, claims: closedClaims } = liveWith(answered, answeredWrites);
+test("Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
+  const { sim: closed, claims: closedClaims, sent: closedSent } = liveWith(answered);
+  expect(closedSent).toStrictEqual(liveWithSent(answeredWrites));
   feed(closed, recorded.sessionClosed());
   expect(closedClaims.commands()).toEqual(releaseCommands);
   // The close reports first that what was still unreported is unknown.
   expect(closedClaims.writes()).toEqual(["usage_reported", "connection_lost"]);
-  const { sim: restarted, claims: restartedClaims } = liveWith(answered, answeredWrites);
+  const { sim: restarted, claims: restartedClaims, sent: restartedSent } = liveWith(answered);
+  expect(restartedSent).toStrictEqual(liveWithSent(answeredWrites));
   restarted.restart();
   expect(restartedClaims.commands()).toEqual(releaseCommands);
   expect(restartedClaims.writes()).toEqual(["restart"]);
 
-  assert.deepEqual(
+  expect(
     [closed, restarted].map((sim) => sealUsage(sim.stored().record.usage).completeness),
-    ["incomplete", "incomplete"],
-  );
+  ).toStrictEqual(["incomplete", "incomplete"]);
 });
 
-test("D29 · Realtime · each reply's end gives its output OpenAI's output tokens of it, text and audio together, and none when the decoder refuses OpenAI's account", () => {
+test("Realtime · each reply's end gives its output OpenAI's output tokens of it, text and audio together, and none when the decoder refuses OpenAI's account", () => {
   const refused: readonly OpenAiEvent[] = [
     { type: "response.created", response: { id: "resp-3" } },
     {
       type: "response.done",
-      response: { id: "resp-3", status: "completed", output: [], usage: { total_tokens: 1 } },
+      response: {
+        id: "resp-3",
+        status: "completed",
+        output: [],
+        usage: { total_tokens: 1 },
+      },
     },
   ];
 
-  const { sim } = liveWith(
-    [...answered, ...refused],
-    [...answeredWrites, ...repeated("usage_reported", 2), "output_ended"],
+  const { sim, sent: arranged } = liveWith([...answered, ...refused]);
+  expect(arranged).toStrictEqual(
+    liveWithSent([...answeredWrites, ...repeated("usage_reported", 2), "output_ended"]),
   );
 
   // The reply the Run asked for keeps its own output id; OpenAI's own replies are their responses.
-  assert.deepEqual(
+  expect(
     sim.stored().record.replies.map(({ outputId, outputTokens }) => [outputId, outputTokens]),
-    [
-      ["reply-1", 5],
-      ["resp-2", 5],
-      ["resp-3", null],
-    ],
-  );
+  ).toStrictEqual([
+    ["reply-1", 5],
+    ["resp-2", 5],
+    ["resp-3", null],
+  ]);
 });

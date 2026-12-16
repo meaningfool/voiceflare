@@ -4,18 +4,23 @@
  * and its own invariants judge what only Cascade has: interruption enforced by its own input gate
  * (Invariant 8), the gate opening only a cushion after the agent's output played, a cut output
  * filed with the words its speech's timestamps say played, the conversation the model reads
- * agreeing with the Record, no tool offered before the participant has said anything, a finish
- * call from a reply offered it closing the Run, and an output heard as played only once the page's
- * playhead says it played.
+ * agreeing with the Record, no tool offered before the participant has said anything, and a finish
+ * call from a reply offered it closing the Run. For the invariants every execution keeps, it
+ * reports what the driver still owed the Run, an answer to each of Ending's operations, settling
+ * the last answer's finalization included, and when each output's audio ended on the page's
+ * playhead.
  *
  * The world delivers what Cascade's providers could: a reply's events only for a reply asked for,
  * a tool call only from a reply whose request offered tools, speech only for an output whose text
  * is known, the participant's speech only while a
  * recognition stream is open and the page's audio reaches it, and nothing once a provider's
  * operation is lost or the Runtime restarted. As a leak the Runtime must still handle, a closed
- * recognition stream can report speech late, over the agent. Every message type the driver
- * delivers is in a coverage table the compiler holds to `CascadeRaw`, and the histories must feed
- * it.
+ * recognition stream can report speech late, over the agent. The providers answer each history
+ * their own way all along (`CascadeAnswers`): in one history in three the finalization settling the
+ * last answer settles nothing or never comes back; in one in three the model refuses one of the
+ * replies to the participant; and a provider's operation, when one is lost, is lost on any part
+ * with any of the codes the driver reports. Every message type the driver delivers is in a coverage
+ * table the compiler holds to `CascadeRaw`, and the histories must feed it.
  *
  * Every design runs with interruption not allowed, and one also with it allowed. The expected
  * values come from what the fake says: when each output's audio started and ended on the
@@ -29,12 +34,14 @@ import type { DesignInput } from "../../catalog.ts";
 import type { Design } from "../../designs/api/design.ts";
 import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
-import type { CascadeCommand, CascadeRaw } from "../../executions/cascade/messages.ts";
+import type { CascadeCommand, CascadePart, CascadeRaw } from "../../executions/cascade/messages.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import type { Phase } from "../../lifecycle/phases.ts";
 import {
+  cascadeLabel,
   fakeCascade,
   onCascade,
+  type CascadeFaults,
   type CascadeSimulation,
   type FakeOutput,
 } from "../cascade.testing.ts";
@@ -42,6 +49,7 @@ import { nextDueAt } from "../clock.ts";
 import type { SimulatedPass } from "../simulation.testing.ts";
 import {
   agentEntry,
+  commandDebts,
   defaultClosingCapMs,
   firstFailure,
   histories,
@@ -51,6 +59,7 @@ import {
   passName,
   pick,
   record,
+  sentBy,
   shortened,
   type Action,
   type ClosingPlan,
@@ -118,17 +127,54 @@ const weighted: readonly Weighted<Action<CascadeAction>>[] = [
   [2, lifecycle.delivery],
 ];
 
-/** Cascade's providers answer no differently from one history to the next. */
-type CascadeAnswers = Readonly<{ steady: true }>;
+/** How Cascade's providers answer a history all along: how they misbehave, if they do. */
+type CascadeAnswers = CascadeFaults;
 
+/** The parts and codes of the provider operations the driver reports lost. */
+const lostOperations: readonly Readonly<{ part: CascadePart; code: string }>[] = [
+  { part: "speech_input", code: "soniox_closed_1011" },
+  { part: "speech_input", code: "gradium_stt_error_1008" },
+  { part: "language_model", code: "cerebras_stream_closed" },
+  { part: "language_model", code: "openai_failed_server_error" },
+  { part: "speech_output", code: "synthesis_lost" },
+  { part: "speech_output", code: "gradium_tts_error_1011" },
+];
+
+const roll = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })));
+
+/**
+ * Histories on Cascade: in one history in six the finalization settles nothing, and in one in six
+ * it never comes back; in one in three the model refuses the first or the second reply to the
+ * participant. Shrinking a roll towards zero makes the providers behave.
+ */
 export const cascadeHistories = histories<CascadeAction, CascadeAnswers>({
   actions: weighted,
-  answers: Arbitrary.map(
-    Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0 }))),
-    () => ({ steady: true as const }),
-  ),
-  describeAnswers: () => "Cascade's providers answer the same way in every history",
+  answers: Arbitrary.all({
+    finalization: Arbitrary.map(roll, (finalized) =>
+      finalized === 5
+        ? ("lost" as const)
+        : finalized === 4
+          ? ("empty" as const)
+          : ("settled" as const),
+    ),
+    refusesReply: Arbitrary.map(roll, (refused) => (refused >= 4 ? refused - 3 : null)),
+    lost: Arbitrary.map(roll, (operation) => pick(lostOperations, operation)),
+  }),
+  describeAnswers: ({ finalization, refusesReply, lost }) =>
+    `the last answer's finalization: ${finalization}; the model refuses reply ${
+      refusesReply === null ? "none" : String(refusesReply)
+    } to the participant; a lost operation: ${lost.part}, ${lost.code}`,
 });
+
+/** A message's variant, as the coverage table names it. */
+function variantOf(raw: CascadeRaw): string {
+  if (raw.type === "provider.lost") return `${raw.type} · ${raw.part}`;
+
+  if (raw.type === "input.finalized")
+    return `${raw.type} · ${raw.text === null ? "none" : "words"}`;
+
+  return raw.type;
+}
 
 /**
  * One entry per message type the Cascade driver delivers: a type added to `CascadeRaw` fails to
@@ -138,10 +184,18 @@ export type CascadeCoverage = { readonly [Type in CascadeRaw["type"]]: Coverage 
 
 export const cascadeCoverage: CascadeCoverage = {
   "session.ready": { fedBy: "`connect`, and every opening but none" },
-  "provider.lost": { fedBy: "`failure`, and a history that ends with one" },
+  "provider.lost": {
+    fedBy:
+      "`failure`, and a history that ends with one, on the part its history's answers give; and a reply the model refuses",
+    variants: ["speech_input", "language_model", "speech_output"],
+  },
   "input.started": { fedBy: "`speech`" },
   "input.ended": { fedBy: "`turn_end`" },
-  "input.finalized": { fedBy: "the driver's answer to settling the last answer, in Ending" },
+  "input.finalized": {
+    fedBy:
+      "the driver's answer to settling the last answer, in Ending: with the words it heard, or none",
+    variants: ["words", "none"],
+  },
   "reply.started": { fedBy: "`model`, `call`, and winding down" },
   "reply.text": { fedBy: "`model` with words, `call`, and winding down" },
   "reply.tool_call": { fedBy: "`call` on a reply whose request offered tools" },
@@ -199,19 +253,33 @@ function cascadeWorld<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption,
+  answers: CascadeAnswers,
 ): World<CascadeCommand, CascadeAction, CascadeObserved> {
   const simulated = onCascade(design, input, interruption);
   const fed = new Set<string>();
+  /** How many passes had run when the driver answered each Ending operation, by its directive. */
+  const endingAnswered = new Map<string, number>();
+  /** How many passes had run before each restart. */
+  const restarts: number[] = [];
 
   const sim: CascadeSimulation = {
     ...simulated,
     raw(...messages) {
-      for (const message of messages) fed.add(message.type);
+      for (const message of messages) {
+        fed.add(variantOf(message));
+
+        if (
+          (message.type === "ending.answered" || message.type === "input.finalized") &&
+          !endingAnswered.has(message.directiveId)
+        )
+          endingAnswered.set(message.directiveId, simulated.passes().length);
+      }
+
       simulated.raw(...messages);
     },
   };
 
-  const cascade = fakeCascade(sim);
+  const cascade = fakeCascade(sim, answers);
   const speech: SpeechSeen[] = [];
   const calls: CallSeen[] = [];
   let commits = 0;
@@ -375,6 +443,7 @@ function cascadeWorld<State, Input, Timer>(
       cascade.answer();
     },
     restart(downtimeMs) {
+      restarts.push(sim.passes().length);
       cascade.restarted();
       sim.restart(downtimeMs);
     },
@@ -382,6 +451,31 @@ function cascadeWorld<State, Input, Timer>(
     stops: (command) => command.op === "cancel_output",
     // Cascade's providers never cut an output on their own.
     providerCuts: () => [],
+    // What Ending waits for on Cascade: the driver's answer to each of its operations, settling
+    // the last answer with the recognition stream's finalization included.
+    debts: () => {
+      const commands = sim.commands();
+
+      return commandDebts(sentBy(sim), restarts, (index) => {
+        const command = commands[index];
+
+        if (command?.op !== "ending") return null;
+        const paidAfter = endingAnswered.get(command.directiveId) ?? null;
+
+        return {
+          what: cascadeLabel(command),
+          paidAfter,
+        };
+      });
+    },
+    playback: () =>
+      cascade
+        .outputs()
+        .flatMap((output) =>
+          output.endsAt === null || output.cancelled
+            ? []
+            : [{ outputId: output.outputId, endsAt: output.endsAt }],
+        ),
     fed: () => [...fed],
     observed: () => ({
       speech,
@@ -606,34 +700,6 @@ export const cascadeInvariants = {
           : null,
       ),
   },
-
-  /**
-   * The Lifecycle counts the final output played only once the page's playhead says its audio
-   * ended: an output's `PlaybackEnd` timer is the only signal that it played.
-   */
-  played_at_playhead_end: {
-    check: (trace) => {
-      const ends = new Map(
-        trace.observed.outputs.flatMap((output) =>
-          output.endsAt === null || output.cancelled ? [] : [[output.outputId, output.endsAt]],
-        ),
-      );
-
-      return firstFailure(trace.passes, (passRecord, index) => {
-        const { before, pass } = passRecord;
-        const final = pass.stored.lifecycle.finalOutput;
-        const earlier = before.lifecycle.finalOutput;
-
-        if (final?.played !== true || earlier?.played === true || final.outputId === null)
-          return null;
-        const endsAt = ends.get(final.outputId);
-
-        return endsAt === undefined || pass.at >= endsAt
-          ? null
-          : `${passName(passRecord, index)}: ${final.outputId} counted played before its audio ended at ${String(endsAt)} ms`;
-      });
-    },
-  },
 } satisfies Readonly<Record<string, Invariant<CascadeObserved>>>;
 
 type CascadePairing = Pairing<CascadeAction, CascadeAnswers, CascadeObserved>;
@@ -648,7 +714,8 @@ function pairingOf<State, Input, Timer>(
   return {
     execution: "Cascade",
     design: name,
-    run: (history) => record(cascadeWorld(design, input, interruption), history, closing),
+    run: (history) =>
+      record(cascadeWorld(design, input, interruption, history.answers), history, closing),
   };
 }
 

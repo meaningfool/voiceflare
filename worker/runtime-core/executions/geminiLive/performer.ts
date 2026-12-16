@@ -1,12 +1,12 @@
 /**
  * The Gemini Live execution: Performers that hold the Gemini Live state in memory and expose its
- * two faces, Translate and Carry out (R12). An execution is built from its settings: whether the
- * participant may interrupt, which every execution honours (D9). It may report Gemini Live's
+ * two faces, Translate and Carry out. An execution is built from its settings: whether the
+ * participant may interrupt, which every execution honours. It may report Gemini Live's
  * result warning (`worker/providers/geminiLive/usage.ts`) under the same name. A fresh Performer
- * after a restart knows only what the stored handle keeps (R12).
+ * after a restart knows only what the stored handle keeps.
  *
  * Piece: executions/geminiLive
- * Implements: R12, D22
+ * Implements: none
  */
 import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";

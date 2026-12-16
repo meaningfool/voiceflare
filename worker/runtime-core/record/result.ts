@@ -1,13 +1,13 @@
 /**
  * The delivered result: it keeps the delivery contract of one outcome and one end reason from
- * the existing list (D12), and carries the warnings (D22), the transcript filed by step and the
- * usage, in the `runtimeUsage` format (D29). Its warnings stay with the Runtime: the terminal
+ * the existing list, and carries the warnings, the transcript filed by step and the
+ * usage, in the `runtimeUsage` format. Its warnings stay with the Runtime: the terminal
  * result sent to the application leaves them out (`../host/result.ts`). A participant commit
  * whose text never arrived is left out: its absence is what the warnings describe. It is frozen
  * from the Record once and never reopened.
  *
  * Piece: record
- * Implements: D12, D29
+ * Implements: none
  */
 import type {
   RuntimeEndReason,
