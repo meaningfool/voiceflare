@@ -45,7 +45,7 @@ const Depth = Schema.Struct({
   ORACLE_SEED: Schema.optional(Schema.NumberFromString.check(Schema.isInt())),
 });
 
-const depth = Schema.decodeUnknownSync(Depth)({
+const depth = Schema.decodeSync(Depth)({
   ORACLE_RUNS: process.env["ORACLE_RUNS"],
   ORACLE_SEED: process.env["ORACLE_SEED"],
 });
