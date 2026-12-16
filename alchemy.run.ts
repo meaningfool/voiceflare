@@ -1,9 +1,15 @@
-// VoiceFlare's Alchemy stack: Runtime and Lab, two Effect Workers, each its own module's Layer.
-// Runtime hosts the Run controller and delivers to Lab, which it binds with `bindWorker` and which
-// binds it back. Every stage is local, for `alchemy dev`, with its state in the checkout's
-// `.alchemy`: `pnpm dev` runs the `local` stage (scripts/dev/dev.ts), the harness tests and the
-// Lab smoke test stages of their own, each with its configuration (stack/environment.ts). The
-// stack refuses to plan a deploy: VoiceFlare has none.
+// VoiceFlare's Alchemy stack, its one stack file, with its state in the checkout's `.alchemy`.
+//
+// Under `alchemy dev`, a local stage: Runtime and Lab, two Effect Workers, each its own module's
+// Layer. Runtime hosts the Run controller and delivers to Lab, which it binds with `bindWorker` and
+// which binds it back (worker/runtime.dev.ts). `pnpm dev` runs the `local` stage
+// (scripts/dev/dev.ts), the harness tests and the Lab smoke test stages of their own, each with its
+// configuration (stack/environment.ts).
+//
+// Outside it, a deploy's stage: the standalone Runtime alone (worker/runtime.ts), with no Lab, no
+// Lab database, no Lab assets and no build constant of a test, its Run controllers restricted to
+// the jurisdiction its environment names. No VoiceFlare command deploys it; the stack's tests plan
+// it offline (stack/standalone.test.ts).
 import * as Alchemy from "alchemy";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Config from "effect/Config";
@@ -22,7 +28,8 @@ import { RuntimeStageBindings } from "./stack/runtime.ts";
 import { physicalName, stackName } from "./stack/stages.ts";
 import LabLive from "./worker/lab.ts";
 import { Lab } from "./worker/labWorker.ts";
-import RuntimeLive from "./worker/runtime.ts";
+import StandaloneRuntimeLive from "./worker/runtime.ts";
+import LocalRuntimeLive from "./worker/runtime.dev.ts";
 import { Runtime } from "./worker/runtimeController.ts";
 
 export { physicalName };
@@ -68,11 +75,12 @@ export default Alchemy.Stack(
     secrets: [Alchemy.Secrets.ProcessEnv()],
   },
   Effect.gen(function* () {
-    // Outside Alchemy's local mode, a plan would deploy to a Cloudflare account.
+    // Outside Alchemy's local mode, the standalone Runtime alone, which reads its own keys and
+    // jurisdiction from the deploy's environment (worker/runtime.ts).
     if (!(yield* Alchemy.AlchemyContext).dev)
-      return yield* Effect.die(
-        new Error("VoiceFlare runs only locally: start it with pnpm dev, which runs alchemy dev."),
-      );
+      return yield* Effect.gen(function* () {
+        return { runtime: (yield* Runtime).url };
+      }).pipe(Effect.provide(StandaloneRuntimeLive));
 
     // A stage binds each provider key its environment sets, all optional. OpenAI's is a Secrets
     // Store secret (stack/runtime.ts); the others are secret text.
@@ -80,9 +88,9 @@ export default Alchemy.Stack(
       runtimeSecretNames.filter((secret) => secret !== "OPENAI_API_KEY"),
     );
 
-    // Runtime, an Effect Worker hosting the Run controller, is its entry's Layer: every
-    // combination, delivering to Lab, its one bound application (worker/runtime.ts).
-    const runtime = RuntimeLive.pipe(
+    // Runtime, an Effect Worker hosting the Run controller, is its local entry's Layer: every
+    // combination, delivering to Lab, its one bound application (worker/runtime.dev.ts).
+    const runtime = LocalRuntimeLive.pipe(
       Layer.provide(
         Layer.succeed(RuntimeStageBindings, { defines: yield* localDefines, providerKeys }),
       ),

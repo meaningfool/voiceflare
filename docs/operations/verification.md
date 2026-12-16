@@ -28,9 +28,12 @@ stops at the first failure:
    - the projects of what ships, `tsconfig.browser.json`, `worker/tsconfig.runtime.json` and
      `worker/tsconfig.lab.json`, resolve no test code, neither as a file they include nor as one
      those files import. Test code is test and spec files, `*.testing.*` helpers, `testing/`
-     folders and the test folders, such as `src/test/` and `tests/`. Runtime's project is the one
-     exception: it holds the build-gated stand-ins (described under `pnpm test:stack`
-     below) and the test driver it builds on.
+     folders and the test folders, such as `src/test/` and `tests/`. None is an exception:
+     Runtime's project is the standalone Runtime a deploy builds (`worker/runtime.ts`), and its
+     local entry (`worker/runtime.dev.ts`), the local build's configuration and the build-gated
+     stand-ins it selects (described under `pnpm test:stack` below), with the test driver the
+     Realtime one builds on, are its local project's, `worker/tsconfig.runtime.local.json`, which
+     ships nothing.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
    `@effect/tsgo` ships and says why each one it turns off is off; Runtime and Lab Worker code
    (`worker/runtime-core/`, `worker/runtime/`, `worker/runtime*.ts`, `worker/media/`,
@@ -78,6 +81,16 @@ stops at the first failure:
    The suites run in a random order, the files and the tests within them (`sequence.shuffle`),
    so that a test that depends on another's state fails. Each run prints its seed
    (`Running tests with seed "<n>"`); `pnpm test:run --sequence.seed=<n>` repeats that order.
+
+   Among them, `stack/standalone.test.ts` plans the stack offline, with no Cloudflare credential,
+   as a deploy would: Runtime alone, from its standalone entry (`worker/runtime.ts`), with no Lab,
+   no Lab database or assets and no build constant, binding as secret text the jurisdiction and
+   the provider keys its environment sets, and refusing a jurisdiction Durable Objects do not
+   have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
+   selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
+   Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
+   which only the local entry serves, and that a jurisdiction restricts every lookup of a Run's
+   controller, its methods' and its media upgrade's alike.
 
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's

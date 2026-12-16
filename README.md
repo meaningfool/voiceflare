@@ -7,8 +7,10 @@ interview, and the Lab, a local page where you set up an interview, run it with 
 read what it delivered.
 
 voiceflare is a reference implementation, taken from [EventPulse](https://eventpulse.cc), which
-runs the same engine. It has no deployment, no login and no product around it: everything runs on
-your machine, and you are the participant.
+runs the same engine. It deploys nothing, and has no login and no product around it: everything
+runs on your machine, and you are the participant. Its stack also declares Runtime alone, as a
+Worker an application can deploy next to its own, optionally keeping its Runs' state in the EU
+([How it is built](#how-it-is-built)).
 
 This is a first version. The engine's core will be replaced in a later version.
 
@@ -125,13 +127,19 @@ suite runs.
 
 ## How it is built
 
-- `alchemy.run.ts` and `stack/`: the stack, Runtime and the Lab with their bindings, the Lab's
-  database and the local stages.
+- `alchemy.run.ts` and `stack/`: the stack. Under `alchemy dev`, Runtime and the Lab with their
+  bindings, the Lab's database and the local stages; outside it, the standalone Runtime alone,
+  with no Lab and no stand-in, its Runs' Durable Objects restricted to the jurisdiction that
+  `VOICEFLARE_RUNTIME_JURISDICTION` names, such as `eu`. No voiceflare command deploys it.
 - `worker/runtimeHost.ts` and `worker/runtimeWorker.ts`: Runtime's Worker, which serves one
   bound application (1:1) over neutral contracts: the methods the application calls, in
   `worker/shared/contracts/runtime.ts`, and the deliveries Runtime makes to it, in
-  `worker/shared/contracts/application.ts`. `worker/runtime.ts` is the local entry, which binds
-  the Lab. Each Run is carried out by the runtime core in `worker/runtime-core/`, with the
+  `worker/shared/contracts/application.ts`. An application's own stack makes its Runtime with
+  `runtimeEntry` and `runtimeWorkerProps` (`worker/runtimeHost.ts`), its own declaration, its
+  Worker and, for EU residency, `jurisdiction: "eu"`. `worker/runtime.ts` is voiceflare's
+  standalone entry, which answers over HTTP only a Run's media upgrade, and `worker/runtime.dev.ts`
+  the local one, which binds the Lab, selects the build-gated stand-ins and answers the test tools'
+  reads of a Run. Each Run is carried out by the runtime core in `worker/runtime-core/`, with the
   providers' clients in `worker/providers/`, the `ws-media-v1` wire in
   `worker/shared/contracts/wsMedia.ts` and the Run's side of it, its media session, in
   `worker/media/`.

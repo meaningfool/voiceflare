@@ -1,6 +1,6 @@
 // The application's RPC interface for Runtime: the deliveries a Runtime makes to the one
 // application it is bound to (1:1). Each Runtime Worker binds its application in its entry
-// (worker/runtime.ts binds Lab), so the binding grants every method here, and each is a delivery of
+// (worker/runtime.dev.ts binds Lab), so the binding grants every method here, and each is a delivery of
 // Runtime's: its admission of a Run, the Run's readiness, a transcript revision and the terminal
 // result. The application calls Runtime over Runtime's own methods
 // (worker/shared/contracts/runtime.ts).

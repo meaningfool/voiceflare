@@ -2,8 +2,9 @@
  * What a Runtime serves, as its Worker's entry declares it: each conversation it offers, with
  * the executions it runs that conversation on. The entry plugs each execution into the host with
  * its part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
- * nothing of an execution it does not declare: the full Runtime (`worker/runtime.ts`) declares
- * provider-led on Realtime, the one pairing the catalog lists. The host starts only a declared
+ * nothing of an execution it does not declare: the full Runtime (`worker/runtime.local.ts`) and the
+ * standalone one a deploy runs (`worker/runtime.ts`) declare provider-led on Realtime, on Gemini
+ * Live and on Cascade, the pairings the catalog lists. The host starts only a declared
  * combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
  * Piece: host

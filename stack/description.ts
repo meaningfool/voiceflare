@@ -1,7 +1,8 @@
-// What the stack declares on a stage, as Alchemy plans it: each Worker's name, entry module,
-// compatibility, bindings, exposure and asset routing. Checks and tests outside the stack's
-// TypeScript project read it here: `stack/describe.ts` plans the stack in a process of its own,
-// with no credential and no secret, and prints this description. Nothing is deployed.
+// What the stack declares on a stage, as Alchemy plans it under `alchemy dev` or for a deploy: each
+// resource's type, and each Worker's name, entry module, compatibility, build constants, bindings,
+// exposure and asset routing. Checks and tests outside the stack's TypeScript project read it here:
+// `stack/describe.ts` plans the stack in a process of its own, with no credential and no secret,
+// and prints this description. Nothing is deployed.
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath, URL as NodeUrl } from "node:url";
@@ -59,8 +60,14 @@ export const DescribedWorker = Schema.Struct({
 
 export type DescribedWorker = typeof DescribedWorker.Type;
 
-/** Each Worker the stack declares on a stage, by its logical id (`Runtime`, `Lab`). */
-export const StackDescription = Schema.Record(Schema.String, DescribedWorker);
+/**
+ * What the stack declares on a stage: every resource's type (`Cloudflare.Worker`,
+ * `Cloudflare.D1Database` and the others), and each Worker, by its logical id (`Runtime`, `Lab`).
+ */
+export const StackDescription = Schema.Struct({
+  resources: Schema.Record(Schema.String, Schema.String),
+  workers: Schema.Record(Schema.String, DescribedWorker),
+});
 
 export type StackDescription = typeof StackDescription.Type;
 
@@ -70,20 +77,38 @@ const checkout = fileURLToPath(new NodeUrl("..", import.meta.url));
 const run = promisify(execFile);
 
 /**
- * The stack's Workers on `stage`, planned with `options` as its configuration, as `pnpm dev`
- * would start it. Each description is a process of its own: Alchemy evaluates the stack against
- * the process's environment, which differs by stage and options, so callers that describe two
- * stages at once cannot share one (#1378).
+ * How a description plans the stack: as `alchemy dev` does, or as a deploy does, with the
+ * variables its environment sets, such as `VOICEFLARE_RUNTIME_JURISDICTION` (worker/runtime.ts).
+ */
+export type PlanMode =
+  | Readonly<{ kind: "dev" }>
+  | Readonly<{ kind: "deploy"; variables?: Readonly<Record<string, string>> }>;
+
+/**
+ * What the stack declares on `stage`, planned with `options` as its configuration, as `pnpm dev`
+ * would start it, or, in `mode` `deploy`, as a deploy would plan it, with no credential: nothing
+ * reaches a Cloudflare account. Each description is a process of its own: Alchemy evaluates the
+ * stack against the process's environment, which differs by stage and options, so callers that
+ * describe two stages at once cannot share one (#1378).
  */
 export async function describeStack(
   stage: string,
   options: LocalStageOptions = { realtimeStandIn: false },
+  mode: PlanMode = { kind: "dev" },
 ): Promise<StackDescription> {
-  const env = localStageEnvironment(process.env, checkout, options);
+  const env = {
+    ...localStageEnvironment(process.env, checkout, options),
+    ...(mode.kind === "deploy" ? mode.variables : {}),
+  };
+
   const textModules = new NodeUrl("./textModules.register.ts", import.meta.url).href;
   env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${textModules}`].filter(Boolean).join(" ");
 
-  const { stdout } = await run(process.execPath, [join(checkout, "stack/describe.ts"), stage], {
+  const args = [join(checkout, "stack/describe.ts"), stage];
+
+  if (mode.kind === "deploy") args.push("--deploy");
+
+  const { stdout } = await run(process.execPath, args, {
     cwd: checkout,
     env,
     maxBuffer: 16 * 1024 * 1024,
@@ -95,7 +120,7 @@ export async function describeStack(
 
 /** The Worker with this logical id, which the description must hold. */
 export function describedWorker(description: StackDescription, id: string): DescribedWorker {
-  const worker = description[id];
+  const worker = description.workers[id];
 
   if (worker === undefined) throw new Error(`The stack declares no Worker ${id}`);
 

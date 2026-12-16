@@ -54,9 +54,9 @@ export type HostLayers = Partial<
 >;
 
 /**
- * What the local Runtime hosts beyond production's (`worker/runtime.ts`): the Run's log with its
- * reader, which the local diagnostics read reads.
- * Production's entry hosts the log without one, so its read refuses.
+ * What the local Runtime hosts beyond production's (`worker/runtime.local.ts`): the Run's log with
+ * its reader, which the local diagnostics read reads. The standalone Runtime a deploy runs
+ * (`worker/runtime.ts`) hosts the log without one, and answers no diagnostics read over HTTP.
  */
 export const localHostLayers: HostLayers = { diagnosticLog: RunDiagnosticLog.readable };
 

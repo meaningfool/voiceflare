@@ -2,17 +2,17 @@
 // (worker/runtimeHost.ts): Runtime's real methods for its application
 // (`applicationRuntimeMethods`, worker/runtimeRunMethods.ts), with the combinations the composition
 // declares, over the typed stubs of the Run controllers it binds, each method answering as
-// Alchemy's Worker bridge does; and over HTTP only Runtime's own reads of a Run (`runtimeHttp`),
-// after the composition's own probes. A composition's typed entry
-// module (`*.worker.testing.ts`) default-exports the class this makes, which Lab's binding, or a
-// test's caller, calls over RPC.
+// Alchemy's Worker bridge does; and over HTTP only Runtime's own reads of a Run, as Runtime's local
+// entry serves them (`localRuntimeHttp`), after the composition's own probes. A composition's typed
+// entry module (`*.worker.testing.ts`) default-exports the class this makes, which Lab's binding,
+// or a test's caller, calls over RPC.
 import { makeRpcStub } from "@alchemy.run/cloudflare/Bridge";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect } from "effect";
 import type { RuntimeDeclaration } from "../../runtime-core/host/declaration.ts";
 import type { RunControllerMethods } from "../../runtime-core/host/operations.ts";
 import { applicationRuntimeMethods } from "../../runtimeRunMethods.ts";
-import { runtimeHttp, runtimeOperations, type RunControllers } from "../../runtimeWorker.ts";
+import { localRuntimeHttp, runtimeOperations, type RunControllers } from "../../runtimeWorker.ts";
 import { RuntimeRefused, type RpcClient } from "../../shared/contracts/runtime.ts";
 import type { RuntimeKeys } from "../types.ts";
 import { bridgedRuntimeMethods, type BridgedRuntimeMethods } from "./rpcBridge.ts";
@@ -45,7 +45,7 @@ function runtimeOver(declaration: RuntimeDeclaration, env: TestRuntimeEnvironmen
     methods: bridgedRuntimeMethods(
       applicationRuntimeMethods(controllers, runtimeOperations(declaration, Effect.succeed(env))),
     ),
-    reads: runtimeHttp(controllers, forward, { reads: true }),
+    reads: localRuntimeHttp(controllers, forward),
   };
 }
 

@@ -62,7 +62,7 @@ export const labProps = (main: string) =>
       },
       // Lab calls Runtime's RPC methods for its application and forwards a Run's media upgrade
       // over this binding; Runtime's local entry binds Lab back as its one application
-      // (worker/runtime.ts).
+      // (worker/runtime.dev.ts).
       env: { RUNTIME_WORKER: Runtime },
       // Wrangler's rule adds `fallthrough: true`; Alchemy's rules have no such option.
       rules: [{ type: "Text" as const, globs: ["**/*.md"] }],
