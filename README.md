@@ -161,8 +161,9 @@ suite runs.
   (M1 and M2), the approved [`ws-media-v1` design note](docs/plans/ws-media-v1.md) for WebSocket
   voice, and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
 - [Operations](docs/operations/): [local development](docs/operations/local-dev.md),
-  [verification](docs/operations/verification.md) and the
-  [testing policy](docs/operations/testing-policy.md).
+  [verification](docs/operations/verification.md), the
+  [testing policy](docs/operations/testing-policy.md) and
+  [vendoring](docs/operations/vendoring.md), how an application mirrors Runtime read-only.
 - [Research](docs/research/README.md): dated, read-only notes carried over from EventPulse.
 - [AGENTS.md](AGENTS.md): instructions for coding agents working in this repository.
 

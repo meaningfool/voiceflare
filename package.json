@@ -22,6 +22,8 @@
     "test:lab-smoke": "node tests/lab-smoke/run.ts",
     "test:oracle:deep": "node scripts/oracle-deep.ts",
     "test:voice": "node tests/voice/run.ts",
+    "vendor:lock": "node scripts/vendoring-lock.ts generate",
+    "vendor:verify": "node scripts/vendoring-lock.ts verify",
     "worker:types:generate": "node scripts/worker-runtime-types.ts",
     "worker:types:check": "node scripts/worker-runtime-types.ts --check",
     "prepare": "husky",

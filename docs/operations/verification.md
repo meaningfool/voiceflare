@@ -210,7 +210,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `Effect.fork*`, `Effect.sleep`, `Effect.promise`, `Effect.tryPromise`), and keeps no
   module-level `let` or `var` (`tools/oxlint/runtime-core/`). This enforces invariant 2 of the
   [runtime invariants](../invariants.md);
-- the core's import rules, one `no-restricted-imports` override per folder:
+- the core's import rules, one `no-restricted-imports` override per folder, and one rule for what
+  `host/` and the drivers import from outside the core:
   - a design imports only `designs/api/`, and only `catalog.ts` imports individual designs;
   - `lifecycle/` and `record/` import nothing from `executions/` or `designs/`;
   - an execution imports only its contract (`executions/contract/`), and only its driver reaches
@@ -219,16 +220,25 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
     also import the provider connections, the media session (`worker/media/`, never its test
-    code) and Runtime's delivery code;
+    code) and Runtime's delivery code. That list is stated once, for `host/` and the drivers
+    together, by the `runtime-core/edge-imports` rule (`tools/oxlint/runtime-core/`): it resolves
+    each relative import from the importing file and allows, from outside the core, only what
+    its `allow` list names from `worker/`, at any depth below the core. An import that climbs out
+    of the core and back in counts as leaving it;
   - `host/` keeps generic hosting at its top level, and each execution's part of the host in
     `host/executions/`, such as Realtime's `realtime.ts`, Gemini Live's `geminiLive.ts` and
-    Cascade's `cascade.ts`, under
-    the same rules, in an override of
-    its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
-    way;
+    Cascade's `cascade.ts`, under the same rules, in the same override. `host/` imports
+    `executions/`, never the other way;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;
+  - the fence's and these rules' overrides, and the Effect rules' override, name the core, its
+    folders and Runtime's vendored modules by a glob that matches under any folder
+    (`**/worker/runtime-core/**`, `**/worker/runtimeHost.ts`), and the rules match relative
+    imports, so they hold the same where an application mirrors voiceflare under a folder of its
+    own ([vendoring](vendoring.md)). What no application vendors, Lab, the stand-ins' selection
+    (`worker/runtimeLocalConfiguration.ts`) and test code such as the oracle's, keeps paths from
+    the repository's root;
 - no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
@@ -236,7 +246,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `worker/runtimeLocalConfiguration.ts` alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
-  imports pass and which fail, and what the fence refuses in the core and allows outside it;
+  imports pass and which fail, and what the fence refuses in the core and allows outside it, then
+  lints each module an application vendors again, mirrored under `vendor/voiceflare/`, where it
+  must report exactly the same. `scripts/vendoring-lock.test.ts` checks the
+  [vendoring lock](vendoring.md): what it selects, and its verifier on a mirrored folder;
 
 - `no-unused-vars` as an error;
 - the test rules. Test code is the same as above: test and spec files, `*.testing.*` helpers,
