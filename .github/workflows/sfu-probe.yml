@@ -64,7 +64,7 @@ jobs:
       - name: Install cloudflared
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" \
-            https://github.com/cloudflare/cloudflared/releases/download/2025.11.1/cloudflared-linux-amd64
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" --version
 

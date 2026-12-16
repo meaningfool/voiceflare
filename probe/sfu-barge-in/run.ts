@@ -245,7 +245,7 @@ async function openTunnel(
   children.push(
     startProcess(
       process.env.CLOUDFLARED ?? "cloudflared",
-      ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", `http://127.0.0.1:${port}`],
+      ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`],
       tunnelLog,
     ),
   );
