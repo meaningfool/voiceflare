@@ -2,10 +2,11 @@
  * The host's record of the participant's speech a Run ignored (`ignoredSpeech.ts`), fed one pass
  * at a time as `hostedRun.ts` feeds it: the Record before the pass and after it.
  *
- * - Runs on Gemini Live and on Realtime through the simulated host, with their real performers and
- *   fake providers (`run/geminiLive.testing.ts`, `run/realtime.testing.ts`): every pass they ran,
- *   in their own order. Each execution files an ignored commit at its own time: Gemini Live when
- *   it first hears the words, its turn's end filing nothing new, and Realtime when the turn ends.
+ * - Runs on Gemini Live, on Realtime and on Cascade through the simulated host, with their real
+ *   performers and fake providers (`run/geminiLive.testing.ts`, `run/realtime.testing.ts`,
+ *   `run/cascade.testing.ts`): every pass they ran, in their own order. Each execution files an
+ *   ignored commit at its own time: Gemini Live and Cascade when they first hear the speech, its
+ *   turn's end filing nothing new, and Realtime when the turn ends.
  * - Records filed by hand, for the orders no fake reaches.
  */
 import { describe, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { providerLedDesign } from "../designs/providerLed/design.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
 import { createRecord, recordStep, type RecordFact, type RecordState } from "../record/record.ts";
 import type { Stored } from "../run/pass.ts";
+import { fakeCascade, goLiveOnCascade, onCascade, wordMs } from "../run/cascade.testing.ts";
 import { fakeGemini, goLiveOnGemini, onGeminiLive } from "../run/geminiLive.testing.ts";
 import { fakeOpenAi, goLive, onRealtime } from "../run/realtime.testing.ts";
 import type { SimulatedPass } from "../run/simulation.testing.ts";
@@ -193,6 +195,114 @@ describe("the speech a Run on Realtime ignored, with Realtime's own passes", () 
     expect(recorded(sim)).toEqual([
       { event: "participant_turn_ended", commitId: leak, step: "conversation" },
     ]);
+  });
+});
+
+describe("the speech a Run on Cascade ignored, with Cascade's own passes", () => {
+  function onCascadeLive(interruption: Interruption) {
+    const sim = onCascade(providerLedDesign, withFarewell, interruption);
+    const cascade = fakeCascade(sim);
+    goLiveOnCascade(sim, cascade);
+
+    return { sim, cascade };
+  }
+
+  /** The cushion, in ms, after the agent's output played before Cascade hears the participant. */
+  const gateCushionMs = 180;
+
+  it("not allowed: records speech a closed stream reports over the agent once, from the pass that first heard it, though its turn's end files nothing new and its words come after", () => {
+    const { sim, cascade } = onCascadeLive("not_allowed");
+    cascade.reply("A long passage of words.");
+    cascade.answer();
+    cascade.speak("reply-1");
+    cascade.answer();
+    // Leaked: no recognition stream is open while the opening plays, and a late message reports it.
+    cascade.speakUp("Wait, sorry.", true);
+    cascade.endTurn("Wait, sorry.");
+    cascade.answer();
+
+    // Cascade's order: the commit is filed ignored as its speech is first heard, its turn's end
+    // files nothing new, and its words fill its place.
+    expect(filingsOf(sim, "input-1")).toEqual([
+      "participant_words_heard",
+      "participant_text_final",
+    ]);
+    expect(participantEntries(sim)).toEqual([
+      { commitId: "input-1", text: "Wait, sorry.", ignored: true },
+    ]);
+    expect(recorded(sim)).toEqual([
+      { event: "participant_words_heard", commitId: "input-1", step: "conversation" },
+    ]);
+  });
+
+  it("not allowed: records each ignored commit once, and none of a turn that counted", () => {
+    const { sim, cascade } = onCascadeLive("not_allowed");
+    cascade.reply("Hello there.");
+    cascade.answer();
+    cascade.speak("reply-1");
+    cascade.answer();
+    cascade.speakUp("Wait, sorry.", true);
+    cascade.endTurn("Wait, sorry.");
+    cascade.answer();
+    sim.advance(2 * wordMs + gateCushionMs);
+    cascade.answer();
+    cascade.speakUp("I am fine.");
+    cascade.endTurn("I am fine.");
+    cascade.answer();
+    cascade.reply("Good to hear.");
+    cascade.answer();
+    cascade.speak("reply-2");
+    cascade.answer();
+    cascade.speakUp("Oh, and also.", true);
+    cascade.endTurn("Oh, and also.");
+    cascade.answer();
+
+    expect(participantEntries(sim)).toEqual([
+      { commitId: "input-1", text: "Wait, sorry.", ignored: true },
+      { commitId: "input-2", text: "I am fine.", ignored: false },
+      { commitId: "input-3", text: "Oh, and also.", ignored: true },
+    ]);
+    expect(recorded(sim)).toEqual([
+      { event: "participant_words_heard", commitId: "input-1", step: "conversation" },
+      { event: "participant_words_heard", commitId: "input-3", step: "conversation" },
+    ]);
+  });
+
+  it("not allowed: a restart after an ignored commit records it no more", () => {
+    const { sim, cascade } = onCascadeLive("not_allowed");
+    cascade.reply("A long passage of words.");
+    cascade.answer();
+    cascade.speak("reply-1");
+    cascade.answer();
+    cascade.speakUp("Wait, sorry.", true);
+    cascade.endTurn("Wait, sorry.");
+    cascade.answer();
+    const passes = sim.passes().length;
+    cascade.restarted();
+    sim.restart();
+
+    expect(sim.passes().length).toBeGreaterThan(passes);
+    expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
+    expect(recorded(sim)).toEqual([
+      { event: "participant_words_heard", commitId: "input-1", step: "conversation" },
+    ]);
+  });
+
+  it("allowed: records nothing of speech over the agent, which cuts its reply and counts", () => {
+    const { sim, cascade } = onCascadeLive("allowed");
+    cascade.reply("First sentence here.");
+    cascade.answer();
+    cascade.speak("reply-1");
+    cascade.answer();
+    sim.advance(wordMs);
+    cascade.speakUp("Sorry, one thing.");
+    cascade.endTurn("Sorry, one thing.");
+    cascade.answer();
+
+    expect(participantEntries(sim)).toEqual([
+      { commitId: "input-1", text: "Sorry, one thing.", ignored: false },
+    ]);
+    expect(recorded(sim)).toEqual([]);
   });
 });
 
