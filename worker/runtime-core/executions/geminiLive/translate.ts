@@ -2,32 +2,32 @@
  * Gemini Live's Translate (S1): the driver's messages become typed events, and the playback state
  * follows them.
  *
- * - Participant words (X7): Gemini's `ACTIVITY_START` is speech heard, whose commit takes its
+ * - Participant words: Gemini's `ACTIVITY_START` is speech heard, whose commit takes its
  *   place at once (`participant_words_heard`), so words never committed are named pending; its
  *   `ACTIVITY_END` is the commit, tagged with the step current then; its transcript fills the
  *   commit, whichever of the two comes first. A transcript with no speech heard is a commit of
  *   its own. Once input closed, speech is reported as it is and counts no more.
  * - Speech Gemini hears while its turn is open, in a Run that does not allow interruption, was
- *   spoken over the agent: its commit and its words are reported ignored (D9, `state.ts`).
+ *   spoken over the agent: its commit and its words are reported ignored (`state.ts`).
  * - Output stages: a reply Carry out asked for is the first model turn Gemini starts after it;
- *   any other turn is a reply Gemini started on its own, from the view it has (X1). A turn's first
+ *   any other turn is a reply Gemini started on its own, from the view it has. A turn's first
  *   transcript delta is its first words; its end is the output's end, with its whole transcript,
  *   and a turn that ended with no audio has played at once. Its audio played once its
  *   `PlaybackEnd` timer fires: the playhead's estimate is the only signal that an output played.
- *   Nothing from an output already cut reaches the Design or the Record (X3).
+ *   Nothing from an output already cut reaches the Design or the Record.
  * - Gemini cutting a turn on its own (`interrupted`) cuts that output, with the words heard by
- *   then, as the playhead says (X3).
- * - A procedure's `Wait` expiry is a provider failure (X8), and so is Gemini's session lost while
+ *   then, as the playhead says.
+ * - A procedure's `Wait` expiry is a provider failure, and so is Gemini's session lost while
  *   the Run is not ending. Once Ending runs, a lost session settles nothing but what it took.
  * - Ending's operations are answered at once by the driver; settling the last answer reports
  *   what it knows: the words of the last commit if they came, nothing to settle when there is no
  *   speech, and otherwise the commit whose words never came, failed: Stop closes Gemini's session
  *   at once, never waiting for it to finish a turn.
- * - Usage (D29): each model turn will report its usage, which its end settles with Gemini's
+ * - Usage: each model turn will report its usage, which its end settles with Gemini's
  *   account, naming its output and output tokens.
  *
  * Piece: executions/geminiLive
- * Implements: S1, R2, X1, X3, X7, X8, D9, D22, D26, D29
+ * Implements: S1
  */
 import type { DriverEvent, EndingOutcome, ResultWarning, Settlement } from "../contract/events.ts";
 import type { TranslateInput } from "../contract/performer.ts";
@@ -75,7 +75,7 @@ export function translate(
   });
 }
 
-/** S1's per-event half, in the event's own pass (R2). */
+/** S1's per-event half, in the event's own pass. */
 export function track(state: GeminiLiveState, event: DriverEvent): GeminiLiveState {
   switch (event.kind) {
     case "output_started":
@@ -213,8 +213,8 @@ function turnOutputId(turn: number): string {
 }
 
 /**
- * Speech heard (X3). While input is open its commit takes its place now, ignored when it was
- * spoken over the agent and the Run does not allow it (D9). After Ending's settlement closed
+ * Speech heard. While input is open its commit takes its place now, ignored when it was
+ * spoken over the agent and the Run does not allow it. After Ending's settlement closed
  * input, it is not the last answer: the final input may be incomplete.
  */
 function speechStarted(state: GeminiLiveState): Translated {
@@ -320,8 +320,8 @@ function textEvent(commitId: string, step: string, text: string, ignored: boolea
 
 /**
  * Gemini started a model turn. The reply Carry out asked for, while one awaits its turn, is it;
- * any other is a reply Gemini started on its own, from the view it has (X1). Either way its turn
- * has the tools the session has as it starts (X4), not as it was asked for: when the participant
+ * any other is a reply Gemini started on its own, from the view it has. Either way its turn
+ * has the tools the session has as it starts, not as it was asked for: when the participant
  * speaks before the opening starts, Gemini may drop it and answer them in its place, by then with
  * its tools (#114). Its usage will be reported with its end.
  */

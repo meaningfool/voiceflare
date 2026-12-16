@@ -1,16 +1,16 @@
 /**
- * The Gemini Live Performer's state, in memory only (R12): the view the Design wants and whether
+ * The Gemini Live Performer's state, in memory only: the view the Design wants and whether
  * the session was set up with it; every output, from when Carry out asked for it, or, for a reply
  * Gemini started on its own, from its model turn, with the turn it is, how far it got, where its
  * audio plays and its transcript deltas with where each sits in the audio; the participant's
  * speech heard and not yet committed and the commits, each with the step current then and whether
- * it was spoken over the agent (D9); the procedure running and those waiting; Ending's operations
+ * it was spoken over the agent; the procedure running and those waiting; Ending's operations
  * waiting for their answer; and what follows for the handle and Ending.
  *
  * Gemini keeps the conversation: the Performer keeps no history.
  *
  * Piece: executions/geminiLive
- * Implements: R12, X7, D9
+ * Implements: none
  */
 import type { EndingOperation, Farewell } from "../contract/directives.ts";
 import type { Interruption } from "../contract/interruption.ts";
@@ -19,7 +19,7 @@ import { PerformerTimer, type PerformerTimerValue } from "../contract/timers.ts"
 import type { View } from "../contract/view.ts";
 import { readHandle, storedHandle } from "./handle.ts";
 
-/** A Run's settings as the Performer reads them: whether the participant may interrupt (D9). */
+/** A Run's settings as the Performer reads them: whether the participant may interrupt. */
 export type GeminiLiveSettings = Readonly<{ interruption: Interruption }>;
 
 /** A transcript delta of a reply, after `audioMs` of its audio. */
@@ -61,7 +61,7 @@ export type Intent =
 
 /**
  * A procedure as data: a reply or the closing. It waits until nothing is left to hear, asks
- * Gemini, then waits until Gemini starts its output, bounded by a `Wait` (X8).
+ * Gemini, then waits until Gemini starts its output, bounded by a `Wait`.
  */
 export type Procedure = Readonly<{
   procedureId: string;
@@ -80,7 +80,7 @@ export type GeminiLiveState = Readonly<{
   settings: GeminiLiveSettings;
   sessionId: string | null;
   view: View | null;
-  /** The setup was sent with the first view (E0). */
+  /** The setup was sent with the first view. */
   setUp: boolean;
   /**
    * The opening is over, so Gemini may have its tools: Gemini's first turn ended or was cut, or the
@@ -102,9 +102,9 @@ export type GeminiLiveState = Readonly<{
   /** Ending's settlement closed input: later speech is not the last answer. */
   endingClosedInput: boolean;
   wentLive: boolean;
-  /** A counted turn ended while live: Gemini starts the reply on its own (X1). */
+  /** A counted turn ended while live: Gemini starts the reply on its own. */
   expectingAutomatic: boolean;
-  /** An ignored commit was made: Gemini's reply to it is never heard (D9). */
+  /** An ignored commit was made: Gemini's reply to it is never heard. */
   ignoringReply: boolean;
   running: Procedure | null;
   queued: readonly Intent[];
@@ -166,7 +166,7 @@ export function restoredState(
   };
 }
 
-/** The execution handle as the state now holds it: null until the session is ready (R12). */
+/** The execution handle as the state now holds it: null until the session is ready. */
 export function handleOf(state: GeminiLiveState): string | null {
   return state.sessionId === null ? null : sessionHandle(state, state.sessionId);
 }
@@ -226,7 +226,7 @@ export function inFlight(output: GeminiOutput): boolean {
 }
 
 /**
- * The agent speaks with this output (D9): Gemini's turn is open, and it was not cut. Gemini ends
+ * The agent speaks with this output: Gemini's turn is open, and it was not cut. Gemini ends
  * its turn as its reply finishes playing at real time (#86), and under `NO_INTERRUPTION` discards
  * the speech it hears during its turn: speech it reports while its turn is open was spoken over
  * the agent; once its turn closed, Gemini takes speech as the next turn.
@@ -283,7 +283,7 @@ export function transcriptOf(output: GeminiOutput): string {
   return output.deltas.map((delta) => delta.text).join("");
 }
 
-/** A procedure's wait, bounded on the clock (X8, D26). */
+/** A procedure's wait, bounded on the clock. */
 export function waitTimer(procedureId: string): PerformerTimerValue {
   return {
     id: `wait:${procedureId}`,

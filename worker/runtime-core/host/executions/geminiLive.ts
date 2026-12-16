@@ -21,7 +21,7 @@
  *   opens: one Gemini session carries the whole Run, closing included, and socket swaps are not
  *   built.
  * - Gemini's session dies with the object, so the part stores no call: a restart has nothing to
- *   hang up, and its fresh Performer reports the last answer from the stored handle (R12).
+ *   hang up, and its fresh Performer reports the last answer from the stored handle.
  * - A Gemini session lost before the Run ends, a `goAway` included, is a provider failure.
  *
  * The part brings its own connection, Google's unless the Runtime's entry gives another, and
@@ -30,7 +30,7 @@
  * (`worker/providers/geminiLive/testing/standIn.ts`), which needs no key.
  *
  * Piece: host
- * Implements: R12
+ * Implements: none
  * I/O: Gemini Live's session, its model metadata and the page's media attachment.
  */
 import { Context, Effect, Layer, Option, Result, Schema } from "effect";

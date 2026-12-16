@@ -12,7 +12,7 @@
  * alarm then waits for that hang-up, the passes its answer leads to and the delivery they start.
  *
  * Piece: host
- * Implements: D26, D27
+ * Implements: none
  * I/O: the Durable Object's `waitUntil`.
  */
 import { Context, Effect, Fiber, Layer } from "effect";

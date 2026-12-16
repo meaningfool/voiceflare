@@ -1,14 +1,14 @@
 /**
  * The Realtime execution: Performers that hold the Realtime state in memory and expose its two
- * faces, Translate and Carry out (R12). An execution is built from its settings, which choose its
+ * faces, Translate and Carry out. An execution is built from its settings, which choose its
  * turn detection and whether the participant may interrupt; OpenAI speaks only through its model.
  * It may report the Realtime result warnings (`worker/providers/openaiRealtime/warnings.ts`)
  * under the same names, and the ones given when the session closes with an answer awaiting its
- * transcript, or when the closing's farewell reply fails after its audio began (D22). A fresh
- * Performer after a restart knows only what the stored handle keeps (R12).
+ * transcript, or when the closing's farewell reply fails after its audio began. A fresh
+ * Performer after a restart knows only what the stored handle keeps.
  *
  * Piece: executions/realtime
- * Implements: R12, D22
+ * Implements: none
  */
 import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";

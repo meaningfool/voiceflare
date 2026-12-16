@@ -1,12 +1,12 @@
 /**
  * The Cascade execution: Performers that hold the Cascade state in memory and expose its two
- * faces, Translate and Carry out (R12). An execution is built from its settings: whether the
- * participant may interrupt, which every execution honours (D9). It may report Cascade's result
+ * faces, Translate and Carry out. An execution is built from its settings: whether the
+ * participant may interrupt, which every execution honours. It may report Cascade's result
  * warning (`worker/providers/cascade/usage.ts`) under the same name. A fresh Performer after a
- * restart knows only what the stored handle keeps (R12).
+ * restart knows only what the stored handle keeps.
  *
  * Piece: executions/cascade
- * Implements: R12, D22
+ * Implements: none
  */
 import type { Execution, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";

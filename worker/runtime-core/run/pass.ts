@@ -1,22 +1,22 @@
 /**
  * The pass: the handling of one event. It takes one entry from the inbox and runs Translate,
  * Design, Lifecycle, Carry out and Record in that order; each stage receives what the stages
- * before it produced and nothing flows back (D1, R2). Which stages an event visits, and how,
+ * before it produced and nothing flows back. Which stages an event visits, and how,
  * comes from the route table alone. Stages are pure; only the pass reads and writes stored state
- * (R3). Its output is data: one write if stored state changed, then the commands (R2, D15).
+ *. Its output is data: one write if stored state changed, then the commands.
  * Stages return their input unchanged when nothing changed, so the pass tells what changed by
  * reference, piece by piece; the Record's change is what this pass filed in it, so a host can
- * append it instead of rewriting the whole Record (D13).
+ * append it instead of rewriting the whole Record.
  * Stored: the Lifecycle and the Record. In memory: the Design, the Performer, the inbox and the
- * clock's timers (R12). When the Run leaves live the Design is dropped with its timers (D4). A
+ * clock's timers. When the Run leaves live the Design is dropped with its timers. A
  * tool call reaches the Design only when the view its reply started from offered the tool and its
- * output was not cut (X4), and a participant commit only when the execution did not ignore it as
- * spoken over the agent (D9). Timers are routed by their owner and type, and each owner
- * sees only its own (D26). The pass writes the execution handle as the Performer
- * now holds it (R12). The Record files the result warnings the execution reports with its
- * events and as it carries out directives (D22), the usage it reports (D29), how settling the
+ * output was not cut, and a participant commit only when the execution did not ignore it as
+ * spoken over the agent. Timers are routed by their owner and type, and each owner
+ * sees only its own. The pass writes the execution handle as the Performer
+ * now holds it. The Record files the result warnings the execution reports with its
+ * events and as it carries out directives, the usage it reports, how settling the
  * last answer came out, each output's first words, its whole text when the execution knows it
- * before the end, and an output the provider cut, with the text it had then (X3); after a
+ * before the end, and an output the provider cut, with the text it had then; after a
  * restart, usage the lost execution had not reported is unknown, and an output that had words
  * and whose text the Record does not have is lost.
  *
@@ -25,7 +25,7 @@
  * values handed across fit.
  *
  * Piece: run
- * Implements: D1, R2, R3, R5, R12, D2, D4, D13, D14, D15, S2, X4, D26, D22, D29, D9
+ * Implements: S2
  */
 import type { DesignEvent } from "../designs/api/design.ts";
 import type { ProposalOf } from "../designs/api/proposal.ts";
@@ -80,7 +80,7 @@ export type RunMemory<Raw, Command> = Readonly<{
   execution: Execution<Raw, Command>;
   performer: Performer<Raw, Command> | null;
   design: DesignHost | null;
-  /** The Design's opening moves, held until the Run goes live (D4). */
+  /** The Design's opening moves, held until the Run goes live. */
   opening: readonly HostMove[];
   inbox: Inbox<Raw>;
   clock: Clock;
@@ -118,7 +118,7 @@ export type PassResult<Raw, Command> = Readonly<{
   write: Stored | null;
   /**
    * What this pass filed in the Record, when it changed it: replaying every change on an empty
-   * Record rebuilds it, so a host can append it rather than rewrite the whole Record (D13).
+   * Record rebuilds it, so a host can append it rather than rewrite the whole Record.
    */
   recordChange: RecordInput | null;
   act: Act<Command>;
@@ -186,7 +186,7 @@ function runPass<Raw, Command>(
   const s4 = carryOutStage(s1, s2, s3, route, phaseBefore, now);
   const s5 = recordStage(run.stored, s1, s2, s3, s4, route);
 
-  // The execution handle as the Performer now holds it, written with the Lifecycle (R12).
+  // The execution handle as the Performer now holds it, written with the Lifecycle.
   const lifecycle = keepExecutionHandle(s3.output.state, s4.memory.performer?.handle ?? null);
   const stored: Stored = { lifecycle, record: s5.record };
   const deliver = s3.output.deliver ? s5.record.result : null;
@@ -255,7 +255,7 @@ function translateStage<Raw, Command>(
 
   switch (entry.kind) {
     case "event": {
-      // A Performer's timer goes to Translate, which reports the event its type names (D26).
+      // A Performer's timer goes to Translate, which reports the event its type names.
       const event = entry.event;
 
       if (
@@ -320,7 +320,7 @@ function tracked<Raw, Command>(
   };
 }
 
-// S2 Design: only while live, and only for what the route table lets it hear (R5).
+// S2 Design: only while live, and only for what the route table lets it hear.
 
 type S2 = Readonly<{
   visited: boolean;
@@ -351,7 +351,7 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
   if (route.design === "if offered and not cut" && "outputId" in heard) {
     if (isCut(s1.playback, heard.outputId)) return quiet("cut_output");
 
-    // A call is checked against the view its reply started from, not the current one (X4).
+    // A call is checked against the view its reply started from, not the current one.
     if (heard.kind === "tool_call" && !wasOffered(s1.playback, heard.outputId, heard.name))
       return quiet("not_offered");
   }
@@ -378,13 +378,13 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
 
 /**
  * The Design's own view of an event its row lets it hear: the Lifecycle's `TimeLimit` is the
- * time-limit notice, and the Design's timer comes back as it set it (D26).
+ * time-limit notice, and the Design's timer comes back as it set it.
  */
 function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
   switch (event.kind) {
     case "participant_turn_ended":
     case "participant_text_final":
-      // Speech the execution ignored, spoken over the agent, is no turn (D9).
+      // Speech the execution ignored, spoken over the agent, is no turn.
       return event.ignored ? null : event;
     case "tool_call":
     case "output_started":
@@ -505,7 +505,7 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
 }
 
 // S4 Carry out: the Performer carries out speech moves and directives; the run arms design
-// timers in memory (R11).
+// timers in memory.
 
 type S4<Raw, Command> = Readonly<{
   visited: boolean;
@@ -525,7 +525,7 @@ function carryOutStage<Raw, Command>(
 ): S4<Raw, Command> {
   const lifecycle = s3.output.state;
   const designKept = lifecycle.phase === "starting" || lifecycle.phase === "live";
-  // The Design is dropped when the Run leaves live, with its timers (D4); the opening moves once
+  // The Design is dropped when the Run leaves live, with its timers; the opening moves once
   // the Run leaves starting.
   const dropped = s2.design !== null && !designKept;
 
@@ -613,13 +613,13 @@ function recordStage<Raw, Command>(
       : null;
 
   const event = s1.event;
-  // Warnings in the order they arose (D22): those the execution reports
+  // Warnings in the order they arose: those the execution reports
   // with its event, then what the Lifecycle adds, then those that carrying out its directives
   // gives rise to.
   const reported = event !== null && "warnings" in event ? event.warnings : [];
 
   // An output the provider cut on its own is filed cut with the text it had then, as one Carry
-  // out cut is (X3).
+  // out cut is.
   const providerCut: readonly CutOutput[] =
     event?.kind === "output_cut"
       ? [{ outputId: event.outputId, step: event.step, text: event.text }]
@@ -659,11 +659,11 @@ function recordFactOf(
           }
         : null;
     case "restart":
-      // Usage the lost execution had not yet reported is unknown (D29), and an output that had
+      // Usage the lost execution had not yet reported is unknown, and an output that had
       // words the Record does not have yet is lost with it.
       return beforeEnded(lifecycle.phase) ? { kind: "restart" } : null;
     case "output_words_produced":
-      // An execution reports no words for an output already cut (X3).
+      // An execution reports no words for an output already cut.
       return { kind: "agent_words", outputId: event.outputId, replyId: event.replyId };
     case "participant_turn_ended":
     case "participant_words_heard":
@@ -683,7 +683,7 @@ function recordFactOf(
       };
     case "output_text_final":
     case "output_ended":
-      // A text known before the end is filed then; the end files the same text again (X3: an
+      // A text known before the end is filed then; the end files the same text again (an
       // execution reports none for an output already cut).
       return {
         kind: "agent_text",

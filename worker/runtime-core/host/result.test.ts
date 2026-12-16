@@ -33,7 +33,7 @@ function stoppedWhileLive(
   );
 }
 
-describe("D12 · the end reason a live Run's terminal result names", () => {
+describe("the end reason a live Run's terminal result names", () => {
   it.each([
     ["participant_stopped", "completed"],
     ["participant_disconnected", "interrupted"],

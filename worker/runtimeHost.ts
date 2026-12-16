@@ -190,7 +190,7 @@ const instanceHost = (
 /**
  * The Run controller of Runtime's entry, hosting the combinations it declares and delivering to
  * `applications`. Each instance opens its host as it starts, inside the object's concurrency
- * gate: a Run found in storage restarts before any call or alarm reaches it (D21).
+ * gate: a Run found in storage restarts before any call or alarm reaches it.
  */
 const runController = (
   declaration: RuntimeDeclaration,

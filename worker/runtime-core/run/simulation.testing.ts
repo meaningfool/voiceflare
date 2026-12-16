@@ -1,9 +1,9 @@
 /**
  * Test support: the pass runner over a simulated host, with a manual clock, an in-memory store
  * and recorded acts. It does what the Runtime's host will do, without I/O: take one entry from
- * the inbox, run its pass, apply the write, then record the commands (R2). Clock items fire at
- * their own due time as time advances (R1, R11). A restart drops every in-memory thing and
- * rebuilds the Run from the last write (R12, D14). Tests drive executions and designs end to end
+ * the inbox, run its pass, apply the write, then record the commands. Clock items fire at
+ * their own due time as time advances. A restart drops every in-memory thing and
+ * rebuilds the Run from the last write. Tests drive executions and designs end to end
  * through it.
  *
  * Its browser reports its presence as the Lab's page does, every 5 s while the Run is live or
@@ -23,7 +23,7 @@ import { resumeAfterRestart, startRun, type StartSpec, type Started } from "./st
 
 /**
  * One thing the host sent out, in the order it sends them: a pass's write, then its commands and
- * the result it delivers (R2). `source` is the event of the pass that sent
+ * the result it delivers. `source` is the event of the pass that sent
  * it, `start` for the Run's creation, or null for a pass whose raw message held no event.
  */
 export type SimulatedOutput<Command> = Readonly<{ source: OutputSource }> &
@@ -205,7 +205,7 @@ export function simulate<State, Input, Timer, Raw, Command>(
   };
 }
 
-/** What one pass, or the Run's creation, sends out: the write first, then the acts (R2). */
+/** What one pass, or the Run's creation, sends out: the write first, then the acts. */
 function sentOut<Command>(
   source: OutputSource,
   write: Stored | null,

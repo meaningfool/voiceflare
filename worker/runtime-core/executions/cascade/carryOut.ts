@@ -1,14 +1,14 @@
 /**
- * Cascade's Carry out (S4): the only place driver commands come from (R9). In each pass it reacts
+ * Cascade's Carry out (S4): the only place driver commands come from. In each pass it reacts
  * to the pass's event, adopts the Design's view, applies the moves, then the directives, runs the
  * one procedure in progress as far as it can, times the outputs whose speech completed, and sets
  * the input gate.
  *
- * - Cascade owns the whole turn loop: no provider replies on its own. X1, D8: a counted turn's end
+ * - Cascade owns the whole turn loop: no provider replies on its own. A counted turn's end
  *   while live asks the model for the reply, with the conversation so far.
- * - X5, D13: one procedure at a time, as data: a reply or the closing lets what is in flight be
+ * - One procedure at a time, as data: a reply or the closing lets what is in flight be
  *   heard, then asks for its output, which the page starts at once, and waits until it starts,
- *   bounded by a `Wait` (X8): a reply with the model's first event, the farewell with its first
+ *   bounded by a `Wait`: a reply with the model's first event, the farewell with its first
  *   audio. A reply's request carries the view's instructions as written, the conversation and,
  *   once the participant has said something, the view's tools.
  * - The opening offers no tools: a reply whose conversation holds no words of the participant yet
@@ -18,7 +18,7 @@
  *   its own request offered.
  * - An output's speech complete, Carry out sends its end to the page and sets its `PlaybackEnd`
  *   timer at the playhead's end, which is the output played.
- * - X3, D9: the Run's interruption setting decides.
+ * - The Run's interruption setting decides.
  *   - Allowed: the recognition stream hears the participant for the whole live phase, a fresh one
  *     after each turn's end, and speech over the agent cuts every output in flight at once: its
  *     reply and speech stop, the page clears it, and the Record and the conversation keep the words
@@ -27,19 +27,19 @@
  *     and the recognition stream with it; it opens again a cushion after the agent's output played
  *     (`GateOpen`, on the one clock), with a fresh recognition stream. Carry out cuts nothing;
  *     Translate marks speech that still reaches a stream over the agent ignored.
- * - X4: a tool call ends the model's reply, so there is nothing to answer.
- * - X6, D5: the closing closes input, lets what is in flight play to its end, then says the
- *   farewell word for word, filed under `closing` (D28), straight to speech with no model. With no
+ * - A tool call ends the model's reply, so there is nothing to answer.
+ * - The closing closes input, lets what is in flight play to its end, then says the
+ *   farewell word for word, filed under `closing`, straight to speech with no model. With no
  *   farewell there is nothing to say. No closing cuts the agent.
  * - Ending: input closes and nothing new starts; the page's audio stops reaching the recognition
  *   stream, which stays open so that settling the last answer can finalize it, and each operation
  *   goes to the driver: the reply cancelled and the page's playback cleared, the last answer
  *   finalized, and the release closing every stream and the page's attachment, its last control
  *   message saying how the media ends. The release waits for the finalization, which closing the
- *   recognition stream would lose, until it has an outcome, bounded on the clock (X8).
+ *   recognition stream would lose, until it has an outcome, bounded on the clock.
  *
  * Piece: executions/cascade
- * Implements: S4, R9, X1, X3, X4, X5, X6, X8, D5, D8, D9, D13, D28
+ * Implements: S4
  */
 import type { Directive, Farewell } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";
@@ -72,7 +72,7 @@ export type Work = Readonly<{
   warnings: readonly ResultWarning[];
 }>;
 
-/** How long an output may take to start once asked for (X8). */
+/** How long an output may take to start once asked for. */
 const outputStartMs = 15_000;
 
 /**
@@ -84,12 +84,12 @@ const gateCushionMs = 180;
 /**
  * How long a release held for the last answer waits for the speech-to-text's finalization, Soniox's
  * `finalize` or Gradium's `flush`: each settles the audio it already has well within a second, and
- * the bound keeps Ending well inside its cutoff (D19). Its expiry fails the settlement, timed out,
+ * the bound keeps Ending well inside its cutoff. Its expiry fails the settlement, timed out,
  * and the release goes.
  */
 const lastAnswerWaitMs = 5_000;
 
-/** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
+/** The step label the closing's outputs are filed under: closing is a Lifecycle phase. */
 const closingStep = "closing";
 
 export function carryOut(state: CascadeState, input: CarryOutInput): Work {
@@ -122,7 +122,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 
   switch (event.kind) {
     case "participant_started_speaking":
-      // Allowed, speech over the agent cuts every output in flight at once (X3): one the page
+      // Allowed, speech over the agent cuts every output in flight at once: one the page
       // never heard from is never recorded.
       return live && work.state.settings.interruption === "allowed"
         ? work.state.outputs
@@ -134,7 +134,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
             )
         : work;
     case "participant_turn_ended": {
-      // A commit spoken over the agent is no turn: nothing answers it (D9).
+      // A commit spoken over the agent is no turn: nothing answers it.
       if (event.ignored || !live) return work;
       // Allowed, a fresh recognition stream hears the next turn.
       const rotated =
@@ -162,7 +162,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "participant_text_final":
     case "participant_words_heard":
     case "provider_failure":
-    // X4: a tool call ends the model's reply; nothing waits for its answer.
+    // A tool call ends the model's reply; nothing waits for its answer.
     case "tool_call":
     case "usage_reported":
       return work;
@@ -196,7 +196,7 @@ function applyDirective(
       withState(work, { inputClosed: true, closingOutputId: directive.closingOutputId }),
     );
 
-    // No closing cuts the agent: what is in flight plays to its end (D5).
+    // No closing cuts the agent: what is in flight plays to its end.
     return withState(closed, { queued: [{ kind: "closing", farewell: directive.farewell }] });
   }
 
@@ -463,7 +463,7 @@ function timePlayback(work: Work): Work {
 }
 
 /**
- * The input gate, last in each pass (D9). Live, allowed, the recognition stream always hears the
+ * The input gate, last in each pass. Live, allowed, the recognition stream always hears the
  * participant. Live, not allowed, it hears only while nothing is in flight or on its way and the
  * gate's cushion after the agent's last output passed: when an output is in flight the stream
  * closes; once nothing is, the `GateOpen` timer is set a cushion from now, and its expiry opens

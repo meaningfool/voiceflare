@@ -38,7 +38,7 @@ const agentTurns = (sim: CascadeSimulation) =>
 const participantTurns = (sim: CascadeSimulation) =>
   sim.stored().record.transcript.filter((entry) => entry.role === "participant");
 
-/** The tools each output's request offered, as the pass checks a call against them (X4). */
+/** The tools each output's request offered, as the pass checks a call against them. */
 const offered = (sim: CascadeSimulation) =>
   sim.run().memory.performer?.playback.outputs.map((output) => [output.outputId, output.offered]);
 

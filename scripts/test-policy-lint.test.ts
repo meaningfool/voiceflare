@@ -17,6 +17,7 @@ const focused = "vitest(no-focused-tests)";
 const disabled = "vitest(no-disabled-tests)";
 const noAssertion = "vitest(expect-expect)";
 const unawaited = "vitest(valid-expect)";
+const title = "vitest(valid-title)";
 const inline = "test-policy(no-inline-bundle-source)";
 const cast = "test-policy(no-platform-binding-cast)";
 const weak = "test-policy(no-weak-negative-assertion)";
@@ -31,9 +32,8 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
 /**
  * Fixture modules for the lint policy's test rules (docs/operations/verification.md), linted with
  * the repository's `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none
- * passes them all. Some modules sit at the path of a formerly frozen file, to show that a ratchet
- * burned to 0 leaves its file no allowance, or of a frozen module, to show that a quarantine's
- * freeze lifts only its own ban.
+ * passes them all. Some modules sit at the path of a formerly frozen file or quarantined module, to
+ * show that a ratchet or a quarantine burned to 0 leaves its file no allowance.
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
@@ -79,6 +79,16 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
         [unawaited],
       ],
       ['  it("names its failure", () => expect(1, "one").toBe(1));', []],
+      // A title cites no identifier of the retired EventPulse design, first or after another
+      // citation; a Cloudflare D1 or R2, a pass stage, an issue or an invariant is no such one.
+      ['  it("D19 · Realtime · cites a retired design", () => expect(1).toBe(1));', [title]],
+      ['  it("S1 · X8 · Realtime · cites one after a stage", () => expect(1).toBe(1));', [title]],
+      ['  it("#76 · R12 · E2 · cites them after an issue", () => expect(1).toBe(1));', [title]],
+      ['  it("keeps Lab D1 · and an R2 bucket", () => expect(1).toBe(1));', []],
+      [
+        '  it("S4 · Realtime · #76 · Invariant 4 · cites what lives", () => expect(1).toBe(1));',
+        [],
+      ],
       ["});", []],
     ],
   ],
@@ -304,10 +314,11 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // A module frozen for node:assert keeps it, but not the retired routes.
+    // A module once frozen for node:assert keeps neither it nor the retired routes: no module is
+    // frozen for node:assert any more.
     "worker/runtime-core/run/pass.test.ts",
     [
-      ['import assert from "node:assert/strict";', []],
+      ['import assert from "node:assert/strict";', [imports]],
       ['import { runtimeRoutes } from "../../runtime/testing/runtimeRoutes.ts";', [imports]],
       ['import { expect, it } from "vitest";', []],
       ['it("asserts", () => { assert.ok(runtimeRoutes); expect(1).toBe(1); });', []],

@@ -3,7 +3,7 @@
  * (`docs/plans/m2-ws-media-gemini-live.md`).
  *
  * - Gemini's session (`worker/providers/geminiLive/connection.ts`) opens with the first view's
- *   setup. Its frames become the driver's messages (`messages.ts`), in arrival order (R1); each
+ *   setup. Its frames become the driver's messages (`messages.ts`), in arrival order; each
  *   frame is decoded once.
  * - The page's attachment is the Run's media session (`worker/media/mediaSession.ts`): the
  *   participant's audio it hands over goes to Gemini once the Run is live (`listen`), and no longer
@@ -20,10 +20,10 @@
  *   session, which tells the page how the media ends, and closes Gemini's session at once: Stop
  *   never waits for Gemini.
  *
- * Drivers decide nothing and never sequence (R9).
+ * Drivers decide nothing and never sequence.
  *
  * Piece: executions/geminiLive
- * Implements: R1, R9
+ * Implements: none
  * I/O: Gemini Live's session, and the page's media attachment through the media session.
  */
 import { Effect } from "effect";

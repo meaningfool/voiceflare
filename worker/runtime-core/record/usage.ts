@@ -1,5 +1,5 @@
 /**
- * The Record's usage account (D29): what each execution reported of its providers' consumption,
+ * The Record's usage account: what each execution reported of its providers' consumption,
  * kept as the operations expected to report usage, the ones settled, the entries summed per
  * component, provider, model, measure and unit, and whether usage may be missing. Sealed, it is
  * the result's `runtimeUsage`: incomplete when an expected operation never settled, when a
@@ -9,7 +9,7 @@
  * run/ hands one to the other, so the compiler checks that they agree.
  *
  * Piece: record
- * Implements: D29
+ * Implements: none
  */
 import type {
   RuntimeUsageAggregate,

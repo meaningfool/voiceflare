@@ -2,7 +2,7 @@
  * Realtime's Translate (S1): the call driver's messages and the side connection's server events
  * become typed events, and the playback state follows them.
  *
- * - Participant words (X7): OpenAI's committed input item is the commit, its item id the commit
+ * - Participant words: OpenAI's committed input item is the commit, its item id the commit
  *   identity, tagged with the step current then; its transcript arrives later as a separate
  *   event under the same id and step. Once input closed, only speech admitted before, or the
  *   item answering a commit the Performer asked for, still counts; the item answering Ending's
@@ -10,19 +10,19 @@
  *   with no speech never leaves the transcript waiting for its words (#1244). Text is kept as
  *   OpenAI gave it, outer whitespace included, as the transcript's digest reads it;
  *   a failed transcription is the commit's final text, holding nothing.
- * - Speech started is reported as it is; Carry out decides what it means (X3). Speech that starts
+ * - Speech started is reported as it is; Carry out decides what it means. Speech that starts
  *   while the agent speaks, in a Run that does not allow interruption, makes its item's
- *   commit ignored: the commit and its words are reported marked ignored (D9).
+ *   commit ignored: the commit and its words are reported marked ignored.
  * - Output stages, as every execution reports them: a reply the Performer asks for is requested
  *   from then on (Carry out notes it); a reply OpenAI creates has started: one the Performer
  *   asked for carries its procedure's tag and is the output Carry out noted, one OpenAI starts
- *   on its own starts from the view OpenAI has acknowledged (X1) and keeps its tools (X4). A
+ *   on its own starts from the view OpenAI has acknowledged and keeps its tools. A
  *   reply's transcript is its text, and its first text the output's first words; its end is the
  *   output's end; its audio stopping at the browser is the output played, and a reply that ended
  *   with no words and no audio, as one that only calls a tool, has played at its end. Nothing
- *   from an output already cut reaches the Design: its stage stays cut (X2, X3). OpenAI clearing
+ *   from an output already cut reaches the Design: its stage stays cut. OpenAI clearing
  *   a reply's audio or truncating its item on its own, other than for Ending's stop, cuts that
- *   output, reported with the text it had then (X3, #10); a truncated item names its output
+ *   output, reported with the text it had then (#10); a truncated item names its output
  *   through the items OpenAI added to the reply's response, or else is the output playing.
  * - A session update's acknowledgement, in the order the updates were sent, gives OpenAI's view;
  *   with a reply's end, it is an acknowledgement for the running procedure.
@@ -31,13 +31,13 @@
  * - Answers to Ending's operations become their outcomes; the call's end also settles the cancel
  *   of a reply OpenAI never created, which can no longer play, and so does the side connection
  *   reporting that reply's request unsent (#95). A provider error naming one of the
- *   running procedure's commands is a provider failure, and so is a `Wait` timer's expiry (X8,
- *   D26): a procedure's fails the Run; the one a held release sets for the last answer fails that
+ *   running procedure's commands is a provider failure, and so is a `Wait` timer's expiry: a
+ *   procedure's fails the Run; the one a held release sets for the last answer fails that
  *   settlement, timed out. Realtime sets no `PlaybackEnd` timer: OpenAI reports the output played.
  * - One raw message may hold several events (a transcript that also settles the last answer).
- *   Each event's effects take place in its own pass (R2): an operation's outcome leaves the
+ *   Each event's effects take place in its own pass: an operation's outcome leaves the
  *   operations waiting in that event's pass, through `track`.
- * - Usage (D29), as the provider's events report it (`providerEvents.ts`, `usage.ts`): a
+ * - Usage, as the provider's events report it (`providerEvents.ts`, `usage.ts`): a
  *   reply OpenAI created will report its usage, which its end settles, naming its output and
  *   OpenAI's output tokens of it (#1273); a reply's first words carry its response's id; a committed input item
  *   will report its transcription's, which the transcription settles, or leaves unknown when it
@@ -45,8 +45,8 @@
  *   message's usage
  *   comes first, so a pass that ends the Run never leaves it out of the Record; a usage event's
  *   pass visits only the Record, so no stage acts on the message's other effects before their
- *   own events' passes (R2).
- * - The handle's facts (R12) and the result's warnings (D22, `warnings.ts`): the side
+ *   own events' passes.
+ * - The handle's facts and the result's warnings (`warnings.ts`): the side
  *   connection opens with the call and closes when it is lost; speech is buffered until it is
  *   committed, and the answer committed awaits its transcript until it arrives or fails. Speech
  *   that starts after Ending's settlement closed input warns that the final input may be
@@ -66,7 +66,7 @@
  *   answer is lost with the session: the release's answer is followed by the connection's loss.
  *
  * Piece: executions/realtime
- * Implements: S1, R2, X7, X8, X2, X1, D26, D29, D22, R12, D9
+ * Implements: S1
  */
 import type { DriverEvent, EndingOutcome, ResultWarning, Settlement } from "../contract/events.ts";
 import type { TranslateInput } from "../contract/performer.ts";
@@ -110,7 +110,7 @@ export function translate(state: RealtimeState, input: TranslateInput<RealtimeRa
 /**
  * Ending's cancel of the closing's farewell reply that OpenAI ended on its own after its audio
  * began: that audio ran on past the closing's end, which warns of output leaked after the end
- * (`post_end_output_leaked`), whatever the cancel's outcome (D22, #1154). The warning comes with
+ * (`post_end_output_leaked`), whatever the cancel's outcome (#1154). The warning comes with
  * the cancel's outcome, in a pass after the one whose failure ended the closing, so it follows the
  * closing's own warning.
  */
@@ -143,7 +143,7 @@ function translateInput(state: RealtimeState, input: TranslateInput<RealtimeRaw>
 
 /**
  * The words that settle the last answer did not arrive by the drain checkpoint: the
- * provider failed that settlement, and its outcome says Realtime's own bound ran out (X8) and
+ * provider failed that settlement, and its outcome says Realtime's own bound ran out and
  * names the commit it waited for, if any. The answer stays pending; the call is hung up with it
  * (Carry out).
  */
@@ -156,7 +156,7 @@ function lastAnswerTimedOut(state: RealtimeState, directiveId: string): Translat
 }
 
 /**
- * S1's per-event half, run in the event's own pass (R2): the playback stage an event moves its
+ * S1's per-event half, run in the event's own pass: the playback stage an event moves its
  * output to, and an Ending operation's outcome, which leaves the operations waiting.
  */
 export function track(state: RealtimeState, event: DriverEvent): RealtimeState {
@@ -348,7 +348,7 @@ function translateRaw(state: RealtimeState, raw: RealtimeRaw): Translated {
 }
 
 /**
- * Speech started, reported as it is (X3). After Ending's settlement closed input it is not the
+ * Speech started, reported as it is. After Ending's settlement closed input it is not the
  * last answer, which Ending no longer waits for: the final input may be incomplete, or, when the
  * start arrives again under an event id the side connection already carried, ambiguous.
  */
@@ -364,7 +364,7 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
     ? ["ambiguous_final_activity"]
     : ["final_input_may_be_incomplete"];
 
-  // Speech over the agent, when the Run does not allow interruption, is ignored (D9).
+  // Speech over the agent, when the Run does not allow interruption, is ignored.
   const over =
     !heard.inputClosed &&
     heard.settings.interruption === "not_allowed" &&
@@ -388,7 +388,7 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
 }
 
 /**
- * A committed input item is a commit (X7): its id is the commit's, its step the current one. An
+ * A committed input item is a commit: its id is the commit's, its step the current one. An
  * item that answers Ending's commit when no participant speech started since the last commit
  * holds no answer, only what the buffer gathered without speech: it is no commit, and settling
  * the last answer found nothing to settle, as for an empty commit (#1244).
@@ -439,7 +439,7 @@ function committed(state: RealtimeState, itemId: string): Translated {
   ];
 }
 
-/** The commit's words arrive later, under its id and its step (X7). */
+/** The commit's words arrive later, under its id and its step. */
 function transcribed(state: RealtimeState, itemId: string, text: string): Translated {
   const commit = state.commits.find((candidate) => candidate.itemId === itemId);
 
@@ -507,7 +507,7 @@ function settlingOf(state: RealtimeState, itemId: string): PendingOperation | nu
 /**
  * A reply OpenAI created: it started. One the Performer asked for is the output Carry out noted
  * as requested, with the identity, step and tools it was given then; one OpenAI started on its
- * own starts from the view OpenAI has acknowledged (X1).
+ * own starts from the view OpenAI has acknowledged.
  */
 function created(state: RealtimeState, responseId: string, requestedBy: string | null): Translated {
   if (outputOfResponse(state, responseId) !== null) return [state, []];
@@ -560,7 +560,7 @@ function created(state: RealtimeState, responseId: string, requestedBy: string |
  * Any other end is OpenAI ending the reply on its own without completing it. Whatever the status,
  * that is a provider failure, which ends the Run while live and fails the closing's reply
  * (#1150). The failure's pass enters Ending, which cuts the
- * unfinished reply, so the Record keeps the words it produced (X3): its final transcript, or else
+ * unfinished reply, so the Record keeps the words it produced: its final transcript, or else
  * the text it streamed. When the reply is the closing's farewell and its audio had begun, that
  * audio ran on past the closing's end (`withLeak`).
  */
@@ -602,7 +602,7 @@ function responseDone(
   };
 
   // A reply that ended with nothing to hear, as one that only calls a tool, has played: OpenAI
-  // starts no audio for it, so no audio stopping will report it (D5: a closing waits for it).
+  // starts no audio for it, so no audio stopping will report it (a closing waits for it).
   const silent = output.audio === "none" && output.transcript === "";
 
   return [
@@ -722,7 +722,7 @@ function stopping(state: RealtimeState): boolean {
  * OpenAI cut an output's audio on its own, before it played to its end: on the WebRTC call it
  * clears the audio playing when it hears speech, even with `interrupt_response` off, and
  * truncates the reply's item at what had played. The output is cut from then on, with the text it
- * had then (X3, #10): nothing from it reaches the Design or the Record afterwards, so later
+ * had then (#10): nothing from it reaches the Design or the Record afterwards, so later
  * transcript text, its transcript's end and its response's end change neither. An output already
  * played or cut, or one OpenAI names that is not the Run's, is left as it is.
  */
@@ -746,7 +746,7 @@ function cutByProvider(state: RealtimeState, output: RealtimeOutput | null): Tra
 /**
  * The call's end answers the release. A reply only asked for, which OpenAI had not created when
  * the call ended, can no longer be produced or heard: Ending's cancel of it is done too, each
- * outcome in its own pass (R2, X9).
+ * outcome in its own pass.
  */
 function hungUp(state: RealtimeState, status: HangupStatus, timedOut: boolean): Translated {
   const after: RealtimeState = { ...state, sideOpen: false };
@@ -850,7 +850,7 @@ function cancelOfReply(
  * An operation whose effect is unknown; for the last answer, whether an answer was left to
  * settle, and the commit that holds it: the item its commit produced, or the answer committed
  * before Ending. After the side connection was lost while live, the final input may be
- * incomplete: no session settled it (D22).
+ * incomplete: no session settled it.
  */
 function uncertainOutcome(state: RealtimeState, operation: PendingOperation): DriverEvent {
   const settle = operation.operation === "settle_last_answer";
@@ -901,7 +901,7 @@ function outcomeOf(
   };
 }
 
-// Usage (D29), under the provider's usage keys (`worker/providers/openaiRealtime/usage.ts`).
+// Usage, under the provider's usage keys (`worker/providers/openaiRealtime/usage.ts`).
 
 function responseKey(responseId: string): string {
   return `speech_to_speech:${responseId}`;

@@ -83,9 +83,9 @@ const startBody: RuntimeStartRequest = {
   language: "en",
 };
 
-describe("R12 · Realtime's side connection, under the host's clock", () => {
+describe("Realtime's side connection, under the host's clock", () => {
   it.effect(
-    "R12 · the call's connection, an OpenAI event and an error event on the side connection are recorded at the host's time",
+    "the call's connection, an OpenAI event and an error event on the side connection are recorded at the host's time",
     () =>
       Effect.gen(function* () {
         const side = sideConnection();

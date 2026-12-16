@@ -157,8 +157,7 @@ test("Lab lets Provider-led · Cascade be inspected without its keys: its three 
   const voice = page.locator('[data-lab-run-setting="cascadeVoice"]');
   await expect(voice).toHaveText("Adrian");
   await voice.click();
-  await expect(page.locator("[data-lab-setting-group]").first()).toHaveAttribute(
-    "data-lab-setting-group",
+  await expect(page.getByRole("listbox").getByRole("group").first()).toHaveAccessibleName(
     "Recommended",
   );
   await expect(page.locator("[data-lab-setting-option]").first()).toHaveText("Adrian");
@@ -171,7 +170,7 @@ test("Lab lets Provider-led · Cascade be inspected without its keys: its three 
   await page.keyboard.press("Escape");
 
   // The key each part's chosen provider lacks, and Start alone disabled.
-  const missingParts = page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]");
+  const missingParts = page.getByTestId("lab-missing-keys").getByRole("listitem");
   await expect(missingParts).toHaveText([
     "speechInput: SONIOX_API_KEY",
     "languageModel: CEREBRAS_API_KEY",
@@ -192,7 +191,7 @@ test("Lab switches each of Provider-led · Cascade's parts to its second provide
     await page.locator(`[data-lab-run-setting="${setting}"]`).click();
     await page.locator(`[data-lab-setting-option="${value}"]`).click();
   };
-  const missingParts = page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]");
+  const missingParts = page.getByTestId("lab-missing-keys").getByRole("listitem");
 
   // Gradium's speech-to-text: its delay and Cascade's turn rule, at the values it recommends.
   await choose("cascadeSpeechInputProvider", "gradium");

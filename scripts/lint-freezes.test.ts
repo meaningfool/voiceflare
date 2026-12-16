@@ -24,33 +24,15 @@ const frozen: readonly Freeze[] = [];
 /**
  * The quarantined imports of test code: `node:assert` (`paths`), and Runtime's former routes with
  * the test bindings that spoke them (`patterns`), both banned by one `no-restricted-imports`
- * override of test code. The modules that imported them when the bans came keep them: one override
- * lifts each ban for its frozen modules and keeps the other. Each lists how many of its imports
- * the ban it is frozen for reaches. No module keeps the routes since they were retired (#50), and
- * their ban stays. An override that bans more for some test code, as the property-based oracle's
- * import fence does, keeps both bans whole.
+ * override of test code. A module frozen for one of them would keep it in an override that lifts
+ * that ban for it alone and keeps the other, and would be listed here with how many of its imports
+ * the ban reaches. None is: no module keeps the routes since they were retired (#50), nor
+ * `node:assert` since its last modules were converted to `expect` (#142), and both bans stay. An
+ * override that bans more for some test code, as the property-based oracle's import fence does,
+ * keeps both bans whole.
  */
 const quarantined: Readonly<Record<"paths" | "patterns", readonly Freeze[]>> = {
-  paths: [
-    "worker/runtime-core/designs/designs.test.ts",
-    "worker/runtime-core/executions/realtime/driverMessages.test.ts",
-    "worker/runtime-core/executions/realtime/ending.test.ts",
-    "worker/runtime-core/executions/realtime/outcomes.test.ts",
-    "worker/runtime-core/executions/realtime/providerCut.test.ts",
-    "worker/runtime-core/executions/realtime/realtime.test.ts",
-    "worker/runtime-core/executions/realtime/usage.test.ts",
-    "worker/runtime-core/host/completeness.test.ts",
-    "worker/runtime-core/lifecycle/ending.test.ts",
-    "worker/runtime-core/lifecycle/lifecycle.test.ts",
-    "worker/runtime-core/lifecycle/precedence.test.ts",
-    "worker/runtime-core/record/record.test.ts",
-    "worker/runtime-core/record/usage.test.ts",
-    "worker/runtime-core/run/closing.test.ts",
-    "worker/runtime-core/run/faults.test.ts",
-    "worker/runtime-core/run/pass.test.ts",
-    "worker/runtime-core/run/realtimeScenarios.test.ts",
-    "worker/runtime-core/run/restart.test.ts",
-  ].map((file) => ({ rule: "no-restricted-imports", file, hits: 1 })),
+  paths: [],
   patterns: [],
 };
 

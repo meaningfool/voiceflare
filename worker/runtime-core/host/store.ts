@@ -2,25 +2,25 @@
  * The Run's storage, in the Durable Object's SQLite: one row for the accepted Start, one small
  * row for the Lifecycle (its phase, its timers and the execution handle), and each Record change
  * a pass filed appended as its own row, so the cost of a pass does not grow with the conversation
- * (D13). A pass that changed stored state writes one transaction holding only what changed
- * (R2, D15). The Record is rebuilt after a restart by replaying its changes on an empty Record.
+ *. A pass that changed stored state writes one transaction holding only what changed
+ *. The Record is rebuilt after a restart by replaying its changes on an empty Record.
  *
  * The tables are named for the Run (`run_*`). An object created before #76 holds them under their
  * former names, which the store renames in place when it opens, before it reads anything: the
  * object keeps its Run, and never looks empty with a Run stored.
  *
  * The store counts what it saves for the Run: each transaction or statement that writes, and the
- * bytes of the rows it holds, so the Run's summary can report its cost (D13).
+ * bytes of the rows it holds, so the Run's summary can report its cost.
  *
  * Every row is read through its versioned codec (`storedState.ts`). A row that does not decode
  * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
- * host ends that Run as `runtime_failed` (D14, D21). The Start and the call each decode on their
+ * host ends that Run as `runtime_failed`. The Start and the call each decode on their
  * own: a row that does not decode costs neither of them, so the Run's call is still hung up and
  * its delivery target still told of its end. Whether a call row is stored at all, decodable or
  * not, tells whether the Run got its provider call, and so whether it may have gone live.
  *
  * Piece: host
- * Implements: R2, R12, D13, D15, D30
+ * Implements: none
  * I/O: the Durable Object's SQLite storage.
  */
 import { Context, Effect, Layer } from "effect";
@@ -108,7 +108,7 @@ export type RunStoreService = Readonly<{
   keepFence(fence: StoredFence): void;
   /** Whether a fence is stored; its presence alone refuses a Start. */
   fenced(): boolean;
-  /** What this object saved since it woke: each write, a transaction or a statement (D13). */
+  /** What this object saved since it woke: each write, a transaction or a statement. */
   saved(): SaveTally;
 }>;
 

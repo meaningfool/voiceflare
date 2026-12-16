@@ -9,7 +9,7 @@ import type { ProposalOf } from "./proposal.ts";
 
 type Proposal = ProposalOf<never>;
 
-// D3 · moves and a request together are not a proposal
+// moves and a request together are not a proposal
 export const movesAndRequest: Proposal = {
   kind: "moves",
   moves: [],
@@ -17,7 +17,7 @@ export const movesAndRequest: Proposal = {
   request: { kind: "fail", cause: "x" },
 };
 
-// D3 · a proposal carries one request, not a list of them
+// a proposal carries one request, not a list of them
 export const twoRequests: Proposal = {
   kind: "request",
   // @ts-expect-error Exactly one request.
@@ -27,7 +27,7 @@ export const twoRequests: Proposal = {
   ],
 };
 
-// D12 · a Design's close names no end reason
+// a Design's close names no end reason
 export const closeWithReason: Proposal = {
   kind: "request",
   request: {
@@ -38,7 +38,7 @@ export const closeWithReason: Proposal = {
   },
 };
 
-// D3 · the only requests are close and fail
+// the only requests are close and fail
 export const otherRequest: Proposal = {
   kind: "request",
   // @ts-expect-error There are exactly two requests.

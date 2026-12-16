@@ -182,7 +182,7 @@ function viewOf(state: FakeState, input: Frozen<FakeInput>): View {
   };
 
   if (!state.broken) return view;
-  // A view with a voice in it: not part of the minimal view (D7).
+  // A view with a voice in it: not part of the minimal view.
   const withVoice = { ...view, voice: "any" };
 
   return withVoice;

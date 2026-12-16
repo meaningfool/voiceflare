@@ -45,7 +45,7 @@ function opening(sim: GeminiSimulation, gemini: GeminiFake) {
   gemini.answer();
 }
 
-/** The tools each output was offered, as the pass checks a call against them (X4). */
+/** The tools each output was offered, as the pass checks a call against them. */
 const offered = (sim: GeminiSimulation) =>
   sim.run().memory.performer?.playback.outputs.map((output) => [output.outputId, output.offered]);
 

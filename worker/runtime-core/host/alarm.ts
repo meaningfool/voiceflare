@@ -1,9 +1,9 @@
 /**
- * The clock driver's alarm: the one owner of the Durable Object's alarm (D26, R11). After each
+ * The clock driver's alarm: the one owner of the Durable Object's alarm. After each
  * write it sets the alarm at the earliest timer the clock holds, stored or in memory, or clears
  * it when none is set. It never waits for the platform inside a pass: the request goes out at
  * once, in the pass's own synchronous step, and a refusal is reported when it arrives, so the
- * next pass sets the alarm again. It counts the requests it sent, for the Run's summary (D13).
+ * next pass sets the alarm again. It counts the requests it sent, for the Run's summary.
  * The object retains each request until the platform answers it, and the alarm waits for them
  * before it returns (`background.ts`).
  *
@@ -11,7 +11,7 @@
  * for the earlier of the time it is given and the log's expiry.
  *
  * Piece: host
- * Implements: D26, R11
+ * Implements: none
  * I/O: the Durable Object's alarm.
  */
 import { Context, Data, Effect, Layer } from "effect";

@@ -643,8 +643,8 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
     return [{ name }];
   });
 
-describe("E0 · Realtime · the host on workerd", () => {
-  it("E0 · Realtime · a Start is accepted with OpenAI's answer, and the Run goes live once the call connected and browser audio is ready", async () => {
+describe("Realtime · the host on workerd", () => {
+  it("Realtime · a Start is accepted with OpenAI's answer, and the Run goes live once the call connected and browser audio is ready", async () => {
     const runId = "host-e0";
     await setClock(runId, now);
     const { openai, accepted, events } = await goLive(
@@ -732,7 +732,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     });
   });
 
-  it("E0 · Realtime · with browser audio ready before the side connection opens, the Run goes live once it opens and sends its opening through it", async () => {
+  it("Realtime · with browser audio ready before the side connection opens, the Run goes live once it opens and sends its opening through it", async () => {
     const runId = "host-late-side";
     await setClock(runId, now);
 
@@ -767,7 +767,7 @@ describe("E0 · Realtime · the host on workerd", () => {
     ]);
   });
 
-  it("E0 · Realtime · a side connection that opens after the Run completed is closed and carries nothing", async () => {
+  it("Realtime · a side connection that opens after the Run completed is closed and carries nothing", async () => {
     const runId = "host-late-side-completed";
     await setClock(runId, now);
     await answer(
@@ -789,8 +789,8 @@ describe("E0 · Realtime · the host on workerd", () => {
   });
 });
 
-describe("E1 · Realtime · endings through the host", () => {
-  it("D13 · Realtime · once the result froze, one summary gives the Run's passes, every save the store made with its bytes, and the gaps between each procedure's commands", async () => {
+describe("Realtime · endings through the host", () => {
+  it("Realtime · once the result froze, one summary gives the Run's passes, every save the store made with its bytes, and the gaps between each procedure's commands", async () => {
     const runId = "host-summary";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
@@ -960,8 +960,8 @@ async function diagnostics(runId: string) {
   }));
 }
 
-describe("D11 · Realtime · the participant's language through the host", () => {
-  it("D11 · Realtime · a Start in French, whatever its tag's case, creates its call transcribing the participant in French", async () => {
+describe("Realtime · the participant's language through the host", () => {
+  it("Realtime · a Start in French, whatever its tag's case, creates its call transcribing the participant in French", async () => {
     const transcriptions = [];
 
     for (const [runId, language] of [
@@ -989,7 +989,7 @@ describe("D11 · Realtime · the participant's language through the host", () =>
     ]);
   });
 
-  it("D11 · Realtime · a Start naming a language Realtime does not support, or no language tag, is refused, naming it, before any call", async () => {
+  it("Realtime · a Start naming a language Realtime does not support, or no language tag, is refused, naming it, before any call", async () => {
     const answers = [];
 
     for (const [runId, language] of [
@@ -1033,8 +1033,8 @@ describe("D11 · Realtime · the participant's language through the host", () =>
   });
 });
 
-describe("D11 · Realtime · the Start's execution settings through the host", () => {
-  it("D11 · Realtime · a Start's reasoning effort is one of Realtime's settings: its call reasons at that effort, and at none for `none`", async () => {
+describe("Realtime · the Start's execution settings through the host", () => {
+  it("Realtime · a Start's reasoning effort is one of Realtime's settings: its call reasons at that effort, and at none for `none`", async () => {
     const reasoning = [];
 
     for (const effort of ["high", "none"] as const) {
@@ -1058,7 +1058,7 @@ describe("D11 · Realtime · the Start's execution settings through the host", (
     expect(reasoning).toEqual([[{ effort: "high" }], [null]]);
   });
 
-  it("D11 · Realtime · a Start without every one of Realtime's settings, or with a reasoning effort beside them, is refused before any call", async () => {
+  it("Realtime · a Start without every one of Realtime's settings, or with a reasoning effort beside them, is refused before any call", async () => {
     const { reasoningEffort: _effort, ...withoutReasoning } = realtimeRecommendedSettings;
     const answers = [];
 
@@ -1111,8 +1111,8 @@ describe("D11 · Realtime · the Start's execution settings through the host", (
   });
 });
 
-describe("D11 · Realtime · the turn detection's eagerness through the host", () => {
-  it("D11 · Realtime · a Start that chooses its eagerness creates its call with it, not the default", async () => {
+describe("Realtime · the turn detection's eagerness through the host", () => {
+  it("Realtime · a Start that chooses its eagerness creates its call with it, not the default", async () => {
     const turnDetections = [];
 
     for (const eagerness of ["medium", "high"] as const) {
@@ -1147,8 +1147,8 @@ describe("D11 · Realtime · the turn detection's eagerness through the host", (
   });
 });
 
-describe("E1 · Realtime · the voice Gate's test options through the host", () => {
-  it("E1 · Realtime · under the Gate's options a Run offers OpenAI no tools, OpenAI starts its replies itself, and the Run records the options", async () => {
+describe("Realtime · the voice Gate's test options through the host", () => {
+  it("Realtime · under the Gate's options a Run offers OpenAI no tools, OpenAI starts its replies itself, and the Run records the options", async () => {
     const runId = "host-gate";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1170,8 +1170,8 @@ describe("E1 · Realtime · the voice Gate's test options through the host", () 
   });
 });
 
-describe("E6 · Realtime · restarts and storage", () => {
-  it("E6 · Realtime · a restart while live ends the Run with runtime_failed and hangs up that exact call", async () => {
+describe("Realtime · restarts and storage", () => {
+  it("Realtime · a restart while live ends the Run with runtime_failed and hangs up that exact call", async () => {
     const runId = "host-e6";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1187,7 +1187,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_e6"]);
   }, 15_000);
 
-  it("E6 · Realtime · a restart while the execution is still connecting hangs up the call created before it", async () => {
+  it("Realtime · a restart while the execution is still connecting hangs up the call created before it", async () => {
     const runId = "host-connecting";
     await setClock(runId, now);
 
@@ -1206,7 +1206,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_connecting"]);
   }, 15_000);
 
-  it("D12 · Realtime · a side connection lost while live ends the Run as runtime_failed, with no reconnection, and the call is hung up", async () => {
+  it("Realtime · a side connection lost while live ends the Run as runtime_failed, with no reconnection, and the call is hung up", async () => {
     const runId = "host-lost";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1231,7 +1231,7 @@ describe("E6 · Realtime · restarts and storage", () => {
    * records none either. These Runs' Starts name no diagnostics context, which the records would
    * otherwise begin with (#1156).
    */
-  it("D12 · D22 · Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the conversation with its warnings", async () => {
+  it("Realtime · a reply OpenAI fails on its own while live records the live degradation; a farewell's closing reply it cancels or fails, or a finishing reply without a farewell it fails, records none, and the closing reply's failure interrupts the conversation with its warnings", async () => {
     const degradations = async (runId: string) =>
       (await diagnostics(runId)).filter(({ type }) => type === "runtime.live_degraded");
 
@@ -1352,7 +1352,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     ]);
   });
 
-  it("D31 · Realtime · a pass whose write fails sends none of its commands, and the Run ends through the restart path", async () => {
+  it("Realtime · a pass whose write fails sends none of its commands, and the Run ends through the restart path", async () => {
     const runId = "host-write";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1373,7 +1373,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_write"]);
   });
 
-  it("D30 · D27 · Realtime · a stored row of an unknown version ends the Run as runtime_failed, with a diagnostic naming it, hangs up its call and delivers its result to the Start's receiver", async () => {
+  it("Realtime · a stored row of an unknown version ends the Run as runtime_failed, with a diagnostic naming it, hangs up its call and delivers its result to the Start's receiver", async () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1400,7 +1400,7 @@ describe("E6 · Realtime · restarts and storage", () => {
       .toEqual([failedResultOf(runId, await storedFailureAt(runId), "lost")]);
   }, 15_000);
 
-  it("D30 · E6 · Realtime · a Run whose Start and Lifecycle are of an older version, as after a deploy that moved the stored shapes' version, still hangs up its exact call", async () => {
+  it("Realtime · a Run whose Start and Lifecycle are of an older version, as after a deploy that moved the stored shapes' version, still hangs up its exact call", async () => {
     const runId = "host-older-start";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1426,7 +1426,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);
 
-  it("D30 · Realtime · a Run whose Start no longer decodes seals its object: it answers as the failed Run, stores no fence and takes no Start, also after its object restarts", async () => {
+  it("Realtime · a Run whose Start no longer decodes seals its object: it answers as the failed Run, stores no fence and takes no Start, also after its object restarts", async () => {
     const runId = "host-sealed";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1463,7 +1463,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     }
   }, 15_000);
 
-  it("D30 · D27 · Realtime · a failed Run's result that its receiver refuses for now goes again when the alarm wakes, at D27's wait", async () => {
+  it("Realtime · a failed Run's result that its receiver refuses for now goes again when the alarm wakes, at the retry's wait", async () => {
     const runId = "host-failed-retry";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1485,7 +1485,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 30 * day);
   }, 15_000);
 
-  it("D30 · D27 · Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
+  it("Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
     const runId = "host-undecodable-refused-call";
     await setClock(runId, now);
 
@@ -1514,7 +1514,7 @@ describe("E6 · Realtime · restarts and storage", () => {
       .toEqual([failedResultOf(runId, failedAt, "failed_to_start")]);
   }, 15_000);
 
-  it("D30 · D27 · Realtime · a Run whose call row no longer decodes delivers a lost result, and a later life of its object sends the same one", async () => {
+  it("Realtime · a Run whose call row no longer decodes delivers a lost result, and a later life of its object sends the same one", async () => {
     const runId = "host-undecodable-call";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1540,7 +1540,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     await expect.poll(async () => completions(await evidence(runId))).toEqual([result, result]);
   }, 15_000);
 
-  it("D30 · D27 · Realtime · a lost result for a Run whose result was already delivered is refused as a conflict and recorded as blocked, with no retry", async () => {
+  it("Realtime · a lost result for a Run whose result was already delivered is refused as a conflict and recorded as blocked, with no retry", async () => {
     const runId = "host-lost-after-delivery";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1572,7 +1572,7 @@ describe("E6 · Realtime · restarts and storage", () => {
     expect(completions(await evidence(runId))).toEqual([completed, lost]);
   }, 15_000);
 
-  it("D13 · Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
+  it("Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
     const runId = "host-long";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1655,7 +1655,7 @@ function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"
 }
 
 describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
-  it("#76 · E6 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
+  it("#76 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
     const runId = "host-former-tables";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1714,7 +1714,7 @@ describe("#76 · Realtime · the Run's tables under their former names through t
       ]);
   }, 15_000);
 
-  it("#76 · D30 · Realtime · an object created before the rename keeps its failure and its fence: the failed Run still answers as failed, and the fenced run id is still refused", async () => {
+  it("#76 · Realtime · an object created before the rename keeps its failure and its fence: the failed Run still answers as failed, and the fenced run id is still refused", async () => {
     const sealed = "host-former-sealed";
     await setClock(sealed, now);
     await goLive(sealed, providerLedSelection, withoutFarewellInput());
@@ -1761,8 +1761,8 @@ describe("#76 · Realtime · the Run's tables under their former names through t
   }, 15_000);
 });
 
-describe("D20 · Realtime · presence through the host", () => {
-  it("D20 · Realtime · a presence report renews the presence deadline; a malformed one is refused and renews nothing", async () => {
+describe("Realtime · presence through the host", () => {
+  it("Realtime · a presence report renews the presence deadline; a malformed one is refused and renews nothing", async () => {
     const runId = "host-presence";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1787,8 +1787,8 @@ describe("D20 · Realtime · presence through the host", () => {
   });
 });
 
-describe("D12 · Realtime · a Stop's cause and the application's required stop through the host", () => {
-  it("D12 · Realtime · /complete ends a live Run with the end reason it names, and one asking to end as the agent while live changes nothing", async () => {
+describe("Realtime · a Stop's cause and the application's required stop through the host", () => {
+  it("Realtime · /complete ends a live Run with the end reason it names, and one asking to end as the agent while live changes nothing", async () => {
     const runId = "host-stop-cause";
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1814,7 +1814,7 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     });
   });
 
-  it("D12 · Realtime · the application's required stop ends an accepted Run as runtime_failed, hanging up its call", async () => {
+  it("Realtime · the application's required stop ends an accepted Run as runtime_failed, hanging up its call", async () => {
     const runId = "host-required-stop";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1830,7 +1830,7 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
     expect((await evidence(runId)).hangups).toEqual(["rtc_host_required_stop"]);
   });
 
-  it("D12 · Realtime · a required stop for a Run never accepted stores the fence, so a later Start for that run id is refused as not accepted", async () => {
+  it("Realtime · a required stop for a Run never accepted stores the fence, so a later Start for that run id is refused as not accepted", async () => {
     const runId = "host-fenced";
     await setClock(runId, now);
 
@@ -1857,8 +1857,8 @@ describe("D12 · Realtime · a Stop's cause and the application's required stop 
   });
 });
 
-describe("E7 · Realtime · Start refusals through the host", () => {
-  it("E7 · a Start selecting a conversation or an execution Runtime does not list, or a profile no execution accepts, is refused, and nothing is created", async () => {
+describe("Realtime · Start refusals through the host", () => {
+  it("a Start selecting a conversation or an execution Runtime does not list, or a profile no execution accepts, is refused, and nothing is created", async () => {
     const refusals = [
       {
         runId: "host-e7-conversation",
@@ -1919,7 +1919,7 @@ describe("E7 · Realtime · Start refusals through the host", () => {
     }
   });
 
-  it("E7 · Realtime · an input the design's contract refuses is refused at Start with invalid_conversation_input", async () => {
+  it("Realtime · an input the design's contract refuses is refused at Start with invalid_conversation_input", async () => {
     const runId = "host-input";
     await setClock(runId, now);
 
@@ -1940,13 +1940,13 @@ describe("E7 · Realtime · Start refusals through the host", () => {
  * code, status, refusal or defect, acceptance and the first startup stage not reached (#1243).
  * The object's log keeps it even when the Start created no Run.
  */
-describe("D12 · Realtime · a failed Start's record through the host", () => {
+describe("Realtime · a failed Start's record through the host", () => {
   const startFailures = async (runId: string) =>
     (await diagnosticRecords(runId))
       .filter(({ type }) => type === "runtime.start_failed")
       .map(({ payloadJson }) => Schema.Unknown.pipe(read)(JSON.parse(payloadJson)));
 
-  it("D12 · Realtime · a Start whose authorization the application never answered is refused as unavailable, not accepted, and its record names why, though no Run was created", async () => {
+  it("Realtime · a Start whose authorization the application never answered is refused as unavailable, not accepted, and its record names why, though no Run was created", async () => {
     const runId = "host-authorization-unanswered";
     await setClock(runId, now);
     const context = labContext(runId);
@@ -1985,7 +1985,7 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     ]);
   });
 
-  it("D12 · Realtime · a Start whose authorization answer breaks its contract gets the defect answer, and its record names the error, though no Run was created", async () => {
+  it("Realtime · a Start whose authorization answer breaks its contract gets the defect answer, and its record names the error, though no Run was created", async () => {
     const runId = "host-authorization-broken";
     await setClock(runId, now);
 
@@ -2013,7 +2013,7 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     ]);
   });
 
-  it("D12 · Realtime · a Start refused before any Run records the refusal it answered", async () => {
+  it("Realtime · a Start refused before any Run records the refusal it answered", async () => {
     const runId = "host-authorization-refused";
     await setClock(runId, now);
 
@@ -2045,7 +2045,7 @@ describe("D12 · Realtime · a failed Start's record through the host", () => {
     ]);
   });
 
-  it("D12 · Realtime · an accepted Run whose call OpenAI refuses records the failure as accepted, at the stage it did not reach", async () => {
+  it("Realtime · an accepted Run whose call OpenAI refuses records the failure as accepted, at the stage it did not reach", async () => {
     const runId = "host-refused-call-record";
     await setClock(runId, now);
 
@@ -2136,8 +2136,8 @@ function withoutUsage(body: Delivered["body"]) {
 
 const isCompletion = (callback: string) => callback === "completeRun";
 
-describe("D27 · Realtime · the frozen result delivered through the host", () => {
-  it("D27 · Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the agent's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
+describe("Realtime · the frozen result delivered through the host", () => {
+  it("Realtime · once the Run ends its transcript goes out, then its terminal result, with text as OpenAI gave it and no turn for blank text, each turn with its step, ids and flags and the agent's with OpenAI's output tokens, and the result with the Runtime's version; the status is stored with the Run", async () => {
     const runId = "host-delivery";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2227,7 +2227,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     expect(live.map(({ snapshot: { revision } }) => revision)).toEqual([1, 2]);
   });
 
-  it("D27 · Realtime · an alarm whose delivery attempt fails returns; the next attempt goes at D27's time, and a second alarm at once, as the platform's retry, sends nothing", async () => {
+  it("Realtime · an alarm whose delivery attempt fails returns; the next attempt goes at the retry's time, and a second alarm at once, as the platform's retry, sends nothing", async () => {
     const runId = "host-delivery-alarm";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2251,7 +2251,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     });
   });
 
-  it("D27 · Realtime · a permanent refusal stops delivery at once, as blocked", async () => {
+  it("Realtime · a permanent refusal stops delivery at once, as blocked", async () => {
     const runId = "host-delivery-refused";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2269,7 +2269,7 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
     ).toMatchObject({ error: "callback_http_409" });
   });
 
-  it("D27 · Realtime · a Run that never went live delivers a failed-start result, with no transcript", async () => {
+  it("Realtime · a Run that never went live delivers a failed-start result, with no transcript", async () => {
     const runId = "host-delivery-failed-start";
     await setClock(runId, now);
 
@@ -2301,8 +2301,8 @@ describe("D27 · Realtime · the frozen result delivered through the host", () =
   });
 });
 
-describe("D12 · Realtime · Stop's answers and the ending's sources through the host", () => {
-  it("D12 · Realtime · /complete before the Run is live changes nothing, and the Run goes live once browser audio is ready", async () => {
+describe("Realtime · Stop's answers and the ending's sources through the host", () => {
+  it("Realtime · /complete before the Run is live changes nothing, and the Run goes live once browser audio is ready", async () => {
     const runId = "host-stop-setup";
     await setClock(runId, now);
     await answer(
@@ -2348,7 +2348,7 @@ describe("D12 · Realtime · Stop's answers and the ending's sources through the
       },
       source: "timebox_alarm",
     },
-  ])("D12 · Realtime · runtime.ending names the source of $name", async ({ end, source }) => {
+  ])("Realtime · runtime.ending names the source of $name", async ({ end, source }) => {
     const runId = `host-source-${source}`;
     await setClock(runId, now);
     const { openai, events } = await goLive(
@@ -2363,7 +2363,7 @@ describe("D12 · Realtime · Stop's answers and the ending's sources through the
     ).toMatchObject({ source });
   });
 
-  it("D12 · Realtime · runtime.ending names the session's loss as its source", async () => {
+  it("Realtime · runtime.ending names the session's loss as its source", async () => {
     const runId = "host-source-lost";
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -2384,8 +2384,8 @@ const startupStages = [
   "liveAt",
 ];
 
-describe("D12 · Realtime · diagnostics under their declared names", () => {
-  it("D12 · Realtime · /diagnostics answers the records of a Run with a farewell: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
+describe("Realtime · diagnostics under their declared names", () => {
+  it("Realtime · /diagnostics answers the records of a Run with a farewell: its startup, transitions, tool calls, provider events and closing assessment, each as its declaration reads it", async () => {
     const runId = "host-diagnostics";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
@@ -2394,7 +2394,7 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
     const unknown = openai.call(reply, "next_question");
     const finished = openai.call(reply, "finish");
     openai.finish(reply, "<question asked>");
-    // The closing sentence follows once the question has played (D5).
+    // The closing sentence follows once the question has played.
     openai.send({ type: "output_audio_buffer.stopped", response_id: reply });
     await openai.settle();
     openai.reply(openai.latest(), sampleFarewell);
@@ -2467,7 +2467,7 @@ describe("D12 · Realtime · diagnostics under their declared names", () => {
     ]);
   });
 
-  it("D23 · Realtime · the event stream carries only the live stream's declared events through a farewell Run's tool calls, closing and ending, and none of its records", async () => {
+  it("Realtime · the event stream carries only the live stream's declared events through a farewell Run's tool calls, closing and ending, and none of its records", async () => {
     const runId = "host-declared-stream";
     await setClock(runId, now);
     const { openai, events } = await goLive(runId, providerLedSelection, sampleFarewellInput());
@@ -2580,7 +2580,7 @@ const degradationsOf = async (runId: string) =>
     );
 
 /** The diagnostics context and the failure records (#1156). */
-describe("D12 · Realtime · the diagnostics context and failure records through the host", () => {
+describe("Realtime · the diagnostics context and failure records through the host", () => {
   /**
    * An OpenAI error while the Run is live is recorded as the Run's degradation, once per Run,
    * before the error's own record, and the Run stays live: `{ source: "provider", errorText,
@@ -2588,7 +2588,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * kept as a diagnostic's text is kept: `"Bad  value.\n  here"` reads `"Bad value.
    * here"`.
    */
-  it("D12 · Realtime · an OpenAI error while live records provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
+  it("Realtime · an OpenAI error while live records provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
     const runId = "host-provider-error";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
@@ -2632,7 +2632,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * neither message nor code reads `"OpenAI sideband provider error observed."`, with no code.
    * Each kind is recorded once per Run, so the same failures once live record nothing more.
    */
-  it("D12 · D20 · Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record provider_error and sideband_websocket, and neither again once live", async () => {
+  it("Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record provider_error and sideband_websocket, and neither again once live", async () => {
     const early = "host-provider-error-early";
     await setClock(early, now);
 
@@ -2692,7 +2692,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * `response_cancel_not_active`) record no degradation. An error in a closing, a farewell's
    * included, and in Ending is recorded.
    */
-  it("D12 · Realtime · OpenAI's answers to Ending's steps record none; an error in a farewell closing or in Ending records provider_error", async () => {
+  it("Realtime · OpenAI's answers to Ending's steps record none; an error in a farewell closing or in Ending records provider_error", async () => {
     const closing = "host-provider-error-closing";
     await setClock(closing, now);
 
@@ -2764,7 +2764,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * per Run; the Run stays live and goes on reading the connection. Its close still ends the Run
    * as `runtime_failed` (PR #1093's decision).
    */
-  it("D12 · Realtime · an error event on the side connection without its close records sideband_websocket once; the Run stays live and reads what the connection carries after it, and the close that follows ends it as runtime_failed", async () => {
+  it("Realtime · an error event on the side connection without its close records sideband_websocket once; the Run stays live and reads what the connection carries after it, and the close that follows ends it as runtime_failed", async () => {
     const runId = "host-side-error";
     await setClock(runId, now);
     const context = labContext(runId);
@@ -2824,7 +2824,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * The same is recorded in a finishing without farewell and in Ending, while the side
    * connection still admits messages, and the Run goes on in each.
    */
-  it("D12 · Realtime · an error event on the side connection in a finishing without farewell or in Ending records sideband_websocket, and the closing or Ending goes on", async () => {
+  it("Realtime · an error event on the side connection in a finishing without farewell or in Ending records sideband_websocket, and the closing or Ending goes on", async () => {
     const closing = "host-side-error-closing";
     await setClock(closing, now);
     const finishing = await goLive(closing, providerLedSelection, withoutFarewellInput(), {
@@ -2883,7 +2883,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * cut at 500 characters; a payload whose JSON still exceeds 4,000 bytes is replaced by its
    * omission.
    */
-  it("D12 · Realtime · every record's payload is sanitized, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
+  it("Realtime · every record's payload is sanitized, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
     const runId = "host-sanitized";
     await setClock(runId, now);
 
@@ -3007,7 +3007,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * a provider event's transcript, ids and error, and the source a Stop named. The provider's
    * event types and reply ids, which the pages read for playback, are kept.
    */
-  it("D12 · Realtime · every browser event's data has its secrets redacted, and the pages' playback fields are kept", async () => {
+  it("Realtime · every browser event's data has its secrets redacted, and the pages' playback fields are kept", async () => {
     const runId = "host-browser-redaction";
     await setClock(runId, now);
 
@@ -3116,7 +3116,7 @@ describe("D12 · Realtime · the diagnostics context and failure records through
    * sessionId }`. A later command it cannot carry, such as the closing's session update, fails
    * the Run and records none.
    */
-  it("D12 · Realtime · an opening the side connection cannot carry fails the Run and records the session's failure; the closing's session update it cannot carry records none", async () => {
+  it("Realtime · an opening the side connection cannot carry fails the Run and records the session's failure; the closing's session update it cannot carry records none", async () => {
     const opening = "host-unsendable-opening";
     await setClock(opening, now);
 
@@ -3172,8 +3172,8 @@ describe("D12 · Realtime · the diagnostics context and failure records through
  * A side connection lost while live, and a Run that never gets the browser's audio before its
  * starting deadline, tell none.
  */
-describe("D12 · Realtime · session.failed through the host", () => {
-  it("D12 · Realtime · an opening the side connection cannot carry tells the browser session.failed with the failure's text before the Run's ending, and no dispatch", async () => {
+describe("Realtime · session.failed through the host", () => {
+  it("Realtime · an opening the side connection cannot carry tells the browser session.failed with the failure's text before the Run's ending, and no dispatch", async () => {
     const runId = "host-told-unsendable-opening";
     await setClock(runId, now);
 
@@ -3206,7 +3206,7 @@ describe("D12 · Realtime · session.failed through the host", () => {
     });
   });
 
-  it("D12 · Realtime · a side connection that cannot be opened while starting tells the browser session.failed twice, for the connection's failure and for the setup's", async () => {
+  it("Realtime · a side connection that cannot be opened while starting tells the browser session.failed twice, for the connection's failure and for the setup's", async () => {
     const runId = "host-refused-side";
     await setClock(runId, now);
 
@@ -3234,7 +3234,7 @@ describe("D12 · Realtime · session.failed through the host", () => {
     ]);
   });
 
-  it("D12 · Realtime · a call OpenAI refuses at Start tells the browser session.failed with the failure's text and no session", async () => {
+  it("Realtime · a call OpenAI refuses at Start tells the browser session.failed with the failure's text and no session", async () => {
     const runId = "host-refused-call";
     await setClock(runId, now);
 
@@ -3260,7 +3260,7 @@ describe("D12 · Realtime · session.failed through the host", () => {
     ]);
   });
 
-  it("D12 · Realtime · a side connection lost while live, and a Run whose starting deadline passes before browser audio, tell no session.failed", async () => {
+  it("Realtime · a side connection lost while live, and a Run whose starting deadline passes before browser audio, tell no session.failed", async () => {
     const lost = "host-told-lost";
     await setClock(lost, now);
     const { openai, events } = await goLive(lost, providerLedSelection, withoutFarewellInput());
@@ -3371,8 +3371,8 @@ async function recordedRows(runId: string) {
   }));
 }
 
-describe("D15 · Realtime · each Run's diagnostic log through the host", () => {
-  it("D15 · Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at the catalog's version 2, and the summary counts its rows", async () => {
+describe("Realtime · each Run's diagnostic log through the host", () => {
+  it("Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at the catalog's version 2, and the summary counts its rows", async () => {
     const runId = "log-restart";
     await answeredAndStopped(runId);
     const recorded = await recordedRows(runId);
@@ -3400,7 +3400,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     // more than the default 5 seconds.
   }, 20_000);
 
-  it("D15 · Realtime · a record that no state write carries reaches the log within 2 seconds, while the Run goes on", async () => {
+  it("Realtime · a record that no state write carries reaches the log within 2 seconds, while the Run goes on", async () => {
     const runId = "log-waiting";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3421,7 +3421,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     // It waits out the log's real 2-second delay, which no test clock moves.
   }, 15_000);
 
-  it("D15 · Realtime · 30 days after the result froze the alarm drops the log, and the Run's state tables are unchanged", async () => {
+  it("Realtime · 30 days after the result froze the alarm drops the log, and the Run's state tables are unchanged", async () => {
     const runId = "log-retention";
     await answeredAndStopped(runId);
     const frozenAt = (await storedLifecycle(runId)).delivery?.frozenAt ?? 0;
@@ -3442,7 +3442,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     expect((await evidence(runId)).alarmAt).toBeNull();
   });
 
-  it("D15 · Realtime · a Start refused before any Run leaves its record, which outlives its object and goes 30 days after the refusal, never to open again", async () => {
+  it("Realtime · a Start refused before any Run leaves its record, which outlives its object and goes 30 days after the refusal, never to open again", async () => {
     const runId = "log-authorization-refused";
     await setClock(runId, now);
     const refusedAt = now;
@@ -3475,7 +3475,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     expect((await evidence(runId)).alarmAt).toBeNull();
   });
 
-  it("D15 · Realtime · a log write the storage refuses changes neither the Run's result nor its delivery, and the summary counts it", async () => {
+  it("Realtime · a log write the storage refuses changes neither the Run's result nor its delivery, and the summary counts it", async () => {
     const twin = "log-twin";
     const refusing = "log-refused-write";
     await answeredAndStopped(twin);
@@ -3508,7 +3508,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     expect(rows.length).toBeLessThan((await recordedRows(refusing)).length);
   });
 
-  it("D15 · Realtime · the local Runtime's /diagnostics route answers the Run's log page by page, in sequence, the rows a person reads, after its object left memory; a host without the log's reader answers none", async () => {
+  it("Realtime · the local Runtime's /diagnostics route answers the Run's log page by page, in sequence, the rows a person reads, after its object left memory; a host without the log's reader answers none", async () => {
     const runId = "log-route";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3555,7 +3555,7 @@ describe("D15 · Realtime · each Run's diagnostic log through the host", () => 
     });
   }, 30_000);
 
-  it("D15 · Realtime · past 10,000 records the log keeps 10,000 rows, the last the Run's summary with the records it dropped", async () => {
+  it("Realtime · past 10,000 records the log keeps 10,000 rows, the last the Run's summary with the records it dropped", async () => {
     const runId = "log-ceiling";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3603,8 +3603,8 @@ const passSchema = hostDiagnostics["run.pass"];
 
 const providerEventSchema = realtimeDiagnostics["realtime.provider_event_observed"];
 
-describe("D15 · Realtime · the diagnostic catalog through the host", () => {
-  it("D15 · Realtime · a scripted conversation's log opens with what ran, keeps one record per OpenAI message but its fragments, which the message's closing record counts, and links each pass to the message it handled", async () => {
+describe("Realtime · the diagnostic catalog through the host", () => {
+  it("Realtime · a scripted conversation's log opens with what ran, keeps one record per OpenAI message but its fragments, which the message's closing record counts, and links each pass to the message it handled", async () => {
     const runId = "log-catalog";
     await setClock(runId, now);
     const startedAt = now;

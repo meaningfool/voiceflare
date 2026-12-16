@@ -3,7 +3,7 @@
  * created in, the tools the view it started from offered, how far it got, and whether audio is
  * playing. The Lifecycle reads it to note the final output and to choose Ending's operations;
  * run/ reads it to keep events tied to cut outputs, and calls to tools the output's own view did
- * not offer, away from the Design (X4).
+ * not offer, away from the Design.
  *
  * Every execution reports an output's stages the same way: requested when Carry out asks for
  * it, started when the provider begins producing it, ended when the provider has produced all
@@ -13,10 +13,10 @@
  *
  * An output's stage only moves forward, and `played` and `cut` are terminal: a message that
  * arrives after a cut (a late transcript, a provider's end of response) never makes the output
- * heard again (X3).
+ * heard again.
  *
  * Piece: executions/contract
- * Implements: X3, X4
+ * Implements: none
  */
 
 const outputStages = ["requested", "started", "ended", "played", "cut"] as const;
@@ -50,7 +50,7 @@ export function isCut(playback: PlaybackState, outputId: string): boolean {
   return playback.outputs.some((output) => output.outputId === outputId && output.stage === "cut");
 }
 
-/** Whether the view an output started from offered the tool a call names (X4). */
+/** Whether the view an output started from offered the tool a call names. */
 export function wasOffered(playback: PlaybackState, outputId: string, tool: string): boolean {
   return playback.outputs.some(
     (output) => output.outputId === outputId && output.offered.includes(tool),

@@ -1,21 +1,21 @@
 /**
- * Realtime's Carry out (S4): the only place driver commands come from (R9). In each pass it
+ * Realtime's Carry out (S4): the only place driver commands come from. In each pass it
  * reacts to the pass's event, adopts the Design's view, applies the moves, then the directives,
  * runs the one procedure in progress as far as its waits allow, and, with no procedure running,
- * brings the session to the current view (X5).
+ * brings the session to the current view.
  *
- * - E0: the first view sets up the call: the call is created with the session it asks for.
- * - X1, D8: OpenAI starts the automatic reply at the turn's end, from the view it already has;
+ * - The first view sets up the call: the call is created with the session it asks for.
+ * - OpenAI starts the automatic reply at the turn's end, from the view it already has;
  *   the Design's new view reaches the session after it, for the next reply. A `speak` proposed in
  *   that pass acts on the reply already started: it waits for it.
- * - X2: a reply the Performer did not ask for may play only while live, with no procedure
+ * - A reply the Performer did not ask for may play only while live, with no procedure
  *   running other than one waiting for that reply; any other is cancelled before it is heard, and
  *   so is one of a procedure the closing or Ending abandoned, or one already cut. This is what
  *   keeps the finish hand-off clean: a reply OpenAI starts once the closing began never plays.
  *   A reply cancelled before its audio started has it cleared only while no other output to be
  *   heard plays or is still produced: `output_audio_buffer.clear` clears whatever plays when it
  *   reaches OpenAI, and another output's audio may start before then.
- * - X3, D9: every turn detection keeps `interrupt_response` off: OpenAI
+ * - Every turn detection keeps `interrupt_response` off: OpenAI
  *   cancels no reply when the participant starts speaking, and the Run's interruption setting
  *   decides. When it allows interruption, speech over the agent has Carry out cut the
  *   output playing (its reply cancelled, its audio cleared), the Record marks it cut, and the
@@ -28,43 +28,43 @@
  *   came back, with words or failed, the item is deleted from OpenAI's conversation, so no later
  *   reply hears it. The deletion waits for the transcription so that the Record keeps the words.
  *   In closing, input is closed and nothing is cut.
- * - X4: every tool call is answered at once with a fixed output, before any next reply.
+ * - Every tool call is answered at once with a fixed output, before any next reply.
  *   A reply Carry out asks for keeps the tools of the session OpenAI acknowledged: every update
  *   is acknowledged before a procedure asks, and none goes out until OpenAI creates the reply.
- * - X5, D13: one procedure at a time, written as data. A `speak` lets the output in flight
+ * - One procedure at a time, written as data. A `speak` lets the output in flight
  *   finish, then asks for the model's reply. A session update is built when its step runs, from
  *   the view current then.
  * - Output stages: each reply Carry out asks for is an output from then on, requested, with its
  *   procedure's id as its identity (the closing's, the one the Lifecycle names, filed under
- *   `closing`, D28); it has started once OpenAI creates it.
- * - B3: a view that changes while a procedure runs disturbs nothing: it reaches the session once
+ *   `closing`); it has started once OpenAI creates it.
+ * - A view that changes while a procedure runs disturbs nothing: it reaches the session once
  *   no procedure runs.
- * - X6, D5: the closing removes the tools, closes input, commits the last words, lets what is in
+ * - The closing removes the tools, closes input, commits the last words, lets what is in
  *   flight play to its end, then has the model repeat the farewell (closing.ts). No closing cuts
  *   the agent.
- * - X8: each acknowledgement wait sets a `Wait` timer on the clock.
- * - X9: Stop's cut follows in the pass: Ending cancels the reply being produced and clears what
+ * - Each acknowledgement wait sets a `Wait` timer on the clock.
+ * - Stop's cut follows in the pass: Ending cancels the reply being produced and clears what
  *   the browser still plays.
- * - R10: none of this is a design's: every design gets the same interruption, tool answering,
+ * - None of this is a design's: every design gets the same interruption, tool answering,
  *   closing and Ending.
  * - Ending: input closes, nothing new starts, and each operation becomes its commands and waits
  *   for its answer. From then on a
  *   lost side connection no longer fails the Run, speech no longer counts as the last answer once
- *   the settlement closed input, and a close after the release is expected (D22).
+ *   the settlement closed input, and a close after the release is expected.
  * - The last answer, as input closure settles it: speech still buffered is committed;
  *   with none, the answer committed before Ending whose transcript has not arrived is the last
  *   one, and nothing is committed. With neither, the buffer is still committed, and the call is
  *   not held for it: an item it creates counts only when participant speech started since the
  *   last commit (Translate, #1244). While either is still to be heard over the side connection,
  *   the call stays up: it is hung up once settling has an outcome. A `Wait` bounds that wait at
- *   the drain checkpoint, 9 s after Ending started (X8, D26): its expiry fails the settlement,
+ *   the drain checkpoint, 9 s after Ending started: its expiry fails the settlement,
  *   timed out, and the call is hung up with the answer still pending, leaving the last second of
- *   Ending's cutoff (D19) for the hang-up's answer.
+ *   Ending's cutoff for the hang-up's answer.
  *   Should the Run end first, the call is hung up then. The release reports, as it starts, that
- *   the side connection may have missed events (D22).
+ *   the side connection may have missed events.
  *
  * Piece: executions/realtime
- * Implements: S4, R9, X1, X2, X3, X4, X5, X6, X9, D5, D8, D9, D13, D28, R10, E0, B3, D22
+ * Implements: S4
  */
 import type { Directive } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";
@@ -112,7 +112,7 @@ const toolAnswer = "{}";
 /**
  * How long after Ending starts a held release waits for the words that settle the last answer:
  * the drain checkpoint, which releases the session with its final input still pending. It leaves
- * the last second of Ending's cutoff (D19) for the hang-up's answer.
+ * the last second of Ending's cutoff for the hang-up's answer.
  */
 const lastAnswerWaitMs = 9_000;
 
@@ -145,7 +145,7 @@ export function carryOut(state: RealtimeState, input: CarryOutInput): Work {
   );
 }
 
-/** E0: the call is created with the session the first view asks for. */
+/** The call is created with the session the first view asks for. */
 function createCall(work: Work, view: View): Work {
   const session = sessionFor(view, "current", work.state.settings);
 
@@ -165,7 +165,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
   switch (event.kind) {
     case "participant_started_speaking":
       // Speech over the agent cuts the output playing when the Run allows interruption
-      // (X3); OpenAI does not, since `interrupt_response` is off (D9).
+      //; OpenAI does not, since `interrupt_response` is off.
       return live && work.state.settings.interruption === "allowed"
         ? work.state.outputs
             .filter((output) => inFlight(output) && output.audio === "playing")
@@ -173,18 +173,18 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
         : work;
     case "participant_turn_ended": {
       // A commit spoken over the agent is no turn: a reply OpenAI starts from it is
-      // cancelled (D9). Any other ends the wait for one.
+      // cancelled. Any other ends the wait for one.
       if (event.ignored) return { ...work, state: { ...work.state, ignoringReply: true } };
       const counted = { ...work, state: { ...work.state, ignoringReply: false } };
 
-      // OpenAI starts the reply on its own, from the session it has acknowledged (X1).
+      // OpenAI starts the reply on its own, from the session it has acknowledged.
       return live && work.state.applied?.automatic === true && work.state.running === null
         ? expecting(counted, true)
         : counted;
     }
 
     case "participant_text_final":
-      // The words of an ignored commit are in the Record: OpenAI's conversation loses them (D9).
+      // The words of an ignored commit are in the Record: OpenAI's conversation loses them.
       return event.ignored && (input.phase === "live" || input.phase === "closing")
         ? side(work, {
             type: "conversation.item.delete",
@@ -229,7 +229,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 }
 
 /**
- * X2: a reply OpenAI started on its own may play only while live: the one a turn's end started,
+ * A reply OpenAI started on its own may play only while live: the one a turn's end started,
  * or one with no procedure running. A reply of a procedure no longer running, or one already cut,
  * may not play either. Any other is cancelled before it is heard.
  */
@@ -244,7 +244,7 @@ function admitReply(work: Work, outputId: string, live: boolean): Work {
   if (output.requestedBy !== null)
     return output.requestedBy === running?.procedureId ? work : cancel(work, output, "unexpected");
 
-  // The reply an ignored commit started is no answer to it (D9).
+  // The reply an ignored commit started is no answer to it.
   if (!work.state.expectingAutomatic && work.state.ignoringReply)
     return cancel(
       { ...work, state: { ...work.state, ignoringReply: false } },
@@ -291,7 +291,7 @@ function applyDirective(
       },
     });
 
-    // No closing cuts the agent: what is in flight plays to its end (D5).
+    // No closing cuts the agent: what is in flight plays to its end.
     return queue(closed, [{ kind: "closing", farewell: directive.farewell }]);
   }
 
@@ -320,7 +320,7 @@ function applyDirective(
       if (output === null) return stopped;
       const marked = markCut(stopped, output.outputId, true);
 
-      // A reply only asked for is cancelled when OpenAI creates it (X2), which answers this; if
+      // A reply only asked for is cancelled when OpenAI creates it, which answers this; if
       // the call ends first, or its request is reported unsent, it never plays, and that answers
       // it (#95).
       return waiting(
@@ -400,7 +400,7 @@ function applyDirective(
       };
 
       // With no side connection, as after a restart, the awaited words cannot arrive. Otherwise
-      // the release waits for them, until the drain checkpoint (X8).
+      // the release waits for them, until the drain checkpoint.
       const awaited = awaitedSettlement(releasing.state);
 
       if (callId !== null && releasing.state.sideOpen && awaited !== null)
@@ -525,7 +525,7 @@ function perform(work: Work, step: Exclude<ProcedureStep, { kind: "await" }>, by
       );
     case "respond":
       // Every update was acknowledged before a procedure asks for its reply, and none goes out
-      // until OpenAI creates it: the reply starts from the session OpenAI has (X4), in the step
+      // until OpenAI creates it: the reply starts from the session OpenAI has, in the step
       // current now.
       return view === null
         ? work
@@ -583,8 +583,8 @@ function satisfied(state: RealtimeState, procedure: Procedure, wait: Wait): bool
 }
 
 /**
- * With no procedure running, the session follows the current view (X5): a view the Design
- * changed reaches OpenAI at once, for the next reply (D8).
+ * With no procedure running, the session follows the current view: a view the Design
+ * changed reaches OpenAI at once, for the next reply.
  */
 function syncView(work: Work, phase: CarryOutInput["phase"]): Work {
   const view = work.state.view;
@@ -730,7 +730,7 @@ function clock(work: Work, request: ClockRequest): Work {
   return { ...work, clock: [...work.clock, request] };
 }
 
-// Cuts (interruption, a Design's cut, Ending's cancel) and cancellations (X2).
+// Cuts (interruption, a Design's cut, Ending's cancel) and cancellations.
 
 /** Stops an output wherever it got, and marks it cut for the Record. */
 function cutOutput(work: Work, outputId: string): Work {
@@ -748,7 +748,7 @@ function cutOutput(work: Work, outputId: string): Work {
  */
 function cancel(work: Work, output: RealtimeOutput, why: "cut" | "unexpected"): Work {
   const responseId = output.responseId;
-  // A reply only asked for has nothing at OpenAI yet: it is cancelled when created (X2).
+  // A reply only asked for has nothing at OpenAI yet: it is cancelled when created.
   const cleared = responseId === null ? work : stopResponse(work, output, responseId, why);
 
   return why === "unexpected" ? markCut(cleared, output.outputId, false) : cleared;

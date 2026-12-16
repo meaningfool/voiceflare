@@ -98,9 +98,9 @@ const plan = (result: RuntimeTerminalResult, transcript = true): DeliveryPlan =>
 const receipt = (status: string, storedSnapshot: typeof snapshotRef = snapshotRef) =>
   Effect.succeed({ version: 2, status, requestedMatches: true, storedSnapshot });
 
-describe("D27 · one delivery attempt over the host's transport", () => {
+describe("one delivery attempt over the host's transport", () => {
   it.effect(
-    "D27 · an attempt sends the transcript as a snapshot callback, then the result, and the receiver's matching receipts deliver it",
+    "an attempt sends the transcript as a snapshot callback, then the result, and the receiver's matching receipts deliver it",
     () =>
       Effect.gen(function* () {
         const { delivery, received } = transport((method) =>
@@ -123,7 +123,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
   );
 
   it.effect(
-    "D27 · a failed-start result goes alone, and the receiver's plain acknowledgement delivers it",
+    "a failed-start result goes alone, and the receiver's plain acknowledgement delivers it",
     () =>
       Effect.gen(function* () {
         const { delivery, received } = transport(() => Effect.succeed({ ok: true }));
@@ -138,7 +138,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
   );
 
   it.effect(
-    "D27 · D30 · a lost result goes alone as a failed start does: the plain acknowledgement delivers it, and a receipt is refused",
+    "a lost result goes alone as a failed start does: the plain acknowledgement delivers it, and a receipt is refused",
     () =>
       Effect.gen(function* () {
         const acknowledged = transport(() => Effect.succeed({ ok: true }));
@@ -156,7 +156,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
       }),
   );
 
-  it.effect("D27 · with no delivery target nothing is sent, and delivery is blocked", () =>
+  it.effect("with no delivery target nothing is sent, and delivery is blocked", () =>
     Effect.gen(function* () {
       const { delivery, received } = transport(() => receipt("completed"));
 
@@ -221,7 +221,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
       outcome: "permanent_refusal",
     },
   ] satisfies ReadonlyArray<Readonly<{ answer: string; reply: () => Answer; outcome: string }>>)(
-    "D27 · the result's attempt classifies $answer",
+    "the result's attempt classifies $answer",
     ({ reply, outcome }) =>
       Effect.gen(function* () {
         const { delivery } = transport(reply);
@@ -233,7 +233,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
   );
 
   it.effect(
-    "D27 · an attempt the receiver never answers ends at its deadline as a temporary failure, not before",
+    "an attempt the receiver never answers ends at its deadline as a temporary failure, not before",
     () =>
       Effect.gen(function* () {
         const { delivery } = transport(() => Effect.never);
@@ -251,7 +251,7 @@ describe("D27 · one delivery attempt over the host's transport", () => {
   );
 });
 
-describe("D27 · the receipts and failures delivery reads", () => {
+describe("the receipts and failures delivery reads", () => {
   it.effect.each([
     ["text alone", "stored"],
     ["a refusal", '{"ok":false}'],
@@ -278,7 +278,7 @@ describe("D27 · the receipts and failures delivery reads", () => {
       '{"version":2,"status":"stored","requestedMatches":true,"storedSnapshot":{"revision":1,"digest":"d","turnCount":1,"turns":[]}}',
     ],
   ] satisfies ReadonlyArray<readonly [string, string]>)(
-    "D27 · a receipt is refused for good when it is %s",
+    "a receipt is refused for good when it is %s",
     ([, text]) =>
       Effect.gen(function* () {
         const answer: unknown = text === "stored" ? text : JSON.parse(text);
@@ -323,7 +323,7 @@ describe("D27 · the receipts and failures delivery reads", () => {
       outcome: { outcome: "temporary_failure", error: "callback_failed" },
     },
   ])(
-    "D27 · a transport failure keeps its message and is final only when Cloudflare says it is not retryable: $failure",
+    "a transport failure keeps its message and is final only when Cloudflare says it is not retryable: $failure",
     ({ cause, outcome }) =>
       Effect.gen(function* () {
         const { delivery } = transport(() =>

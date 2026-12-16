@@ -2,7 +2,7 @@
  * Test support: fakes of Realtime's drivers. The real ones create and hang up the OpenAI call and hold its side
  * connection, send each command as its provider operation and deliver what comes back to the
  * inbox as raw messages; turn detection is OpenAI's. They decide nothing and never sequence
- * (R9). These fakes build the message sequences the side connection delivers, in the shapes
+ *. These fakes build the message sequences the side connection delivers, in the shapes
  * the provider's events read (`worker/providers/openaiRealtime/providerEvents.ts`), which tests
  * feed to the inbox.
  *

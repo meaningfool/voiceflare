@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { withFarewell } from "../designs/api/inputSamples.testing.ts";
 import {
@@ -40,14 +39,18 @@ function closeByTool(sim: FakeSimulation): void {
   });
 }
 
-const stop = { source: "browser", kind: "stop", cause: "participant_stopped" } as const;
+const stop = {
+  source: "browser",
+  kind: "stop",
+  cause: "participant_stopped",
+} as const;
 
-test("D12 · the first end holds: Stop after the Run began ending keeps its end reason, and nothing reopens an ended Run", () => {
+test("the first end holds: Stop after the Run began ending keeps its end reason, and nothing reopens an ended Run", () => {
   const sim = scenario({ onTimeLimit: "speak" });
   goLive(sim);
   sim.advance(60_000);
   sim.send(stop);
-  assert.deepEqual(sim.stored().lifecycle.end, {
+  expect(sim.stored().lifecycle.end).toStrictEqual({
     reason: "timebox_reached",
     outcome: "ended",
     cause: "time_limit",
@@ -60,36 +63,38 @@ test("D12 · the first end holds: Stop after the Run began ending keeps its end 
   sim.raw({ type: "failure", code: "x" });
   sim.raw({ type: "closed" });
 
-  assert.deepEqual(result(sim), [{ outcome: "ended", endReason: "timebox_reached", warnings: [] }]);
-  assert.equal(sim.writes().length, writes);
-  assert.deepEqual(commandsSince(sim, commands), []);
+  expect(result(sim)).toStrictEqual([
+    { outcome: "ended", endReason: "timebox_reached", warnings: [] },
+  ]);
+  expect(sim.writes().length).toBe(writes);
+  expect(commandsSince(sim, commands)).toStrictEqual([]);
 });
 
-test("D6 · the time limit runs from when the Run goes live, not from its creation", () => {
+test("the time limit runs from when the Run goes live, not from its creation", () => {
   const sim = scenario({ onTimeLimit: "speak" });
   sim.raw({ type: "connected", handle: "session-1" });
   sim.advance(12_000);
   sim.send({ source: "browser", kind: "browser_audio_ready" });
   sim.advance(59_999);
-  assert.equal(sim.stored().lifecycle.phase, "live");
+  expect(sim.stored().lifecycle.phase).toBe("live");
   sim.advance(1);
 
-  assert.equal(sim.stored().lifecycle.phase, "ending");
-  assert.equal(sim.stored().lifecycle.end?.reason, "timebox_reached");
+  expect(sim.stored().lifecycle.phase).toBe("ending");
+  expect(sim.stored().lifecycle.end?.reason).toBe("timebox_reached");
 });
 
-test("D6 · a time limit due during closing changes nothing: the closing keeps its reason and its own cutoff", () => {
+test("a time limit due during closing changes nothing: the closing keeps its reason and its own cutoff", () => {
   const sim = scenario();
   goLive(sim);
   sim.advance(55_000);
   closeByTool(sim);
   // The time limit would fall due at 60 s; the closing's cutoff is at 65 s.
   sim.advance(9_999);
-  assert.equal(sim.stored().lifecycle.phase, "closing");
+  expect(sim.stored().lifecycle.phase).toBe("closing");
   sim.advance(1);
   settleEnding(sim);
 
-  assert.deepEqual(result(sim), [
+  expect(result(sim)).toStrictEqual([
     {
       outcome: "ended",
       endReason: "agent_requested_end",
@@ -98,33 +103,35 @@ test("D6 · a time limit due during closing changes nothing: the closing keeps i
   ]);
 });
 
-test("D4 · browser audio ready after Stop releases no opening: the Run ends as the participant stopped", () => {
+test("browser audio ready after Stop releases no opening: the Run ends as the participant stopped", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   sim.send(stop);
   const before = sim.commands().length;
   sim.send({ source: "browser", kind: "browser_audio_ready" });
 
-  assert.deepEqual(commandsSince(sim, before), []);
+  expect(commandsSince(sim, before)).toStrictEqual([]);
   settleEnding(sim);
-  assert.deepEqual(result(sim), [
+  expect(result(sim)).toStrictEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 });
 
-test("D12 · a provider failure before the Run is live fails it, and no opening is released", () => {
+test("a provider failure before the Run is live fails it, and no opening is released", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   sim.raw({ type: "failure", code: "x" });
   const before = sim.commands().length;
   sim.send({ source: "browser", kind: "browser_audio_ready" });
 
-  assert.deepEqual(commandsSince(sim, before), []);
+  expect(commandsSince(sim, before)).toStrictEqual([]);
   settleEnding(sim);
-  assert.deepEqual(result(sim), [{ outcome: "failed", endReason: "runtime_failed", warnings: [] }]);
+  expect(result(sim)).toStrictEqual([
+    { outcome: "failed", endReason: "runtime_failed", warnings: [] },
+  ]);
 });
 
-test("D19 · D14 · a restart in Ending keeps Ending's original cutoff", () => {
+test("a restart in Ending keeps Ending's original cutoff", () => {
   const sim = scenario();
   goLive(sim);
   sim.advance(1_000);
@@ -132,14 +139,14 @@ test("D19 · D14 · a restart in Ending keeps Ending's original cutoff", () => {
   sim.advance(4_000);
   sim.restart(3_000);
   sim.advance(2_999);
-  assert.equal(sim.stored().lifecycle.phase, "ending");
+  expect(sim.stored().lifecycle.phase).toBe("ending");
   sim.advance(1);
 
-  assert.equal(sim.stored().lifecycle.phase, "ended");
-  assert.equal(result(sim)[0]?.warnings.includes("drain_timed_out"), true);
+  expect(sim.stored().lifecycle.phase).toBe("ended");
+  expect(result(sim)[0]?.warnings.includes("drain_timed_out")).toBe(true);
 });
 
-test("D27 · D14 · after a restart a retry already set keeps its time, and delivery still stops 30 s after the result froze", () => {
+test("after a restart a retry already set keeps its time, and delivery still stops 30 s after the result froze", () => {
   const sim = scenario();
   goLive(sim);
   sim.send(stop);
@@ -153,28 +160,28 @@ test("D27 · D14 · after a restart a retry already set keeps its time, and deli
   });
   sim.restart();
   sim.advance(1_999);
-  assert.equal(sim.deliveries().length, 1);
+  expect(sim.deliveries().length).toBe(1);
   sim.advance(1);
-  assert.equal(sim.deliveries().length, 2);
+  expect(sim.deliveries().length).toBe(2);
 
   // The second attempt was in flight when the Runtime went down for longer than the limit.
   sim.restart(29_000);
-  assert.equal(sim.deliveries().length, 2);
-  assert.deepEqual(sim.stored().lifecycle.delivery, {
+  expect(sim.deliveries().length).toBe(2);
+  expect(sim.stored().lifecycle.delivery).toStrictEqual({
     status: "expired",
     attempts: 2,
     frozenAt,
   });
 });
 
-test("D12 · S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
+test("S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
   const realtime = onRealtime(providerLedDesign, withFarewell);
   goLiveOnRealtime(realtime);
   feedRealtime(realtime, realtimeDrivers.sessionClosed());
   const end = realtime.stored().lifecycle.end;
 
-  assert.deepEqual(
-    { reason: end?.reason, outcome: end?.outcome },
-    { reason: "runtime_failed", outcome: "failed" },
-  );
+  expect({ reason: end?.reason, outcome: end?.outcome }).toStrictEqual({
+    reason: "runtime_failed",
+    outcome: "failed",
+  });
 });

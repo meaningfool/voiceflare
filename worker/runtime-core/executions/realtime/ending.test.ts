@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import { fakeDesign } from "../../designs/api/fakeDesign.testing.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
@@ -86,7 +85,7 @@ function storedHandle(sim: RealtimeSimulation) {
   return readHandle(sim.stored().lifecycle.executionHandle);
 }
 
-test("R12 · Realtime · the stored handle keeps the call, whether speech is buffered, the answer committed while it still awaits its transcript and whether the side connection is open, as the Performer reports them", () => {
+test("Realtime · the stored handle keeps the call, whether speech is buffered, the answer committed while it still awaits its transcript and whether the side connection is open, as the Performer reports them", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -109,21 +108,18 @@ test("R12 · Realtime · the stored handle keeps the call, whether speech is buf
   expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
 
   const open = { callId: "call-1", inputBuffered: false, awaitedCommit: null };
-  assert.deepEqual(
-    { connected, speaking, committed, transcribed },
-    {
-      connected: { ...open, sideConnectionOpen: true },
-      speaking: { ...open, inputBuffered: true, sideConnectionOpen: true },
-      committed: { ...open, awaitedCommit: itemId, sideConnectionOpen: true },
-      transcribed: { ...open, sideConnectionOpen: true },
-    },
-  );
+  expect({ connected, speaking, committed, transcribed }).toStrictEqual({
+    connected: { ...open, sideConnectionOpen: true },
+    speaking: { ...open, inputBuffered: true, sideConnectionOpen: true },
+    committed: { ...open, awaitedCommit: itemId, sideConnectionOpen: true },
+    transcribed: { ...open, sideConnectionOpen: true },
+  });
   // Losing the side connection while live fails the Run; the handle keeps that it closed.
-  assert.equal(sim.stored().lifecycle.end?.reason, "runtime_failed");
-  assert.deepEqual(lost, { ...open, sideConnectionOpen: false });
+  expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
+  expect(lost).toStrictEqual({ ...open, sideConnectionOpen: false });
 });
 
-test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the handle's facts: buffered speech leaves the final input uncertain, an open side connection may have missed events", () => {
+test("Realtime · after a restart, Ending decides from the handle's facts: buffered speech leaves the final input uncertain, an open side connection may have missed events", () => {
   const cases = (["speaking", "quiet"] as const).map((participant) => {
     const sim = stepped();
     const claims = claim(sim, label);
@@ -147,11 +143,14 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
     expect(claims.writes()).toEqual(["restart", ...repeated("ending_operation_outcome", 3)]);
     expect(claims.deliveries(endOf)).toEqual([{ outcome: "failed", endReason: "runtime_failed" }]);
 
-    return { delivered: delivered(sim), finalInput: sim.stored().record.finalInput };
+    return {
+      delivered: delivered(sim),
+      finalInput: sim.stored().record.finalInput,
+    };
   });
 
   const uncertain = { outcome: "uncertain", timedOut: false, commitId: null };
-  assert.deepEqual(cases, [
+  expect(cases).toStrictEqual([
     {
       delivered: [
         {
@@ -175,7 +174,7 @@ test("D22 · R12 · D21 · Realtime · after a restart, Ending decides from the 
   ]);
 });
 
-test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback state needed is uncertain without a warning, the rest goes again and the handle answers it", () => {
+test("Realtime · a restart in Ending: what the playback state needed is uncertain without a warning, the rest goes again and the handle answers it", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -210,11 +209,15 @@ test("D22 · R12 · D14 · Realtime · a restart in Ending: what the playback st
 
   expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 3));
   expect(claims.deliveries(summary)).toEqual([
-    { outcome: "ended", endReason: "participant_stopped", warnings: ["provider_observation_gap"] },
+    {
+      outcome: "ended",
+      endReason: "participant_stopped",
+      warnings: ["provider_observation_gap"],
+    },
   ]);
 });
 
-test("D22 · Realtime · speech that starts after Ending's settlement closed input warns that the final input may be incomplete", () => {
+test("Realtime · speech that starts after Ending's settlement closed input warns that the final input may be incomplete", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -241,7 +244,7 @@ test("D22 · Realtime · speech that starts after Ending's settlement closed inp
   ]);
 });
 
-test("D22 · Realtime · a speech start that arrives again under an event id the side connection already carried, once Ending's settlement closed input, makes the final input ambiguous", () => {
+test("Realtime · a speech start that arrives again under an event id the side connection already carried, once Ending's settlement closed input, makes the final input ambiguous", () => {
   const warned = (["after", "before"] as const).map((firstHeard) => {
     const sim = stepped();
     const claims = claim(sim, label);
@@ -285,13 +288,13 @@ test("D22 · Realtime · a speech start that arrives again under an event id the
 
   // The same start again is ambiguous whether it was first received before or after Ending
   // closed input.
-  assert.deepEqual(warned, [
+  expect(warned).toStrictEqual([
     [["final_input_may_be_incomplete", "ambiguous_final_activity"]],
     [["ambiguous_final_activity"]],
   ]);
 });
 
-test("D22 · Realtime · a side connection lost during Ending fails nothing: what it owed is uncertain, and the release is still answered by the hang-up, with its warning when it failed", () => {
+test("Realtime · a side connection lost during Ending fails nothing: what it owed is uncertain, and the release is still answered by the hang-up, with its warning when it failed", () => {
   const outcomes = (["ok", "failed"] as const).map((hangup) => {
     const sim = withFarewellRun();
     const claims = claim(sim, label);
@@ -307,7 +310,7 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
     feed(sim, recorded.sideLost());
     expect(claims.commands()).toEqual([]);
     expect(claims.writes()).toEqual(repeated("ending_operation_outcome", 3));
-    assert.equal(sim.stored().lifecycle.phase, "ending");
+    expect(sim.stored().lifecycle.phase).toBe("ending");
     feed(sim, recorded.hungUp(hangup));
     expect(claims.commands()).toEqual([]);
     expect(claims.writes()).toEqual(["ending_operation_outcome"]);
@@ -315,7 +318,10 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
       { outcome: "ended", endReason: "participant_stopped" },
     ]);
 
-    return { delivered: delivered(sim), finalInput: sim.stored().record.finalInput };
+    return {
+      delivered: delivered(sim),
+      finalInput: sim.stored().record.finalInput,
+    };
   });
 
   const finalInput = {
@@ -325,7 +331,7 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
     commitId: null,
   };
 
-  assert.deepEqual(outcomes, [
+  expect(outcomes).toStrictEqual([
     {
       delivered: [{ outcome: "ended", endReason: "participant_stopped", warnings: [] }],
       finalInput,
@@ -343,7 +349,7 @@ test("D22 · Realtime · a side connection lost during Ending fails nothing: wha
   ]);
 });
 
-test("D22 · Realtime · a side connection that closes before Ending, when nothing asked for it, may have missed events: the release reports it", () => {
+test("Realtime · a side connection that closes before Ending, when nothing asked for it, may have missed events: the release reports it", () => {
   const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -354,7 +360,7 @@ test("D22 · Realtime · a side connection that closes before Ending, when nothi
   feed(sim, recorded.sideLost());
   expect(claims.commands()).toEqual(afterAnswerCommands);
   expect(claims.writes()).toEqual(["usage_reported", "connection_lost"]);
-  assert.equal(sim.stored().lifecycle.end?.reason, "runtime_failed");
+  expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
   openai.settle();
 
   expect(claims.commands()).toEqual([]);
@@ -370,7 +376,7 @@ test("D22 · Realtime · a side connection that closes before Ending, when nothi
   ]);
 });
 
-test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_response off, through moves and the closing", () => {
+test("Realtime · every session the Performer sends keeps interrupt_response off, through moves and the closing", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -414,7 +420,7 @@ test("D9 · X3 · Realtime · every session the Performer sends keeps interrupt_
       : [];
   });
 
-  assert.deepEqual(interrupts, [false, false, "input closed"]);
+  expect(interrupts).toStrictEqual([false, false, "input closed"]);
 });
 
 test("S5 · Realtime · the Record keeps the final-input evidence: how settling the last answer came out and the commit that settled it", () => {
@@ -451,15 +457,15 @@ test("S5 · Realtime · the Record keeps the final-input evidence: how settling 
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 
-  assert.deepEqual(sim.stored().record.finalInput, {
+  expect(sim.stored().record.finalInput).toStrictEqual({
     outcome: "done",
     settlement: "settled",
     timedOut: false,
     commitId: "item-2",
   });
   // The last words started while the reply played, in a Run that does not allow interruption:
-  // they settle the last answer and are kept, marked ignored (D9).
-  assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
+  // they settle the last answer and are kept, marked ignored.
+  expect(sim.deliveries()[0]?.transcript.at(-1)).toStrictEqual({
     role: "participant",
     commitId: "item-2",
     step: "step-1",
@@ -479,6 +485,16 @@ type IntoEnding = Readonly<{
   itemId: string;
   /** How many commands were sent before the pass that started Ending. */
   before: number;
+  /**
+   * What the Run sent until the answer was committed, until Ending's cause came, and at the pass
+   * that started Ending, and the phase that pass left: `intoEndingSent` says what it should be.
+   */
+  arranged: Readonly<{
+    answered: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+    caused: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+    phase: string;
+    started: Readonly<{ commands: readonly string[]; writes: readonly string[] }>;
+  }>;
 }>;
 
 /** The writes of the pass that starts Ending, and of the passes before it at the same time. */
@@ -493,9 +509,9 @@ const endingStartWrites = {
 /**
  * The participant's answer is committed, OpenAI starts its reply, and Ending starts for the cause
  * before the answer's transcript arrives. A design that answers the time limit with no close, the
- * fake asking for a reply, ends with it (D6); `finish` without a farewell closes with no
+ * fake asking for a reply, ends with it; `finish` without a farewell closes with no
  * farewell, so the closing ends once the reply played and the margin passed. What the Run sent
- * until Ending started is claimed.
+ * until Ending started is claimed and returned as `arranged`.
  */
 function runFor(cause: EndCause): RealtimeSimulation {
   if (cause === "the time limit")
@@ -515,8 +531,7 @@ function intoEnding(cause: EndCause): IntoEnding {
   const itemId = openai.startSpeaking("<last answer>");
   openai.endTurn(itemId, null);
   openai.settle();
-  expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
-  expect(claims.writes()).toEqual(untranscribedWrites);
+  const answered = sent(claims);
   const reply = openai.latest();
   const closing = cause === "the closing's end";
 
@@ -529,20 +544,16 @@ function intoEnding(cause: EndCause): IntoEnding {
     openai.play(reply);
   }
 
-  expect(claims.commands()).toEqual(
-    closing ? ["answer call-1", "update closing.0: -, input closed"] : [],
-  );
-  expect(claims.writes()).toEqual(
-    closing
-      ? ["output_words_produced", "tool_call", "usage_reported", "output_ended", "output_played"]
-      : [],
-  );
-
+  const caused = sent(claims);
   const before = sim.commands().length;
 
   switch (cause) {
     case "Stop":
-      sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+      sim.send({
+        source: "browser",
+        kind: "stop",
+        cause: "participant_stopped",
+      });
       break;
     case "the time limit":
       sim.advance((timerAt(sim.stored().lifecycle, "TimeLimit") ?? sim.now()) - sim.now());
@@ -555,17 +566,48 @@ function intoEnding(cause: EndCause): IntoEnding {
       break;
   }
 
-  assert.equal(sim.stored().lifecycle.phase, "ending");
-  // Settling the last answer commits nothing: the answer committed awaits its transcript (D19).
-  // The reply OpenAI started is cancelled, unless it already played.
-  expect(claims.commands()).toEqual([
-    ...(cause === "the closing's end" ? [] : ["cancel resp-2"]),
-    "update ending:settle_last_answer#1.turns: -, input closed",
-    "clear input ending:discard_later_input#1",
-  ]);
-  expect(claims.writes()).toEqual(endingStartWrites[cause]);
+  const arranged = {
+    answered,
+    caused,
+    phase: sim.stored().lifecycle.phase,
+    started: sent(claims),
+  };
 
-  return { sim, openai, claims, itemId, before };
+  return { sim, openai, claims, itemId, before, arranged };
+}
+
+/** Claims what the Run sent since the last claims, commands and writes, and returns it. */
+function sent(claims: Claims) {
+  return { commands: claims.commands(), writes: claims.writes() };
+}
+
+/**
+ * What `intoEnding` arranged for the cause: the call and the opening asked for; for the closing's
+ * end, the finish answered and the closing's reply played; then Ending started. Settling the last
+ * answer commits nothing: the answer committed awaits its transcript. The reply OpenAI started is
+ * cancelled, unless it already played.
+ */
+function intoEndingSent(cause: EndCause): IntoEnding["arranged"] {
+  const closing = cause === "the closing's end";
+
+  return {
+    answered: { commands: ["call create", "respond reply-1.3"], writes: untranscribedWrites },
+    caused: {
+      commands: closing ? ["answer call-1", "update closing.0: -, input closed"] : [],
+      writes: closing
+        ? ["output_words_produced", "tool_call", "usage_reported", "output_ended", "output_played"]
+        : [],
+    },
+    phase: "ending",
+    started: {
+      commands: [
+        ...(closing ? [] : ["cancel resp-2"]),
+        "update ending:settle_last_answer#1.turns: -, input closed",
+        "clear input ending:discard_later_input#1",
+      ],
+      writes: endingStartWrites[cause],
+    },
+  };
 }
 
 /**
@@ -593,12 +635,16 @@ const endedBy = {
   "the closing's end": { outcome: "ended", endReason: "agent_requested_end" },
 } as const satisfies Record<EndCause, unknown>;
 
-test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts: nothing is committed, the call stays up, and its transcript puts the answer in the transcript; for Stop, the time limit, a failure and the closing's end", () => {
+test("Realtime · an answer committed and not yet transcribed when Ending starts: nothing is committed, the call stays up, and its transcript puts the answer in the transcript; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, itemId, before } = intoEnding(cause);
+    const { sim, openai, claims, itemId, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     openai.settle();
     // OpenAI answered every command Ending sent; only the answer's transcript is owed.
-    const whileOwed = { phase: sim.stored().lifecycle.phase, sent: commitsAndHangUps(sim, before) };
+    const whileOwed = {
+      phase: sim.stored().lifecycle.phase,
+      sent: commitsAndHangUps(sim, before),
+    };
     expect(claims.commands()).toEqual([]);
     expect(claims.writes()).toEqual(firstAnswersWrites(cause));
     openai.transcribe(itemId, "<last answer>");
@@ -620,13 +666,17 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
     };
   });
 
-  assert.deepEqual(
-    outcomes,
+  expect(outcomes).toStrictEqual(
     endCauses.map((cause) => ({
       whileOwed: { phase: "ending", sent: [] },
       sent: ["hang up call-1"],
       delivered: [{ ...endedBy[cause], warnings: [] }],
-      finalInput: { outcome: "done", settlement: "settled", timedOut: false, commitId: "item-1" },
+      finalInput: {
+        outcome: "done",
+        settlement: "settled",
+        timedOut: false,
+        commitId: "item-1",
+      },
       answer: {
         role: "participant",
         commitId: "item-1",
@@ -638,9 +688,10 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
   );
 });
 
-test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribed when Ending starts, whose transcript never arrives: at the drain checkpoint the call is hung up with the answer pending, and the result warns of it, before Ending's cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
+test("Realtime · an answer committed and not yet transcribed when Ending starts, whose transcript never arrives: at the drain checkpoint the call is hung up with the answer pending, and the result warns of it, before Ending's cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, before } = intoEnding(cause);
+    const { sim, openai, claims, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     const endingStartedAt = sim.now();
     const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
     openai.settle();
@@ -671,8 +722,7 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
   // Ending waits for the answer until its nine-second drain checkpoint, then releases the
   // session with that answer still awaiting its transcript: it warns that the final input may be
   // incomplete and that the session closed with input pending.
-  assert.deepEqual(
-    outcomes,
+  expect(outcomes).toStrictEqual(
     endCauses.map((cause) => ({
       justBefore: [],
       atCheckpoint: ["hang up call-1"],
@@ -684,12 +734,17 @@ test("D19 · D22 · X8 · Realtime · an answer committed and not yet transcribe
         },
       ],
       // The settlement names the answer it waited for, whose commit holds it.
-      finalInput: { outcome: "failed", settlement: null, timedOut: true, commitId: "item-1" },
+      finalInput: {
+        outcome: "failed",
+        settlement: null,
+        timedOut: true,
+        commitId: "item-1",
+      },
     })),
   );
 });
 
-test("D22 · R12 · D21 · Realtime · a restart after the answer was committed and before its transcript: the handle keeps that the answer awaited its transcript, the call is hung up at once and the answer's settlement, which cannot be sent, is uncertain for that commit, its warnings in the order they arose", () => {
+test("Realtime · a restart after the answer was committed and before its transcript: the handle keeps that the answer awaited its transcript, the call is hung up at once and the answer's settlement, which cannot be sent, is uncertain for that commit, its warnings in the order they arose", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -705,7 +760,7 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   sim.restart();
   openai.settle();
 
-  assert.deepEqual(kept, {
+  expect(kept).toStrictEqual({
     callId: "call-1",
     inputBuffered: false,
     awaitedCommit: itemId,
@@ -715,7 +770,7 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   // no transcript can reach the fresh Performer. The release reports the gap as it starts; the
   // session update settling the answer sends cannot be sent, which settles it as uncertain,
   // naming the commit it waited for, so the final input may be incomplete; the hang-up's answer
-  // then reports the session closed with the answer still awaited, in the order they arose (D22).
+  // then reports the session closed with the answer still awaited, in the order they arose.
   expect(claims.commands()).toEqual([
     "update ending:settle_last_answer#1.turns: -, input closed",
     "clear input ending:discard_later_input#1",
@@ -741,7 +796,7 @@ test("D22 · R12 · D21 · Realtime · a restart after the answer was committed 
   ]);
 });
 
-test("D22 · Realtime · the side connection's possible gap is reported as the release starts, so a hang-up that never answers before Ending's cutoff keeps it", () => {
+test("Realtime · the side connection's possible gap is reported as the release starts, so a hang-up that never answers before Ending's cutoff keeps it", () => {
   const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -780,7 +835,7 @@ test("D22 · Realtime · the side connection's possible gap is reported as the r
   ]);
 });
 
-test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcribed, with no speech buffered, once the side connection is gone: the session update settling it would send cannot be sent, so its settlement is uncertain at once for that commit, and a hang-up that fails, stays unknown or times out ends the Run then, before Ending's cutoff and with no drain timeout; after a restart, and after the side connection's loss while live", () => {
+test("Realtime · an answer committed and not yet transcribed, with no speech buffered, once the side connection is gone: the session update settling it would send cannot be sent, so its settlement is uncertain at once for that commit, and a hang-up that fails, stays unknown or times out ends the Run then, before Ending's cutoff and with no drain timeout; after a restart, and after the side connection's loss while live", () => {
   const hangUps = ["failed", "uncertain", "timed_out"] as const;
 
   const outcomes = (["restart", "side lost"] as const).flatMap((cause) =>
@@ -844,7 +899,12 @@ test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcrib
         endedAfterMs: 0,
         cutoffStillAhead: true,
         // The settlement names the commit it waited for, whose words can no longer arrive.
-        finalInput: { outcome: "uncertain", settlement: null, timedOut: false, commitId: "item-1" },
+        finalInput: {
+          outcome: "uncertain",
+          settlement: null,
+          timedOut: false,
+          commitId: "item-1",
+        },
         delivered: [
           {
             outcome: "failed",
@@ -861,9 +921,10 @@ test("D19 · D22 · R12 · Realtime · an answer committed and not yet transcrib
   );
 });
 
-test("D19 · D22 · Realtime · an answer committed and not yet transcribed when Ending starts, with no speech buffered, when OpenAI refuses the session update settling it sends: its settlement is uncertain at once for that commit, and the call is hung up then, before Ending's drain checkpoint and cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
+test("Realtime · an answer committed and not yet transcribed when Ending starts, with no speech buffered, when OpenAI refuses the session update settling it sends: its settlement is uncertain at once for that commit, and the call is hung up then, before Ending's drain checkpoint and cutoff and with no drain timeout; for Stop, the time limit, a failure and the closing's end", () => {
   const outcomes = endCauses.map((cause) => {
-    const { sim, openai, claims, before } = intoEnding(cause);
+    const { sim, openai, claims, before, arranged } = intoEnding(cause);
+    expect(arranged).toStrictEqual(intoEndingSent(cause));
     const endingAt = sim.now();
     const cutoffAt = timerAt(sim.stored().lifecycle, "EndingCutoff");
     // Settling the answer sends only the session update that stops automatic turns, as no speech
@@ -900,12 +961,17 @@ test("D19 · D22 · Realtime · an answer committed and not yet transcribed when
           warnings: ["final_input_may_be_incomplete", "session_closed_with_pending_input"],
         },
       ],
-      finalInput: { outcome: "uncertain", settlement: null, timedOut: false, commitId: "item-1" },
+      finalInput: {
+        outcome: "uncertain",
+        settlement: null,
+        timedOut: false,
+        commitId: "item-1",
+      },
     })),
   );
 });
 
-test("D22 · Realtime · with speech buffered when Ending starts, OpenAI refusing the session update that stops automatic turns leaves the settlement uncertain, though the commit still goes out and its words are kept", () => {
+test("Realtime · with speech buffered when Ending starts, OpenAI refusing the session update that stops automatic turns leaves the settlement uncertain, though the commit still goes out and its words are kept", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -1031,7 +1097,12 @@ test("Realtime · the closing's farewell asked for, then the side connection los
       // No time passes: the request's unavailability answers the cancel at once.
       endedAfterMs: 0,
       cutoffStillAhead: true,
-      cancel: { operation: "cancel_reply", outputId: "run:closing", status: "done", attempts: 1 },
+      cancel: {
+        operation: "cancel_reply",
+        outputId: "run:closing",
+        status: "done",
+        attempts: 1,
+      },
       // The call lost once closing ends the closing as the agent asked, its farewell failed; the
       // cancel leaves no warning of its own, and Ending no drain timeout.
       delivered: [

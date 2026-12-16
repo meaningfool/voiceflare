@@ -7,7 +7,7 @@
  * combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
  * Piece: host
- * Implements: D11
+ * Implements: none
  * I/O: none; the hosting each execution brings does its I/O.
  */
 import { Context, type Effect, type Result, type Scope } from "effect";

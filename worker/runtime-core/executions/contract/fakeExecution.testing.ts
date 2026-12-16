@@ -345,7 +345,7 @@ type Work = Readonly<{
 
 function carryOut(state: FakeState, input: CarryOutInput): FakeCarryOut {
   // The event's own reaction first: an automatic reply starts from the view the provider already
-  // has (X1). Then the Design's new view, so the outputs its moves create belong to the new step.
+  // has. Then the Design's new view, so the outputs its moves create belong to the new step.
   const afterEvent = reactToEvent({ state, commands: [], cut: [] }, input);
   const afterView = applyView(afterEvent, input.view);
   const afterMoves = input.moves.reduce(applyMove, afterView);
@@ -375,7 +375,7 @@ function carryOut(state: FakeState, input: CarryOutInput): FakeCarryOut {
       },
     );
 
-    // No closing cuts the output in flight (D5): the farewell is said after it.
+    // No closing cuts the output in flight: the farewell is said after it.
     work =
       directive.farewell.kind === "sentence"
         ? createOutput(
@@ -407,7 +407,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "tool_call":
       return command(work, { op: "answer_tool", callId: event.callId });
     case "participant_turn_ended":
-      // An automatic reply starts from the view the provider already has (X1), only while live.
+      // An automatic reply starts from the view the provider already has, only while live.
       return input.phase === "live" && work.state.view !== null
         ? createOutput(work, { kind: "reply" }, null)
         : work;

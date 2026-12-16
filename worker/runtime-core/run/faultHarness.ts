@@ -3,14 +3,14 @@
  * guarded: an exception from `start`, `on`, `view` or the declarations, a proposal or opening
  * moves outside the closed lists (including a timer body not of the design's timer type, or a
  * timer of no finite length), or a view that fails the strict view schema, is a fault, and a
- * fault fails the Run in the same pass (X10). The input is the value the Run parsed from the design's contract, frozen once; the same
- * read-only value is passed to every call (D11, R6). The Design's state and its type parameters
- * are held in a closure, so nothing outside the Design can read them (D11); the host is an
+ * fault fails the Run in the same pass. The input is the value the Run parsed from the design's contract, frozen once; the same
+ * read-only value is passed to every call. The Design's state and its type parameters
+ * are held in a closure, so nothing outside the Design can read them; the host is an
  * immutable value. The clock hands a design timer back unchanged; the host checks it against the
- * design's timer type before the design matches it (D26).
+ * design's timer type before the design matches it.
  *
  * Piece: run
- * Implements: S2, X10, D11, R6, D4, D26
+ * Implements: S2
  */
 import { Schema } from "effect";
 import {

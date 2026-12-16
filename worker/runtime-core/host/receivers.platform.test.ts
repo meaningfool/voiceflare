@@ -570,9 +570,9 @@ const storedForRun = {
   transcript: storedTranscript,
 };
 
-describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
+describe("Realtime · the host delivers to Lab's real receivers", () => {
   it.each([lab])(
-    "D27 · D12 · Realtime · $name stores the Run's result and transcript, with each turn's step, ids and output tokens",
+    "Realtime · $name stores the Run's result and transcript, with each turn's step, ids and output tokens",
     async (application) => {
       const runId = await conversation("host", application, crypto.randomUUID());
       expect(await comparable("host", application, runId)).toEqual(storedForRun);
@@ -580,7 +580,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
     60_000,
   );
 
-  it("D27 · D14 · Realtime · a host that loses its object after the write and before the send sends the same result once more, and Lab stores one", async () => {
+  it("Realtime · a host that loses its object after the write and before the send sends the same result once more, and Lab stores one", async () => {
     const variant = "host";
     const { platform, labDb } = platformOf(variant);
     const runId = await lab.start(variant, crypto.randomUUID());
@@ -610,7 +610,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
     );
   }, 60_000);
 
-  it("D12 · Realtime · Lab's run of a Run with a farewell on the host whose closing was heard ends with the closing's turn, at the closing step and not cut", async () => {
+  it("Realtime · Lab's run of a Run with a farewell on the host whose closing was heard ends with the closing's turn, at the closing step and not cut", async () => {
     const variant = "host";
     const { platform } = platformOf(variant);
     const attempt = crypto.randomUUID();
@@ -635,7 +635,7 @@ describe("D27 · Realtime · the host delivers to Lab's real receivers", () => {
     await post(variant, lab.mediaReady(runId), { runId });
     await expect.poll(() => openai.created.length).toBeGreaterThan(0);
     openai.call(openai.created[0] ?? "", "finish");
-    // The reply that called finish plays to its end, then the closing (D5).
+    // The reply that called finish plays to its end, then the closing.
     openai.reply(openai.created[0] ?? "", "msg-opening", "<question>");
     await expect.poll(() => openai.created.length).toBe(2);
     openai.reply(openai.created[1] ?? "", "msg-closing", sampleFarewell);
