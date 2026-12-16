@@ -1,9 +1,11 @@
 // The stack's two branches as Alchemy plans them, offline (stack/description.ts): a deploy's stage,
 // outside `alchemy dev`, declares the standalone Runtime alone (worker/runtime.ts), and a local
 // stage still declares Runtime's local entry with Lab (worker/runtime.dev.ts). Each plan runs with
-// no Cloudflare credential and reaches no account; nothing is deployed.
+// no Cloudflare credential, no provider key and no stage variable but those it names, and reaches
+// no account; nothing is deployed.
 import { beforeAll, expect, it } from "vitest";
 import { describedWorker, describeStack, type StackDescription } from "./description.ts";
+import { stageVariables } from "./stageVariables.ts";
 
 /** A provider key's placeholder, which a plan binds as secret text and never prints. */
 const placeholderKey = "standalone-test-placeholder";
@@ -19,11 +21,11 @@ beforeAll(async () => {
     describeStack("standalone", undefined, { kind: "deploy" }),
     describeStack("standalone-eu", undefined, {
       kind: "deploy",
-      variables: { VOICEFLARE_RUNTIME_JURISDICTION: "eu", GEMINI_API_KEY: placeholderKey },
+      variables: { [stageVariables.runtimeJurisdiction]: "eu", GEMINI_API_KEY: placeholderKey },
     }),
     describeStack("standalone-elsewhere", undefined, {
       kind: "deploy",
-      variables: { VOICEFLARE_RUNTIME_JURISDICTION: "mars" },
+      variables: { [stageVariables.runtimeJurisdiction]: "mars" },
     }).then(
       () => undefined,
       (failure: Readonly<{ stderr: string }>) => failure.stderr,

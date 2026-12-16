@@ -8,8 +8,9 @@ read what it delivered.
 
 voiceflare is a reference implementation, taken from [EventPulse](https://eventpulse.cc), which
 runs the same engine. It deploys nothing, and has no login and no product around it: everything
-runs on your machine, and you are the participant. Its stack also declares Runtime alone, as a
-Worker an application can deploy next to its own, optionally keeping its Runs' state in the EU
+runs on your machine, and you are the participant. Outside `alchemy dev`, its stack declares
+Runtime alone, as a standalone Worker, and an application's own stack builds its Runtime the same
+way, next to its own Worker, optionally keeping its Runs' state in the EU
 ([How it is built](#how-it-is-built)).
 
 This is a first version. The engine's core will be replaced in a later version.
