@@ -1,0 +1,86 @@
+name: SFU barge-in probe
+
+# Throwaway probe for #136, on the probe branch only: it never merges and never gets a pull
+# request. Realtime SFU Buffer Mode barge-in latency, measured on a GitHub-hosted runner because
+# WebRTC needs outbound UDP. The probe Worker and its Durable Object run locally under
+# `wrangler dev` behind a cloudflared quick tunnel: nothing is deployed. The agent's audio is a
+# synthetic tone: no AI provider and no provider key. Only the two SFU secrets come in, and only to
+# the steps that need them. Every line printed is sanitized: no token, App ID, tunnel address,
+# SFU session or adapter ID, SDP or IP address.
+on:
+  push:
+    branches:
+      - claude/inspiring-noether-1x68q6-136-probe
+
+concurrency:
+  group: sfu-probe
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check the SFU secrets
+        env:
+          APP_ID: ${{ secrets.REALTIME_SFU_APP_ID }}
+          APP_TOKEN: ${{ secrets.REALTIME_SFU_APP_TOKEN }}
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing REALTIME_SFU_APP_ID"
+          [ -n "$APP_TOKEN" ] || missing="$missing REALTIME_SFU_APP_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::missing repository secrets:$missing"
+            exit 1
+          fi
+          echo "Both SFU secrets are set."
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Check outbound UDP
+        run: node probe/sfu-barge-in/stun.ts
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Install cloudflared
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cloudflared" \
+            https://github.com/cloudflare/cloudflared/releases/download/2025.11.1/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" --version
+
+      - name: Run the probe
+        env:
+          REALTIME_SFU_APP_ID: ${{ secrets.REALTIME_SFU_APP_ID }}
+          REALTIME_SFU_APP_TOKEN: ${{ secrets.REALTIME_SFU_APP_TOKEN }}
+          CLOUDFLARED: ${{ runner.temp }}/cloudflared
+          WRANGLER_SEND_METRICS: "false"
+        run: node probe/sfu-barge-in/run.ts
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sfu-probe-results
+          path: probe-results
+          retention-days: 14
+          if-no-files-found: ignore

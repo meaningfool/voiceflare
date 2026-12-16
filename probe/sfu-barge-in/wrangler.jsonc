@@ -1,0 +1,11 @@
+// Throwaway probe for #136: run locally with `wrangler dev` on a GitHub-hosted runner only, behind
+// a cloudflared quick tunnel. Never deployed. Lives on the probe branch, never on `main`.
+{
+  "name": "voiceflare-sfu-probe",
+  "main": "worker.ts",
+  "compatibility_date": "2026-08-01",
+  "durable_objects": {
+    "bindings": [{ "name": "PROBE", "class_name": "ProbeAgent" }],
+  },
+  "migrations": [{ "tag": "v1", "new_classes": ["ProbeAgent"] }],
+}
