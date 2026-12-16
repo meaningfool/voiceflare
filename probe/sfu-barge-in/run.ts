@@ -182,45 +182,33 @@ async function sfu(credentials: Credentials, request: SfuRequest): Promise<SfuRe
 
 // --- Local processes -----------------------------------------------------------------------------
 
-const DohAnswer = Schema.Struct({
-  Status: Schema.Finite,
-  Answer: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ type: Schema.Finite, data: Schema.String })),
-  ),
-});
-const decodeDoh = Schema.decodeUnknownOption(Schema.fromJsonString(DohAnswer));
-
 /**
- * The tunnel's IPv4 address, from Cloudflare's resolver over HTTPS and from public resolvers over
- * UDP, whichever answers first. Logs how each failed (status codes only) while it waits.
+ * The tunnel's IPv4 address, asked of trycloudflare.com's authoritative nameservers. A resolver
+ * asked before the name exists caches the miss for a long while (this broke the first runs), so
+ * no caching resolver is asked about the name at all, and the SFU's own first lookup comes only
+ * once the name exists.
  */
 async function resolveTunnel(host: string): Promise<string> {
-  const resolver = new Resolver({ timeout: 3_000, tries: 1 });
-  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
-  const seen = new Set<string>();
-  const note = (what: string) => {
-    if (!seen.has(what)) log(`tunnel name: ${what}`);
-    seen.add(what);
-  };
-  // The name exists a few seconds after the tunnel registers; asking earlier only caches a miss.
-  await sleep(5_000);
+  const system = new Resolver();
+  const nameservers = await system.resolveNs("trycloudflare.com");
+  const addresses = (await Promise.all(nameservers.map((name) => system.resolve4(name)))).flat();
+
+  if (addresses.length === 0) throw new Blocked("trycloudflare.com has no reachable nameserver");
+  const authority = new Resolver({ timeout: 2_000, tries: 1 });
+  authority.setServers(addresses);
+  let lastError = "";
 
   return await waitFor("the quick tunnel's name never resolved", 180_000, async () => {
-    const response = await fetch(`https://cloudflare-dns.com/dns-query?name=${host}&type=A`, {
-      headers: { accept: "application/dns-json" },
-    }).catch(() => null);
-    const doh = response === null ? null : Option.getOrNull(decodeDoh(await response.text()));
-    note(`DoH status ${doh === null ? "unreadable" : String(doh.Status)}`);
-    const viaDoh = doh?.Answer?.find((answer) => answer.type === 1)?.data;
+    const found = await authority.resolve4(host).catch((error: NodeJS.ErrnoException) => {
+      const code = error.code ?? "error";
 
-    if (viaDoh !== undefined) return viaDoh;
-    const viaUdp = await resolver.resolve4(host).catch((error: NodeJS.ErrnoException) => {
-      note(`UDP DNS ${error.code ?? "error"}`);
+      if (code !== lastError) log(`tunnel name: authoritative answer ${code}`);
+      lastError = code;
 
       return [];
     });
 
-    return viaUdp[0] ?? null;
+    return found[0] ?? null;
   });
 }
 
