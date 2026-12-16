@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isVendored } from "./vendoring-lock.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -11,7 +12,8 @@ const imports = "eslint(no-restricted-imports)";
 const globals = "eslint(no-restricted-globals)";
 const properties = "eslint(no-restricted-properties)";
 const state = "runtime-core(no-module-mutable-state)";
-const checkedRules = new Set([imports, globals, properties, state]);
+const edges = "runtime-core(edge-imports)";
+const checkedRules = new Set([imports, globals, properties, state, edges]);
 
 type FixtureLine = readonly [code: string, rules: readonly string[]];
 
@@ -59,10 +61,14 @@ const fencedPropertyLines = (rules: readonly string[]): readonly FixtureLine[] =
  * linted with the repository's `.oxlintrc.json`.
  * Each line lists the checked rules it breaks; a line with none passes them all.
  *
- * The import rules are `no-restricted-imports` patterns, one override per piece. They fail open:
- * oxlint keeps only the last matching override's patterns for a file, and a `!` pattern that
- * matches an import exempts it from every pattern of that override, so an edit can silently stop
- * a rule from matching. These modules are the failure signal for that.
+ * The import rules are `no-restricted-imports` patterns, one override per piece, and, for what
+ * `host/` and the execution drivers import from outside the core, the `runtime-core/edge-imports`
+ * rule. The patterns fail open: oxlint keeps only the last matching override's patterns for a
+ * file, and a `!` pattern that matches an import exempts it from every pattern of that override,
+ * so an edit can silently stop a rule from matching. These modules are the failure signal for that.
+ *
+ * Each module an application vendors (`scripts/vendoring-lock.ts`) is linted a second time,
+ * mirrored under `vendor/voiceflare/`, where every fence must report exactly the same.
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
@@ -177,7 +183,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
       ['import { carryOut } from "./carryOut.ts";', []],
       ['import { otherState } from "../other/state.ts";', [imports]],
-      ['import { lab } from "../../../labWorker.ts";', [imports]],
+      // From outside the core, the I/O edges import only what edge-imports lists.
+      ['import { lab } from "../../../labWorker.ts";', [edges]],
+      ['import { deliver } from "../../../runtime/runtimeDelivery.ts";', []],
+      ['import { outcomes } from "../../../runtime/providerOutcomes.ts";', [edges]],
       // Nor their test code.
       ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
       ['import { testD1 } from "../../../shared/testing/d1.ts";', [imports]],
@@ -189,6 +198,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ["export let sockets = 0;", []],
       ["export const later = () => setTimeout(() => undefined, 1);", []],
       ["export const startRealtime = [connect, decodeStart, carryOut, otherState, lab];", []],
+      ["export const delivered = [deliver, outcomes];", []],
       ["export const tested = [held, testD1, mediaSession, page, socket];", []],
     ],
   ],
@@ -199,7 +209,10 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { catalog } from "../catalog.ts";', []],
       ['import { deliver } from "../../runtimeHostDelivery.ts";', []],
       ['import { connect } from "../../providers/openaiRealtime/connection.ts";', []],
-      ['import { controller } from "../../runtimeController.ts";', [imports]],
+      ['import { controller } from "../../runtimeController.ts";', [edges]],
+      // Climbing out of the core and back in counts as leaving it.
+      ['import { phases } from "../../runtime-core/lifecycle/phases.ts";', [edges]],
+      ['import { stages } from "../../../stack/stages.ts";', [edges]],
       ['import { otherDesign } from "../designs/other/design.ts";', [imports]],
       ['import { fakeDrivers } from "../executions/realtime/fakeDrivers.testing.ts";', [imports]],
       ['import type { AttachmentSocket } from "../../media/mediaSession.ts";', []],
@@ -207,7 +220,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ["export type Socket = AttachmentSocket;", []],
       ["export let cache = 0;", []],
       ["export const store = [lifecycle, catalog, deliver, connect, controller, otherDesign];", []],
-      ["export const more = [fakeDrivers, Date.now(), page];", []],
+      ["export const more = [fakeDrivers, Date.now(), page, phases, stages];", []],
     ],
   ],
   [
@@ -224,7 +237,7 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { decodeStart } from "../../../shared/contracts/runtimeStart.ts";', []],
       ['import { mediaSession } from "../../../media/mediaSession.ts";', []],
       ['import { page } from "../../../media/mediaSession.testing.ts";', [imports]],
-      ['import { controller } from "../../../runtimeController.ts";', [imports]],
+      ['import { controller } from "../../../runtimeController.ts";', [edges]],
       ['import { otherDesign } from "../../designs/other/design.ts";', [imports]],
       ['import { held } from "../../../providers/openaiRealtime/testing/heldClock.ts";', [imports]],
       [
@@ -271,6 +284,16 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
       ['import { fakeHost } from "./runtime-core/host/fakeHost.testing.ts";', [imports]],
       ['import { standIn } from "./providers/openaiRealtime/testing/standInDriver.ts";', [imports]],
       ["export const entry = [hostLayer, pass, fakeHost, standIn];", []],
+    ],
+  ],
+  [
+    // The standalone host is one of those entries, and an application vendors it.
+    "worker/runtimeHost.ts",
+    [
+      ['import { hostLayer } from "./runtime-core/host/hostLayer.ts";', []],
+      ['import { lifecycle } from "./runtime-core/lifecycle/lifecycle.ts";', [imports]],
+      ['import { fakeHost } from "./runtime-core/host/fakeHost.testing.ts";', [imports]],
+      ["export const host = [hostLayer, lifecycle, fakeHost];", []],
     ],
   ],
   [
@@ -381,6 +404,12 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
   ],
 ];
 
+/** Where an application mirrors voiceflare's vendored files in this test. */
+const vendorPrefix = "vendor/voiceflare/";
+
+/** The modules an application vendors, which the fences must hold wherever they are mirrored. */
+const vendoredModules = modules.filter(([path]) => isVendored(path));
+
 let directory = "";
 let diagnostics = new Map<string, readonly string[]>();
 
@@ -400,11 +429,23 @@ beforeAll(async () => {
         allowImportingTsExtensions: true,
         noEmit: true,
       },
-      include: ["worker/**/*.ts", "src/**/*.ts", "src/**/*.tsx", "stack/**/*.ts"],
+      include: [
+        "worker/**/*.ts",
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        "stack/**/*.ts",
+        "vendor/**/*.ts",
+        "vendor/**/*.tsx",
+      ],
     }),
   );
 
-  for (const [path, lines] of modules) {
+  const written = [
+    ...modules,
+    ...vendoredModules.map(([path, lines]) => [`${vendorPrefix}${path}`, lines] as const),
+  ];
+
+  for (const [path, lines] of written) {
     mkdirSync(dirname(join(directory, path)), { recursive: true });
     writeFileSync(join(directory, path), `${lines.map(([code]) => code).join("\n")}\n`);
   }
@@ -415,7 +456,7 @@ beforeAll(async () => {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [effectTsgo, "oxlint", "--format=unix", "worker", "src", "stack"],
+      [effectTsgo, "oxlint", "--format=unix", "worker", "src", "stack", "vendor"],
       {
         cwd: directory,
         stdio: ["ignore", "pipe", "pipe"],
@@ -451,12 +492,39 @@ afterAll(() => {
   if (directory !== "") rmSync(directory, { recursive: true, force: true });
 });
 
+/** The checked rules each line of a module breaks, as `<line> <rule>`, sorted. */
+const expectedRules = (lines: readonly FixtureLine[]) =>
+  lines.flatMap(([, rules], index) => rules.map((rule) => `${index + 1} ${rule}`)).toSorted();
+
 describe("the lint policy's runtime core fence and import rules", () => {
   it.each(modules)("report exactly the expected rules in %s", (path, lines) => {
-    const expected = lines.flatMap(([, rules], index) =>
-      rules.map((rule) => `${index + 1} ${rule}`),
-    );
+    expect((diagnostics.get(path) ?? []).toSorted()).toEqual(expectedRules(lines));
+  });
 
-    expect((diagnostics.get(path) ?? []).toSorted()).toEqual(expected.toSorted());
+  it.each(vendoredModules)(
+    "report the same rules mirrored under vendor/voiceflare/ in %s",
+    (path, lines) => {
+      expect((diagnostics.get(`${vendorPrefix}${path}`) ?? []).toSorted()).toEqual(
+        expectedRules(lines),
+      );
+    },
+  );
+
+  it("mirror every module but test code, Lab, the stack and Runtime's local modules", () => {
+    expect(modules.filter(([path]) => !isVendored(path)).map(([path]) => path)).toEqual([
+      "worker/runtime-core/run/pass.test.ts",
+      "worker/runtime-core/run/effects.test.ts",
+      "worker/lab/labEffects.ts",
+      "worker/runtime.local.ts",
+      "worker/lab.ts",
+      "src/lab.ts",
+      "worker/runtime/testing/platformHost.ts",
+      "worker/lab/labApi.ts",
+      "src/apps/lab/InterviewLab.ts",
+      "worker/runtimeLocalConfiguration.ts",
+      "worker/lab/labApi.test.ts",
+      "src/apps/lab/LabSelectField.test.tsx",
+      "stack/harness.ts",
+    ]);
   });
 });
