@@ -15,7 +15,10 @@ import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { RuntimeRefused } from "../../shared/contracts/runtime.ts";
-import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import {
+  applicationDeliveryTarget,
+  type HostedStartRequest,
+} from "../../shared/contracts/runtimeDelivery.ts";
 import { loose, read } from "../../shared/testing/schemaReads.ts";
 import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
@@ -27,7 +30,7 @@ import { HostDelivery, type HostEnvironment } from "./services.ts";
 
 const runId = "run-1";
 
-const startBody: RuntimeStartRequest = {
+const startBody: HostedStartRequest = {
   runId,
   profile: "realtime-v1",
   selection: {
@@ -38,7 +41,7 @@ const startBody: RuntimeStartRequest = {
   // Instructions no model receives: OpenAI's call is a stand-in.
   execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: Date.now() + 30_000,
-  deliveryTarget: { integration: "lab", context: { runId } },
+  deliveryTarget: applicationDeliveryTarget(runId),
   executionSettings: realtimeRecommendedSettings,
   language: "en",
 };

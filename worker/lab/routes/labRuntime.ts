@@ -1,8 +1,9 @@
 // Lab's Runtime routes under `/_api/runtime` (#1328, #1376): each endpoint of the API's `runtime`
 // group answers the page with the same statuses and bodies as before, and reaches Runtime over its
-// RPC methods for Lab (worker/shared/contracts/runtime.ts). The API decodes each body
-// (worker/lab/labRequests.ts). Runtime's answers, its refusals included, are relayed as Runtime gave
-// them; a Run's media WebSocket stays an HTTP upgrade, forwarded over the binding.
+// RPC methods for its application (worker/shared/contracts/runtime.ts), as any application does.
+// The API decodes each body (worker/lab/labRequests.ts). Runtime's answers, its refusals included,
+// are relayed as Runtime gave them; a Run's media WebSocket stays an HTTP upgrade, forwarded over
+// the binding.
 import { Cause, Clock, Data, Exit, Option, Result, Schema } from "effect";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -40,7 +41,7 @@ import {
 } from "../../shared/contracts/runtimeStart.ts";
 import {
   runStopStatus,
-  type LabRuntimeBinding,
+  type RuntimeBinding,
   type RunEventsQuery,
   type RunStopRequest,
 } from "../../shared/contracts/runtime.ts";
@@ -92,7 +93,6 @@ type RawInstructionsRuntimeStartCandidate = {
   connection: RuntimeConnectionExchange;
   selection: ConversationSelection;
   execution: RuntimeStartRequest["execution"];
-  deliveryTarget?: import("../../shared/contracts/runtimeDelivery.ts").RuntimeDeliveryTarget;
   diagnosticsContext: RuntimeDiagnosticsContext;
   executionSettings?: unknown;
   interruption?: unknown;
@@ -324,7 +324,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
 
     const answer = yield* callLabRuntime(
       runtime,
-      (methods) => methods.startLabRun(runtimeStartRequest),
+      (methods) => methods.startRun(runtimeStartRequest),
       expiresAt,
     );
 
@@ -413,7 +413,7 @@ export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string
  * Forwards a Run's media WebSocket upgrade to Runtime over its binding, whose `fetch` is the
  * platform's promise: RPC cannot carry a socket.
  */
-const forwardMediaAttachment = (runtime: LabRuntimeBinding, runId: string, request: Request) =>
+const forwardMediaAttachment = (runtime: RuntimeBinding, runId: string, request: Request) =>
   Effect.tryPromise(() =>
     runtime.fetch(
       // The binding routes by path alone; the request's own origin names no destination.
@@ -710,7 +710,7 @@ type LabStartBuildFailure = LabStartUnbuilt | LabConversationInputCheckUnavailab
  * unreachable Runtime fails with `LabConversationInputCheckUnavailable`.
  */
 const checkLabConversationInput = (
-  runtime: LabRuntimeBinding,
+  runtime: RuntimeBinding,
   check: ConversationInputCheck,
   expiresAt: number,
 ): Effect.Effect<void, LabStartBuildFailure> =>
@@ -790,7 +790,6 @@ function buildRawInstructionsLabRuntimeStartRequest({
       connection,
       startupExpiresAt,
       execution: { agentInput },
-      deliveryTarget: { integration: "lab", context: { runId } },
       diagnosticsContext,
     };
 

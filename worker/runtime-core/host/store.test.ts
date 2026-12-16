@@ -14,6 +14,7 @@ import { createRecord, type RecordFact, type RecordInput } from "../record/recor
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostPlatform, type HostState } from "./services.ts";
 import { RunStore, type Loaded } from "./store.ts";
+import { applicationDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
 import type { StoredStart } from "./storedState.ts";
 
 /** Why the row a load found undecodable was refused; null when it found none. */
@@ -44,7 +45,7 @@ const start: StoredStart = {
   input: { instructions: "<instructions>" },
   settings: {},
   interruption: "allowed",
-  deliveryTarget: { integration: "lab", context: { runId: "run-1" } },
+  deliveryTarget: applicationDeliveryTarget("run-1"),
   startupExpiresAt: 31_000,
   createdAt: 1_000,
   reply: null,

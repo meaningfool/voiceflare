@@ -1,8 +1,8 @@
 // Lab (#1328), an Effect Worker in Alchemy's class form, which runs only on a local stage: it serves
-// `/_api` as an `HttpApi` and its page (worker/lab/labApi.ts), calls Runtime's RPC methods for Lab,
-// receives Runtime's deliveries for its Runs as RPC methods (worker/lab/labDeliveries.ts), and
-// hosts each Run's startup deadline as an Effect Durable Object on Alchemy's callbacks
-// (worker/lab/labStartupDeadline.ts). Its classes are worker/labWorker.ts.
+// `/_api` as an `HttpApi` and its page (worker/lab/labApi.ts), calls Runtime's RPC methods for its
+// application, receives Runtime's deliveries for its Runs as the application's RPC methods
+// (worker/lab/labDeliveries.ts), and hosts each Run's startup deadline as an Effect Durable Object
+// on Alchemy's callbacks (worker/lab/labStartupDeadline.ts). Its classes are worker/labWorker.ts.
 //
 // Its bindings: Lab's database, yielded and read through Effect SQL; Runtime, which it calls and
 // which binds it back; its startup-deadline objects; and its page's built files. Its props on the
@@ -17,13 +17,13 @@ import { labHttp } from "./lab/labApi.ts";
 import { labDeliveries } from "./lab/labDeliveries.ts";
 import { labStartupDeadline } from "./lab/labStartupDeadline.ts";
 import { LabStartupDeadlineUnavailable, type LabFetchBinding } from "./lab/types.ts";
-import type { LabRuntimeBinding } from "./shared/contracts/runtime.ts";
+import type { RuntimeBinding } from "./shared/contracts/runtime.ts";
 
 export { LabStartupDeadline } from "./labWorker.ts";
 
 /** What Lab reads of its environment: Runtime's binding and its page's files, where bound. */
 type LabBindings = Readonly<{
-  RUNTIME_WORKER?: LabRuntimeBinding;
+  RUNTIME_WORKER?: RuntimeBinding;
   ASSETS?: LabFetchBinding;
 }>;
 

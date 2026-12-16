@@ -1,9 +1,9 @@
 // Runtime's configuration on a local stage (#1326). OpenAI's key is a Secrets Store secret, read
 // with `get()` where Runtime needs it; the stack gives the rest (alchemy.run.ts): the build
-// constants and the other provider keys its environment sets. Runtime binds Lab, which it delivers
-// to, itself with `bindWorker`, and its version metadata binding (worker/runtimeHost.ts).
+// constants and the other provider keys its environment sets. Runtime binds its application, Lab on
+// a local stage, itself with `bindWorker`, and its version metadata binding (worker/runtimeHost.ts).
 //
-// worker/runtimeController.ts declares the Worker with these. Alchemy evaluates a Worker's props
+// Runtime's local entry (worker/runtime.ts) makes the Worker with these. Alchemy evaluates a Worker's props
 // when it plans and again when the Worker starts; a started Worker reads none of them, and the
 // stack's bindings are missing there, so each read here is harmless.
 import * as Alchemy from "alchemy";

@@ -8,8 +8,8 @@ import {
   type ApplicationCallback,
   type ApplicationCallbacks,
   type ApplicationDelivery,
-  type ApplicationRefused,
 } from "./runtime/applicationCallbacks.ts";
+import type { ApplicationRefused } from "./shared/contracts/application.ts";
 
 class AdmissionTimedOut extends Data.TaggedError("AdmissionTimedOut") {}
 
@@ -18,7 +18,8 @@ const admissionBoundMs = 4_000;
 
 /**
  * The pause before the one retry of an unanswered admission, within the same bound (#1243): long
- * enough to outlast the application binding's brief gap while a local Lab restarts its worker.
+ * enough to outlast the application binding's brief gap while a local application restarts its
+ * worker.
  */
 const admissionRetryPauseMs = 250;
 
@@ -41,30 +42,11 @@ const decodeAdmissionReceipt = Schema.decodeUnknownEffect(
 );
 
 /**
- * The Run controller's environment names each application it delivers to as
- * `<APPLICATION>_CALLBACK_WORKER`: the application's callbacks over its RPC methods, which
- * Runtime's entry gives its Run controller (worker/runtimeHost.ts). A Start names that
- * application in lower case as its delivery target's integration.
+ * The Run controller's environment holds the one application Runtime delivers to (1:1) as
+ * `APPLICATION_CALLBACKS`: the application's callbacks over its RPC methods, which Runtime's entry
+ * gives its Run controller (worker/runtimeHost.ts). Without it, a delivery has nowhere to go.
  */
-export type ApplicationBindings = Readonly<{
-  [Name in `${string}_CALLBACK_WORKER`]?: ApplicationCallbacks;
-}>;
-
-const applicationBindingName = /^([A-Z][A-Z0-9]*)_CALLBACK_WORKER$/;
-
-/** The applications the configuration binds, by the integration a Start names. */
-function configuredApplications(
-  env: ApplicationBindings,
-): ReadonlyMap<string, ApplicationCallbacks> {
-  const applications = new Map<string, ApplicationCallbacks>();
-
-  for (const [name, callbacks] of Object.entries(env)) {
-    if (!applicationBindingName.test(name) || callbacks === undefined) continue;
-    applications.set(name.slice(0, -"_CALLBACK_WORKER".length).toLowerCase(), callbacks);
-  }
-
-  return applications;
-}
+export type ApplicationBinding = Readonly<{ APPLICATION_CALLBACKS?: ApplicationCallbacks }>;
 
 /** A delivery that reached no application, for the reason `code` names. */
 const unaddressed = (code: string) =>
@@ -77,13 +59,15 @@ const refused = (code: string) => Effect.fail(new AuthorizationFailure({ message
 const broken = (error: Schema.SchemaError) =>
   new AuthorizationFailure({ message: error.message, cause: error });
 
-export function createRuntimeHostDelivery(env: ApplicationBindings): RuntimeDelivery {
-  const applications = configuredApplications(env);
-
-  /** The target's application and the Run its context names; a defect for a malformed context. */
+export function createRuntimeHostDelivery(env: ApplicationBinding): RuntimeDelivery {
+  /**
+   * The bound application and the Run the target's context names; a defect for a malformed
+   * context. Runtime serves one application, so a target's integration chooses none: each target
+   * the host stored reaches the application its entry binds.
+   */
   const select = (target: RuntimeDeliveryTarget) =>
     Effect.suspend(() => {
-      const callbacks = applications.get(target.integration);
+      const callbacks = env.APPLICATION_CALLBACKS;
 
       if (callbacks === undefined) return refused("runtime_delivery_unconfigured");
 

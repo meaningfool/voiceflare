@@ -81,7 +81,7 @@ export default Alchemy.Stack(
     );
 
     // Runtime, an Effect Worker hosting the Run controller, is its entry's Layer: every
-    // combination, delivering to Lab.
+    // combination, delivering to Lab, its one bound application (worker/runtime.ts).
     const runtime = RuntimeLive.pipe(
       Layer.provide(
         Layer.succeed(RuntimeStageBindings, { defines: yield* localDefines, providerKeys }),

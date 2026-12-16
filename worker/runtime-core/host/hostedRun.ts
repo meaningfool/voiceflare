@@ -48,7 +48,10 @@
  */
 import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
 import { decodeApplicationStartupDisposition } from "../../shared/contracts/applicationStartup.ts";
-import { decodeRetainedDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
+import {
+  decodeRetainedDeliveryTarget,
+  type HostedStartRequest,
+} from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
@@ -229,7 +232,7 @@ export type HostedRun = Readonly<{
   started(): boolean;
   /** The Durable Object woke with this Run in storage: it restarted. */
   restore(loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void>;
-  start(request: RuntimeStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
+  start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(
     runId: string,
@@ -1231,7 +1234,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     };
 
     const startRun = (
-      request: RuntimeStartRequest,
+      request: HostedStartRequest,
     ): Effect.Effect<RuntimeConnectionResult, StartFailure> =>
       Effect.gen(function* () {
         if (start !== null) return yield* replay(start, request.connection.exchangeId);

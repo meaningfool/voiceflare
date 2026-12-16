@@ -2,7 +2,6 @@ import { Option, Predicate, Result, Schema, SchemaIssue } from "effect";
 import { ownStruct } from "../structs.ts";
 import { conversationSelectionSchema } from "./conversationSelection.ts";
 import { invalidLanguageRefusal, languageTagSchema } from "./languages.ts";
-import { runtimeDeliveryTargetSchema } from "./runtimeDelivery.ts";
 import { runtimeConnectionExchangeSchema } from "./runtimeConnection.ts";
 
 /**
@@ -58,7 +57,6 @@ const runtimeStartRequestSchema = Schema.Struct({
    * and the selected execution whether its providers support it, before any provider work.
    */
   language: languageTagSchema,
-  deliveryTarget: Schema.optional(runtimeDeliveryTargetSchema),
   diagnosticsContext: Schema.optional(runtimeDiagnosticsContextSchema),
 });
 

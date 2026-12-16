@@ -20,7 +20,10 @@ import { declareRuntime } from "../declaration.ts";
 import { RunDiagnosticLog } from "../diagnosticLog.ts";
 import { hostLayer, openHost } from "../hostLayer.ts";
 import { hostedRealtimeOn } from "./realtime.ts";
-import type { RuntimeStartRequest } from "../../../shared/contracts/runtimeStart.ts";
+import {
+  applicationDeliveryTarget,
+  type HostedStartRequest,
+} from "../../../shared/contracts/runtimeDelivery.ts";
 import { memoryHostState } from "../memoryState.testing.ts";
 import { HostDelivery } from "../services.ts";
 import { storingDelivery } from "../../../runtime/testing/storingDelivery.ts";
@@ -65,7 +68,7 @@ function sideConnection() {
   };
 }
 
-const startBody: RuntimeStartRequest = {
+const startBody: HostedStartRequest = {
   runId,
   profile: "realtime-v1",
   selection: {
@@ -78,7 +81,7 @@ const startBody: RuntimeStartRequest = {
     agentInput: createProviderLedInput("<agent instructions>", "<finish>"),
   },
   startupExpiresAt: startedAt + 30_000,
-  deliveryTarget: { integration: "lab", context: { runId } },
+  deliveryTarget: applicationDeliveryTarget(runId),
   executionSettings: realtimeRecommendedSettings,
   language: "en",
 };

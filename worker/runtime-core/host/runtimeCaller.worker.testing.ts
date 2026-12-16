@@ -1,5 +1,5 @@
 // The test process's caller of Runtime on workerd (host.platform.test.ts): it calls Runtime's
-// methods for Lab over Runtime's service binding, a real RPC call as Lab's binding makes, for the
+// methods for its application over Runtime's service binding, a real RPC call as Lab's binding makes, for the
 // test process, which holds no binding. `POST /rpc/<method>` calls the method with the JSON array
 // of arguments the test sent, and answers what the call answered as Alchemy's bridge sent it: the
 // value, or the refusal's error envelope, as JSON, and a stream as the body itself. A call Runtime
