@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { formatReport, readResults, redactFiles, type ScenarioResult } from "./report.ts";
 
 // A run's evidence is uploaded and its report posted on a public pull request: neither may carry
-// a provider's key, OpenAI's, Google's, Soniox's or Cerebras's, and the report must show every
-// scenario of each selected execution, run or not.
+// a provider's key, OpenAI's, Google's, Soniox's, Cerebras's or Gradium's, and the report must
+// show every scenario of each selected execution, run or not, and the providers Cascade ran on.
 
 const folders: string[] = [];
 
@@ -29,7 +29,7 @@ describe("the evidence of a run", () => {
     );
     await writeFile(
       join(folder, "cascade.log"),
-      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op and Cerebras key csk-0123456789abcdefghij0123 refused",
+      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op, Cerebras key csk-0123456789abcdefghij0123 and Gradium key gd_0123456789abcdefGHIJ_kl-m.n refused",
     );
     await writeFile(join(nested, "capture.webm"), key);
 
@@ -42,7 +42,7 @@ describe("the evidence of a run", () => {
       "client secret [redacted] and Google key [redacted] in a finding",
     );
     expect(await readFile(join(folder, "cascade.log"), "utf8")).toBe(
-      "Soniox key [redacted] and Cerebras key [redacted] refused",
+      "Soniox key [redacted], Cerebras key [redacted] and Gradium key [redacted] refused",
     );
     expect(await readFile(join(nested, "capture.webm"), "utf8")).toBe(key);
   });
@@ -111,5 +111,23 @@ describe("the report", () => {
         "",
       ].join("\n"),
     );
+  });
+
+  it("names the providers Cascade ran on, its defaults unless the run chose others", () => {
+    const notRun = () => "not selected";
+    const heading = (report: string) => report.split("\n")[0];
+
+    expect(heading(formatReport(new Map(), ["cascade"], notRun))).toBe(
+      "### Live voice suite on `cascade` (soniox/cerebras/soniox): 0 of 6 scenarios passed",
+    );
+    expect(
+      heading(
+        formatReport(new Map(), ["cascade"], notRun, {
+          speechInput: "gradium",
+          languageModel: "openai",
+          speechOutput: "gradium",
+        }),
+      ),
+    ).toBe("### Live voice suite on `cascade` (gradium/openai/gradium): 0 of 6 scenarios passed");
   });
 });

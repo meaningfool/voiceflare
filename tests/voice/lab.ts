@@ -16,7 +16,12 @@ import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticP
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
-import type { Execution, ExecutionId } from "./scenarios.ts";
+import {
+  executions,
+  selectCascadeProviders,
+  type Execution,
+  type ExecutionId,
+} from "./scenarios.ts";
 
 /** Lab's origin, which serves the page, and Runtime's, as the runner (./run.ts) gives them. */
 export function origins(): Readonly<{ lab: string; runtime: string }> {
@@ -160,6 +165,19 @@ export async function prepareRun(
   // The recorded answers are English: the Start names its language, as every Start does, and its
   // execution settings are those the execution's panel starts from, Runtime's recommended ones.
   await choose(page, "language", "en");
+
+  // Cascade runs on the providers the run chose (./run.ts), each at the settings it recommends,
+  // its model at the reasoning effort `CASCADE_REASONING_EFFORT` names, if any.
+  if (plan.conversation === executions.cascade.conversation) {
+    const providers = selectCascadeProviders(process.env);
+    await choose(page, "cascadeSpeechInputProvider", providers.speechInput);
+    await choose(page, "cascadeLanguageModelProvider", providers.languageModel);
+    await choose(page, "cascadeSpeechOutputProvider", providers.speechOutput);
+    const reasoningEffort = process.env.CASCADE_REASONING_EFFORT;
+
+    if (reasoningEffort !== undefined && reasoningEffort !== "")
+      await choose(page, "cascadeReasoningEffort", reasoningEffort);
+  }
 
   if (plan.interruption !== undefined) await choose(page, "interruption", plan.interruption);
 

@@ -1,5 +1,5 @@
 // A Cascade Run over `ws-media-v1` on the stack's local stage, run by Alchemy's harness as
-// `alchemy dev` runs it, on the stand-in at Soniox's and Cerebras's edge (stack/harness.setup.ts),
+// `alchemy dev` runs it, on the stand-in at its providers' edge (stack/harness.setup.ts),
 // which hears one built-in turn: Lab starts the Run with Cascade's settings, the page's media
 // WebSocket reaches the Run through Lab, the opening's speech arrives as binary frames paced at
 // real time between its control messages, the input gate opens a cushion after the opening

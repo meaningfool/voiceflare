@@ -98,9 +98,12 @@ stops at the first failure:
    after the opening played (`GateOpen`), the page's audio reaches a fresh recognition stream that
    hears the turn, the model answers it and calls `finish`, the farewell plays, `media.ending`
    comes before the attachment closes, and Lab records the three parts' models,
-   `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; a Stop ending
-   a live Cascade Run; Runtime refusing settings Cascade does not take before any Run; a Cascade
-   Run whose page never attaches failing at Lab's startup deadline; and a restart's recovery of a
+   `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; the same
+   Run on each part's second provider, Gradium's speech and OpenAI Responses' model, which Lab
+   records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
+   a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
+   Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
+   Cascade Run whose page never attaches failing at Lab's startup deadline; and a restart's recovery of a
    live Cascade Run as `runtime_failed`. Every Start names all of its execution's settings
    and its language, as Runtime requires. They read a Run's state
    strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
@@ -124,17 +127,22 @@ stops at the first failure:
    participant. The harness and the Lab smoke test select it, through the build
    constant `LOCAL_GEMINI_LIVE_STAND_IN`; `pnpm dev` and the live voice suite never do.
 
-   The Cascade stand-in sits at Soniox's and Cerebras's edge alone
-   (`worker/providers/cascade/testing/standIn.ts`): recognition hears one built-in turn, once per
+   The Cascade stand-in sits at its providers' edge alone, whichever provider each part's settings
+   name (`worker/providers/cascade/testing/standIn.ts`): recognition hears one built-in turn, once per
    Run, after 400 ms of the page's audio, and answers a finalization at once; the model opens with
    a greeting and answers each turn, calling `finish` with any reply whose request offers it when
    the instructions hold `[stand-in:finish]`, so it would end the Run on its opening if Runtime
    offered the opening any tools; speech says each word as 200 ms of a quiet tone,
    faster than real time as Soniox sends it, with each word's timestamps. Only the harness selects
    it, through the build constant `LOCAL_CASCADE_STAND_IN`; `pnpm dev`, the Lab smoke test and the
-   live voice suite never do. Cascade's adapters themselves are checked against Soniox's and
-   Cerebras's wires on workerd (`worker/providers/cascade/providerAdapters.*.platform.test.ts`), with
-   a fake providers Worker in their place.
+   live voice suite never do. Cascade's adapters themselves are checked against Soniox's,
+   Gradium's, Cerebras's and OpenAI Responses' wires on workerd
+   (`worker/providers/cascade/providerAdapters.*.platform.test.ts`), with a fake providers Worker in
+   their place: among them, Gradium's speech-to-text opening at `ready`, each of the page's 20 ms
+   frames in a message of its own, the turn ended at the flush Cascade's turn rule sent and a
+   finalization's flush, Gradium's text-to-speech sent in whole words with each word it spoke timed
+   from `start_s` and `stop_s`, and OpenAI's request with literal instructions, no tool on the
+   opening, no output cap and nothing stored.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
@@ -272,7 +280,9 @@ missing keys keep from starting, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
 - the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
-  Provider-led · Cascade, as `(missing SONIOX_API_KEY; CEREBRAS_API_KEY)` and still selectable,
+  Provider-led · Cascade, as
+  `(missing SONIOX_API_KEY or GRADIUM_API_KEY; CEREBRAS_API_KEY or OPENAI_API_KEY)`, one key for
+  each part, and still selectable,
   and Provider-led · Gemini Live, which the page selects;
 - Provider-led · Realtime, selected, shows its settings from Runtime's catalog, at the values it
   recommends, every reasoning effort its models take, `none` included, and the languages its
@@ -281,6 +291,11 @@ missing keys keep from starting, and checks that:
   values each recommends: Soniox's speech-to-text model and turn detection, Cerebras's reasoning
   efforts and Soniox's voices, the recommended voice first and the others grouped by initial; the
   languages both Soniox parts support; the key each part lacks; and keeps Start disabled;
+- Provider-led · Cascade switches each part to its second provider, still without its keys:
+  Gradium's speech-to-text with its delay and Cascade's turn rule, OpenAI's every reasoning effort,
+  and Gradium's voices, Everly alone in English and Manon alone in French, the voice switching
+  with the language; the languages both Gradium parts support; the key each chosen provider lacks;
+  and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
 - Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
@@ -318,15 +333,28 @@ plays. **It is paid**: every test is a provider call on the key's account.
 It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution registry
 (`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, the default
 when `VOICE_EXECUTION` is unset or empty; `gemini-live`, Provider-led · Gemini Live on
-`models/gemini-4-live`; `cascade`, Provider-led · Cascade on Soniox and Cerebras, at the settings
-its catalog entry recommends; or `all`, the three. Any other name fails before anything starts.
-Every scenario runs on each selected execution, and the run binds only the provider keys the
-selected executions name.
+`models/gemini-4-live`; `cascade`, Provider-led · Cascade on Soniox, Cerebras and Soniox, at the
+settings its catalog entry recommends; or `all`, the three. Any other name fails before anything
+starts. Every scenario runs on each selected execution, and the run binds only the provider keys
+the selected executions name.
+
+Cascade stays on Soniox, Cerebras and Soniox by default, so that paid runs do not multiply across
+its providers' combinations. For a manual spot-check, `CASCADE_STT` (`soniox` or `gradium`),
+`CASCADE_LLM` (`cerebras` or `openai`) and `CASCADE_TTS` (`soniox` or `gradium`) each choose
+another provider for its part, which the page's Cascade panel then chooses, at the settings it
+recommends, and `CASCADE_REASONING_EFFORT` another reasoning effort for the model, one the
+provider takes; any other provider's name fails before anything starts. The report names the
+providers Cascade ran on, such as `cascade` (gradium/openai/gradium):
+
+```bash
+CASCADE_STT=gradium CASCADE_LLM=openai CASCADE_TTS=gradium VOICE_EXECUTION=cascade pnpm test:voice
+```
 
 `realtime` needs `OPENAI_API_KEY`, `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
-paid tier, and `cascade` needs `SONIOX_API_KEY` and `CEREBRAS_API_KEY`, each from the environment or
-else from `.dev.vars`; Realtime also needs outbound UDP for
-WebRTC. Only the stack gets the keys; Playwright and the browser run without them.
+paid tier, and `cascade` the keys of its chosen providers, `SONIOX_API_KEY` and `CEREBRAS_API_KEY`
+by default, `GRADIUM_API_KEY` for Gradium and `OPENAI_API_KEY` for OpenAI, each from the
+environment or else from `.dev.vars`; Realtime also needs outbound UDP for WebRTC. Only the stack
+gets the keys; Playwright and the browser run without them.
 
 Where a run happens depends on the execution's transport. An execution over `ws-media-v1`,
 `gemini-live` and `cascade`, carries its audio over WebSockets, so it runs in the session itself, a
@@ -367,8 +395,9 @@ cover four behaviors, on each selected execution:
 On Gemini Live, Stop in the middle of a long answer never waits for Gemini to commit the turn: its
 check is the microphone off with the click, no agent audio after it, and a truthful final input,
 the transcript holding no more than was said and naming the words since the last committed turn
-pending. On Cascade, Stop settles the answer with Soniox (`finalize`) during the Run's ending,
-before the release closes the stream, so its check is the same as Realtime's.
+pending. On Cascade, Stop settles the answer with its speech-to-text, Soniox's `finalize` or
+Gradium's `flush`, during the Run's ending, before the release closes the stream, so its check is
+the same as Realtime's.
 
 No scenario judges when the provider ends the participant's turn: under `provider-led-input/v1`
 the provider decides it, from its own turn-detection settings, whose recommended values are a
@@ -423,8 +452,9 @@ after it, and with `pr` its report arrives as a comment on that pull request. It
 - `pr`: a pull request number; the run posts its result, commit, execution, run link and report
   table on that pull request.
 - `execution`: the executions whose scenarios run, passed to the suite as `VOICE_EXECUTION`:
-  `realtime` by default, `gemini-live`, or `all`. The workflow binds no Soniox or Cerebras key,
-  so `all`, which now includes `cascade`, finds Cascade's keys not set: run it on `realtime`.
+  `realtime` by default, `gemini-live`, or `all`. The workflow binds no Soniox, Cerebras or
+  Gradium key, so `all`, which now includes `cascade`, finds Cascade's keys not set: run it on
+  `realtime`.
 - `known_gaps`: also run the known gaps' tests (off by default).
 
 The workflow file is read from the branch the run starts on, while `sha` only picks the commit it
@@ -432,7 +462,7 @@ checks out: start it on a branch whose `voice.yml` offers the `execution` you wa
 
 Only the suite's step sees the keys. The job that posts on the pull request checks nothing out,
 never sees a key, and refuses to post anything key-shaped, OpenAI's or Google's. The suite's own
-report and evidence also redact Soniox's and Cerebras's keys, by value and by shape
+report and evidence also redact Soniox's, Cerebras's and Gradium's keys, by value and by shape
 (`tests/voice/report.ts`). Runs go one at a time. Each keeps its
 evidence as the `voice-evidence` artifact for 14 days.
 

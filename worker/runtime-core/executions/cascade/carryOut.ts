@@ -82,9 +82,10 @@ const outputStartMs = 15_000;
 const gateCushionMs = 180;
 
 /**
- * How long a release held for the last answer waits for Soniox's finalization: Soniox settles the
- * audio it already has well within a second, and the bound keeps Ending well inside its cutoff
- * (D19). Its expiry fails the settlement, timed out, and the release goes.
+ * How long a release held for the last answer waits for the speech-to-text's finalization, Soniox's
+ * `finalize` or Gradium's `flush`: each settles the audio it already has well within a second, and
+ * the bound keeps Ending well inside its cutoff (D19). Its expiry fails the settlement, timed out,
+ * and the release goes.
  */
 const lastAnswerWaitMs = 5_000;
 

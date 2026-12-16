@@ -544,6 +544,50 @@ building it:
 
 ### Slice 3 (`#110`): Second Cascade providers (Gradium STT and TTS plus OpenAI Responses LLM)
 
+Built in [#110](https://github.com/meaningfool/voiceflare/issues/110). Decisions taken while
+building it:
+
+- Each part lists its two providers, its first the one the whole recommended settings name:
+  Soniox then Gradium for speech, Cerebras then OpenAI for the model. A Start's group for a part
+  names its provider in `provider`, with that provider's settings, every one. A Run needs the keys
+  of the providers its settings name and only those, so the input check's `missing_credentials`
+  names them; the catalog still says a part can run when any of its providers' keys is held.
+- The language is checked against each speech part's provider, the speech-to-text's first, and the
+  voice against the text-to-speech's `voicesByLanguage`, so a Gradium voice in the other language
+  is refused as `unsupported_voice:<voice>:<language>`, the language as the Start named it.
+- Gradium's sockets carry the key in `x-api-key`, and a stream opens once Gradium answers its
+  `setup` with `ready`, within the opening's 10 s deadline: the driver holds the page's audio until
+  then, as it does while Soniox's stream opens. Each of the page's 20 ms frames goes to Gradium in
+  an `audio` message of its own, base64, with no regrouping into Gradium's 80 ms frames.
+- Gradium's speech-to-text sends no end of turn. Cascade's turn rule reads the probability, at the
+  chosen horizon, that the participant stopped, in each 80 ms `step`; once it exceeds the
+  threshold on enough steps in a row while words are pending, the stream sends a `flush`, and its
+  `flushed`, after the words it settled, ends the turn. Settling the last answer at Stop sends a
+  `flush` of its own. The recommended rule is the one Gradium's documentation suggests, the 2 s
+  horizon above 0.5, held on 3 steps, with Gradium's default delay of 10 frames.
+- Gradium's text-to-speech times what it speaks: each `text` it sends, with `start_s` and
+  `stop_s`, is one timed word of the output, which trims a cut reply as Soniox's words do. Gradium
+  joins its text messages with a space, so only whole words are sent, the last with the text's
+  end; it has no cancel message, so a cancel closes the connection.
+- Gradium's WebSocket reference caps a session at 300 seconds (its limits page allows longer on
+  paid plans). Cascade opens a fresh recognition stream for each turn, so only a single turn
+  longer than that reaches it, and is then lost at Gradium's limit.
+- OpenAI Responses streams with `store: false`, the instructions as written as its first input, a
+  `developer` message, and no `max_output_tokens`. Its request offers the tools Carry out gives
+  the reply and none else, so the opening, which Carry out offers no tools since #109, sends no
+  `tools`. Its recommended reasoning effort is `none`, as Cerebras's is. A refused request fails
+  the reply at once: Cascade asks OpenAI no reply again.
+- Lab's Cascade panel offers each part's providers, and starts each part on its first provider
+  whose key Runtime holds, else its first. Each provider keeps its settings while another is
+  chosen. The Language list, the keys the page names missing and whether Start is enabled follow
+  the chosen providers, refining #108's intersection of every provider's languages to the chosen
+  ones; the voice picker offers the voices that speak the language, and switches to one that does
+  when the language or the provider changes.
+- The voice suite stays on Soniox, Cerebras and Soniox by default. `CASCADE_STT`, `CASCADE_LLM`
+  and `CASCADE_TTS` choose another provider for a part, and `CASCADE_REASONING_EFFORT` another
+  reasoning effort, for a manual spot-check; the run binds the chosen providers' keys, and its
+  report names the providers. Gradium's keys (`gd_…`) are redacted by shape as well as by value.
+
 - **Depends on:** Slice 2 (`#109`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (multi-provider `parts`,
   per-provider `settingsSchema`/`recommended`/`languages`, `voicesByLanguage` for Gradium, and

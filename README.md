@@ -18,9 +18,10 @@ This is a first version. The engine's core will be replaced in a later version.
 - pnpm 10. `package.json` names the version; `corepack enable` provides it.
 - A browser with a microphone, for interviews.
 - A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, a Google
-  AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live, or both Soniox's,
-  `SONIOX_API_KEY`, and Cerebras's, `CEREBRAS_API_KEY`, for Cascade. Without them, the Lab runs, but
-  it cannot start an interview on that provider.
+  AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live, or, for Cascade, one key for
+  each of its parts' chosen providers: Soniox's, `SONIOX_API_KEY`, or Gradium's, `GRADIUM_API_KEY`,
+  for its speech, and Cerebras's, `CEREBRAS_API_KEY`, or OpenAI's for its model. Without them, the
+  Lab runs, but it cannot start an interview on that provider.
 
 Every interview calls its provider with your key, at your account's prices. Google AI Studio's free
 tier may use the input it receives: real participants' interviews on Gemini Live need its paid
@@ -35,8 +36,8 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY` and `CEREBRAS_API_KEY`
-if it has not saved them yet; press Enter to skip one. Then it
+`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`
+and `GRADIUM_API_KEY` if it has not saved them yet; press Enter to skip one. Then it
 starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
 and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
 address. Ctrl-C stops it.
@@ -60,18 +61,26 @@ The Lab's "Conversation and execution" list has three combinations, one per exec
   conversation and its closing last under 10 minutes together: Runtime refuses a longer one
   before it starts.
 - **Provider-led · Cascade**: three providers in a row, with audio going between your browser and
-  Runtime over the same WebSocket (`ws-media-v1`): Soniox's real-time speech-to-text hears the
-  participant, Cerebras's `qwen-3.8-27b` writes the interviewer's reply, and Soniox's real-time
-  text-to-speech speaks it, with each word's timing, so that a reply cut by the participant keeps
-  only the words they heard. Its settings panel chooses the speech-to-text model and when Soniox
-  takes the participant's turn as ended (its endpoint sensitivity, longest delay and latency
-  adjustment), the model's reasoning effort (`none` recommended) and the voice (Adrian
-  recommended, then the others by initial).
+  Runtime over the same WebSocket (`ws-media-v1`): a speech-to-text hears the participant, a
+  language model writes the interviewer's reply, and a text-to-speech speaks it, with each word's
+  timing, so that a reply cut by the participant keeps only the words they heard. Its settings
+  panel chooses each part's provider, and that provider's settings:
+  - speech-to-text, on Soniox's real-time model (recommended), with when Soniox takes the
+    participant's turn as ended (its endpoint sensitivity, longest delay and latency adjustment),
+    or on Gradium's, with its delay and the turn rule Runtime applies to the probabilities Gradium
+    reports that the participant stopped (its horizon, threshold and steps in a row);
+  - the model, Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's `gpt-5.4-mini` over its
+    Responses API, and its reasoning effort (`none` recommended for each);
+  - text-to-speech, on Soniox's real-time voices (Adrian recommended, then the others by initial)
+    or Gradium's, each of which speaks one language: Everly English and Manon French.
+
+  Each part starts on its first provider whose key Runtime holds.
 
 Each panel offers what Runtime's catalog says its execution takes, and starts from the settings it
 recommends; the Language list offers the languages its providers support, English and French for
-each. Every Start names all of the execution's settings and its language: Runtime picks none on its
-own, and refuses a Start that leaves one out.
+each, and Cascade's voice list the voices that speak the language chosen. Every Start names all of
+the execution's settings and its language: Runtime picks none on its own, and refuses a Start that
+leaves one out.
 
 Each ends the interview by calling its `finish` tool. One form sets the interview up:
 
@@ -83,7 +92,7 @@ Each ends the interview by calling its `finish` tool. One form sets the intervie
 
 Without its key, a combination names it, as "Provider-led · Realtime (missing OPENAI_API_KEY)":
 you can still select it to see its settings and which key each of its parts lacks, but not start
-it. With the key set:
+it. Cascade names the key of each part's chosen provider. With the key set:
 
 1. Fill in the form, starting from the texts it shows, which you can change.
 2. Press Start Interview and allow the microphone.

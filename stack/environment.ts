@@ -35,8 +35,9 @@ export type LocalStageOptions = Readonly<{
    */
   geminiLiveStandIn?: boolean;
   /**
-   * Build Runtime with the Cascade stand-in at Soniox's and Cerebras's edge, which needs no key,
-   * calls no provider and hears one built-in turn (worker/providers/cascade/testing/standIn.ts).
+   * Build Runtime with the Cascade stand-in at its providers' edge, whichever each part's settings
+   * name, which needs no key, calls no provider and hears one built-in turn
+   * (worker/providers/cascade/testing/standIn.ts).
    * Only the stack's harness tests set it.
    */
   cascadeStandIn?: boolean;
