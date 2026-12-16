@@ -1,5 +1,5 @@
-// What the stack's harness tests share: the harness options, requests that decode what they
-// read, and a Lab Run on Realtime driven over HTTP as Lab's page drives one
+// What the stack's harness tests share: the harness options, the shared stage's URLs, requests that
+// decode what they read, and a Lab Run on Realtime driven over HTTP as Lab's page drives one
 // (src/apps/lab/realtimeClient/realtimeSignaling.ts), on the Realtime stand-in at OpenAI's edge
 // that the harness's Runtime is built with (stack/harness.setup.ts).
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { it } from "@effect/vitest";
+import { inject } from "vitest";
 import { createProviderLedInput } from "../worker/runtime/testing/providerLedSamples.ts";
 
 /** Local mode, local state, and a sidecar that inherits no credential (stack/harness.setup.ts). */
@@ -27,6 +29,29 @@ export const Urls = Schema.Struct({ runtime: Schema.String, lab: Schema.String }
 export type Urls = typeof Urls.Type;
 
 export const decodeUrls = Schema.decodeUnknownEffect(Urls);
+
+/**
+ * The stage the steady-state harness tests share: the global setup starts it once per run, before
+ * any of their files, and destroys it after the last (stack/harness.globalSetup.ts).
+ */
+export const sharedStage = "harness-shared";
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** The shared stage's local URLs, as its deploy outputs them. */
+    sharedStageUrls: unknown;
+  }
+}
+
+/**
+ * The shared stage's local URLs, which the global setup provides. Its tests run alongside each
+ * other's, on the same Workers, each on Runs of its own, by their run ids.
+ */
+export const sharedStageUrls = Effect.suspend(() => decodeUrls(inject("sharedStageUrls")));
+
+/** A test on the shared stage: its body, an Effect, runs live, on the real clock. */
+export const test = <E>(name: string, body: Effect.Effect<void, E>, timeout?: number) =>
+  it.live(name, () => body, timeout);
 
 export type Answer = Readonly<{ status: number; headers: Headers; body: string }>;
 

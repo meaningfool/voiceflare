@@ -1,6 +1,7 @@
 // The stack's two branches as Alchemy plans them, offline (stack/description.ts): a deploy's stage,
 // outside `alchemy dev`, declares the standalone Runtime alone (worker/runtime.ts), and a local
-// stage still declares Runtime's local entry with Lab (worker/runtime.dev.ts). Each plan runs with
+// stage still declares Runtime's local entry with Lab (worker/runtime.dev.ts), which serves its page's
+// built files unless the stage starts it without them, as the harness's stages do. Each plan runs with
 // no Cloudflare credential, no provider key and no stage variable but those it names, and reaches
 // no account; nothing is deployed.
 import { beforeAll, expect, it } from "vitest";
@@ -15,9 +16,10 @@ let inEurope: StackDescription;
 /** The standard error of a description refused, or none for one that was not. */
 let elsewhere: string | undefined;
 let local: StackDescription;
+let withoutPage: StackDescription;
 
 beforeAll(async () => {
-  [standalone, inEurope, elsewhere, local] = await Promise.all([
+  [standalone, inEurope, elsewhere, local, withoutPage] = await Promise.all([
     describeStack("standalone", undefined, { kind: "deploy" }),
     describeStack("standalone-eu", undefined, {
       kind: "deploy",
@@ -31,6 +33,7 @@ beforeAll(async () => {
       (failure: Readonly<{ stderr: string }>) => failure.stderr,
     ),
     describeStack("standalone-local", { realtimeStandIn: true, geminiLiveStandIn: true }),
+    describeStack("standalone-local-without-page", { realtimeStandIn: true, labWithoutPage: true }),
   ]);
 });
 
@@ -84,4 +87,13 @@ it("still plans a local stage as Runtime's local entry with Lab, its database an
   expect(runtime.bindings.Lab).toEqual({ type: "service" });
   expect(lab.bindings.RUNTIME_WORKER).toEqual({ type: "service", worker: runtime.name });
   expect(lab.assets?.directory).toBe("dist/lab/client");
+});
+
+it("plans Lab without its page's built files on a stage that starts it without them, as the harness's stages do, its binding to Runtime kept", () => {
+  const runtime = describedWorker(withoutPage, "Runtime");
+  const lab = describedWorker(withoutPage, "Lab");
+
+  expect(lab.assets).toBeUndefined();
+  expect(lab.bindings.RUNTIME_WORKER).toEqual({ type: "service", worker: runtime.name });
+  expect(runtime.bindings.Lab).toEqual({ type: "service" });
 });

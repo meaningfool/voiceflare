@@ -96,11 +96,13 @@ export default Alchemy.Stack(
       ),
     );
 
-    // Lab, an Effect Worker hosting the startup deadlines, built with the stage's startup budget.
+    // Lab, an Effect Worker hosting the startup deadlines, built with the stage's startup budget,
+    // and serving its page's built files unless the stage starts it without them.
     const lab = LabLive.pipe(
       Layer.provide(
         Layer.succeed(LabStageBindings, {
           defines: startupBudgetDefines({ startupBudgetMs: yield* startupBudgetMs }),
+          servesPage: !(yield* flag(stageVariables.labWithoutPage)),
         }),
       ),
     );

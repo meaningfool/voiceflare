@@ -142,3 +142,19 @@ test("a real key the caller passes stays as it is on a stand-in's stage", () => 
   expect(environment.CEREBRAS_API_KEY).toBe(environment.GRADIUM_API_KEY);
   expect(environment.CEREBRAS_API_KEY).toMatch(/\S/);
 });
+
+test("only a stage that starts Lab without its page's built files sets it, whatever the shell sets", () => {
+  const settingIt = { [stageVariables.labWithoutPage]: "true", PATH: "/usr/bin" };
+
+  expect(
+    stageSettings(localStageEnvironment(settingIt, "/checkout", { realtimeStandIn: false })),
+  ).toEqual({});
+  expect(
+    stageSettings(
+      localStageEnvironment(settingIt, "/checkout", {
+        realtimeStandIn: false,
+        labWithoutPage: true,
+      }),
+    ),
+  ).toEqual({ [stageVariables.labWithoutPage]: "true" });
+});
