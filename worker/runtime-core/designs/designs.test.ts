@@ -1,6 +1,5 @@
-import assert from "node:assert/strict";
 import { Schema } from "effect";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { sampleFarewell, withFarewell, withoutFarewell } from "./api/inputSamples.testing.ts";
 import { startFromCatalog, type DesignInput } from "../catalog.ts";
 import { realtimeExecution } from "../executions/realtime/performer.ts";
@@ -37,7 +36,10 @@ const contractCases: readonly (readonly [string, Json, boolean])[] = [
   ["blank instructions", edited(withoutFarewell, "instructions", "   "), false],
   [
     "instructions as a literal wrapper",
-    edited(withoutFarewell, "instructions", { kind: "literal", text: "Sample instructions." }),
+    edited(withoutFarewell, "instructions", {
+      kind: "literal",
+      text: "Sample instructions.",
+    }),
     false,
   ],
   ["no finish tool description", edited(withoutFarewell, "finishToolDescription"), false],
@@ -56,20 +58,29 @@ const contractCases: readonly (readonly [string, Json, boolean])[] = [
 ];
 
 test("D11 · provider-led's input contract is strict: optional farewell and closing cap, no excess property, no other contract", () => {
-  assert.deepEqual(
+  expect(
     Object.fromEntries(contractCases.map(([name, input]) => [name, accepted(input)])),
-    Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])),
-  );
+  ).toStrictEqual(Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])));
 });
 
 function toolCall(name: string): DesignEvent {
-  return { source: "driver", kind: "tool_call", callId: "call", name, outputId: "out", step: "" };
+  return {
+    source: "driver",
+    kind: "tool_call",
+    callId: "call",
+    name,
+    outputId: "out",
+    step: "",
+  };
 }
 
 const timeLimit: DesignEvent = { source: "clock", kind: "time_limit" };
 
 const noFarewell = { kind: "close", farewell: { kind: "none" } };
-const farewell = { kind: "close", farewell: { kind: "sentence", text: sampleFarewell } };
+const farewell = {
+  kind: "close",
+  farewell: { kind: "sentence", text: sampleFarewell },
+};
 
 function requestOf(input: Json, event: DesignEvent) {
   const { proposal } = designHarness(providerLedDesign, input).on(event);
@@ -88,25 +99,27 @@ test("D7 · provider-led's view gives the model its input's instructions and one
     tools: [{ name: "finish", description: "Sample finish description." }],
   };
 
-  assert.deepEqual(views, [view, view]);
+  expect(views).toStrictEqual([view, view]);
 });
 
 test("D5 · finish closes with no farewell when the input sets none, and with its farewell when it does", () => {
-  assert.deepEqual(
-    [requestOf(withoutFarewell, toolCall("finish")), requestOf(withFarewell, toolCall("finish"))],
-    [noFarewell, farewell],
-  );
+  expect([
+    requestOf(withoutFarewell, toolCall("finish")),
+    requestOf(withFarewell, toolCall("finish")),
+  ]).toStrictEqual([noFarewell, farewell]);
 });
 
 test("D6 · the time limit closes with no farewell when the input sets none, and with its farewell when it does", () => {
-  assert.deepEqual(
-    [requestOf(withoutFarewell, timeLimit), requestOf(withFarewell, timeLimit)],
+  expect([requestOf(withoutFarewell, timeLimit), requestOf(withFarewell, timeLimit)]).toStrictEqual(
     [noFarewell, farewell],
   );
 });
 
 test("D5 · only finish closes: any other tool changes nothing", () => {
-  assert.deepEqual(requestOf(withFarewell, toolCall("other_tool")), { kind: "moves", moves: [] });
+  expect(requestOf(withFarewell, toolCall("other_tool"))).toStrictEqual({
+    kind: "moves",
+    moves: [],
+  });
 });
 
 test("D11 · the time limit is the input's duration, and the closing allowance its cap, 45 s when it sets none", () => {
@@ -115,8 +128,7 @@ test("D11 · the time limit is the input's duration, and the closing allowance i
   const plain = decode(withoutFarewell);
   const capped = decode(edited(withFarewell, "maximumClosingDurationMs", 12_000));
 
-  assert.deepEqual(
-    [timeLimitMs(plain), closingAllowanceMs(plain), closingAllowanceMs(capped)],
+  expect([timeLimitMs(plain), closingAllowanceMs(plain), closingAllowanceMs(capped)]).toStrictEqual(
     [60_000, 45_000, 12_000],
   );
 });
@@ -130,8 +142,8 @@ test("D11 · the catalog starts provider-led by its input's contract, only on an
   );
   const onUnlisted = startFromCatalog(fakeExecution, "provider-led-input/v1", withFarewell, 0);
 
-  assert.equal(onListed.kind, "started");
-  assert.deepEqual(onUnlisted, {
+  expect(onListed.kind).toBe("started");
+  expect(onUnlisted).toStrictEqual({
     kind: "refused",
     cause: "catalog",
     contract: "provider-led-input/v1",
@@ -141,13 +153,12 @@ test("D11 · the catalog starts provider-led by its input's contract, only on an
 test("D11 · the catalog refuses an input contract it does not hold", () => {
   const contract = "unlisted-input/v1";
 
-  assert.deepEqual(
+  expect(
     startFromCatalog(
       realtimeExecution(defaultRealtimeSettings),
       contract,
       edited(withoutFarewell, "contract", contract),
       0,
     ),
-    { kind: "refused", cause: "catalog", contract },
-  );
+  ).toStrictEqual({ kind: "refused", cause: "catalog", contract });
 });

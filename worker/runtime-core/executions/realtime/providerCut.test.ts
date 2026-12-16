@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
 import {
@@ -46,7 +45,13 @@ function replyPlaying(sim: RealtimeSimulation, openai: OpenAiFake): string {
 function replyGoesOn(sim: RealtimeSimulation, reply: string): void {
   feed(
     sim,
-    [{ type: "response.output_audio_transcript.delta", response_id: reply, delta: " <unheard>" }],
+    [
+      {
+        type: "response.output_audio_transcript.delta",
+        response_id: reply,
+        delta: " <unheard>",
+      },
+    ],
     recorded.responseDone(reply, "<heard part> <unheard>"),
   );
 }
@@ -84,9 +89,9 @@ test("#10 · X3 · D9 · Realtime · interruption not allowed: OpenAI clears and
 
   const leak = openai.startSpeaking("<leaked words>");
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
-  assert.deepEqual(labelsSince(sim, commands), []);
-  assert.equal(providerCuts(sim), 1);
-  assert.deepEqual(agentEntries(sim).at(-1), {
+  expect(labelsSince(sim, commands)).toStrictEqual([]);
+  expect(providerCuts(sim)).toBe(1);
+  expect(agentEntries(sim).at(-1)).toStrictEqual({
     outputId: reply,
     text: "<heard part>",
     cut: true,
@@ -96,37 +101,35 @@ test("#10 · X3 · D9 · Realtime · interruption not allowed: OpenAI clears and
   openai.endTurn(leak, "<leaked words>");
   openai.settle();
   const started = openai.latest();
-  assert.notEqual(started, reply);
+  expect(started).not.toBe(reply);
   // The reply OpenAI starts from the leak is cancelled before it is heard; the cut reply is not
   // touched, and the leak leaves OpenAI's conversation.
-  assert.deepEqual(labelsSince(sim, commands), [
+  expect(labelsSince(sim, commands)).toStrictEqual([
     `cancel ${started}`,
     `clear output clear.${started}`,
     `delete ${leak}`,
   ]);
-  assert.equal(providerCuts(sim), 1);
+  expect(providerCuts(sim)).toBe(1);
 
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
   openai.settle();
   const delivered = sim.deliveries()[0];
-  assert.notEqual(delivered, undefined);
-  assert.deepEqual(
+  expect(delivered).toBeDefined();
+  expect(
     delivered?.transcript.map((entry) =>
       entry.role === "agent"
         ? { role: entry.role, text: entry.text, cut: entry.cut }
         : { role: entry.role, text: entry.text, ignored: entry.ignored },
     ),
-    [
-      { role: "agent", text: "<question>", cut: false },
-      { role: "participant", text: "<answer>", ignored: false },
-      { role: "agent", text: "<heard part>", cut: true },
-      { role: "participant", text: "<leaked words>", ignored: true },
-    ],
-  );
-  assert.deepEqual(
-    participantEntries(sim).filter((entry) => !entry.ignored),
-    [{ text: "<answer>", ignored: false }],
-  );
+  ).toStrictEqual([
+    { role: "agent", text: "<question>", cut: false },
+    { role: "participant", text: "<answer>", ignored: false },
+    { role: "agent", text: "<heard part>", cut: true },
+    { role: "participant", text: "<leaked words>", ignored: true },
+  ]);
+  expect(participantEntries(sim).filter((entry) => !entry.ignored)).toStrictEqual([
+    { text: "<answer>", ignored: false },
+  ]);
 });
 
 test.each([
@@ -152,9 +155,9 @@ test.each([
     replyGoesOn(sim, reply);
     feed(sim, recorded.played(reply));
 
-    assert.equal(providerCuts(sim), 1);
-    assert.deepEqual(labelsSince(sim, commands), []);
-    assert.deepEqual(agentEntries(sim), [
+    expect(providerCuts(sim)).toBe(1);
+    expect(labelsSince(sim, commands)).toStrictEqual([]);
+    expect(agentEntries(sim)).toStrictEqual([
       { outputId: "reply-1", text: "<question>", cut: false },
       { outputId: reply, text: "<heard part>", cut: true },
     ]);
@@ -170,8 +173,8 @@ test("#10 · X3 · Realtime · a clear or truncation of a reply that already pla
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340), recorded.cleared(null));
   feed(sim, recorded.cleared("resp-unknown"), recorded.truncated("item-unknown", 10));
 
-  assert.equal(providerCuts(sim), 0);
-  assert.deepEqual(agentEntries(sim).at(-1), {
+  expect(providerCuts(sim)).toBe(0);
+  expect(agentEntries(sim).at(-1)).toStrictEqual({
     outputId: reply,
     text: "<heard part> <unheard>",
     cut: false,
@@ -185,13 +188,16 @@ test("#10 · X3 · Realtime · interruption allowed: the reply Carry out cut on 
   const commands = sim.commands().length;
 
   openai.startSpeaking("<words over the reply>");
-  assert.deepEqual(labelsSince(sim, commands), [`cancel ${reply}`, `clear output clear.${reply}`]);
+  expect(labelsSince(sim, commands)).toStrictEqual([
+    `cancel ${reply}`,
+    `clear output clear.${reply}`,
+  ]);
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
   openai.settle();
   replyGoesOn(sim, reply);
 
-  assert.equal(providerCuts(sim), 0);
-  assert.deepEqual(agentEntries(sim).at(-1), {
+  expect(providerCuts(sim)).toBe(0);
+  expect(agentEntries(sim).at(-1)).toStrictEqual({
     outputId: reply,
     text: "<heard part>",
     cut: true,
@@ -205,15 +211,15 @@ test("#10 · X9 · Realtime · the clear and truncation that answer Ending's sto
   const commands = sim.commands().length;
 
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
-  assert.deepEqual(labelsSince(sim, commands).slice(0, 2), [
+  expect(labelsSince(sim, commands).slice(0, 2)).toStrictEqual([
     `cancel ${reply}`,
     "clear output ending:stop_output#1",
   ]);
   openai.settle();
   feed(sim, recorded.truncated(replyItem, 4_340));
 
-  assert.equal(providerCuts(sim), 0);
-  assert.deepEqual(sim.deliveries()[0]?.transcript.at(-1), {
+  expect(providerCuts(sim)).toBe(0);
+  expect(sim.deliveries()[0]?.transcript.at(-1)).toStrictEqual({
     role: "agent",
     outputId: reply,
     step: "conversation",
@@ -232,19 +238,15 @@ test("#10 · X6 · D5 · Realtime · a closing waiting for the reply in flight g
   openai.settle();
   const waiting = sim.commands().length;
   // The closing has closed input and waits for the reply to finish playing.
-  assert.equal(labelsSince(sim, 0).includes("update closing.0: -, input closed"), true);
-  assert.equal(
-    labelsSince(sim, 0).some((label) => label.startsWith("respond closing")),
-    false,
-  );
+  expect(labelsSince(sim, 0).includes("update closing.0: -, input closed")).toBe(true);
+  expect(labelsSince(sim, 0).some((label) => label.startsWith("respond closing"))).toBe(false);
 
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
 
-  assert.deepEqual(
-    labelsSince(sim, waiting).map((label) => label.split(":")[0]),
-    ["respond closing.5"],
-  );
-  assert.deepEqual(agentEntries(sim).at(-1), {
+  expect(labelsSince(sim, waiting).map((label) => label.split(":")[0])).toStrictEqual([
+    "respond closing.5",
+  ]);
+  expect(agentEntries(sim).at(-1)).toStrictEqual({
     outputId: reply,
     text: "<heard part> <unheard>",
     cut: true,
@@ -258,35 +260,34 @@ test("#26 · D5 · Realtime · a provider cut of a no-farewell retained reply in
   // The reply is still playing when the time limit enters a no-farewell closing: it is the final output.
   sim.advance(60_000 - sim.now());
   openai.settle();
-  assert.equal(sim.stored().lifecycle.phase, "closing");
-  assert.equal(sim.stored().lifecycle.finalOutput?.outputId, reply);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
+  expect(sim.stored().lifecycle.finalOutput?.outputId).toBe(reply);
   const cutAt = sim.now();
 
   feed(sim, recorded.clearedOnSpeech(reply, replyItem, 4_340));
 
-  assert.equal(sim.stored().lifecycle.phase, "ending");
-  assert.equal(sim.now(), cutAt);
+  expect(sim.stored().lifecycle.phase).toBe("ending");
+  expect(sim.now()).toBe(cutAt);
   openai.settle();
-  assert.deepEqual(
+  expect(
     sim.deliveries().map(({ endReason, warnings, transcript }) => ({
       endReason,
       warnings,
       last: transcript.at(-1),
     })),
-    [
-      {
-        endReason: "timebox_reached",
-        warnings: ["agent_output_not_fully_delivered"],
-        last: {
-          role: "agent",
-          outputId: reply,
-          step: "conversation",
-          text: "<heard part>",
-          cut: true,
-        },
+  ).toStrictEqual([
+    {
+      endReason: "timebox_reached",
+      warnings: ["agent_output_not_fully_delivered"],
+      last: {
+        role: "agent",
+        outputId: reply,
+        step: "conversation",
+        text: "<heard part>",
+        cut: true,
       },
-    ],
-  );
+    },
+  ]);
 });
 
 test("#26 · D5 · Realtime · a provider cut of the closing farewell leaves closing immediately with closing_interrupted instead of stalling until ClosingCutoff", () => {
@@ -298,37 +299,36 @@ test("#26 · D5 · Realtime · a provider cut of the closing farewell leaves clo
   sim.advance(60_000 - sim.now());
   openai.settle();
   const farewell = openai.latest();
-  assert.notEqual(farewell, reply);
+  expect(farewell).not.toBe(reply);
   feed(sim, recorded.outputItemAdded(farewell, "item-farewell"));
   openai.speak(farewell, ["Thank you."]);
-  assert.equal(sim.stored().lifecycle.phase, "closing");
+  expect(sim.stored().lifecycle.phase).toBe("closing");
   const cutAt = sim.now();
 
   feed(sim, recorded.clearedOnSpeech(farewell, "item-farewell", 1_200));
 
-  assert.equal(sim.stored().lifecycle.phase, "ending");
-  assert.equal(sim.now(), cutAt);
+  expect(sim.stored().lifecycle.phase).toBe("ending");
+  expect(sim.now()).toBe(cutAt);
   openai.settle();
-  assert.deepEqual(
+  expect(
     sim.deliveries().map(({ endReason, warnings, transcript }) => ({
       endReason,
       warnings,
       last: transcript.at(-1),
     })),
-    [
-      {
-        endReason: "timebox_reached",
-        warnings: ["closing_interrupted"],
-        last: {
-          role: "agent",
-          outputId: "run:closing",
-          step: "closing",
-          text: "Thank you.",
-          cut: true,
-        },
+  ).toStrictEqual([
+    {
+      endReason: "timebox_reached",
+      warnings: ["closing_interrupted"],
+      last: {
+        role: "agent",
+        outputId: "run:closing",
+        step: "closing",
+        text: "Thank you.",
+        cut: true,
       },
-    ],
-  );
+    },
+  ]);
 });
 
 test("#26 · X3 · Realtime · conversation.item.truncated without output_audio_buffer.cleared clears output.audio so unexpected follow-up replies still get output_audio_buffer.clear and Ending sends no stop_output", () => {
@@ -340,15 +340,15 @@ test("#26 · X3 · Realtime · conversation.item.truncated without output_audio_
   const leak = openai.startSpeaking("<leaked words>");
   // OpenAI sends only conversation.item.truncated, without a preceding output_audio_buffer.cleared.
   feed(sim, recorded.truncated(replyItem, 4_340));
-  assert.deepEqual(labelsSince(sim, commands), []);
+  expect(labelsSince(sim, commands)).toStrictEqual([]);
 
   replyGoesOn(sim, reply);
   openai.endTurn(leak, "<leaked words>");
   openai.settle();
   const followUp = openai.latest();
-  assert.notEqual(followUp, reply);
+  expect(followUp).not.toBe(reply);
   // The truncated reply no longer counts as playing, so the unexpected follow-up still gets cleared.
-  assert.deepEqual(labelsSince(sim, commands), [
+  expect(labelsSince(sim, commands)).toStrictEqual([
     `cancel ${followUp}`,
     `clear output clear.${followUp}`,
     `delete ${leak}`,
@@ -358,10 +358,9 @@ test("#26 · X3 · Realtime · conversation.item.truncated without output_audio_
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
   openai.settle();
   // Ending does not send an unnecessary stop_output for the already-truncated reply.
-  assert.equal(
+  expect(
     labelsSince(sim, beforeStop).some((label) =>
       label.startsWith("clear output ending:stop_output"),
     ),
-    false,
-  );
+  ).toBe(false);
 });

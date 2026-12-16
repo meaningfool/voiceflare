@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import {
   normalizeRealtimeUsage,
@@ -16,7 +15,10 @@ import {
 } from "../../run/realtime.testing.ts";
 import type { RealtimeRaw } from "./messages.ts";
 
-const models = { speechToSpeech: "<speech model>", speechToText: "<transcription model>" };
+const models = {
+  speechToSpeech: "<speech model>",
+  speechToText: "<transcription model>",
+};
 
 /** OpenAI's usage of one response. */
 const responseUsage = {
@@ -46,7 +48,10 @@ const transcriptionUsage = {
 type OpenAiEvent =
   | Readonly<{
       type: "response.created";
-      response: Readonly<{ id: string; metadata?: Readonly<{ runtime_operation_id: string }> }>;
+      response: Readonly<{
+        id: string;
+        metadata?: Readonly<{ runtime_operation_id: string }>;
+      }>;
     }>
   | Readonly<{
       type: "response.done";
@@ -83,7 +88,10 @@ function delivered(event: OpenAiEvent): RealtimeRaw {
     case "response.created":
       return {
         type: "response.created",
-        response: { id: event.response.id, metadata: event.response.metadata ?? null },
+        response: {
+          id: event.response.id,
+          metadata: event.response.metadata ?? null,
+        },
       };
     case "response.done":
       return {
@@ -140,7 +148,12 @@ const answered: readonly OpenAiEvent[] = [
   },
   {
     type: "response.done",
-    response: { id: "resp-1", status: "completed", output: [], usage: responseUsage },
+    response: {
+      id: "resp-1",
+      status: "completed",
+      output: [],
+      usage: responseUsage,
+    },
   },
   { type: "input_audio_buffer.speech_started", item_id: "item-1" },
   { type: "input_audio_buffer.committed", item_id: "item-1" },
@@ -154,7 +167,12 @@ const answered: readonly OpenAiEvent[] = [
   { type: "response.created", response: { id: "resp-2" } },
   {
     type: "response.done",
-    response: { id: "resp-2", status: "completed", output: [], usage: responseUsage },
+    response: {
+      id: "resp-2",
+      status: "completed",
+      output: [],
+      usage: responseUsage,
+    },
   },
 ];
 
@@ -194,14 +212,17 @@ const answeredObservations = [
 }));
 
 test("D29 · Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
-  assert.deepEqual(recordedUsage(answered, answeredWrites), {
+  expect(recordedUsage(answered, answeredWrites)).toStrictEqual({
     completeness: "complete",
     observations: answeredObservations,
   });
 });
 
 test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
-  const cases: readonly Readonly<{ added: readonly OpenAiEvent[]; writes: readonly string[] }>[] = [
+  const cases: readonly Readonly<{
+    added: readonly OpenAiEvent[];
+    writes: readonly string[];
+  }>[] = [
     {
       added: [
         { type: "input_audio_buffer.committed", item_id: "item-2" },
@@ -223,7 +244,12 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
         { type: "response.created", response: { id: "resp-3" } },
         {
           type: "response.done",
-          response: { id: "resp-3", status: "completed", output: [], usage: { total_tokens: 1 } },
+          response: {
+            id: "resp-3",
+            status: "completed",
+            output: [],
+            usage: { total_tokens: 1 },
+          },
         },
       ],
       writes: [...repeated("usage_reported", 2), "output_ended"],
@@ -238,9 +264,11 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
     recordedUsage([...answered, ...added], [...answeredWrites, ...writes]),
   );
 
-  assert.deepEqual(
-    usage,
-    cases.map(() => ({ completeness: "incomplete", observations: answeredObservations })),
+  expect(usage).toStrictEqual(
+    cases.map(() => ({
+      completeness: "incomplete",
+      observations: answeredObservations,
+    })),
   );
 });
 
@@ -255,10 +283,9 @@ test("D29 · Realtime · a session that closes while live, or a restart, may lea
   expect(restartedClaims.commands()).toEqual(releaseCommands);
   expect(restartedClaims.writes()).toEqual(["restart"]);
 
-  assert.deepEqual(
+  expect(
     [closed, restarted].map((sim) => sealUsage(sim.stored().record.usage).completeness),
-    ["incomplete", "incomplete"],
-  );
+  ).toStrictEqual(["incomplete", "incomplete"]);
 });
 
 test("D29 · Realtime · each reply's end gives its output OpenAI's output tokens of it, text and audio together, and none when the decoder refuses OpenAI's account", () => {
@@ -266,7 +293,12 @@ test("D29 · Realtime · each reply's end gives its output OpenAI's output token
     { type: "response.created", response: { id: "resp-3" } },
     {
       type: "response.done",
-      response: { id: "resp-3", status: "completed", output: [], usage: { total_tokens: 1 } },
+      response: {
+        id: "resp-3",
+        status: "completed",
+        output: [],
+        usage: { total_tokens: 1 },
+      },
     },
   ];
 
@@ -276,12 +308,11 @@ test("D29 · Realtime · each reply's end gives its output OpenAI's output token
   );
 
   // The reply the Run asked for keeps its own output id; OpenAI's own replies are their responses.
-  assert.deepEqual(
+  expect(
     sim.stored().record.replies.map(({ outputId, outputTokens }) => [outputId, outputTokens]),
-    [
-      ["reply-1", 5],
-      ["resp-2", 5],
-      ["resp-3", null],
-    ],
-  );
+  ).toStrictEqual([
+    ["reply-1", 5],
+    ["resp-2", 5],
+    ["resp-3", null],
+  ]);
 });

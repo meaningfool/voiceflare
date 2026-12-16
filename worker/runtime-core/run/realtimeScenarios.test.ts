@@ -5,7 +5,6 @@
  * their work in storage is the pass tests' and the execution tests' concern, not these
  * scenarios'.
  */
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { withFarewell } from "../designs/api/inputSamples.testing.ts";
@@ -47,7 +46,7 @@ const firstAnswerCommands = ["call create", "respond reply-1.3"];
 test("E0 · Realtime · the first view sets up the call; the opening is asked for once browser audio is ready and the call connected", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
-  assert.deepEqual(sim.commands(), [
+  expect(sim.commands()).toStrictEqual([
     {
       driver: "call",
       op: "create",
@@ -58,7 +57,11 @@ test("E0 · Realtime · the first view sets up the call; the opening is asked fo
             type: "function",
             name: "next_question",
             description: "<tool>",
-            parameters: { type: "object", properties: {}, additionalProperties: false },
+            parameters: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
           },
         ],
         turnDetection: {
@@ -76,7 +79,7 @@ test("E0 · Realtime · the first view sets up the call; the opening is asked fo
   sim.send({ source: "browser", kind: "browser_audio_ready" });
 
   expect(claims.commands()).toEqual(["respond reply-1.3"]);
-  assert.equal(sim.stored().lifecycle.phase, "live");
+  expect(sim.stored().lifecycle.phase).toBe("live");
 });
 
 test("E1 · Realtime · next_question with speech beside it: the speech plays out, nothing cut, then the move's reply asks for the next step from its view", () => {
@@ -96,24 +99,23 @@ test("E1 · Realtime · next_question with speech beside it: the speech plays ou
   openai.settle();
 
   expect(claims.commands()).toEqual(["update reply-2.1: <step 2>, automatic", "respond reply-2.3"]);
-  assert.deepEqual(openai.replies().at(-1), {
+  expect(openai.replies().at(-1)).toStrictEqual({
     instructions: "<step 2>",
     tools: ["next_question"],
     unansweredCalls: 0,
   });
   // The reply beside the move stays in the Record under its own step, with all its words.
-  assert.deepEqual(
+  expect(
     sim
       .stored()
       .record.transcript.find((entry) => entry.role === "agent" && entry.outputId === reply),
-    {
-      role: "agent",
-      outputId: reply,
-      step: "step-1",
-      text: "<speech beside the move>",
-      cut: false,
-    },
-  );
+  ).toStrictEqual({
+    role: "agent",
+    outputId: reply,
+    step: "step-1",
+    text: "<speech beside the move>",
+    cut: false,
+  });
 });
 
 test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once with participant_stopped; only Ending's commands go out, none of the Design's", () => {
@@ -137,7 +139,7 @@ test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once wi
   expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
-  assert.deepEqual(sim.deliveries()[0]?.transcript, [
+  expect(sim.deliveries()[0]?.transcript).toStrictEqual([
     {
       role: "agent",
       outputId: "reply-1",
@@ -156,20 +158,22 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for: th
   expect(claims.commands()).toEqual(["call create", "respond reply-1.3"]);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
   expect(claims.commands()).toEqual(releaseCommands);
-  assert.deepEqual(
-    sim.stored().lifecycle.attempts.map(({ operation, outputId }) => ({ operation, outputId })),
-    [
-      { operation: "cancel_reply", outputId: "reply-1" },
-      { operation: "settle_last_answer", outputId: null },
-      { operation: "discard_later_input", outputId: null },
-      { operation: "release_session", outputId: null },
-    ],
-  );
+  expect(
+    sim.stored().lifecycle.attempts.map(({ operation, outputId }) => ({
+      operation,
+      outputId,
+    })),
+  ).toStrictEqual([
+    { operation: "cancel_reply", outputId: "reply-1" },
+    { operation: "settle_last_answer", outputId: null },
+    { operation: "discard_later_input", outputId: null },
+    { operation: "release_session", outputId: null },
+  ]);
   openai.settle();
 
   expect(claims.commands()).toEqual(["cancel resp-1", "clear output clear.resp-1"]);
   // The reply's creation reports its usage; Ending's other operations settle before its cancel.
-  assert.equal(sim.stored().lifecycle.phase, "ended");
+  expect(sim.stored().lifecycle.phase).toBe("ended");
   expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
@@ -185,22 +189,29 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, an
   // OpenAI answers each of Ending's operations and never creates the reply.
   feed(
     sim,
-    [{ type: "session.updated", session: { audio: { input: { turn_detection: null } } } }],
+    [
+      {
+        type: "session.updated",
+        session: { audio: { input: { turn_detection: null } } },
+      },
+    ],
     recorded.providerError("ending:settle_last_answer#1", "input_audio_buffer_commit_empty"),
     recorded.inputCleared(),
     recorded.hungUp(),
   );
 
-  assert.equal(sim.stored().lifecycle.phase, "ended");
-  assert.deepEqual(
-    sim.stored().lifecycle.attempts.map(({ operation, status }) => ({ operation, status })),
-    [
-      { operation: "cancel_reply", status: "done" },
-      { operation: "settle_last_answer", status: "done" },
-      { operation: "discard_later_input", status: "done" },
-      { operation: "release_session", status: "done" },
-    ],
-  );
+  expect(sim.stored().lifecycle.phase).toBe("ended");
+  expect(
+    sim.stored().lifecycle.attempts.map(({ operation, status }) => ({
+      operation,
+      status,
+    })),
+  ).toStrictEqual([
+    { operation: "cancel_reply", status: "done" },
+    { operation: "settle_last_answer", status: "done" },
+    { operation: "discard_later_input", status: "done" },
+    { operation: "release_session", status: "done" },
+  ]);
   expect(claims.commands()).toEqual([]);
   expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
@@ -252,7 +263,7 @@ test("D20 · Realtime · a browser that stops reporting its presence ends the li
   sim.advance(14_999);
   expect(claims.commands()).toEqual([]);
   expect(claims.deliveries(summary)).toEqual([]);
-  assert.equal(sim.stored().lifecycle.phase, "live");
+  expect(sim.stored().lifecycle.phase).toBe("live");
   sim.advance(1);
   openai.settle();
 

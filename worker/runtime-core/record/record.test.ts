@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { goLive, scenario, settleEnding } from "../run/scenario.testing.ts";
 import { createRecord, recordStep, type RecordFact, type RecordInput } from "./record.ts";
 
@@ -18,21 +17,31 @@ test("X3 · #10 · an output cut before its end keeps the text it had then, mark
   const passes = [
     filing({ kind: "agent_words", outputId: "out-1", replyId: "resp-1" }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
-    filing({ kind: "agent_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing({
+      kind: "agent_text",
+      outputId: "out-1",
+      step: "step-1",
+      text: "<whole reply>",
+    }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part> <more>" }]),
   ];
   const record = passes.reduce(recordStep, createRecord());
   const entry = { role: "agent", outputId: "out-1", step: "step-1" } as const;
 
-  assert.deepEqual(record.transcript, [{ ...entry, text: "<heard part>", cut: true }]);
+  expect(record.transcript).toStrictEqual([{ ...entry, text: "<heard part>", cut: true }]);
 
   // An output whose text was filed before its cut keeps that text, marked cut.
   const ended = [
-    filing({ kind: "agent_text", outputId: "out-1", step: "step-1", text: "<whole reply>" }),
+    filing({
+      kind: "agent_text",
+      outputId: "out-1",
+      step: "step-1",
+      text: "<whole reply>",
+    }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
   ].reduce(recordStep, createRecord());
 
-  assert.deepEqual(ended.transcript, [{ ...entry, text: "<whole reply>", cut: true }]);
+  expect(ended.transcript).toStrictEqual([{ ...entry, text: "<whole reply>", cut: true }]);
 
   // An output cut before any words streamed keeps "" even if another CutFact arrives later.
   const emptyCut = recordStep(
@@ -44,8 +53,8 @@ test("X3 · #10 · an output cut before its end keeps the text it had then, mark
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<late text>" }]),
   );
 
-  assert.equal(afterSecondCut, emptyCut);
-  assert.deepEqual(afterSecondCut.transcript, [{ ...entry, text: "", cut: true }]);
+  expect(afterSecondCut).toBe(emptyCut);
+  expect(afterSecondCut.transcript).toStrictEqual([{ ...entry, text: "", cut: true }]);
 });
 
 test("D12 · D14 · late provider facts after the Run ended change neither the frozen result nor what a restart delivers again", () => {
@@ -71,21 +80,18 @@ test("D12 · D14 · late provider facts after the Run ended change neither the f
     },
   );
   const { transcript, toolCalls, warnings } = sim.stored().record;
-  assert.deepEqual(
-    { transcript, toolCalls, warnings },
-    {
-      transcript: frozen.transcript,
-      toolCalls: frozen.toolCalls,
-      warnings: frozen.warnings,
-    },
-  );
+  expect({ transcript, toolCalls, warnings }).toStrictEqual({
+    transcript: frozen.transcript,
+    toolCalls: frozen.toolCalls,
+    warnings: frozen.warnings,
+  });
   sim.restart();
   // The attempt in flight was lost with the Runtime: it goes again when its retry falls due (D27).
   sim.advance(6_000);
 
-  assert.equal(sim.deliveries().length, 2);
-  assert.deepEqual(sim.deliveries()[1], sim.deliveries()[0]);
-  assert.deepEqual(sim.deliveries()[0]?.transcript, [
+  expect(sim.deliveries().length).toBe(2);
+  expect(sim.deliveries()[1]).toStrictEqual(sim.deliveries()[0]);
+  expect(sim.deliveries()[0]?.transcript).toStrictEqual([
     {
       role: "agent",
       outputId: "out-1",

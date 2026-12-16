@@ -1029,19 +1029,19 @@
             "paths": [
               {
                 "name": "node:assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "node:assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               }
             ],
             "patterns": [
@@ -1070,19 +1070,19 @@
             "paths": [
               {
                 "name": "node:assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "node:assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "assert",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               },
               {
                 "name": "assert/strict",
-                "message": "Tests assert with Vitest's `expect`. Only the tests that imported `node:assert` when this rule came keep it, frozen until their triage."
+                "message": "Tests assert with Vitest's `expect`; no test module imports `node:assert`."
               }
             ],
             "patterns": [
@@ -1099,41 +1099,6 @@
                   "!**/executions/**/*.testing.ts"
                 ],
                 "message": "The property-based oracle judges the core by outside witnesses (the fake OpenAI, the commands sent, the stored state), never by an execution's internals: it imports only the execution contract, an execution's raw and command messages, its performer and its test helpers (docs/operations/testing-policy.md)."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "worker/runtime-core/designs/designs.test.ts",
-        "worker/runtime-core/executions/realtime/driverMessages.test.ts",
-        "worker/runtime-core/executions/realtime/ending.test.ts",
-        "worker/runtime-core/executions/realtime/outcomes.test.ts",
-        "worker/runtime-core/executions/realtime/providerCut.test.ts",
-        "worker/runtime-core/executions/realtime/realtime.test.ts",
-        "worker/runtime-core/executions/realtime/usage.test.ts",
-        "worker/runtime-core/host/completeness.test.ts",
-        "worker/runtime-core/lifecycle/ending.test.ts",
-        "worker/runtime-core/lifecycle/lifecycle.test.ts",
-        "worker/runtime-core/lifecycle/precedence.test.ts",
-        "worker/runtime-core/record/record.test.ts",
-        "worker/runtime-core/record/usage.test.ts",
-        "worker/runtime-core/run/closing.test.ts",
-        "worker/runtime-core/run/faults.test.ts",
-        "worker/runtime-core/run/pass.test.ts",
-        "worker/runtime-core/run/realtimeScenarios.test.ts",
-        "worker/runtime-core/run/restart.test.ts"
-      ],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "(?:^|/)(?:runtimeRoutes|localRuntime|labRuntimeBinding|runtimeWorkerBinding)(?:\\.ts)?$",
-                "message": "Runtime's former HTTP routes (worker/runtime/testing/runtimeRoutes.ts) and the test bindings that spoke them are retired and deleted (#50): reach Runtime through its typed RPC methods."
               }
             ]
           }

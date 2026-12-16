@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import { noTimers, propose, Schema, type Design } from "../../designs/api/design.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
@@ -130,19 +129,24 @@ test("S1 · X7 · Realtime · a committed input item is the commit, under the st
   expect(claims.commands()).toEqual([]);
   expect(claims.writes()).toEqual(["usage_reported", "participant_text_final"]);
 
-  assert.deepEqual(
+  expect(
     eventsSince(sim, before).filter((event) => event?.startsWith("participant") === true),
-    ["participant_started_speaking", "participant_turn_ended", "participant_text_final"],
-  );
-  assert.deepEqual(
-    sim.stored().record.transcript.map((entry) => ({ role: entry.role, step: entry.step })),
-    [
-      { role: "agent", step: "step-1" },
-      { role: "participant", step: "step-1" },
-      { role: "agent", step: "step-1" },
-    ],
-  );
-  assert.deepEqual(sim.stored().record.transcript[1], {
+  ).toStrictEqual([
+    "participant_started_speaking",
+    "participant_turn_ended",
+    "participant_text_final",
+  ]);
+  expect(
+    sim.stored().record.transcript.map((entry) => ({
+      role: entry.role,
+      step: entry.step,
+    })),
+  ).toStrictEqual([
+    { role: "agent", step: "step-1" },
+    { role: "participant", step: "step-1" },
+    { role: "agent", step: "step-1" },
+  ]);
+  expect(sim.stored().record.transcript[1]).toStrictEqual({
     role: "participant",
     commitId: item,
     step: "step-1",
@@ -161,7 +165,11 @@ const speaksAtTurnEnd: Design<null, null> = {
     state,
     proposal: event.kind === "participant_turn_ended" ? propose({ kind: "speak" }) : propose(),
   }),
-  view: () => ({ stepLabel: "speaking", instructions: "<instructions>", tools: [] }),
+  view: () => ({
+    stepLabel: "speaking",
+    instructions: "<instructions>",
+    tools: [],
+  }),
 };
 
 test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end from the view it has; the Design's new view reaches the session after it, and a speak in that pass waits for that reply", () => {
@@ -176,10 +184,12 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   openai.turn("<answer 1>");
   expect(claims.commands()).toEqual(["update view.1: <step 2>, automatic"]);
   expect(claims.writes()).toEqual(turnWrites);
-  assert.deepEqual(
-    sim.run().memory.performer?.playback.outputs.map(({ outputId, step }) => ({ outputId, step })),
-    [{ outputId: "resp-1", step: "step-1" }],
-  );
+  expect(
+    sim.run().memory.performer?.playback.outputs.map(({ outputId, step }) => ({
+      outputId,
+      step,
+    })),
+  ).toStrictEqual([{ outputId: "resp-1", step: "step-1" }]);
   openai.settle();
   openai.reply("resp-1", ["<reply 1>"]);
   openai.turn("<answer 2>");
@@ -190,10 +200,10 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
     "output_ended",
     ...turnWrites,
   ]);
-  assert.deepEqual(
-    openai.replies().map(({ instructions }) => instructions),
-    ["<step 1>", "<step 2>"],
-  );
+  expect(openai.replies().map(({ instructions }) => instructions)).toStrictEqual([
+    "<step 1>",
+    "<step 2>",
+  ]);
 
   const speaking = onRealtime(speaksAtTurnEnd, null);
   const speakingClaims = claim(speaking, label);
@@ -304,7 +314,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
   ]);
 
   // None of them reached the Design or the Record.
-  assert.equal(
+  expect(
     [starting, moving, closing].some((sim) =>
       sim
         .stored()
@@ -314,8 +324,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
             ["resp-early", "resp-race", "resp-handoff"].includes(entry.outputId),
         ),
     ),
-    false,
-  );
+  ).toBe(false);
 });
 
 test("Realtime · a reply the Runtime did not ask for is cancelled without clearing the audio while the reply the Run waits for is still produced: once that reply's audio starts, the clear would cut it", () => {
@@ -367,7 +376,12 @@ function commitPasses(sim: RealtimeSimulation, since: number) {
     .flatMap((pass) =>
       pass.report.event === "participant_turn_ended" ||
       pass.report.event === "participant_text_final"
-        ? [{ event: pass.report.event, design: pass.report.stages.includes("S2") }]
+        ? [
+            {
+              event: pass.report.event,
+              design: pass.report.stages.includes("S2"),
+            },
+          ]
         : [],
     );
 }
@@ -388,50 +402,56 @@ test("D9 · X3 · Realtime · interruption not allowed, the default: speech over
   const passes = sim.passes().length;
 
   const leak = openai.startSpeaking("<leaked words>");
-  assert.deepEqual(labelsSince(sim, commands), []);
+  expect(labelsSince(sim, commands)).toStrictEqual([]);
   openai.endTurn(leak, "<leaked words>");
   const started = openai.latest();
-  assert.notEqual(started, reply);
+  expect(started).not.toBe(reply);
   // OpenAI's own reply to the leak is cancelled; the reply playing is not touched.
-  assert.deepEqual(labelsSince(sim, commands), [`cancel ${started}`, `delete ${leak}`]);
-  assert.deepEqual(commitPasses(sim, passes), [
+  expect(labelsSince(sim, commands)).toStrictEqual([`cancel ${started}`, `delete ${leak}`]);
+  expect(commitPasses(sim, passes)).toStrictEqual([
     { event: "participant_turn_ended", design: false },
     { event: "participant_text_final", design: false },
   ]);
   openai.settle();
   openai.finish(reply);
   openai.play(reply);
-  assert.deepEqual(openai.deleted(), [leak]);
-  assert.equal(openai.interrupts(), false);
-  assert.deepEqual(
+  expect(openai.deleted()).toStrictEqual([leak]);
+  expect(openai.interrupts()).toBe(false);
+  expect(
     sim
       .stored()
       .record.transcript.filter((entry) => entry.role === "agent")
-      .map((entry) => ({ outputId: entry.outputId, text: entry.text, cut: entry.cut })),
-    [
-      { outputId: "reply-1", text: "<question>", cut: false },
-      { outputId: reply, text: "<reply so far>", cut: false },
-    ],
-  );
+      .map((entry) => ({
+        outputId: entry.outputId,
+        text: entry.text,
+        cut: entry.cut,
+      })),
+  ).toStrictEqual([
+    { outputId: "reply-1", text: "<question>", cut: false },
+    { outputId: reply, text: "<reply so far>", cut: false },
+  ]);
 
   // The next answer after the reply played is a turn again, and OpenAI's reply to it plays.
   const next = sim.commands().length;
   const nextPasses = sim.passes().length;
   const answer = openai.turn("<next answer>");
-  assert.deepEqual(labelsSince(sim, next), []);
-  assert.deepEqual(commitPasses(sim, nextPasses), [
+  expect(labelsSince(sim, next)).toStrictEqual([]);
+  expect(commitPasses(sim, nextPasses)).toStrictEqual([
     { event: "participant_turn_ended", design: true },
     { event: "participant_text_final", design: true },
   ]);
-  assert.deepEqual(openai.inProgress(), [openai.latest()]);
-  assert.deepEqual(
-    participantEntries(sim).map(({ commitId, text, ignored }) => ({ commitId, text, ignored })),
-    [
-      { commitId: "item-1", text: "<answer>", ignored: false },
-      { commitId: leak, text: "<leaked words>", ignored: true },
-      { commitId: answer, text: "<next answer>", ignored: false },
-    ],
-  );
+  expect(openai.inProgress()).toStrictEqual([openai.latest()]);
+  expect(
+    participantEntries(sim).map(({ commitId, text, ignored }) => ({
+      commitId,
+      text,
+      ignored,
+    })),
+  ).toStrictEqual([
+    { commitId: "item-1", text: "<answer>", ignored: false },
+    { commitId: leak, text: "<leaked words>", ignored: true },
+    { commitId: answer, text: "<next answer>", ignored: false },
+  ]);
 });
 
 test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no reply from the ignored commit, as it may while the model is responding, the reply to the participant's next turn still plays", () => {
@@ -451,9 +471,9 @@ test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no re
 
   openai.turn("<next answer>");
   const answered = openai.latest();
-  assert.notEqual(answered, reply);
-  assert.deepEqual(labelsSince(sim, commands), []);
-  assert.deepEqual(openai.inProgress(), [answered]);
+  expect(answered).not.toBe(reply);
+  expect(labelsSince(sim, commands)).toStrictEqual([]);
+  expect(openai.inProgress()).toStrictEqual([answered]);
 });
 
 test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
@@ -467,38 +487,43 @@ test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent
   const passes = sim.passes().length;
 
   const over = openai.startSpeaking("<words over the reply>");
-  assert.deepEqual(labelsSince(sim, commands), [`cancel ${reply}`, `clear output clear.${reply}`]);
+  expect(labelsSince(sim, commands)).toStrictEqual([
+    `cancel ${reply}`,
+    `clear output clear.${reply}`,
+  ]);
   openai.settle();
   openai.endTurn(over, "<words over the reply>");
   const answered = openai.latest();
-  assert.notEqual(answered, reply);
-  assert.deepEqual(labelsSince(sim, commands), [`cancel ${reply}`, `clear output clear.${reply}`]);
-  assert.deepEqual(commitPasses(sim, passes), [
+  expect(answered).not.toBe(reply);
+  expect(labelsSince(sim, commands)).toStrictEqual([
+    `cancel ${reply}`,
+    `clear output clear.${reply}`,
+  ]);
+  expect(commitPasses(sim, passes)).toStrictEqual([
     { event: "participant_turn_ended", design: true },
     { event: "participant_text_final", design: true },
   ]);
-  assert.deepEqual(openai.inProgress(), [answered]);
-  assert.equal(openai.interrupts(), false);
-  assert.deepEqual(openai.deleted(), []);
-  assert.deepEqual(participantEntries(sim).at(-1), {
+  expect(openai.inProgress()).toStrictEqual([answered]);
+  expect(openai.interrupts()).toBe(false);
+  expect(openai.deleted()).toStrictEqual([]);
+  expect(participantEntries(sim).at(-1)).toStrictEqual({
     role: "participant",
     commitId: over,
     step: "conversation",
     text: "<words over the reply>",
     ignored: false,
   });
-  assert.deepEqual(
+  expect(
     sim
       .stored()
       .record.transcript.find((entry) => entry.role === "agent" && entry.outputId === reply),
-    {
-      role: "agent",
-      outputId: reply,
-      step: "conversation",
-      text: "<reply so far>",
-      cut: true,
-    },
-  );
+  ).toStrictEqual({
+    role: "agent",
+    outputId: reply,
+    step: "conversation",
+    text: "<reply so far>",
+    cut: true,
+  });
 
   // In closing, turn detection is off: the farewell plays on without being cut.
   const closing = interruptible.withFarewell();
@@ -519,10 +544,7 @@ test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent
   closingOpenAi.startSpeaking();
   expect(closingClaims.commands()).toEqual([]);
   expect(closingClaims.writes()).toEqual(["output_words_produced"]);
-  assert.equal(
-    closing.stored().record.transcript.some((item) => "cut" in item && item.cut),
-    false,
-  );
+  expect(closing.stored().record.transcript.some((item) => "cut" in item && item.cut)).toBe(false);
 });
 
 test("X4 · Realtime · every call is answered at once with its fixed output; one not offered, or from a cut output, is recorded only", () => {
@@ -561,7 +583,7 @@ test("X4 · Realtime · every call is answered at once with its fixed output; on
   expect(claims.commands()).toEqual(["answer call-3"]);
   expect(claims.writes()).toEqual([...turnWrites.slice(1), "tool_call"]);
 
-  assert.deepEqual(
+  expect(
     sim
       .commands()
       .slice(before)
@@ -570,20 +592,23 @@ test("X4 · Realtime · every call is answered at once with its fixed output; on
           ? [command.event.item]
           : [],
       ),
+  ).toStrictEqual(
     ["call-1", "call-2", "call-3"].map((callId) => ({
       type: "function_call_output",
       call_id: callId,
       output: "{}",
     })),
   );
-  assert.deepEqual(
-    sim.stored().record.toolCalls.map(({ callId, disposition }) => ({ callId, disposition })),
-    [
-      { callId: "call-1", disposition: "not_offered" },
-      { callId: "call-2", disposition: "cut_output" },
-      { callId: "call-3", disposition: "to_design" },
-    ],
-  );
+  expect(
+    sim.stored().record.toolCalls.map(({ callId, disposition }) => ({
+      callId,
+      disposition,
+    })),
+  ).toStrictEqual([
+    { callId: "call-1", disposition: "not_offered" },
+    { callId: "call-2", disposition: "cut_output" },
+    { callId: "call-3", disposition: "to_design" },
+  ]);
 });
 
 /** When the tool-views design moves to its second step: soon after its opening was asked for. */
@@ -611,7 +636,10 @@ const toolViewsDesign: Design<number, Steps, typeof MoveOn.Type> = {
       },
     ],
   }),
-  on: (step, event) => ({ state: event.kind === "timer_fired" ? 2 : step, proposal: propose() }),
+  on: (step, event) => ({
+    state: event.kind === "timer_fired" ? 2 : step,
+    proposal: propose(),
+  }),
   view: (step, input) => ({
     stepLabel: `step-${String(step)}`,
     instructions: input.steps[step - 1] ?? "",
@@ -646,13 +674,12 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
   expect(claims.commands()).toEqual(["answer call-1", "answer call-2"]);
   expect(claims.writes()).toEqual(repeated("tool_call", 2));
 
-  assert.deepEqual(
+  expect(
     sim.stored().record.toolCalls.map(({ name, disposition }) => ({ name, disposition })),
-    [
-      { name: "next_question", disposition: "to_design" },
-      { name: "finish", disposition: "not_offered" },
-    ],
-  );
+  ).toStrictEqual([
+    { name: "next_question", disposition: "to_design" },
+    { name: "finish", disposition: "not_offered" },
+  ]);
 });
 
 test("S1 · S4 · Realtime · output stages: requested when Carry out asks, started when OpenAI creates the reply, ended at its end, played when its audio stopped, cut when stopped before", () => {
@@ -662,9 +689,10 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
   const openai = fakeOpenAi(sim);
 
   const stages = () =>
-    sim
-      .run()
-      .memory.performer?.playback.outputs.map(({ outputId, stage }) => ({ outputId, stage }));
+    sim.run().memory.performer?.playback.outputs.map(({ outputId, stage }) => ({
+      outputId,
+      stage,
+    }));
 
   goLive(sim);
   const requested = stages();
@@ -688,19 +716,16 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
     "participant_started_speaking",
   ]);
 
-  assert.deepEqual(
-    { requested, started, ended, played, cut },
-    {
-      requested: [{ outputId: "reply-1", stage: "requested" }],
-      started: [{ outputId: "reply-1", stage: "started" }],
-      ended: [{ outputId: "reply-1", stage: "ended" }],
-      played: [{ outputId: "reply-1", stage: "played" }],
-      cut: [
-        { outputId: "reply-1", stage: "played" },
-        { outputId: "resp-2", stage: "cut" },
-      ],
-    },
-  );
+  expect({ requested, started, ended, played, cut }).toStrictEqual({
+    requested: [{ outputId: "reply-1", stage: "requested" }],
+    started: [{ outputId: "reply-1", stage: "started" }],
+    ended: [{ outputId: "reply-1", stage: "ended" }],
+    played: [{ outputId: "reply-1", stage: "played" }],
+    cut: [
+      { outputId: "reply-1", stage: "played" },
+      { outputId: "resp-2", stage: "cut" },
+    ],
+  });
 });
 
 test("X6 · R7 · Realtime · the closing removes the tools and closes input, commits the last words, then has the model repeat the farewell with no history, no tools and the lowest reasoning", () => {
@@ -732,47 +757,43 @@ test("X6 · R7 · Realtime · the closing removes the tools and closes input, co
     "usage_reported",
   ]);
 
-  assert.deepEqual(
+  expect(
     sim
       .commands()
       .slice(before)
       .map((command) => (command.driver === "side" ? command.event : command)),
-    [
-      {
-        type: "session.update",
-        event_id: "closing.0",
-        session: {
-          type: "realtime",
-          tools: [],
-          tool_choice: "none",
-          audio: { input: { turn_detection: null } },
-        },
+  ).toStrictEqual([
+    {
+      type: "session.update",
+      event_id: "closing.0",
+      session: {
+        type: "realtime",
+        tools: [],
+        tool_choice: "none",
+        audio: { input: { turn_detection: null } },
       },
-      { type: "input_audio_buffer.commit", event_id: "closing.2" },
-      {
-        type: "response.create",
-        event_id: "closing.5",
-        response: {
-          output_modalities: ["audio"],
-          instructions: `${closingInstruction}\n\nThank you. Goodbye.`,
-          input: [],
-          conversation: "auto",
-          reasoning: { effort: "minimal" },
-          tools: [],
-          tool_choice: "none",
-          metadata: { runtime_operation_id: "closing" },
-        },
+    },
+    { type: "input_audio_buffer.commit", event_id: "closing.2" },
+    {
+      type: "response.create",
+      event_id: "closing.5",
+      response: {
+        output_modalities: ["audio"],
+        instructions: `${closingInstruction}\n\nThank you. Goodbye.`,
+        input: [],
+        conversation: "auto",
+        reasoning: { effort: "minimal" },
+        tools: [],
+        tool_choice: "none",
+        metadata: { runtime_operation_id: "closing" },
       },
-    ],
-  );
+    },
+  ]);
   // The last words were committed and filed before the closing.
-  assert.deepEqual(
-    sim.stored().record.transcript.map(({ role, text }) => ({ role, text })),
-    [
-      { role: "agent", text: "<question>" },
-      { role: "participant", text: "<last words>" },
-    ],
-  );
+  expect(sim.stored().record.transcript.map(({ role, text }) => ({ role, text }))).toStrictEqual([
+    { role: "agent", text: "<question>" },
+    { role: "participant", text: "<last words>" },
+  ]);
 });
 
 test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an update OpenAI never acknowledges fails the Run 5 s after it was sent, not before", () => {
@@ -792,17 +813,16 @@ test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an u
   sim.advance(4_999);
   expect(claims.commands()).toEqual([]);
   expect(claims.writes()).toEqual([]);
-  assert.equal(sim.stored().lifecycle.phase, "live");
+  expect(sim.stored().lifecycle.phase).toBe("live");
   sim.advance(1);
   // Nothing plays: Ending settles input and hangs up.
   expect(claims.commands()).toEqual(releaseCommands);
   expect(claims.writes()).toEqual(["provider_failure"]);
 
-  assert.equal(
-    sim.passes().find((pass) => pass.report.event === "provider_failure")?.at,
+  expect(sim.passes().find((pass) => pass.report.event === "provider_failure")?.at).toBe(
     movedAt + 5_000,
   );
-  assert.deepEqual(sim.stored().lifecycle.end, {
+  expect(sim.stored().lifecycle.end).toStrictEqual({
     reason: "runtime_failed",
     outcome: "failed",
     cause: "failure: provider_failure: updates_acknowledged_timeout",
@@ -838,18 +858,17 @@ test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending inp
   expect(claims.writes()).toEqual(["usage_reported"]);
   openai.settle();
 
-  assert.equal(sim.stored().lifecycle.phase, "ended");
+  expect(sim.stored().lifecycle.phase).toBe("ended");
   expect(claims.commands()).toEqual([]);
   expect(claims.writes()).toEqual(["usage_reported", ...repeated("ending_operation_outcome", 5)]);
   expect(claims.deliveries(summary)).toEqual([
     { outcome: "ended", endReason: "participant_stopped", warnings: [] },
   ]);
 
-  assert.equal(
+  expect(
     sim
       .passes()
       .filter((pass) => pass.commands.length > 0)
       .every((pass) => pass.report.stages.includes("S4")),
-    true,
-  );
+  ).toBe(true);
 });

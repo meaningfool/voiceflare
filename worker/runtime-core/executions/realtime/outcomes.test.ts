@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { expect, test } from "vitest";
 import { claim, repeated } from "../../run/claims.testing.ts";
 import {
@@ -79,7 +78,7 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
     return ending(sim);
   });
 
-  assert.deepEqual(ended, [
+  expect(ended).toStrictEqual([
     {
       phase: "ending",
       reason: "runtime_failed",
@@ -109,7 +108,11 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
   expect(cut.claims.commands()).toEqual([]);
   expect(cut.claims.writes()).toEqual(["usage_reported"]);
 
-  assert.deepEqual(ending(cut.sim), { phase: "live", reason: null, cause: null });
+  expect(ending(cut.sim)).toStrictEqual({
+    phase: "live",
+    reason: null,
+    cause: null,
+  });
 });
 
 test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure fails the Run; an error naming no command of it changes nothing", () => {
@@ -124,13 +127,13 @@ test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure
   feed(sim, recorded.providerError("unrelated.1", "invalid_value"));
   expect(claims.commands()).toEqual([]);
   expect(claims.writes()).toEqual([]);
-  assert.equal(ending(sim).phase, "live");
+  expect(ending(sim).phase).toBe("live");
   feed(sim, recorded.providerError(lastSent(sim, "session.update"), "invalid_value"));
   // Nothing plays any more: Ending only settles input and hangs up.
   expect(claims.commands()).toEqual(releaseCommands);
   expect(claims.writes()).toEqual(["provider_failure"]);
 
-  assert.deepEqual(ending(sim), {
+  expect(ending(sim)).toStrictEqual({
     phase: "ending",
     reason: "runtime_failed",
     cause: "failure: provider_failure: invalid_value",
@@ -160,7 +163,7 @@ function warningsAfterStop(
   };
 
   feed(sim, answers(ids), recorded.cleared(null), recorded.inputCleared(), recorded.hungUp());
-  assert.equal(sim.stored().lifecycle.phase, "ended");
+  expect(sim.stored().lifecycle.phase).toBe("ended");
   expect(claims.commands()).toEqual(speaking ? ["hang up call-1"] : []);
   expect(claims.writes()).toEqual(writes);
   expect(claims.deliveries(({ outcome, endReason }) => ({ outcome, endReason }))).toEqual([
@@ -209,14 +212,11 @@ test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do
     true,
   );
 
-  assert.deepEqual(
-    { nothingToDo, refused, untranscribed },
-    {
-      nothingToDo: [],
-      refused: ["post_end_output_leaked", "final_input_may_be_incomplete"],
-      untranscribed: ["participant_transcription_failed"],
-    },
-  );
+  expect({ nothingToDo, refused, untranscribed }).toStrictEqual({
+    nothingToDo: [],
+    refused: ["post_end_output_leaked", "final_input_may_be_incomplete"],
+    untranscribed: ["participant_transcription_failed"],
+  });
 });
 
 test("X4 · S5 · Realtime · each tool call is recorded once, under the step of the reply that made it", () => {
@@ -249,33 +249,32 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
   ]);
   expect(claims.writes()).toEqual(repeated("tool_call", 2));
 
-  assert.deepEqual(
+  expect(
     sim.stored().record.toolCalls.map(({ callId, name, step, disposition }) => ({
       callId,
       name,
       step,
       disposition,
     })),
-    [
-      {
-        callId: "call-1",
-        name: "next_question",
-        step: "step-1",
-        disposition: "to_design",
-      },
-      {
-        callId: "call-2",
-        name: "finish",
-        step: "step-2",
-        disposition: "not_offered",
-      },
-      {
-        callId: "call-3",
-        name: "next_question",
-        step: "step-2",
-        disposition: "to_design",
-      },
-    ],
-  );
-  assert.equal(sim.stored().lifecycle.phase, "closing");
+  ).toStrictEqual([
+    {
+      callId: "call-1",
+      name: "next_question",
+      step: "step-1",
+      disposition: "to_design",
+    },
+    {
+      callId: "call-2",
+      name: "finish",
+      step: "step-2",
+      disposition: "not_offered",
+    },
+    {
+      callId: "call-3",
+      name: "next_question",
+      step: "step-2",
+      disposition: "to_design",
+    },
+  ]);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
 });

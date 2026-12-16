@@ -31,9 +31,8 @@ type FixtureLine = readonly [code: string, rules: readonly string[]];
 /**
  * Fixture modules for the lint policy's test rules (docs/operations/verification.md), linted with
  * the repository's `.oxlintrc.json`. Each line lists the checked rules it breaks; a line with none
- * passes them all. Some modules sit at the path of a formerly frozen file, to show that a ratchet
- * burned to 0 leaves its file no allowance, or of a frozen module, to show that a quarantine's
- * freeze lifts only its own ban.
+ * passes them all. Some modules sit at the path of a formerly frozen file or quarantined module, to
+ * show that a ratchet or a quarantine burned to 0 leaves its file no allowance.
  */
 const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])[] = [
   [
@@ -304,10 +303,11 @@ const modules: readonly (readonly [path: string, lines: readonly FixtureLine[]])
     ],
   ],
   [
-    // A module frozen for node:assert keeps it, but not the retired routes.
+    // A module once frozen for node:assert keeps neither it nor the retired routes: no module is
+    // frozen for node:assert any more.
     "worker/runtime-core/run/pass.test.ts",
     [
-      ['import assert from "node:assert/strict";', []],
+      ['import assert from "node:assert/strict";', [imports]],
       ['import { runtimeRoutes } from "../../runtime/testing/runtimeRoutes.ts";', [imports]],
       ['import { expect, it } from "vitest";', []],
       ['it("asserts", () => { assert.ok(runtimeRoutes); expect(1).toBe(1); });', []],

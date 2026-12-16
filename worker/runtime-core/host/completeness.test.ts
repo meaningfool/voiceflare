@@ -5,8 +5,7 @@
  * host builds it, from the Lifecycle and the Record (`terminalResult`). Realtime names a
  * participant item by OpenAI's item id, which the core's commit carries too.
  */
-import assert from "node:assert/strict";
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import type { TranscriptIncompleteReason } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { providerLedDesign } from "../designs/providerLed/design.ts";
 import { timerAt } from "../lifecycle/lifecycle.ts";
@@ -71,7 +70,9 @@ const failed = (itemId: string): TranscriptIncompleteReason => ({
   role: "participant",
 });
 
-const unresolved: TranscriptIncompleteReason = { kind: "final_input_unresolved" };
+const unresolved: TranscriptIncompleteReason = {
+  kind: "final_input_unresolved",
+};
 const gap: TranscriptIncompleteReason = { kind: "conversation_evidence_gap" };
 
 type RealtimeRun = Readonly<{ sim: RealtimeSimulation; openai: OpenAiFake }>;
@@ -208,7 +209,11 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
     },
     expected: incomplete(pending("item-1"), pending("item-2")),
   },
-  { name: "a restart while live, nothing heard", run: restart, expected: complete },
+  {
+    name: "a restart while live, nothing heard",
+    run: restart,
+    expected: complete,
+  },
   {
     name: "a restart while live, speech buffered",
     run: (run) => {
@@ -233,7 +238,11 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
     },
     expected: complete,
   },
-  { name: "the side connection lost while live, nothing heard", run: sideLost, expected: complete },
+  {
+    name: "the side connection lost while live, nothing heard",
+    run: sideLost,
+    expected: complete,
+  },
   {
     name: "the side connection lost while live, speech buffered",
     run: (run) => {
@@ -260,8 +269,7 @@ test("D12 · D22 · Realtime · the result's transcript completeness and its rea
     return { name, result: realtimeEnds(opened) };
   });
 
-  assert.deepEqual(
-    measured,
+  expect(measured).toStrictEqual(
     realtimeCases.map(({ name, expected }) => ({ name, result: expected })),
   );
 });
@@ -307,7 +315,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
       stop(sim);
     }
 
-    assert.equal(sim.stored().lifecycle.phase, "ending");
+    expect(sim.stored().lifecycle.phase).toBe("ending");
     openai.settle();
     const { phase } = sim.stored().lifecycle;
     const completeness = realtimeEnds(opened);
@@ -322,7 +330,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
     };
   });
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       phase: "ended",
       end: ["completed", "agent_requested_end", []],
@@ -359,7 +367,7 @@ test("D12 · D21 · Realtime · a restart during a farewell closing leaves the t
       openai.call(openai.latest(), "finish");
       openai.settle();
     } else sim.advance((timerAt(sim.stored().lifecycle, "TimeLimit") ?? sim.now()) - sim.now());
-    assert.equal(sim.stored().lifecycle.phase, "closing");
+    expect(sim.stored().lifecycle.phase).toBe("closing");
     restart(opened);
 
     return {
@@ -368,7 +376,7 @@ test("D12 · D21 · Realtime · a restart during a farewell closing leaves the t
     };
   });
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       completeness: incomplete(gap),
       warnings: ["closing_recovery_uncertain", "provider_observation_gap"],
@@ -443,7 +451,7 @@ test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own
 
   const runtimeFailed = ["failed", "runtime_failed", []];
   const kept = ["<question>", "<answer>", "<half a reply>"];
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     {
       status: "cancelled",
       finalTranscript: true,
@@ -540,7 +548,7 @@ function closingReplyEnds(
   // The reply that called finish ends with no words; the closing waits for it (D5).
   if (design !== "without farewell") openai.finish(answered);
   openai.settle();
-  assert.equal(sim.stored().lifecycle.phase, "closing");
+  expect(sim.stored().lifecycle.phase).toBe("closing");
   const closing = design === "without farewell" ? answered : openai.latest();
 
   if (design !== "without farewell" && audio) openai.speak(closing, words);
@@ -587,7 +595,7 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
     turns: ["<question>", "<answer>", "<last words>"],
   };
 
-  assert.deepEqual(measured, [
+  expect(measured).toStrictEqual([
     { design: "with farewell", status: "cancelled", ...farewellFailed },
     { design: "with farewell", status: "failed", ...farewellFailed },
     { design: "without farewell", status: "cancelled", ...finishingFailed },
@@ -595,15 +603,14 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
   ]);
 
   // Before the closing reply's audio began, nothing leaked.
-  assert.deepEqual(
+  expect(
     (["cancelled", "failed"] as const).map(
       (status) => closingReplyEnds("with farewell", status, false).end,
     ),
-    [
-      ["interrupted", "agent_requested_end", ["closing_response_failed"]],
-      ["interrupted", "agent_requested_end", ["closing_response_failed"]],
-    ],
-  );
+  ).toStrictEqual([
+    ["interrupted", "agent_requested_end", ["closing_response_failed"]],
+    ["interrupted", "agent_requested_end", ["closing_response_failed"]],
+  ]);
 });
 
 /**
@@ -632,7 +639,7 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
     };
   });
 
-  assert.deepEqual(realtime, [
+  expect(realtime).toStrictEqual([
     {
       end: "Stop",
       result: complete,
@@ -672,8 +679,12 @@ test("D12 · D14 · D22 · a restart while the agent's reply is in progress lose
     };
   });
 
-  assert.deepEqual(realtime, [
-    { reply: "in progress", result: incomplete(gap), turns: ["<question>", "<answer>"] },
+  expect(realtime).toStrictEqual([
+    {
+      reply: "in progress",
+      result: incomplete(gap),
+      turns: ["<question>", "<answer>"],
+    },
     {
       reply: "cut by Stop first",
       result: complete,
