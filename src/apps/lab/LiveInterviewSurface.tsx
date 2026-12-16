@@ -272,7 +272,7 @@ export function LiveInterviewSurface({
                   <p>Runtime cannot start this combination: it lacks a key for each part below.</p>
                   <ul>
                     {missingParts.map(({ part, credentials }) => (
-                      <li key={part} data-lab-missing-part={part}>
+                      <li key={part}>
                         {part}: {credentials.join(" or ")}
                       </li>
                     ))}

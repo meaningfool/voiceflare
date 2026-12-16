@@ -19,7 +19,7 @@ type SelectFieldOption = {
   disabled?: boolean;
 };
 
-/** Options shown together under their label (`data-lab-setting-group`). */
+/** Options shown together under their label. */
 type SelectFieldGroup = Readonly<{ label: string; options: readonly SelectFieldOption[] }>;
 
 /** A setting's options: in one list, or in labelled groups. */
@@ -68,7 +68,7 @@ export function LabSelectField({
         </SelectTrigger>
         <SelectContent>
           {shown.map((group) => (
-            <SelectGroup key={group.label ?? ""} data-lab-setting-group={group.label ?? undefined}>
+            <SelectGroup key={group.label ?? ""}>
               {group.label === null ? null : <SelectLabel>{group.label}</SelectLabel>}
               {group.options.map((option) => (
                 <SelectItem
