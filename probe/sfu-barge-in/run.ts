@@ -558,6 +558,14 @@ async function main(): Promise<void> {
     series.push(await runSfu({ ...pause, name: "sfu-a-silence" }, "silence", trialsPerSeries, 0));
     series.push(await runSfu({ ...chain, name: "sfu-c-gap0" }, "stop", trialsPerSeries, 0));
     series.push(await runSfu({ ...chain, name: "sfu-c-gap250" }, "stop", trialsPerSeries, 250));
+    // The clocked feed again, last: after the unclocked feeds have disturbed the receiver's jitter
+    // buffer, from an SFU buffer drained by a pause.
+    await api.send({ cmd: "configure", transport: "sfu", feed: "stop" });
+    await sleep(3_000);
+    await runSfu({ ...pause, name: "warm-sfu-clocked-late" }, "clocked", 3, 0);
+    series.push(
+      await runSfu({ ...pause, name: "sfu-a-clocked-late" }, "clocked", trialsPerSeries, 0),
+    );
 
     // Stop: the page mutes the remote track mid-output.
     await api.send({ cmd: "configure", transport: "sfu", feed: "stop" });
