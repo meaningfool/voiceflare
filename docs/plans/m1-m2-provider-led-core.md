@@ -145,7 +145,8 @@ default run.
 ## Milestone 2: Provider-led everywhere
 
 Goal: fill out the remaining provider-led voice executions (WebSocket speech-to-speech and Cascade
-voice) and cross-execution turn timing diagnostics cleanly without adding runtime-led concepts.
+voice) cleanly without adding runtime-led concepts. Cross-execution turn timing diagnostics were
+part of this goal until they were parked on 2026-12-15 (item 3).
 
 0. **Shared WebSocket media (`ws-media-v1`) and Gemini 4 Live (decided in [#89](https://github.com/meaningfool/voiceflare/issues/89)).**
    - Once the EventPulse M1 port-back gate opens and prerequisites
@@ -194,14 +195,20 @@ voice) and cross-execution turn timing diagnostics cleanly without adding runtim
      machinery and stay simpler outside VoiceFlare. Cascade text simulation (`text-v1`) moves to
      [runtime-led-direction.md](runtime-led-direction.md), where multi-node designs and decision
      models will actually shape and exercise it.
-3. **Turn timing diagnostics.**
-   - Record turn-end to first audio output on every voice execution (`realtime`, `gemini-live`, and
-     `cascade`) to compare speech-to-speech and Cascade latency directly.
-   - See [m2-turn-timing.md](m2-turn-timing.md) for
-     [#117](https://github.com/meaningfool/voiceflare/issues/117)'s confirmed boundary shape and
-     refined single-PR specification (`run.turn_timing` and `run.summary` rollup via a host-level
-     `firstAudioOutput` hook, plus one-line latency summaries in `tests/voice/report.ts`, with Lab
-     and pure `runtime-core` untouched).
+3. **Turn timing diagnostics (parked on 2026-12-15, out of M2).**
+   - Asked for: record turn-end to first audio output on every voice execution (`realtime`,
+     `gemini-live`, and `cascade`) to compare speech-to-speech and Cascade latency directly
+     ([#117](https://github.com/meaningfool/voiceflare/issues/117), shaped in
+     [m2-turn-timing.md](m2-turn-timing.md)).
+   - Built in [#121](https://github.com/meaningfool/voiceflare/pull/121) and not merged. Paid runs showed that a
+     Runtime-side "turn end" is a provider message sent after end-of-speech detection: Gemini Live's
+     arrives with its reply's first audio, so its turns measured about 5 ms while the participant
+     waited about 2.2 s, and the Realtime suite never produced a timed turn. The numbers were
+     neither meaningful nor comparable ([outcome](m2-turn-timing.md#outcome-2026-12-15),
+     [decision](https://github.com/meaningfool/voiceflare/pull/121#issuecomment-7742870089)).
+   - Next: latency is approached from the browser, as part of the eval work: end of participant
+     speech to first agent audio heard, measured in the voice suite for any setup. #117 is to be
+     re-shaped from there ([#117 comment](https://github.com/meaningfool/voiceflare/issues/117#issuecomment-7742873342)).
 
 **Explicitly out of M2 (deferred until runtime-led needs them):**
 
@@ -213,6 +220,6 @@ voice) and cross-execution turn timing diagnostics cleanly without adding runtim
 **M2 exit gate:** `pnpm check` passes (including `pnpm test:stack` across `realtime`, `gemini-live`,
 and `cascade` stand-ins), keyless `pnpm test:lab-smoke` passes (Realtime missing-key state,
 keyless `ws-media-v1` call on Gemini Live stand-in, and Cascade catalog-driven settings plus
-missing-credential state), turn timing diagnostics record latency across all three executions, and
-approved paid live voice runs (`voice.yml`) pass on `realtime`, `gemini-live`, and `cascade`
-(Soniox + Cerebras full suite, plus a Gradium + OpenAI Responses spot-check).
+missing-credential state), and approved paid live voice runs (`voice.yml`) pass on `realtime`,
+`gemini-live`, and `cascade` (Soniox + Cerebras full suite, plus a Gradium + OpenAI Responses
+spot-check). Turn timing diagnostics left the gate when item 3 was parked on 2026-12-15.

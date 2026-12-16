@@ -17,7 +17,9 @@ nine [runtime invariants](../invariants.md) and keeps all `#30` testing guardrai
      text simulation (`text-v1`) was deferred to post-M2 runtime-led in PR #118. Cross-execution
      turn-timing diagnostics are tracked separately in
      [#117](https://github.com/meaningfool/voiceflare/issues/117) ([m2-turn-timing.md](m2-turn-timing.md));
-     `#109` implements `ExecutionHost.firstAudioOutput(raw)` if `#117` lands first.
+     `#109` implements `ExecutionHost.firstAudioOutput(raw)` if `#117` lands first; `#117` was
+     parked on 2026-12-15 ([m2-turn-timing.md](m2-turn-timing.md#outcome-2026-12-15)), so it does
+     not.
    - Builds on the post-`#91` baseline (`ws-media-v1`, `src/apps/lab/wsMediaClient/`, and
      `worker/media/` `Media Session` from `#100`).
 2. **1x real-time outbound pacing in `worker/media/` `Media Session` (paving the way for WebRTC).**

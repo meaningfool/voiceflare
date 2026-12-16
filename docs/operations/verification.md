@@ -4,11 +4,11 @@ What checks voiceflare has, what each one covers, and when it runs. Setting up a
 stack on your machine is in [local development](local-dev.md), and what to do when a test rule, a
 ratchet or the property-based oracle fires is in the [testing policy](testing-policy.md).
 
-| Check            | Command               | Provider key     | Cost | On GitHub                             |
-| ---------------- | --------------------- | ---------------- | ---- | ------------------------------------- |
-| Keyless checks   | `pnpm check`          | none             | free | every pull request into `main`        |
-| Lab smoke test   | `pnpm test:lab-smoke` | none             | free | every pull request into `main`        |
-| Live voice suite | `pnpm test:voice`     | each execution's | paid | started by hand, on a reviewed commit |
+| Check            | Command               | Provider key     | Cost | On GitHub                       |
+| ---------------- | --------------------- | ---------------- | ---- | ------------------------------- |
+| Keyless checks   | `pnpm check`          | none             | free | every pull request into `main`  |
+| Lab smoke test   | `pnpm test:lab-smoke` | none             | free | every pull request into `main`  |
+| Live voice suite | `pnpm test:voice`     | each execution's | paid | on demand, on a reviewed commit |
 
 ## `pnpm check`
 
@@ -370,8 +370,20 @@ workflow, and do not wire its keys into it.
 
 The Voice workflow (`.github/workflows/voice.yml`) runs `pnpm test:voice` with the repository's
 `OPENAI_API_KEY` and `GEMINI_API_KEY`. It has no `pull_request` trigger, so a pull request can neither start a paid run
-nor read the key. A maintainer starts it by hand (`workflow_dispatch`) on a reviewed branch, or
-names a reviewed commit. Its inputs:
+nor read the key. It starts only on demand (`workflow_dispatch`), on a reviewed branch or naming a
+reviewed commit: from the repository's Actions tab, or through GitHub's REST API. An agent, a
+Claude Code cloud session included, starts it itself that way once the maintainer approved the run,
+rather than handing it back to the maintainer:
+
+```bash
+gh api -X POST repos/meaningfool/voiceflare/actions/workflows/voice.yml/dispatches \
+  -f ref=main -f 'inputs[sha]=<commit>' -f 'inputs[pr]=<pull request>' \
+  -f 'inputs[execution]=realtime'
+```
+
+The dispatch answers with no run id: the run is the newest one that
+`gh api 'repos/meaningfool/voiceflare/actions/workflows/voice.yml/runs?per_page=1'` lists just
+after it, and with `pr` its report arrives as a comment on that pull request. Its inputs:
 
 - `sha`: the full 40-character SHA of the reviewed commit to test; empty tests the branch the run
   starts on.
