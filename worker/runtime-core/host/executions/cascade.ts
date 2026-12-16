@@ -3,22 +3,25 @@
  * one provider for each of its three parts, and answers with the formats the page sends and plays
  * once the Run exists. The page then attaches its media WebSocket (`/attachment`), once, to the
  * Run's media session (`worker/media/mediaSession.ts`); the driver carries the participant's audio
- * to Soniox's recognition, the model's replies through Soniox's speech to the page, and turns
- * everything else its providers say into the inbox's messages (`executions/cascade/driver.ts`).
+ * to the speech-to-text's recognition, the model's replies through the text-to-speech to the page,
+ * and turns everything else its providers say into the inbox's messages
+ * (`executions/cascade/driver.ts`).
  *
- * - The Start's execution settings name every setting of every part: Soniox's speech-to-text
- *   model and turn detection, Cerebras's model and reasoning effort, and Soniox's text-to-speech
- *   model and voice (`providers/cascade/settings.ts`). Settings Cascade does not take, or a Start
- *   that leaves one out, are refused before any provider work, as is a language its providers do
- *   not support; Soniox takes the Start's language whatever its case, as it names it.
+ * - The Start's execution settings name each part's provider and every one of its settings:
+ *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, and Soniox's or Gradium's
+ *   text-to-speech (`providers/cascade/settings.ts`). Settings Cascade does not take, or a Start
+ *   that leaves one out, are refused before any provider work, as is a language either speech
+ *   part's provider does not support, and a voice that does not speak the language
+ *   (`unsupported_voice:<voice>:<language>`); each takes the Start's language whatever its case,
+ *   as it names it.
+ * - A Run needs the keys of the providers its settings name, and only those.
  * - The interruption setting is Cascade's own to enforce: its input gate, not a provider, keeps
  *   speech over the agent out of the conversation (`executions/cascade/carryOut.ts`).
  * - Cascade's streams die with the object, so the part stores no call: a restart has nothing to
  *   hang up, and its fresh Performer reports the last answer from the stored handle (R12).
  * - A provider's operation lost before the Run ends is a provider failure.
  *
- * The part brings its own connection, Soniox's and Cerebras's unless the Runtime's entry gives
- * another, and declares its own diagnostic kinds. It applies the voice Gate's `noTools` at its
+ * The part brings its own connection, its providers' unless the Runtime's entry gives another, and declares its own diagnostic kinds. It applies the voice Gate's `noTools` at its
  * edge: the model is never offered the tools (`cascadeGate.ts`). A local build may host Cascade on
  * the stand-in at its providers' edge (`worker/providers/cascade/testing/standIn.ts`), which needs
  * no key.
@@ -41,18 +44,27 @@ import {
   cerebrasRecommended,
   cerebrasSettingsSchema,
   decodeCascadeExecutionSettings,
+  gradiumSpeechInputLanguages,
+  gradiumSpeechInputRecommended,
+  gradiumSpeechInputSettingsSchema,
+  gradiumSpeechOutputLanguages,
+  gradiumSpeechOutputRecommended,
+  gradiumSpeechOutputSettingsSchema,
+  openaiRecommended,
+  openaiSettingsSchema,
   sonioxLanguages,
   sonioxSpeechInputRecommended,
   sonioxSpeechInputSettingsSchema,
   sonioxSpeechOutputRecommended,
   sonioxSpeechOutputSettingsSchema,
+  type CascadeExecutionSettings,
+  type SpeechInputSettings,
+  type SpeechOutputSettings,
 } from "../../../providers/cascade/settings.ts";
 import {
-  cascadeCredentials,
   cascadeResultWarnings,
   cascadeUsageDeclarations,
-  cerebrasCredential,
-  sonioxCredential,
+  credentialOf,
 } from "../../../providers/cascade/usage.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
 import { checkProviderLanguage } from "../../../shared/contracts/languages.ts";
@@ -87,7 +99,7 @@ import { throughCascadeGate } from "./cascadeGate.ts";
 /** Cascade's catalog id. */
 const executionId = "cascade";
 
-/** A Run's prepared settings, as its Start keeps them: every part's, and Soniox's language. */
+/** A Run's prepared settings, as its Start keeps them: every part's, and the providers' language. */
 const CascadePrepared = Schema.Struct({
   ...cascadeExecutionSettingsSchema.fields,
   language: Schema.NonEmptyString,
@@ -97,10 +109,18 @@ type CascadePrepared = typeof CascadePrepared.Type;
 
 const decodePrepared = Schema.decodeUnknownSync(CascadePrepared, { onExcessProperty: "error" });
 
+/** The languages the speech-to-text's provider hears. */
+const speechInputLanguages = (settings: SpeechInputSettings) =>
+  settings.provider === "soniox" ? sonioxLanguages : gradiumSpeechInputLanguages;
+
+/** The languages the text-to-speech's provider speaks, and in which its voices speak. */
+const speechOutputLanguages = (settings: SpeechOutputSettings) =>
+  settings.provider === "soniox" ? sonioxLanguages : gradiumSpeechOutputLanguages;
+
 /**
  * Cascade's check of a Start's settings and language, at Start and in the catalog's input check
- * alike: every setting of every part, and a language both Soniox parts support, whatever its
- * case.
+ * alike: every setting of every part, a language both speech parts' providers support, whatever
+ * its case, and a voice that speaks it.
  */
 function readStart(
   start: Pick<ExecutionStartCheck, "executionSettings" | "language">,
@@ -109,10 +129,45 @@ function readStart(
 
   if (chosen === null) return Result.fail("invalid_execution_settings");
 
-  return Result.map(
-    checkProviderLanguage(sonioxLanguages, start.language, chosen.speechOutput.voice),
-    (language) => ({ ...chosen, language }),
+  return Result.flatMap(
+    checkProviderLanguage(speechInputLanguages(chosen.speechInput), start.language),
+    () =>
+      Result.map(
+        checkProviderLanguage(
+          speechOutputLanguages(chosen.speechOutput),
+          start.language,
+          chosen.speechOutput.voice,
+        ),
+        (language) => ({ ...chosen, language }),
+      ),
   );
+}
+
+/** The keys a Run on these settings needs: each part's provider's, each once. */
+function credentialsOf(settings: CascadeExecutionSettings): readonly string[] {
+  return [
+    ...new Set([
+      credentialOf(settings.speechInput.provider),
+      credentialOf(settings.languageModel.provider),
+      credentialOf(settings.speechOutput.provider),
+    ]),
+  ];
+}
+
+/** The speech-to-text's turn detection, as the Run's summary names it. */
+function turnDetectionOf(settings: SpeechInputSettings) {
+  return settings.provider === "soniox"
+    ? {
+        endpointSensitivity: settings.endpointSensitivity,
+        maxEndpointDelayMs: settings.maxEndpointDelayMs,
+        endpointLatencyAdjustmentLevel: settings.endpointLatencyAdjustmentLevel,
+      }
+    : {
+        delayInFrames: settings.delayInFrames,
+        turnHorizon: settings.turnHorizon,
+        turnThreshold: settings.turnThreshold,
+        turnSteps: settings.turnSteps,
+      };
 }
 
 /**
@@ -122,9 +177,7 @@ function readStart(
 function summarizeSettings(settings: CascadePrepared) {
   return {
     model: cascadeModelSummary(settings),
-    endpointSensitivity: settings.speechInput.endpointSensitivity,
-    maxEndpointDelayMs: settings.speechInput.maxEndpointDelayMs,
-    endpointLatencyAdjustmentLevel: settings.speechInput.endpointLatencyAdjustmentLevel,
+    ...turnDetectionOf(settings.speechInput),
     reasoningEffort: settings.languageModel.reasoningEffort,
     voice: settings.speechOutput.voice,
   };
@@ -276,7 +329,7 @@ function cascadeHost(
 
           if (!acceptsConnectionInput(request.connection.input))
             return yield* refuse(new RequestInvalid({ code: "invalid_connection_input" }));
-          const missing = cascadeCredentials.filter(
+          const missing = credentialsOf(read.success).filter(
             (name) => credentials.credential(name) === null,
           );
 
@@ -303,9 +356,15 @@ function cascadeHost(
           // Cascade opens its providers' streams as the Run needs them: there is no session to
           // wait for before the page attaches.
           yield* context.startup({ stage: "providerRequested", at: yield* now });
+          const key = (provider: Parameters<typeof credentialOf>[0]) =>
+            credentials.credential(credentialOf(provider)) ?? "";
+
           driver.configure({
-            sonioxKey: credentials.credential(sonioxCredential) ?? "",
-            cerebrasKey: credentials.credential(cerebrasCredential) ?? "",
+            keys: {
+              speechInput: key(settings.speechInput.provider),
+              languageModel: key(settings.languageModel.provider),
+              speechOutput: key(settings.speechOutput.provider),
+            },
             settings,
             language: settings.language,
           });
@@ -398,8 +457,10 @@ function platformPair(): Pair {
 }
 
 /**
- * Cascade's entry in the Runtime's catalog: three parts, each on one provider with its own
- * settings, whose groups make the Start's whole settings.
+ * Cascade's entry in the Runtime's catalog: three parts, each on one of its providers, each
+ * provider with its own settings, its key, the settings it recommends and the languages it hears
+ * or speaks; the Start's whole settings are one group per part. Each part's first provider is the
+ * one the whole recommended settings name.
  */
 const cascadeSelection: ExecutionSelection = {
   id: executionId,
@@ -411,10 +472,17 @@ const cascadeSelection: ExecutionSelection = {
       providers: [
         {
           provider: "soniox",
-          credential: sonioxCredential,
+          credential: credentialOf("soniox"),
           settingsSchema: settingsJsonSchema(sonioxSpeechInputSettingsSchema),
           recommended: sonioxSpeechInputRecommended,
           languages: sonioxLanguages,
+        },
+        {
+          provider: "gradium",
+          credential: credentialOf("gradium"),
+          settingsSchema: settingsJsonSchema(gradiumSpeechInputSettingsSchema),
+          recommended: gradiumSpeechInputRecommended,
+          languages: gradiumSpeechInputLanguages,
         },
       ],
     },
@@ -423,9 +491,15 @@ const cascadeSelection: ExecutionSelection = {
       providers: [
         {
           provider: "cerebras",
-          credential: cerebrasCredential,
+          credential: credentialOf("cerebras"),
           settingsSchema: settingsJsonSchema(cerebrasSettingsSchema),
           recommended: cerebrasRecommended,
+        },
+        {
+          provider: "openai",
+          credential: credentialOf("openai"),
+          settingsSchema: settingsJsonSchema(openaiSettingsSchema),
+          recommended: openaiRecommended,
         },
       ],
     },
@@ -434,10 +508,17 @@ const cascadeSelection: ExecutionSelection = {
       providers: [
         {
           provider: "soniox",
-          credential: sonioxCredential,
+          credential: credentialOf("soniox"),
           settingsSchema: settingsJsonSchema(sonioxSpeechOutputSettingsSchema),
           recommended: sonioxSpeechOutputRecommended,
           languages: sonioxLanguages,
+        },
+        {
+          provider: "gradium",
+          credential: credentialOf("gradium"),
+          settingsSchema: settingsJsonSchema(gradiumSpeechOutputSettingsSchema),
+          recommended: gradiumSpeechOutputRecommended,
+          languages: gradiumSpeechOutputLanguages,
         },
       ],
     },
@@ -448,12 +529,12 @@ const cascadeSelection: ExecutionSelection = {
   },
   usage: cascadeUsageDeclarations,
   warnings: cascadeResultWarnings,
-  check: (start) => Result.map(readStart(start), (): readonly string[] => [...cascadeCredentials]),
+  check: (start) => Result.map(readStart(start), credentialsOf),
 };
 
 /**
- * Cascade, as a Runtime's entry plugs it into the host: on Soniox and Cerebras, or on the stand-in
- * at their edge, which needs no key and which only a local build's entry gives as its connection
+ * Cascade, as a Runtime's entry plugs it into the host: on its providers, or on the stand-in at
+ * their edge, which needs no key and which only a local build's entry gives as its connection
  * (`worker/runtime.local.ts`). The connection is built once, in the Durable Object's scope.
  */
 export function hostedCascadeOn(

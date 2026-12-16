@@ -35,7 +35,7 @@ export type RuntimeLocalConfiguration = Readonly<{
   realtimeStandIn: RealtimeDriverLayer | undefined;
   /** The stand-in at Google's edge, which needs no key, when a local build selects it. */
   geminiLiveStandIn: GeminiLiveConnectorLayer | undefined;
-  /** The stand-in at Soniox's and Cerebras's edge, which needs no key, when a local build selects it. */
+  /** The stand-in at Cascade's providers' edge, which needs no key, when a local build selects it. */
   cascadeStandIn: CascadeConnectorLayer | undefined;
   gateTestOptions: GateTestOptions | undefined;
 }>;

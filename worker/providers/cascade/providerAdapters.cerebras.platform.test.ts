@@ -20,6 +20,7 @@ const request = (scenario: string) => ({
   path: "/v1/chat/completions",
   method: "POST",
   authorization: `Bearer probe-key-${scenario}`,
+  apiKey: null,
   upgrade: null,
   accept: "text/event-stream",
   body: {

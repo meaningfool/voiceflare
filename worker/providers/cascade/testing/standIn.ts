@@ -1,6 +1,7 @@
 /**
- * Cascade's stand-in at its providers' edge, for the stack's harness tests: Soniox's recognition
- * and speech and Cerebras's model in memory, needing no key and calling no provider. Only a local
+ * Cascade's stand-in at its providers' edge, for the stack's harness tests: recognition, the model
+ * and speech in memory, whichever provider each part's settings name, needing no key and calling
+ * no provider. Only a local
  * build selects it, through the build constant `LOCAL_CASCADE_STAND_IN`
  * (`worker/runtimeLocalConfiguration.ts`); `pnpm dev`, the Lab smoke test and the live voice suite
  * never do. Everything above it, from the driver and the media session to Lab, runs as in a real
@@ -12,8 +13,8 @@
  * - The model opens with a greeting, then answers each turn; when the instructions hold
  *   `[stand-in:finish]`, it calls `finish` with any reply whose request offers it, as a real model
  *   may, so the opening, which Runtime offers no tools, never calls it.
- * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox does,
- *   with each word's timestamps, then ends.
+ * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox and
+ *   Gradium do, with each word's timestamps, then ends.
  *
  * Its answers come after the call that asked for them, never within it, as a provider's would.
  *
@@ -21,11 +22,15 @@
  * Implements: none
  */
 import { Effect, Layer, Stream } from "effect";
-import type { LanguageModelEvent } from "../cerebrasChatCompletions.ts";
 import { CascadeConnector, type CascadeConnectorLayer } from "../connection.ts";
-import type { RecognitionLink, RecognitionListener } from "../sonioxSpeechInput.ts";
-import type { SynthesisLink, SynthesisListener } from "../sonioxSpeechOutput.ts";
-import type { SpokenWord } from "../sonioxWire.ts";
+import type { LanguageModelEvent } from "../languageModel.ts";
+import type {
+  RecognitionLink,
+  RecognitionListener,
+  SpokenWord,
+  SynthesisLink,
+  SynthesisListener,
+} from "../speech.ts";
 
 /** The marker in the instructions that has the model call `finish` with its answer. */
 const finishMarker = "[stand-in:finish]";

@@ -5,13 +5,14 @@
  * - The page's attachment is the Run's media session (`worker/media/mediaSession.ts`). The
  *   session is ready once the page attached: Cascade opens its providers' streams as the Run
  *   needs them.
- * - The recognition stream (`listen`) is a fresh Soniox stream each time, the participant's audio
- *   the media session hands over held in order while it opens, then sent; `deafen` closes it, and
+ * - The recognition stream (`listen`) is a fresh stream each time, on Soniox or Gradium as the
+ *   Start chose, the participant's audio the media session hands over held in order while it
+ *   opens, then sent; `deafen` closes it, and
  *   `hold` stops sending it the page's audio, keeping it open so that Ending can finalize it. Its
  *   words become the driver's messages: a turn's first word heard, its words at its end, and the
  *   words a finalization settled.
- * - A reply (`respond`) streams the model's reply and sends its text to the output's speech as it
- *   comes, the speech stream opening beside it; the farewell (`say`) goes to speech as it is. Each
+ * - A reply (`respond`) streams the model's reply, from Cerebras or OpenAI, and sends its text to
+ *   the output's speech as it comes, the speech stream opening beside it; the farewell (`say`) goes to speech as it is. Each
  *   output's speech plays at the page in the output Carry out opened for it, paced by the media
  *   session, whose playhead says where each frame plays. `cancel_output` interrupts the reply,
  *   cancels the speech and clears the page.
@@ -25,15 +26,18 @@
  *
  * Piece: executions/cascade
  * Implements: R1, R9
- * I/O: Soniox's and Cerebras's streams, and the page's media attachment through the media session.
+ * I/O: the providers' streams, Soniox's or Gradium's speech and Cerebras's or OpenAI's model, and
+ * the page's media attachment through the media session.
  */
 import { Effect, Stream } from "effect";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
-import type { LanguageModelEvent } from "../../../providers/cascade/cerebrasChatCompletions.ts";
+import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
 import type { CascadeExecutionSettings } from "../../../providers/cascade/settings.ts";
-import type { RecognitionLink } from "../../../providers/cascade/sonioxSpeechInput.ts";
-import type { RecognitionPiece } from "../../../providers/cascade/sonioxWire.ts";
-import type { SynthesisLink } from "../../../providers/cascade/sonioxSpeechOutput.ts";
+import type {
+  RecognitionLink,
+  RecognitionPiece,
+  SynthesisLink,
+} from "../../../providers/cascade/speech.ts";
 import { cascadeUsage } from "../../../providers/cascade/usage.ts";
 import { mediaSession, type AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { RuntimeEndingStrategy } from "../../../shared/contracts/runtimeEnding.ts";
@@ -74,10 +78,12 @@ export type DriverPort = Readonly<{
   observePlayed: (outputId: string, driftMs: number | null) => void;
 }>;
 
-/** What the Run's providers are reached with: their keys, the Start's settings, its language. */
+/**
+ * What the Run's providers are reached with: each part's provider's key, the Start's settings,
+ * which name each part's provider, and its language.
+ */
 type CascadeSession = Readonly<{
-  sonioxKey: string;
-  cerebrasKey: string;
+  keys: Readonly<{ speechInput: string; languageModel: string; speechOutput: string }>;
   settings: CascadeExecutionSettings;
   language: string;
 }>;
@@ -212,9 +218,12 @@ export function cascadeDriver(
         componentRole: "speech_to_text",
         key: `speech_to_text:stream-${String(current.stream)}`,
         usage: valid(
-          cascadeUsage("speech_to_text", session.settings.speechInput.model, {
-            input_audio: current.audioMs,
-          }),
+          cascadeUsage(
+            "speech_to_text",
+            session.settings.speechInput.provider,
+            session.settings.speechInput.model,
+            { input_audio: current.audioMs },
+          ),
         ),
       });
   };
@@ -259,7 +268,7 @@ export function cascadeDriver(
 
   const listen = () => {
     if (closed || session === null) return;
-    const { sonioxKey, settings, language } = session;
+    const { keys, settings, language } = session;
     media.markLive();
     closeRecognition(port.queue);
     streams += 1;
@@ -279,7 +288,7 @@ export function cascadeDriver(
     port.fork(
       Effect.map(
         connection.openRecognition({
-          apiKey: sonioxKey,
+          apiKey: keys.speechInput,
           settings: settings.speechInput,
           language,
           deadlineAt: port.now() + openingMs,
@@ -335,31 +344,37 @@ export function cascadeDriver(
   };
 
   const modelReading = (work: OutputWork): UsageReading =>
-    work.modelUsage === null
+    work.modelUsage === null || session === null
       ? { status: "invalid" }
       : valid(
-          cascadeUsage("language_model", work.modelUsage.model, {
-            input_text: work.modelUsage.inputTokens,
-            output_text: work.modelUsage.outputTokens,
-          }),
+          cascadeUsage(
+            "language_model",
+            session.settings.languageModel.provider,
+            work.modelUsage.model,
+            { input_text: work.modelUsage.inputTokens, output_text: work.modelUsage.outputTokens },
+          ),
         );
 
   const speechReading = (work: OutputWork): UsageReading =>
-    valid(
-      cascadeUsage("text_to_speech", session?.settings.speechOutput.model ?? "unknown", {
-        input_text: work.characters,
-        output_audio: work.audioMs,
-      }),
-    );
+    session === null
+      ? { status: "invalid" }
+      : valid(
+          cascadeUsage(
+            "text_to_speech",
+            session.settings.speechOutput.provider,
+            session.settings.speechOutput.model,
+            { input_text: work.characters, output_audio: work.audioMs },
+          ),
+        );
 
   const openSpeech = (work: OutputWork) => {
     if (session === null) return;
-    const { sonioxKey, settings, language } = session;
+    const { keys, settings, language } = session;
 
     port.fork(
       Effect.map(
         connection.openSynthesis({
-          apiKey: sonioxKey,
+          apiKey: keys.speechOutput,
           settings: settings.speechOutput,
           language,
           deadlineAt: port.now() + openingMs,
@@ -491,14 +506,18 @@ export function cascadeDriver(
 
   const respond = (outputId: string, request: ReplyRequest) => {
     if (closed || session === null) return;
-    const { cerebrasKey, settings } = session;
+    const { keys, settings } = session;
     const work = newWork(outputId, true);
     outputs.set(outputId, work);
     media.openOutput(outputId);
     openSpeech(work);
     work.stopReply = port.fork(
       Stream.runForEach(
-        connection.respond({ apiKey: cerebrasKey, settings: settings.languageModel, request }),
+        connection.respond({
+          apiKey: keys.languageModel,
+          settings: settings.languageModel,
+          request,
+        }),
         (event) => Effect.sync(() => onModel(work, event)),
       ).pipe(
         Effect.match({

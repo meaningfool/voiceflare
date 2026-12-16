@@ -6,8 +6,11 @@ import { extname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { Schema } from "effect";
 import {
+  cascadeProvidersName,
   isKnownGap,
   scenarios,
+  selectCascadeProviders,
+  type CascadeProviders,
   type ExecutionId,
   type Scenario,
   type ScenarioId,
@@ -45,15 +48,19 @@ const header = ["| Scenario | Result | Finding |", "| --- | --- | --- |"];
 
 /**
  * The report: for each execution the run selected, in the suite's order, one row per scenario
- * with its result and finding, and the known gaps apart, outside the count. A scenario without a
- * result did not run, for the reason `notRun` gives, if any.
+ * with its result and finding, and the known gaps apart, outside the count; Cascade's names the
+ * providers it ran on, its defaults unless the run chose others. A scenario without a result did
+ * not run, for the reason `notRun` gives, if any.
  */
 export function formatReport(
   results: ReadonlyMap<string, ScenarioResult>,
   selected: readonly ExecutionId[],
   notRun: (execution: ExecutionId, id: ScenarioId) => string,
+  cascade: CascadeProviders = selectCascadeProviders({}),
 ): string {
-  return selected.map((execution) => formatExecution(results, execution, notRun)).join("\n");
+  return selected
+    .map((execution) => formatExecution(results, execution, notRun, cascade))
+    .join("\n");
 }
 
 /** The report's part for one execution. */
@@ -61,6 +68,7 @@ function formatExecution(
   results: ReadonlyMap<string, ScenarioResult>,
   execution: ExecutionId,
   notRun: (execution: ExecutionId, id: ScenarioId) => string,
+  cascade: CascadeProviders,
 ): string {
   const resultOf = (scenario: Scenario) => results.get(resultKey(execution, scenario.id));
 
@@ -80,7 +88,7 @@ function formatExecution(
   const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
   return [
-    `### Live voice suite on \`${execution}\`: ${passed.length} of ${checked.length} scenarios passed`,
+    `### Live voice suite on \`${execution}\`${execution === "cascade" ? ` (${cascadeProvidersName(cascade)})` : ""}: ${passed.length} of ${checked.length} scenarios passed`,
     "",
     ...header,
     ...checked.map(row),
@@ -99,7 +107,7 @@ function formatExecution(
 
 /**
  * Key-shaped text: OpenAI's API keys and ephemeral client secrets, Google's API keys, Soniox's API
- * keys and Cerebras's.
+ * keys, Cerebras's and Gradium's.
  */
 const keyShapes = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
@@ -107,6 +115,7 @@ const keyShapes = [
   /\bAIza[A-Za-z0-9_-]{20,}/g,
   /\bsnx_[A-Za-z0-9._-]{16,}/g,
   /\bcsk-[A-Za-z0-9]{16,}/g,
+  /\bgd_[A-Za-z0-9._-]{16,}/g,
 ];
 
 /** `text` with every secret in `secrets`, and anything shaped like a key, replaced. */

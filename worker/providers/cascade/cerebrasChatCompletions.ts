@@ -28,12 +28,13 @@ import { Data, Duration, Effect, Option, Predicate, Schema, type Scope, Stream }
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { cerebrasRequestBody, readCompletionData, type CompletionData } from "./cerebrasWire.ts";
 import {
-  cerebrasRequestBody,
-  readCompletionData,
-  type CompletionData,
+  LanguageModelFailed,
+  sseData,
+  type LanguageModelEvent,
   type LanguageModelRequest,
-} from "./cerebrasWire.ts";
+} from "./languageModel.ts";
 import type { CerebrasSettings } from "./settings.ts";
 
 const cerebrasChatCompletionsUrl = "https://api.cerebras.ai/v1/chat/completions";
@@ -46,43 +47,9 @@ const cerebrasQueueRetryWaits = Object.freeze([
   Duration.seconds(4),
 ]);
 
-/** One event of a streamed reply, in the order Cerebras produced it. */
-export type LanguageModelEvent =
-  | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "tool_call"; callId: string; name: string }>
-  /** Cerebras's account of the reply, at its end: the model that answered and its tokens. */
-  | Readonly<{ kind: "usage"; model: string; inputTokens: number; outputTokens: number }>
-  /** An attempt Cerebras refused for capacity, asked again after `waitMs`. */
-  | Readonly<{ kind: "retry"; refusal: string; attempt: number; waitMs: number }>;
-
-/** The reply failed; its code names Cerebras's failure. */
-export class LanguageModelFailed extends Data.TaggedError("LanguageModelFailed")<{
-  code: string;
-}> {}
-
 const decodeErrorBody = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.NonEmptyString })),
 );
-
-/**
- * Groups the lines of a server-sent event stream into each event's data. A blank line ends an
- * event; only `data:` fields carry payload, joined by newlines.
- */
-function sseData<E, R>(lines: Stream.Stream<string, E, R>): Stream.Stream<string, E, R> {
-  return lines.pipe(
-    Stream.mapAccum(
-      (): readonly string[] => [],
-      (data, line): readonly [readonly string[], readonly string[]] => {
-        if (line === "") return [[], data.length === 0 ? [] : [data.join("\n")]];
-
-        if (!line.startsWith("data:")) return [data, []];
-        const value = line.slice(5);
-
-        return [[...data, value.startsWith(" ") ? value.slice(1) : value], []];
-      },
-    ),
-  );
-}
 
 /** A response's streamed events, as Cascade's model events. */
 function completionEvents(

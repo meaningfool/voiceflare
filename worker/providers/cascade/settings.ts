@@ -6,15 +6,28 @@
  * provider's settings as their flat strict JSON Schema, with the settings it recommends to start
  * from and the languages it supports, and the Start's whole settings composed from them.
  *
- * - `speechInput`, Soniox real-time speech-to-text: its model and its turn detection
- *   (https://soniox.com/docs/stt/rt/endpoint-detection): `endpointSensitivity`, -1 to 1, how
- *   readily a pause ends the turn, lower waiting longer; `maxEndpointDelayMs`, 500 to 3000, the
- *   longest Soniox waits after speech before it ends the turn; `endpointLatencyAdjustmentLevel`,
- *   0 to 3, higher ending turns sooner.
- * - `languageModel`, Cerebras Chat Completions: its model, `qwen-3.8-27b`, and the reasoning
- *   efforts it takes, which also set how many tokens a reply may take
- *   (`cerebrasChatCompletions.ts`).
- * - `speechOutput`, Soniox real-time text-to-speech: its model, `tts-rt-v2`, and its voice.
+ * - `speechInput`, on one of two providers:
+ *   - Soniox real-time speech-to-text: its model and its turn detection
+ *     (https://soniox.com/docs/stt/rt/endpoint-detection): `endpointSensitivity`, -1 to 1, how
+ *     readily a pause ends the turn, lower waiting longer; `maxEndpointDelayMs`, 500 to 3000, the
+ *     longest Soniox waits after speech before it ends the turn; `endpointLatencyAdjustmentLevel`,
+ *     0 to 3, higher ending turns sooner.
+ *   - Gradium speech-to-text: its model, `default`, how many 80 ms frames it waits before it
+ *     commits text (`delayInFrames`), and the turn rule Cascade applies to the probabilities
+ *     Gradium reports that the participant stopped (`gradiumSpeechInput.ts`): `turnHorizon`, the
+ *     horizon in seconds whose probability the rule reads, `turnThreshold`, 0 to 1, the
+ *     probability a step must exceed, and `turnSteps`, 1 to 10, how many steps in a row must.
+ * - `languageModel`, on one of two providers:
+ *   - Cerebras Chat Completions: its model, `qwen-3.8-27b`, and the reasoning efforts it takes,
+ *     which also set how many tokens a reply may take (`cerebrasWire.ts`).
+ *   - OpenAI Responses: its model, `gpt-5.4-mini-2026-03-17`, and the reasoning efforts it takes,
+ *     with no output cap (`openaiResponsesWire.ts`).
+ * - `speechOutput`, on one of two providers:
+ *   - Soniox real-time text-to-speech: its model, `tts-rt-v2`, and its voice; every voice speaks
+ *     each language.
+ *   - Gradium text-to-speech: its model, `default`, and its voice, each of which speaks one
+ *     language: Everly English, Manon French. A Start naming a voice in another language is
+ *     refused (`unsupported_voice:<voice>:<language>`).
  *
  * The audio formats are the media profile's, and Soniox's endpoint detection is always on. The
  * language is the Run's, the Start's own `language`: both speech parts take it.
@@ -41,6 +54,47 @@ const cerebrasReasoningEfforts = Object.freeze(["none", "low", "medium", "high"]
 
 export type CerebrasReasoningEffort = (typeof cerebrasReasoningEfforts)[number];
 
+/** Gradium's speech-to-text and text-to-speech model: `default`, the only one it names. */
+const gradiumModel = "default";
+
+/**
+ * How many 80 ms frames Gradium's speech-to-text may wait before it commits text, as its
+ * documentation lists them: a longer delay gives it more context for each word.
+ */
+const gradiumDelaysInFrames = Object.freeze([7, 8, 10, 12, 14, 16, 20, 24, 36, 48] as const);
+
+/** The horizons, in seconds, at which Gradium reports the probability that the speaker stopped. */
+const gradiumTurnHorizons = Object.freeze([0.5, 1, 2, 3] as const);
+
+/** The one OpenAI Responses model Cascade runs on. */
+const openaiModel = "gpt-5.4-mini-2026-03-17";
+
+/** The reasoning efforts `gpt-5.4-mini` takes, `none` included. */
+const openaiReasoningEfforts = Object.freeze([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+] as const);
+
+/**
+ * Gradium's text-to-speech voices Cascade offers, by the language each speaks: Everly English and
+ * Manon French, each its language's voice in Gradium's catalog.
+ */
+const gradiumVoicesByLanguage = Object.freeze({
+  en: Object.freeze(["Everly"] as const),
+  fr: Object.freeze(["Manon"] as const),
+});
+
+const gradiumSpeechOutputVoices = Object.freeze([
+  ...gradiumVoicesByLanguage.en,
+  ...gradiumVoicesByLanguage.fr,
+] as const);
+
+export type GradiumVoice = (typeof gradiumSpeechOutputVoices)[number];
+
 export const sonioxSpeechInputSettingsSchema = Schema.Struct({
   provider: Schema.Literal("soniox"),
   model: Schema.Literals(sonioxSpeechInputModels),
@@ -51,6 +105,17 @@ export const sonioxSpeechInputSettingsSchema = Schema.Struct({
 
 export type SonioxSpeechInputSettings = typeof sonioxSpeechInputSettingsSchema.Type;
 
+export const gradiumSpeechInputSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("gradium"),
+  model: Schema.Literal(gradiumModel),
+  delayInFrames: Schema.Literals(gradiumDelaysInFrames),
+  turnHorizon: Schema.Literals(gradiumTurnHorizons),
+  turnThreshold: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  turnSteps: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
+});
+
+export type GradiumSpeechInputSettings = typeof gradiumSpeechInputSettingsSchema.Type;
+
 export const cerebrasSettingsSchema = Schema.Struct({
   provider: Schema.Literal("cerebras"),
   model: Schema.Literal(cerebrasModel),
@@ -58,6 +123,14 @@ export const cerebrasSettingsSchema = Schema.Struct({
 });
 
 export type CerebrasSettings = typeof cerebrasSettingsSchema.Type;
+
+export const openaiSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("openai"),
+  model: Schema.Literal(openaiModel),
+  reasoningEffort: Schema.Literals(openaiReasoningEfforts),
+});
+
+export type OpenaiSettings = typeof openaiSettingsSchema.Type;
 
 export const sonioxSpeechOutputSettingsSchema = Schema.Struct({
   provider: Schema.Literal("soniox"),
@@ -67,11 +140,38 @@ export const sonioxSpeechOutputSettingsSchema = Schema.Struct({
 
 export type SonioxSpeechOutputSettings = typeof sonioxSpeechOutputSettingsSchema.Type;
 
-/** The Start's whole settings: one group per part. */
+export const gradiumSpeechOutputSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("gradium"),
+  model: Schema.Literal(gradiumModel),
+  voice: Schema.Literals(gradiumSpeechOutputVoices),
+});
+
+export type GradiumSpeechOutputSettings = typeof gradiumSpeechOutputSettingsSchema.Type;
+
+/** Each part's settings on whichever of its providers the Start names in `provider`. */
+const speechInputSettingsSchema = Schema.Union([
+  sonioxSpeechInputSettingsSchema,
+  gradiumSpeechInputSettingsSchema,
+]);
+
+export type SpeechInputSettings = typeof speechInputSettingsSchema.Type;
+
+const languageModelSettingsSchema = Schema.Union([cerebrasSettingsSchema, openaiSettingsSchema]);
+
+export type LanguageModelSettings = typeof languageModelSettingsSchema.Type;
+
+const speechOutputSettingsSchema = Schema.Union([
+  sonioxSpeechOutputSettingsSchema,
+  gradiumSpeechOutputSettingsSchema,
+]);
+
+export type SpeechOutputSettings = typeof speechOutputSettingsSchema.Type;
+
+/** The Start's whole settings: one group per part, each on one of the part's providers. */
 export const cascadeExecutionSettingsSchema = Schema.Struct({
-  speechInput: sonioxSpeechInputSettingsSchema,
-  languageModel: cerebrasSettingsSchema,
-  speechOutput: sonioxSpeechOutputSettingsSchema,
+  speechInput: speechInputSettingsSchema,
+  languageModel: languageModelSettingsSchema,
+  speechOutput: speechOutputSettingsSchema,
 });
 
 export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type;
@@ -113,6 +213,40 @@ export const sonioxSpeechOutputRecommended: SonioxSpeechOutputSettings = Object.
   voice: "Adrian",
 });
 
+/**
+ * Gradium speech-to-text's recommended settings, a starting point, from Gradium's documentation
+ * (https://docs.gradium.ai/api-reference/endpoint/stt-websocket): its default delay of 10 frames,
+ * and the turn rule it suggests, the 2 s horizon's probability above 0.5, here on 3 steps in a
+ * row (240 ms), so that one step's estimate alone ends no turn. Gradium's model, not Runtime,
+ * estimates whether the participant stopped; a caller tunes the rule to its participants.
+ */
+export const gradiumSpeechInputRecommended: GradiumSpeechInputSettings = Object.freeze({
+  provider: "gradium",
+  model: "default",
+  delayInFrames: 10,
+  turnHorizon: 2,
+  turnThreshold: 0.5,
+  turnSteps: 3,
+});
+
+/** OpenAI's recommended settings: no reasoning, so that the agent answers at once. */
+export const openaiRecommended: OpenaiSettings = Object.freeze({
+  provider: "openai",
+  model: "gpt-5.4-mini-2026-03-17",
+  reasoningEffort: "none",
+});
+
+/** Gradium text-to-speech's recommended settings: Everly, the English voice. */
+export const gradiumSpeechOutputRecommended: GradiumSpeechOutputSettings = Object.freeze({
+  provider: "gradium",
+  model: "default",
+  voice: "Everly",
+});
+
+/**
+ * The Start's recommended settings: Soniox, Cerebras and Soniox, each part's first provider, at
+ * the settings each recommends.
+ */
 export const cascadeRecommendedSettings: CascadeExecutionSettings = Object.freeze({
   speechInput: sonioxSpeechInputRecommended,
   languageModel: cerebrasRecommended,
@@ -125,6 +259,19 @@ export const cascadeRecommendedSettings: CascadeExecutionSettings = Object.freez
  */
 export const sonioxLanguages: ProviderLanguages = Object.freeze({
   supported: Object.freeze(["en", "fr"]),
+});
+
+/**
+ * The languages Gradium hears and speaks for a Run: English and French, as Gradium names them.
+ * Each of its voices speaks one of them.
+ */
+export const gradiumSpeechInputLanguages: ProviderLanguages = Object.freeze({
+  supported: Object.freeze(["en", "fr"]),
+});
+
+export const gradiumSpeechOutputLanguages: ProviderLanguages = Object.freeze({
+  supported: Object.freeze(["en", "fr"]),
+  voicesByLanguage: gradiumVoicesByLanguage,
 });
 
 /**
@@ -148,7 +295,8 @@ export function decodeCascadeExecutionSettings(
 
 /**
  * The three parts' providers and models, as the Run's summary names them, such as
- * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`.
+ * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2` or
+ * `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`.
  */
 export function cascadeModelSummary(settings: CascadeExecutionSettings): string {
   return [settings.speechInput, settings.languageModel, settings.speechOutput]

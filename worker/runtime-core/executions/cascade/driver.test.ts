@@ -6,17 +6,15 @@
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
-import type { LanguageModelEvent } from "../../../providers/cascade/cerebrasChatCompletions.ts";
+import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
 import { cascadeRecommendedSettings } from "../../../providers/cascade/settings.ts";
 import type { Opening } from "../../../providers/cascade/socket.ts";
 import type {
   RecognitionLink,
   RecognitionListener,
-} from "../../../providers/cascade/sonioxSpeechInput.ts";
-import type {
   SynthesisLink,
   SynthesisListener,
-} from "../../../providers/cascade/sonioxSpeechOutput.ts";
+} from "../../../providers/cascade/speech.ts";
 import { readObjectControl } from "../../../shared/contracts/wsMedia.ts";
 import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import { cascadeDriver } from "./driver.ts";
@@ -191,8 +189,7 @@ function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => S
   );
 
   driver.configure({
-    sonioxKey: "soniox-key",
-    cerebrasKey: "cerebras-key",
+    keys: { speechInput: "soniox-key", languageModel: "cerebras-key", speechOutput: "soniox-key" },
     settings: cascadeRecommendedSettings,
     language: "fr",
   });

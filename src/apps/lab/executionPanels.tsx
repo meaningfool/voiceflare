@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Option, Schema } from "effect";
 
 import { Field, FieldLabel } from "@/apps/lab/components/ui/field";
+import type { ProviderLanguages } from "../../../worker/shared/contracts/languages.ts";
+import type { LabChosenProviders } from "./data/conversationCatalog";
 import type { LabProviderSettings, LabSettingBounds } from "./data/providerSettings";
 import { LabSelectField } from "./LabSelectField";
 import type { LabRealtimeSettings } from "./realtimeClient/labRealtimeSettings";
@@ -63,9 +65,10 @@ export function geminiLiveExecutionPanel(props: GeminiLiveSettingsProps): LabExe
 }
 
 /**
- * The Cascade panel, holding the settings of Cascade's three parts: Soniox's speech-to-text model
- * and turn detection, Cerebras's reasoning effort and Soniox's voice. The shared language and
- * interruption controls stay the page's.
+ * The Cascade panel, holding the settings of Cascade's three parts, each on the provider chosen
+ * for it: the speech-to-text's model and turn detection, Soniox's or Gradium's, the model's
+ * reasoning effort, Cerebras's or OpenAI's, and the voice, Soniox's or Gradium's, among those that
+ * speak the Run's language. The shared language and interruption controls stay the page's.
  */
 export function cascadeExecutionPanel(props: CascadeSettingsProps): LabExecutionPanel {
   return executionPanel(<CascadeSettings {...props} />);
@@ -286,30 +289,44 @@ function GeminiLiveSettings({ values, disabled, onChange }: GeminiLiveSettingsPr
 // Cascade
 
 /** Soniox speech-to-text's settings, as the Start carries them (`worker/providers/cascade/`). */
-const LabCascadeSpeechInput = Schema.Struct({
-  provider: Schema.String,
+const LabSonioxSpeechInput = Schema.Struct({
+  provider: Schema.Literal("soniox"),
   model: Schema.String,
   endpointSensitivity: Schema.Finite,
   maxEndpointDelayMs: Schema.Int,
   endpointLatencyAdjustmentLevel: Schema.Int,
 });
 
-/** Cerebras's settings, as the Start carries them. */
+/** Gradium speech-to-text's settings, as the Start carries them. */
+const LabGradiumSpeechInput = Schema.Struct({
+  provider: Schema.Literal("gradium"),
+  model: Schema.String,
+  delayInFrames: Schema.Finite,
+  turnHorizon: Schema.Finite,
+  turnThreshold: Schema.Finite,
+  turnSteps: Schema.Int,
+});
+
+/** A language model's settings, Cerebras's or OpenAI's, as the Start carries them. */
 const LabCascadeLanguageModel = Schema.Struct({
   provider: Schema.String,
   model: Schema.String,
   reasoningEffort: Schema.String,
 });
 
-/** Soniox text-to-speech's settings, as the Start carries them. */
+/** A text-to-speech's settings, Soniox's or Gradium's, as the Start carries them. */
 const LabCascadeSpeechOutput = Schema.Struct({
   provider: Schema.String,
   model: Schema.String,
   voice: Schema.String,
 });
 
-/** Each part's recommended settings, every one the panel shows, and no other. */
-const decodeSpeechInputRecommended = Schema.decodeUnknownOption(LabCascadeSpeechInput, {
+/** Each provider's recommended settings, every one the panel shows, and no other. */
+const decodeSonioxSpeechInput = Schema.decodeUnknownOption(LabSonioxSpeechInput, {
+  onExcessProperty: "error",
+});
+
+const decodeGradiumSpeechInput = Schema.decodeUnknownOption(LabGradiumSpeechInput, {
   onExcessProperty: "error",
 });
 
@@ -321,99 +338,323 @@ const decodeSpeechOutputRecommended = Schema.decodeUnknownOption(LabCascadeSpeec
   onExcessProperty: "error",
 });
 
-/** Cascade's settings, one group per part, as the Start carries them. */
-type LabCascadeSettings = Readonly<{
-  speechInput: typeof LabCascadeSpeechInput.Type;
-  languageModel: typeof LabCascadeLanguageModel.Type;
-  speechOutput: typeof LabCascadeSpeechOutput.Type;
-}>;
-
-/** What the parts' catalog entries offer each of their settings. */
-type CascadeOptions = Readonly<{
-  speechInputModels: readonly string[];
-  endpointSensitivity: LabSettingBounds;
-  maxEndpointDelayMs: LabSettingBounds;
-  endpointLatencyAdjustmentLevel: LabSettingBounds;
-  reasoningEfforts: readonly string[];
-  voices: readonly string[];
-  /** The voice Soniox's entry recommends, which the voice picker offers first. */
-  recommendedVoice: string;
-}>;
-
-/** The Cascade panel's values. */
-export type CascadeRunSettings = Readonly<{
-  options: CascadeOptions;
-  settings: LabCascadeSettings;
+/** Soniox's speech-to-text panel: its model and its turn detection. */
+type SonioxSpeechInputValues = Readonly<{
+  provider: "soniox";
+  options: Readonly<{
+    models: readonly string[];
+    endpointSensitivity: LabSettingBounds;
+    maxEndpointDelayMs: LabSettingBounds;
+    endpointLatencyAdjustmentLevel: LabSettingBounds;
+  }>;
+  settings: typeof LabSonioxSpeechInput.Type;
   /** The endpoint sensitivity as typed, which may not yet be a valid sensitivity. */
   endpointSensitivityInput: string;
   /** The longest endpoint delay as typed, which may not yet be a valid delay. */
   maxEndpointDelayInput: string;
 }>;
 
-/** Cascade's parts' providers in Runtime's catalog, as Lab's panels read them. */
-export type CascadePartSettings = Readonly<{
-  speechInput: LabProviderSettings;
-  languageModel: LabProviderSettings;
-  speechOutput: LabProviderSettings;
+/** Gradium's speech-to-text panel: its model, its delay and Cascade's turn rule over it. */
+type GradiumSpeechInputValues = Readonly<{
+  provider: "gradium";
+  options: Readonly<{
+    models: readonly string[];
+    delaysInFrames: readonly number[];
+    turnHorizons: readonly number[];
+    turnThreshold: LabSettingBounds;
+    turnSteps: LabSettingBounds;
+  }>;
+  settings: typeof LabGradiumSpeechInput.Type;
+  /** The turn threshold as typed, which may not yet be a valid threshold. */
+  turnThresholdInput: string;
 }>;
 
+type SpeechInputValues = SonioxSpeechInputValues | GradiumSpeechInputValues;
+
+/** A language model's panel: its model and its reasoning efforts. */
+type LanguageModelValues = Readonly<{
+  provider: string;
+  options: Readonly<{ models: readonly string[]; reasoningEfforts: readonly string[] }>;
+  settings: typeof LabCascadeLanguageModel.Type;
+}>;
+
+/** A text-to-speech's panel: its model and its voices, by language when its voices depend on it. */
+type SpeechOutputValues = Readonly<{
+  provider: string;
+  options: Readonly<{
+    models: readonly string[];
+    voices: readonly string[];
+    /** The voice the provider recommends, which the voice picker offers first. */
+    recommendedVoice: string;
+    /** The voices the provider offers in each language, when its voices depend on it. */
+    voicesByLanguage: Readonly<Record<string, readonly string[]>> | null;
+  }>;
+  settings: typeof LabCascadeSpeechOutput.Type;
+}>;
+
+/** One of Cascade's parts: the provider chosen, and each provider's panel, in the catalog's order. */
+type CascadePartValues<Values extends Readonly<{ provider: string }>> = Readonly<{
+  chosen: string;
+  providers: readonly Values[];
+}>;
+
+/** The Cascade panel's values: each part's providers' panels and the provider chosen for it. */
+export type CascadeRunSettings = Readonly<{
+  speechInput: CascadePartValues<SpeechInputValues>;
+  languageModel: CascadePartValues<LanguageModelValues>;
+  speechOutput: CascadePartValues<SpeechOutputValues>;
+}>;
+
+/** One provider of a part in Runtime's catalog, as Lab's panels read it. */
+type CascadeProviderEntry = Readonly<{
+  provider: string;
+  /** Whether Runtime holds its key. */
+  held: boolean;
+  settings: LabProviderSettings;
+  languages?: ProviderLanguages;
+}>;
+
+/** Cascade's parts' providers in Runtime's catalog, in its order. */
+export type CascadePartSettings = Readonly<{
+  speechInput: readonly CascadeProviderEntry[];
+  languageModel: readonly CascadeProviderEntry[];
+  speechOutput: readonly CascadeProviderEntry[];
+}>;
+
+/** A speech-to-text's panel from its catalog entry, for a provider the panel knows; else null. */
+function speechInputValues({ provider, settings }: CascadeProviderEntry): SpeechInputValues | null {
+  if (provider === "soniox") {
+    const endpointSensitivity = settings.bounds("endpointSensitivity");
+    const maxEndpointDelayMs = settings.bounds("maxEndpointDelayMs");
+    const endpointLatencyAdjustmentLevel = settings.bounds("endpointLatencyAdjustmentLevel");
+    const recommended = Option.getOrNull(decodeSonioxSpeechInput(settings.recommended));
+
+    return recommended === null ||
+      endpointSensitivity === null ||
+      maxEndpointDelayMs === null ||
+      endpointLatencyAdjustmentLevel === null
+      ? null
+      : {
+          provider,
+          options: {
+            models: settings.choices("model"),
+            endpointSensitivity,
+            maxEndpointDelayMs,
+            endpointLatencyAdjustmentLevel,
+          },
+          settings: recommended,
+          endpointSensitivityInput: String(recommended.endpointSensitivity),
+          maxEndpointDelayInput: String(recommended.maxEndpointDelayMs),
+        };
+  }
+
+  if (provider === "gradium") {
+    const turnThreshold = settings.bounds("turnThreshold");
+    const turnSteps = settings.bounds("turnSteps");
+    const recommended = Option.getOrNull(decodeGradiumSpeechInput(settings.recommended));
+
+    return recommended === null || turnThreshold === null || turnSteps === null
+      ? null
+      : {
+          provider,
+          options: {
+            models: settings.choices("model"),
+            delaysInFrames: settings.numberChoices("delayInFrames"),
+            turnHorizons: settings.numberChoices("turnHorizon"),
+            turnThreshold,
+            turnSteps,
+          },
+          settings: recommended,
+          turnThresholdInput: String(recommended.turnThreshold),
+        };
+  }
+
+  return null;
+}
+
+function languageModelValues({
+  provider,
+  settings,
+}: CascadeProviderEntry): LanguageModelValues | null {
+  return Option.match(decodeLanguageModelRecommended(settings.recommended), {
+    onNone: () => null,
+    onSome: (recommended) => ({
+      provider,
+      options: {
+        models: settings.choices("model"),
+        reasoningEfforts: settings.choices("reasoningEffort"),
+      },
+      settings: recommended,
+    }),
+  });
+}
+
+function speechOutputValues({
+  provider,
+  settings,
+  languages,
+}: CascadeProviderEntry): SpeechOutputValues | null {
+  return Option.match(decodeSpeechOutputRecommended(settings.recommended), {
+    onNone: () => null,
+    onSome: (recommended) => ({
+      provider,
+      options: {
+        models: settings.choices("model"),
+        voices: settings.choices("voice"),
+        recommendedVoice: recommended.voice,
+        voicesByLanguage: languages?.voicesByLanguage ?? null,
+      },
+      settings: recommended,
+    }),
+  });
+}
+
 /**
- * The Cascade panel's values from its parts' catalog entries, starting from the settings each
- * recommends; null when an entry does not describe the settings the panel shows.
+ * A part's panels, each provider the panel can read at the settings it recommends, the first
+ * whose key Runtime holds chosen, else the first; null when it can read none.
+ */
+function partValues<Values extends Readonly<{ provider: string }>>(
+  entries: readonly CascadeProviderEntry[],
+  read: (entry: CascadeProviderEntry) => Values | null,
+): CascadePartValues<Values> | null {
+  const readable = entries.flatMap((entry) => {
+    const values = read(entry);
+
+    return values === null ? [] : [{ values, held: entry.held }];
+  });
+  const first = readable.find(({ held }) => held) ?? readable[0];
+
+  return first === undefined
+    ? null
+    : { chosen: first.values.provider, providers: readable.map(({ values }) => values) };
+}
+
+/**
+ * The Cascade panel's values from its parts' catalog entries, each part on its first provider
+ * whose key Runtime holds, or its first, and each provider at the settings it recommends; null
+ * when Lab can read no provider of a part.
  */
 export function createCascadeRunSettings(parts: CascadePartSettings): CascadeRunSettings | null {
-  const endpointSensitivity = parts.speechInput.bounds("endpointSensitivity");
-  const maxEndpointDelayMs = parts.speechInput.bounds("maxEndpointDelayMs");
-  const endpointLatencyAdjustmentLevel = parts.speechInput.bounds("endpointLatencyAdjustmentLevel");
-  const speechInput = Option.getOrNull(decodeSpeechInputRecommended(parts.speechInput.recommended));
-  const languageModel = Option.getOrNull(
-    decodeLanguageModelRecommended(parts.languageModel.recommended),
-  );
-  const speechOutput = Option.getOrNull(
-    decodeSpeechOutputRecommended(parts.speechOutput.recommended),
-  );
+  const speechInput = partValues(parts.speechInput, speechInputValues);
+  const languageModel = partValues(parts.languageModel, languageModelValues);
+  const speechOutput = partValues(parts.speechOutput, speechOutputValues);
 
-  if (
-    speechInput === null ||
-    languageModel === null ||
-    speechOutput === null ||
-    endpointSensitivity === null ||
-    maxEndpointDelayMs === null ||
-    endpointLatencyAdjustmentLevel === null
-  )
-    return null;
+  return speechInput === null || languageModel === null || speechOutput === null
+    ? null
+    : { speechInput, languageModel, speechOutput };
+}
 
+/** The chosen provider's panel of a part. */
+function chosenOf<Values extends Readonly<{ provider: string }>>(
+  part: CascadePartValues<Values>,
+): Values {
+  const chosen = part.providers.find(({ provider }) => provider === part.chosen);
+
+  if (chosen === undefined) throw new Error(`no panel for ${part.chosen}`);
+
+  return chosen;
+}
+
+/** The part with its chosen provider's panel changed. */
+function withChosen<Values extends Readonly<{ provider: string }>>(
+  part: CascadePartValues<Values>,
+  change: (values: Values) => Values,
+): CascadePartValues<Values> {
   return {
-    options: {
-      speechInputModels: parts.speechInput.choices("model"),
-      endpointSensitivity,
-      maxEndpointDelayMs,
-      endpointLatencyAdjustmentLevel,
-      reasoningEfforts: parts.languageModel.choices("reasoningEffort"),
-      voices: parts.speechOutput.choices("voice"),
-      recommendedVoice: speechOutput.voice,
-    },
-    settings: { speechInput, languageModel, speechOutput },
-    endpointSensitivityInput: String(speechInput.endpointSensitivity),
-    maxEndpointDelayInput: String(speechInput.maxEndpointDelayMs),
+    ...part,
+    providers: part.providers.map((values) =>
+      values.provider === part.chosen ? change(values) : values,
+    ),
   };
 }
+
+/** The provider chosen for each of Cascade's parts, by part. */
+export function cascadeChosenProviders(values: CascadeRunSettings): LabChosenProviders {
+  return {
+    speechInput: values.speechInput.chosen,
+    languageModel: values.languageModel.chosen,
+    speechOutput: values.speechOutput.chosen,
+  };
+}
+
+/** The Start's settings: one group per part, its chosen provider's. */
+export function cascadeExecutionSettings(values: CascadeRunSettings) {
+  return {
+    speechInput: { ...chosenOf(values.speechInput).settings },
+    languageModel: { ...chosenOf(values.languageModel).settings },
+    speechOutput: { ...chosenOf(values.speechOutput).settings },
+  };
+}
+
+/** The voices a text-to-speech offers in the language: those it lists for it, or all. */
+function voicesIn(values: SpeechOutputValues, language: string): readonly string[] {
+  const byLanguage = values.options.voicesByLanguage;
+  const tag =
+    byLanguage === null
+      ? undefined
+      : Object.keys(byLanguage).find(
+          (candidate) => candidate.toLowerCase() === language.toLowerCase(),
+        );
+
+  return tag === undefined ? values.options.voices : (byLanguage?.[tag] ?? []);
+}
+
+/**
+ * The panel's values for the language: each text-to-speech whose voice does not speak it switches
+ * to one that does, its recommended voice when it does, else its first.
+ */
+export function applyCascadeLanguage(
+  current: CascadeRunSettings,
+  language: string,
+): CascadeRunSettings {
+  return {
+    ...current,
+    speechOutput: {
+      ...current.speechOutput,
+      providers: current.speechOutput.providers.map((values) => {
+        const voices = voicesIn(values, language);
+
+        if (voices.includes(values.settings.voice)) return values;
+        const voice = voices.includes(values.options.recommendedVoice)
+          ? values.options.recommendedVoice
+          : voices[0];
+
+        return voice === undefined
+          ? values
+          : { ...values, settings: { ...values.settings, voice } };
+      }),
+    },
+  };
+}
+
+/** A setting of Soniox's turn detection. */
+type SonioxTurnSetting =
+  | "endpointSensitivity"
+  | "maxEndpointDelayMs"
+  | "endpointLatencyAdjustmentLevel";
+
+/** A setting of Gradium's delay or Cascade's turn rule on Gradium. */
+type GradiumTurnSetting = "delayInFrames" | "turnHorizon" | "turnThreshold" | "turnSteps";
+
+/** A setting of the chosen speech-to-text. */
+type SpeechInputSetting = "speechInputModel" | SonioxTurnSetting | GradiumTurnSetting;
 
 /** One edit of a Cascade panel control, which `applyCascadeSettingsChange` applies. */
 export type CascadeSettingsChange = Readonly<{
   setting:
-    | "speechInputModel"
-    | "endpointSensitivity"
-    | "maxEndpointDelayMs"
-    | "endpointLatencyAdjustmentLevel"
+    | "speechInputProvider"
+    | "languageModelProvider"
+    | "speechOutputProvider"
+    | SpeechInputSetting
     | "reasoningEffort"
     | "voice";
   value: string;
 }>;
 
-/** The panel's steps for the endpoint sensitivity and the longest endpoint delay: its own. */
+/** The panel's steps for its typed numbers: its own. */
 const endpointSensitivityStep = 0.1;
 const maxEndpointDelayStepMs = 100;
+const turnThresholdStep = 0.05;
 
 /** Whether a number typed as text lies within the bounds. */
 function isNumberWithin(value: string, bounds: LabSettingBounds): boolean {
@@ -436,74 +677,200 @@ function wholeNumbersWithin(bounds: LabSettingBounds): readonly string[] {
   );
 }
 
-/** The panel's values after one edit; a value outside a control's options changes nothing. */
-export function applyCascadeSettingsChange(
-  current: CascadeRunSettings,
-  change: CascadeSettingsChange,
-): CascadeRunSettings {
-  const { options, settings } = current;
-  const speechInput = (next: Partial<LabCascadeSettings["speechInput"]>): CascadeRunSettings => ({
-    ...current,
-    settings: { ...settings, speechInput: { ...settings.speechInput, ...next } },
-  });
+/** The part with another of its providers chosen; a provider it does not have changes nothing. */
+function choosing<Values extends Readonly<{ provider: string }>>(
+  part: CascadePartValues<Values>,
+  provider: string,
+): CascadePartValues<Values> {
+  return part.providers.some((values) => values.provider === provider)
+    ? { ...part, chosen: provider }
+    : part;
+}
 
-  const chosen = (values: readonly string[], set: (value: string) => CascadeRunSettings) => {
-    const value = choose(values, change.value);
+/** The chosen speech-to-text's panel after one edit of its own controls. */
+function changeSpeechInput(
+  values: SpeechInputValues,
+  setting: SpeechInputSetting,
+  value: string,
+): SpeechInputValues {
+  const chosen = (options: readonly string[], set: (choice: string) => SpeechInputValues) => {
+    const choice = choose(options, value);
 
-    return value === undefined ? current : set(value);
+    return choice === undefined ? values : set(choice);
   };
 
-  switch (change.setting) {
-    case "speechInputModel":
-      return chosen(options.speechInputModels, (model) => speechInput({ model }));
+  if (setting === "speechInputModel")
+    return chosen(values.options.models, (model) =>
+      values.provider === "soniox"
+        ? { ...values, settings: { ...values.settings, model } }
+        : { ...values, settings: { ...values.settings, model } },
+    );
+
+  return values.provider === "soniox"
+    ? changeSoniox(values, setting, value)
+    : changeGradium(values, setting, value);
+}
+
+/** Soniox's panel after one edit of its turn detection; Gradium's settings change nothing. */
+function changeSoniox(
+  values: SonioxSpeechInputValues,
+  setting: SonioxTurnSetting | GradiumTurnSetting,
+  value: string,
+): SonioxSpeechInputValues {
+  const { options } = values;
+  const set = (next: Partial<SonioxSpeechInputValues["settings"]>): SonioxSpeechInputValues => ({
+    ...values,
+    settings: { ...values.settings, ...next },
+  });
+
+  switch (setting) {
     case "endpointSensitivity":
-      return isNumberWithin(change.value, options.endpointSensitivity)
-        ? {
-            ...speechInput({ endpointSensitivity: Number(change.value) }),
-            endpointSensitivityInput: change.value,
-          }
-        : { ...current, endpointSensitivityInput: change.value };
+      return isNumberWithin(value, options.endpointSensitivity)
+        ? { ...set({ endpointSensitivity: Number(value) }), endpointSensitivityInput: value }
+        : { ...values, endpointSensitivityInput: value };
     case "maxEndpointDelayMs":
-      return isWholeNumberWithin(change.value, options.maxEndpointDelayMs)
-        ? {
-            ...speechInput({ maxEndpointDelayMs: Number(change.value) }),
-            maxEndpointDelayInput: change.value,
-          }
-        : { ...current, maxEndpointDelayInput: change.value };
-    case "endpointLatencyAdjustmentLevel":
-      return chosen(wholeNumbersWithin(options.endpointLatencyAdjustmentLevel), (level) =>
-        speechInput({ endpointLatencyAdjustmentLevel: Number(level) }),
-      );
-    case "reasoningEffort":
-      return chosen(options.reasoningEfforts, (reasoningEffort) => ({
-        ...current,
-        settings: { ...settings, languageModel: { ...settings.languageModel, reasoningEffort } },
-      }));
-    case "voice":
-      return chosen(options.voices, (voice) => ({
-        ...current,
-        settings: { ...settings, speechOutput: { ...settings.speechOutput, voice } },
-      }));
+      return isWholeNumberWithin(value, options.maxEndpointDelayMs)
+        ? { ...set({ maxEndpointDelayMs: Number(value) }), maxEndpointDelayInput: value }
+        : { ...values, maxEndpointDelayInput: value };
+    case "endpointLatencyAdjustmentLevel": {
+      const level = choose(wholeNumbersWithin(options.endpointLatencyAdjustmentLevel), value);
+
+      return level === undefined ? values : set({ endpointLatencyAdjustmentLevel: Number(level) });
+    }
+
+    case "delayInFrames":
+    case "turnHorizon":
+    case "turnThreshold":
+    case "turnSteps":
+      return values;
   }
 }
 
-/** Whether the Cascade panel lets a run start: its typed numbers must be valid as typed. */
-export function cascadeSettingsReady({
-  options,
-  endpointSensitivityInput,
-  maxEndpointDelayInput,
-}: CascadeRunSettings): boolean {
-  return (
-    isNumberWithin(endpointSensitivityInput, options.endpointSensitivity) &&
-    isWholeNumberWithin(maxEndpointDelayInput, options.maxEndpointDelayMs)
-  );
+/** Gradium's panel after one edit of its delay or turn rule; Soniox's settings change nothing. */
+function changeGradium(
+  values: GradiumSpeechInputValues,
+  setting: SonioxTurnSetting | GradiumTurnSetting,
+  value: string,
+): GradiumSpeechInputValues {
+  const { options } = values;
+  const set = (next: Partial<GradiumSpeechInputValues["settings"]>): GradiumSpeechInputValues => ({
+    ...values,
+    settings: { ...values.settings, ...next },
+  });
+  const chosenNumber = (
+    choices: readonly string[],
+    apply: (choice: number) => GradiumSpeechInputValues,
+  ) => {
+    const choice = choose(choices, value);
+
+    return choice === undefined ? values : apply(Number(choice));
+  };
+
+  switch (setting) {
+    case "delayInFrames":
+      return chosenNumber(options.delaysInFrames.map(String), (delayInFrames) =>
+        set({ delayInFrames }),
+      );
+    case "turnHorizon":
+      return chosenNumber(options.turnHorizons.map(String), (turnHorizon) => set({ turnHorizon }));
+    case "turnThreshold":
+      return isNumberWithin(value, options.turnThreshold)
+        ? { ...set({ turnThreshold: Number(value) }), turnThresholdInput: value }
+        : { ...values, turnThresholdInput: value };
+    case "turnSteps":
+      return chosenNumber(wholeNumbersWithin(options.turnSteps), (turnSteps) => set({ turnSteps }));
+    case "endpointSensitivity":
+    case "maxEndpointDelayMs":
+    case "endpointLatencyAdjustmentLevel":
+      return values;
+  }
 }
 
 /**
- * The voice picker's groups: the recommended voice first, then every other voice by its initial,
- * in alphabetical order.
+ * The panel's values after one edit, in the Run's language, whose voices the voice picker offers;
+ * a value outside a control's options changes nothing. A provider chosen keeps the settings it was
+ * left at, and its voice switches to one that speaks the language.
  */
-function voiceGroups({ voices, recommendedVoice }: CascadeOptions) {
+export function applyCascadeSettingsChange(
+  current: CascadeRunSettings,
+  change: CascadeSettingsChange,
+  language: string,
+): CascadeRunSettings {
+  switch (change.setting) {
+    case "speechInputProvider":
+      return { ...current, speechInput: choosing(current.speechInput, change.value) };
+    case "languageModelProvider":
+      return { ...current, languageModel: choosing(current.languageModel, change.value) };
+    case "speechOutputProvider":
+      return applyCascadeLanguage(
+        { ...current, speechOutput: choosing(current.speechOutput, change.value) },
+        language,
+      );
+    case "reasoningEffort":
+      return {
+        ...current,
+        languageModel: withChosen(current.languageModel, (values) => {
+          const reasoningEffort = choose(values.options.reasoningEfforts, change.value);
+
+          return reasoningEffort === undefined
+            ? values
+            : { ...values, settings: { ...values.settings, reasoningEffort } };
+        }),
+      };
+    case "voice":
+      return {
+        ...current,
+        speechOutput: withChosen(current.speechOutput, (values) => {
+          const voice = choose(voicesIn(values, language), change.value);
+
+          return voice === undefined
+            ? values
+            : { ...values, settings: { ...values.settings, voice } };
+        }),
+      };
+    case "speechInputModel":
+    case "endpointSensitivity":
+    case "maxEndpointDelayMs":
+    case "endpointLatencyAdjustmentLevel":
+    case "delayInFrames":
+    case "turnHorizon":
+    case "turnThreshold":
+    case "turnSteps": {
+      const { setting, value } = change;
+
+      return {
+        ...current,
+        speechInput: withChosen(current.speechInput, (values) =>
+          changeSpeechInput(values, setting, value),
+        ),
+      };
+    }
+  }
+}
+
+/** Whether the Cascade panel lets a run start: the chosen speech-to-text's typed numbers are valid. */
+export function cascadeSettingsReady(values: CascadeRunSettings): boolean {
+  const speechInput = chosenOf(values.speechInput);
+
+  return speechInput.provider === "soniox"
+    ? isNumberWithin(
+        speechInput.endpointSensitivityInput,
+        speechInput.options.endpointSensitivity,
+      ) &&
+        isWholeNumberWithin(
+          speechInput.maxEndpointDelayInput,
+          speechInput.options.maxEndpointDelayMs,
+        )
+    : isNumberWithin(speechInput.turnThresholdInput, speechInput.options.turnThreshold);
+}
+
+/**
+ * The voice picker's groups, of the voices that speak the language: the recommended voice first,
+ * when it does, then every other voice by its initial, in alphabetical order.
+ */
+function voiceGroups(values: SpeechOutputValues, language: string) {
+  const voices = voicesIn(values, language);
+  const { recommendedVoice } = values.options;
   const others = voices
     .filter((voice) => voice !== recommendedVoice)
     .toSorted((a, b) => a.localeCompare(b, "en"));
@@ -520,14 +887,107 @@ function voiceGroups({ voices, recommendedVoice }: CascadeOptions) {
   ];
 }
 
+/** The panel's names of Cascade's providers. */
+const providerLabels: Readonly<Record<string, string>> = {
+  soniox: "Soniox",
+  gradium: "Gradium",
+  cerebras: "Cerebras",
+  openai: "OpenAI",
+};
+
 export type CascadeSettingsProps = Readonly<{
   values: CascadeRunSettings;
+  /** The Run's language, whose voices the voice picker offers. */
+  language: string;
   /** Locks the settings while a run starts, is live or ends: its session keeps those it opened with. */
   disabled: boolean;
   onChange: (change: CascadeSettingsChange) => void;
 }>;
 
-function CascadeSettings({ values, disabled, onChange }: CascadeSettingsProps) {
+function CascadeSettings({ values, language, disabled, onChange }: CascadeSettingsProps) {
+  const speechInput = chosenOf(values.speechInput);
+  const languageModel = chosenOf(values.languageModel);
+  const speechOutput = chosenOf(values.speechOutput);
+  const providerOptions = (part: CascadePartValues<Readonly<{ provider: string }>>) =>
+    selectOptions(
+      part.providers.map(({ provider }) => provider),
+      providerLabels,
+    );
+
+  return (
+    <>
+      <LabSelectField
+        disabled={disabled}
+        label="Speech-to-text provider"
+        name="cascadeSpeechInputProvider"
+        onValueChange={(value) => onChange({ setting: "speechInputProvider", value })}
+        options={providerOptions(values.speechInput)}
+        value={values.speechInput.chosen}
+      />
+      <LabSelectField
+        disabled={disabled}
+        label="Speech-to-text model"
+        name="cascadeSpeechInputModel"
+        onValueChange={(value) => onChange({ setting: "speechInputModel", value })}
+        options={selectOptions(speechInput.options.models)}
+        value={speechInput.settings.model}
+      />
+      {speechInput.provider === "soniox" ? (
+        <SonioxTurnDetection values={speechInput} disabled={disabled} onChange={onChange} />
+      ) : (
+        <GradiumTurnDetection values={speechInput} disabled={disabled} onChange={onChange} />
+      )}
+      <LabSelectField
+        disabled={disabled}
+        label="Language model provider"
+        name="cascadeLanguageModelProvider"
+        onValueChange={(value) => onChange({ setting: "languageModelProvider", value })}
+        options={providerOptions(values.languageModel)}
+        value={values.languageModel.chosen}
+      />
+      <p className="run-setting-note">
+        {languageModel.settings.provider}/{languageModel.settings.model}
+      </p>
+      <LabSelectField
+        disabled={disabled}
+        label="Reasoning effort"
+        name="cascadeReasoningEffort"
+        onValueChange={(value) => onChange({ setting: "reasoningEffort", value })}
+        options={selectOptions(languageModel.options.reasoningEfforts)}
+        value={languageModel.settings.reasoningEffort}
+      />
+      <LabSelectField
+        disabled={disabled}
+        label="Text-to-speech provider"
+        name="cascadeSpeechOutputProvider"
+        onValueChange={(value) => onChange({ setting: "speechOutputProvider", value })}
+        options={providerOptions(values.speechOutput)}
+        value={values.speechOutput.chosen}
+      />
+      <LabSelectField
+        disabled={disabled}
+        label="Voice"
+        name="cascadeVoice"
+        onValueChange={(value) => onChange({ setting: "voice", value })}
+        groups={voiceGroups(speechOutput, language)}
+        value={speechOutput.settings.voice}
+      />
+    </>
+  );
+}
+
+type TurnDetectionProps<Values> = Readonly<{
+  values: Values;
+  disabled: boolean;
+  onChange: (change: CascadeSettingsChange) => void;
+}>;
+
+/** Soniox's turn detection: its endpoint sensitivity, longest delay and latency adjustment. */
+function SonioxTurnDetection({
+  values,
+  disabled,
+  onChange,
+}: TurnDetectionProps<SonioxSpeechInputValues>) {
   const { options, settings, endpointSensitivityInput, maxEndpointDelayInput } = values;
   const sensitivity = options.endpointSensitivity;
   const delay = options.maxEndpointDelayMs;
@@ -536,14 +996,6 @@ function CascadeSettings({ values, disabled, onChange }: CascadeSettingsProps) {
 
   return (
     <>
-      <LabSelectField
-        disabled={disabled}
-        label="Speech-to-text model"
-        name="cascadeSpeechInputModel"
-        onValueChange={(value) => onChange({ setting: "speechInputModel", value })}
-        options={selectOptions(options.speechInputModels)}
-        value={settings.speechInput.model}
-      />
       <Field className="run-setting-field">
         <FieldLabel htmlFor="cascade-endpoint-sensitivity">Endpoint sensitivity</FieldLabel>
         <input
@@ -594,26 +1046,72 @@ function CascadeSettings({ values, disabled, onChange }: CascadeSettingsProps) {
         name="endpointLatencyAdjustmentLevel"
         onValueChange={(value) => onChange({ setting: "endpointLatencyAdjustmentLevel", value })}
         options={selectOptions(wholeNumbersWithin(options.endpointLatencyAdjustmentLevel))}
-        value={String(settings.speechInput.endpointLatencyAdjustmentLevel)}
+        value={String(settings.endpointLatencyAdjustmentLevel)}
       />
-      <p className="run-setting-note">
-        {settings.languageModel.provider}/{settings.languageModel.model}
-      </p>
+    </>
+  );
+}
+
+/**
+ * Gradium's delay, and Cascade's turn rule over the probabilities Gradium reports that the
+ * participant stopped: its horizon, threshold and steps in a row.
+ */
+function GradiumTurnDetection({
+  values,
+  disabled,
+  onChange,
+}: TurnDetectionProps<GradiumSpeechInputValues>) {
+  const { options, settings, turnThresholdInput } = values;
+  const threshold = options.turnThreshold;
+  const thresholdValid = isNumberWithin(turnThresholdInput, threshold);
+
+  return (
+    <>
       <LabSelectField
         disabled={disabled}
-        label="Reasoning effort"
-        name="cascadeReasoningEffort"
-        onValueChange={(value) => onChange({ setting: "reasoningEffort", value })}
-        options={selectOptions(options.reasoningEfforts)}
-        value={settings.languageModel.reasoningEffort}
+        label="Delay (80 ms frames)"
+        name="gradiumDelayInFrames"
+        onValueChange={(value) => onChange({ setting: "delayInFrames", value })}
+        options={selectOptions(options.delaysInFrames.map(String))}
+        value={String(settings.delayInFrames)}
       />
       <LabSelectField
         disabled={disabled}
-        label="Voice"
-        name="cascadeVoice"
-        onValueChange={(value) => onChange({ setting: "voice", value })}
-        groups={voiceGroups(options)}
-        value={settings.speechOutput.voice}
+        label="Turn horizon (s)"
+        name="gradiumTurnHorizon"
+        onValueChange={(value) => onChange({ setting: "turnHorizon", value })}
+        options={selectOptions(options.turnHorizons.map(String))}
+        value={String(settings.turnHorizon)}
+      />
+      <Field className="run-setting-field">
+        <FieldLabel htmlFor="cascade-turn-threshold">Turn threshold</FieldLabel>
+        <input
+          id="cascade-turn-threshold"
+          aria-invalid={!thresholdValid}
+          className="live-number-input"
+          type="number"
+          disabled={disabled}
+          min={threshold.minimum}
+          max={threshold.maximum}
+          step={turnThresholdStep}
+          value={turnThresholdInput}
+          onChange={(event) =>
+            onChange({ setting: "turnThreshold", value: event.currentTarget.value })
+          }
+        />
+        {thresholdValid ? null : (
+          <p role="alert">
+            Enter a number from {threshold.minimum} to {threshold.maximum}.
+          </p>
+        )}
+      </Field>
+      <LabSelectField
+        disabled={disabled}
+        label="Turn steps"
+        name="gradiumTurnSteps"
+        onValueChange={(value) => onChange({ setting: "turnSteps", value })}
+        options={selectOptions(wholeNumbersWithin(options.turnSteps))}
+        value={String(settings.turnSteps)}
       />
     </>
   );

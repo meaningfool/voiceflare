@@ -20,6 +20,7 @@ const upgrade = (scenario: string) => ({
   path: "/tts-websocket",
   method: "GET",
   authorization: `Bearer probe-key-${scenario}`,
+  apiKey: null,
   upgrade: "websocket",
   accept: null,
   body: null,

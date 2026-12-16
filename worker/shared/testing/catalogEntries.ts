@@ -199,25 +199,34 @@ export function geminiLiveEntry(state: EntryState): CatalogEntry {
 }
 
 /**
- * What Cascade reports: the participant's audio each recognition stream was sent, each reply's
- * tokens and the text and audio of each output's speech.
+ * What Cascade reports, on each part's providers: the participant's audio each recognition stream
+ * was sent, each reply's tokens and the text and audio of each output's speech.
  */
 const cascadeUsage: CatalogEntry["usage"] = [
-  {
+  ...["soniox", "gradium"].map((provider) => ({
     componentRole: "speech_to_text",
-    provider: "soniox",
+    provider,
     measure: "input_audio",
-    unit: "audio_millisecond",
-  },
-  { componentRole: "language_model", provider: "cerebras", measure: "input_text", unit: "token" },
-  { componentRole: "language_model", provider: "cerebras", measure: "output_text", unit: "token" },
-  { componentRole: "text_to_speech", provider: "soniox", measure: "input_text", unit: "character" },
-  {
-    componentRole: "text_to_speech",
-    provider: "soniox",
-    measure: "output_audio",
-    unit: "audio_millisecond",
-  },
+    unit: "audio_millisecond" as const,
+  })),
+  ...["cerebras", "openai"].flatMap((provider) => [
+    { componentRole: "language_model", provider, measure: "input_text", unit: "token" as const },
+    { componentRole: "language_model", provider, measure: "output_text", unit: "token" as const },
+  ]),
+  ...["soniox", "gradium"].flatMap((provider) => [
+    {
+      componentRole: "text_to_speech",
+      provider,
+      measure: "input_text",
+      unit: "character" as const,
+    },
+    {
+      componentRole: "text_to_speech",
+      provider,
+      measure: "output_audio",
+      unit: "audio_millisecond" as const,
+    },
+  ]),
 ];
 
 /** Soniox's speech-to-text settings: its models and its turn detection, every one required. */
@@ -484,17 +493,95 @@ const cerebrasRecommended = {
 
 const sonioxSpeechOutputRecommended = { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" };
 
-/** Whether Runtime holds Soniox's and Cerebras's keys, and whether it runs on stand-ins. */
+/**
+ * Gradium's speech-to-text settings: its one model, the delays it takes and the turn rule over
+ * the probabilities it reports, every one required.
+ */
+const gradiumSpeechInputSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["gradium"] },
+    model: { type: "string", enum: ["default"] },
+    delayInFrames: { type: "number", enum: [7, 8, 10, 12, 14, 16, 20, 24, 36, 48] },
+    turnHorizon: { type: "number", enum: [0.5, 1, 2, 3] },
+    turnThreshold: { type: "number", minimum: 0, maximum: 1 },
+    turnSteps: { type: "integer", minimum: 1, maximum: 10 },
+  },
+  required: ["provider", "model", "delayInFrames", "turnHorizon", "turnThreshold", "turnSteps"],
+  additionalProperties: false,
+};
+
+const gradiumSpeechInputRecommended = {
+  provider: "gradium",
+  model: "default",
+  delayInFrames: 10,
+  turnHorizon: 2,
+  turnThreshold: 0.5,
+  turnSteps: 3,
+};
+
+/** OpenAI Responses' settings: its one model and the reasoning efforts it takes. */
+const openaiSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["openai"] },
+    model: { type: "string", enum: ["gpt-5.4-mini-2026-03-17"] },
+    reasoningEffort: {
+      type: "string",
+      enum: ["none", "minimal", "low", "medium", "high", "xhigh"],
+    },
+  },
+  required: ["provider", "model", "reasoningEffort"],
+  additionalProperties: false,
+};
+
+const openaiRecommended = {
+  provider: "openai",
+  model: "gpt-5.4-mini-2026-03-17",
+  reasoningEffort: "none",
+};
+
+/** Gradium's text-to-speech settings: its one model and its two voices. */
+const gradiumSpeechOutputSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["gradium"] },
+    model: { type: "string", enum: ["default"] },
+    voice: { type: "string", enum: ["Everly", "Manon"] },
+  },
+  required: ["provider", "model", "voice"],
+  additionalProperties: false,
+};
+
+const gradiumSpeechOutputRecommended = { provider: "gradium", model: "default", voice: "Everly" };
+
+/** Gradium speaks English with Everly and French with Manon. */
+const gradiumVoicesByLanguage = {
+  supported: ["en", "fr"],
+  voicesByLanguage: { en: ["Everly"], fr: ["Manon"] },
+};
+
+/**
+ * Whether Runtime holds Soniox's, Cerebras's, Gradium's and OpenAI's keys, and whether it runs on
+ * stand-ins.
+ */
 export type CascadeEntryState = Readonly<{
   soniox: boolean;
   cerebras: boolean;
+  gradium?: boolean;
+  openai?: boolean;
   standIns?: boolean;
 }>;
 
-/** Provider-led on Cascade, as the catalog lists it: three parts, each on its one provider. */
+/**
+ * Provider-led on Cascade, as the catalog lists it: three parts, each on one of two providers,
+ * Soniox's and Cerebras's first.
+ */
 export function cascadeEntry({
   soniox,
   cerebras,
+  gradium = false,
+  openai = false,
   standIns = false,
 }: CascadeEntryState): CatalogEntry {
   return {
@@ -521,6 +608,14 @@ export function cascadeEntry({
             recommended: sonioxSpeechInputRecommended,
             languages: englishAndFrench,
           },
+          {
+            provider: "gradium",
+            credential: "GRADIUM_API_KEY",
+            held: gradium,
+            settingsSchema: gradiumSpeechInputSchema,
+            recommended: gradiumSpeechInputRecommended,
+            languages: englishAndFrench,
+          },
         ],
       },
       {
@@ -532,6 +627,13 @@ export function cascadeEntry({
             held: cerebras,
             settingsSchema: cerebrasSchema,
             recommended: cerebrasRecommended,
+          },
+          {
+            provider: "openai",
+            credential: "OPENAI_API_KEY",
+            held: openai,
+            settingsSchema: openaiSchema,
+            recommended: openaiRecommended,
           },
         ],
       },
@@ -546,6 +648,14 @@ export function cascadeEntry({
             recommended: sonioxSpeechOutputRecommended,
             languages: englishAndFrench,
           },
+          {
+            provider: "gradium",
+            credential: "GRADIUM_API_KEY",
+            held: gradium,
+            settingsSchema: gradiumSpeechOutputSchema,
+            recommended: gradiumSpeechOutputRecommended,
+            languages: gradiumVoicesByLanguage,
+          },
         ],
       },
     ],
@@ -554,9 +664,9 @@ export function cascadeEntry({
       schema: {
         type: "object",
         properties: {
-          speechInput: sonioxSpeechInputSchema,
-          languageModel: cerebrasSchema,
-          speechOutput: sonioxSpeechOutputSchema,
+          speechInput: { anyOf: [sonioxSpeechInputSchema, gradiumSpeechInputSchema] },
+          languageModel: { anyOf: [cerebrasSchema, openaiSchema] },
+          speechOutput: { anyOf: [sonioxSpeechOutputSchema, gradiumSpeechOutputSchema] },
         },
         required: ["speechInput", "languageModel", "speechOutput"],
         additionalProperties: false,

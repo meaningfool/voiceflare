@@ -12,6 +12,7 @@
  * I/O: none
  */
 import { Option, Schema } from "effect";
+import type { LanguageModelRequest } from "./languageModel.ts";
 import type { CerebrasReasoningEffort, CerebrasSettings } from "./settings.ts";
 
 /** The output cap of a reply at each reasoning effort, in tokens. */
@@ -21,16 +22,6 @@ const cerebrasOutputTokenCaps: Readonly<Record<CerebrasReasoningEffort, number>>
   medium: 2_048,
   high: 4_096,
 });
-
-/** One turn of the conversation so far: the agent's words, or the participant's. */
-type ConversationTurn = Readonly<{ role: "agent" | "participant"; text: string }>;
-
-/** One reply's request: the instructions as written, the conversation so far and the tools. */
-export type LanguageModelRequest = Readonly<{
-  instructions: string;
-  history: readonly ConversationTurn[];
-  tools: readonly Readonly<{ name: string; description: string }>[];
-}>;
 
 type ChatMessage = Readonly<{ role: "system" | "assistant" | "user"; content: string }>;
 

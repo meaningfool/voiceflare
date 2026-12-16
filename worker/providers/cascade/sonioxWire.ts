@@ -13,17 +13,7 @@
  */
 import { Option, Schema } from "effect";
 import type { SonioxSpeechInputSettings, SonioxSpeechOutputSettings } from "./settings.ts";
-
-/** One piece of what Soniox heard, in order. */
-export type RecognitionPiece =
-  /** Final words of the participant's turn. */
-  | Readonly<{ kind: "final"; text: string }>
-  /** What Soniox hears so far and may still revise: the message's non-final words. */
-  | Readonly<{ kind: "provisional"; text: string }>
-  /** The participant's turn ended (`<end>`). */
-  | Readonly<{ kind: "endpoint" }>
-  /** The audio sent before a `finalize` is final (`<fin>`). */
-  | Readonly<{ kind: "finalized" }>;
+import type { RecognitionPiece, SpokenWord } from "./speech.ts";
 
 /** The configuration message that opens a recognition stream. */
 export function sonioxRecognitionConfiguration(
@@ -100,9 +90,6 @@ export function readRecognitionMessage(data: unknown): RecognitionRead {
     },
   });
 }
-
-/** A word of an output's audio: its text, and when it starts and ends there, in milliseconds. */
-export type SpokenWord = Readonly<{ text: string; startMs: number; endMs: number }>;
 
 /** Each stream's id on its connection: one stream per connection. */
 export const synthesisStreamId = "cascade-output";

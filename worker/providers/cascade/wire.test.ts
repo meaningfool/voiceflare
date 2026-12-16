@@ -8,7 +8,13 @@ import { cerebrasRequestBody, readCompletionData } from "./cerebrasWire.ts";
 import {
   cascadeModelSummary,
   cascadeRecommendedSettings,
+  cerebrasRecommended,
   decodeCascadeExecutionSettings,
+  gradiumSpeechInputRecommended,
+  gradiumSpeechOutputRecommended,
+  openaiRecommended,
+  sonioxSpeechInputRecommended,
+  sonioxSpeechOutputRecommended,
 } from "./settings.ts";
 import {
   readRecognitionMessage,
@@ -22,7 +28,7 @@ const token = (text: string, final: boolean) => ({ text, is_final: final, start_
 
 describe("Soniox's speech-to-text messages", () => {
   it("configures a stream with pcm_s16le at 16 kHz, the Run's language and the turn detection", () => {
-    expect(sonioxRecognitionConfiguration(cascadeRecommendedSettings.speechInput, "fr")).toEqual({
+    expect(sonioxRecognitionConfiguration(sonioxSpeechInputRecommended, "fr")).toEqual({
       model: "stt-rt-v6",
       audio_format: "pcm_s16le",
       sample_rate: 16_000,
@@ -79,7 +85,7 @@ describe("Soniox's speech-to-text messages", () => {
 
 describe("Soniox's text-to-speech messages", () => {
   it("configures a stream with pcm_s16le at 24 kHz, the voice, the Run's language and timestamps", () => {
-    expect(sonioxSynthesisConfiguration(cascadeRecommendedSettings.speechOutput, "en")).toEqual({
+    expect(sonioxSynthesisConfiguration(sonioxSpeechOutputRecommended, "en")).toEqual({
       stream_id: "cascade-output",
       model: "tts-rt-v2",
       language: "en",
@@ -170,7 +176,7 @@ describe("Soniox's text-to-speech messages", () => {
 
 describe("Cerebras's Chat Completions", () => {
   it("asks with the instructions, the conversation, the tools and an effort-scaled cap", () => {
-    const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
+    const body = cerebrasRequestBody(cerebrasRecommended, {
       instructions: "<instructions>",
       history: [
         { role: "agent", text: "Hello." },
@@ -217,7 +223,7 @@ describe("Cerebras's Chat Completions", () => {
   });
 
   it("follows an opening the model already said with the empty user turn while the participant said nothing", () => {
-    const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
+    const body = cerebrasRequestBody(cerebrasRecommended, {
       instructions: "<instructions>",
       history: [{ role: "agent", text: "Hello." }],
       tools: [],
@@ -270,6 +276,26 @@ describe("Cascade's execution settings", () => {
     );
   });
 
+  it("takes each part's second provider, Gradium's speech and OpenAI's model, at its own settings", () => {
+    const second = {
+      speechInput: gradiumSpeechInputRecommended,
+      languageModel: openaiRecommended,
+      speechOutput: gradiumSpeechOutputRecommended,
+    };
+
+    expect(decodeCascadeExecutionSettings(second)).toEqual(second);
+    expect(cascadeModelSummary(second)).toBe(
+      "gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default",
+    );
+    // Any part on either provider.
+    expect(
+      decodeCascadeExecutionSettings({
+        ...cascadeRecommendedSettings,
+        speechOutput: second.speechOutput,
+      }),
+    ).toEqual({ ...cascadeRecommendedSettings, speechOutput: second.speechOutput });
+  });
+
   const { speechOutput: _left, ...withoutSpeechOutput } = cascadeRecommendedSettings;
 
   it.each([
@@ -310,10 +336,45 @@ describe("Cascade's execution settings", () => {
       },
     ],
     [
-      "another provider",
+      "another provider's settings",
       {
         ...cascadeRecommendedSettings,
         speechInput: { ...cascadeRecommendedSettings.speechInput, provider: "gradium" },
+      },
+    ],
+    [
+      "a delay Gradium does not list",
+      {
+        ...cascadeRecommendedSettings,
+        speechInput: { ...gradiumSpeechInputRecommended, delayInFrames: 9 },
+      },
+    ],
+    [
+      "a turn threshold above 1",
+      {
+        ...cascadeRecommendedSettings,
+        speechInput: { ...gradiumSpeechInputRecommended, turnThreshold: 1.5 },
+      },
+    ],
+    [
+      "an output cap for OpenAI",
+      {
+        ...cascadeRecommendedSettings,
+        languageModel: { ...openaiRecommended, maxOutputTokens: 1_000 },
+      },
+    ],
+    [
+      "a voice Gradium does not offer",
+      {
+        ...cascadeRecommendedSettings,
+        speechOutput: { ...gradiumSpeechOutputRecommended, voice: "Adrian" },
+      },
+    ],
+    [
+      "a provider Cascade does not have",
+      {
+        ...cascadeRecommendedSettings,
+        languageModel: { provider: "anthropic", model: "x", reasoningEffort: "none" },
       },
     ],
   ])("refuses %s", (_case, requested) => {

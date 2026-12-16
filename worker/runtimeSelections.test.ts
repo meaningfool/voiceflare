@@ -31,6 +31,7 @@ type RuntimeCredentials = Readonly<{
   GEMINI_API_KEY?: string;
   SONIOX_API_KEY?: string;
   CEREBRAS_API_KEY?: string;
+  GRADIUM_API_KEY?: string;
 }>;
 
 /**
@@ -64,6 +65,7 @@ const allCredentials = {
   GEMINI_API_KEY: "AIza-test",
   SONIOX_API_KEY: "soniox-test",
   CEREBRAS_API_KEY: "csk-test",
+  GRADIUM_API_KEY: "gd-test",
 };
 
 /** Runtime's catalog over RPC, which Runtime answers at once, as its own operation lists it. */
@@ -85,7 +87,7 @@ it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade
     selections: [
       realtimeEntry({ held: true }),
       geminiLiveEntry({ held: true }),
-      cascadeEntry({ soniox: true, cerebras: true }),
+      cascadeEntry({ soniox: true, cerebras: true, gradium: true, openai: true }),
     ],
   });
 });
@@ -104,6 +106,8 @@ it.each([
   [{ OPENAI_API_KEY: "" }, [["model"], ["model"], cascadeParts]],
   [{ GEMINI_API_KEY: "AIza-test" }, [["model"], [], cascadeParts]],
   [{ SONIOX_API_KEY: "soniox-test" }, [["model"], ["model"], ["languageModel"]]],
+  // OpenAI's key serves Realtime and Cascade's model; Gradium's both of its speech parts.
+  [{ OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gd-test" }, [[], ["model"], []]],
   [allCredentials, [[], [], []]],
 ])("reports which combinations can start with credentials %j", async (env, unservedParts) => {
   const catalog = await discover(env);
@@ -112,7 +116,12 @@ it.each([
   expect(catalog.selections).toEqual([
     realtimeEntry({ held: holds("OPENAI_API_KEY") }),
     geminiLiveEntry({ held: holds("GEMINI_API_KEY") }),
-    cascadeEntry({ soniox: holds("SONIOX_API_KEY"), cerebras: holds("CEREBRAS_API_KEY") }),
+    cascadeEntry({
+      soniox: holds("SONIOX_API_KEY"),
+      cerebras: holds("CEREBRAS_API_KEY"),
+      gradium: holds("GRADIUM_API_KEY"),
+      openai: holds("OPENAI_API_KEY"),
+    }),
   ]);
 
   const unserved = catalog.selections.map(({ parts }) =>
@@ -122,7 +131,7 @@ it.each([
   );
 
   expect(unserved).toEqual(unservedParts);
-  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test|soniox-test|csk-test/);
+  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test|soniox-test|csk-test|gd-test/);
 });
 
 it("reports every combination on the stand-ins as able to start without credentials, its parts and settings still listed", () => {
@@ -441,6 +450,124 @@ it.each(entries)(
     });
   },
 );
+
+const cascadeSelection = {
+  conversation: { id: "provider-led", version: 1 },
+  execution: { id: "cascade", version: 1 },
+};
+
+// Cascade's second providers, each part's on its own: Gradium's speech-to-text and
+// text-to-speech and OpenAI's model, every setting of each, as Lab sends them.
+const gradiumSpeechInput = {
+  provider: "gradium",
+  model: "default",
+  delayInFrames: 12,
+  turnHorizon: 1,
+  turnThreshold: 0.7,
+  turnSteps: 4,
+};
+const openaiLanguageModel = {
+  provider: "openai",
+  model: "gpt-5.4-mini-2026-03-17",
+  reasoningEffort: "minimal",
+};
+const gradiumSpeechOutput = { provider: "gradium", model: "default", voice: "Everly" };
+
+/** Cascade's settings as a test sends them: one group per part, each as written. */
+type CascadeSettingsCase = Readonly<{
+  speechInput: object;
+  languageModel: object;
+  speechOutput: object;
+}>;
+
+it("checks Cascade's settings on each part's second provider, and needs only the chosen providers' keys", async () => {
+  const agentInput = conversationInputSamples["provider-led-input/v1"];
+  const check = (
+    executionSettings: CascadeSettingsCase,
+    language = "en",
+    env: RuntimeCredentials = allCredentials,
+  ) => checkInput({ selection: cascadeSelection, agentInput, executionSettings, language }, env);
+  const sonioxed = labCascadeSettings;
+  const second = {
+    speechInput: gradiumSpeechInput,
+    languageModel: openaiLanguageModel,
+    speechOutput: gradiumSpeechOutput,
+  };
+
+  // Every reasoning effort OpenAI takes, `none` included, and any mix of each part's providers.
+  for (const reasoningEffort of ["none", "minimal", "low", "medium", "high", "xhigh"])
+    expect(
+      await check({ ...second, languageModel: { ...openaiLanguageModel, reasoningEffort } }),
+    ).toEqual({ value: null });
+
+  for (const mixed of [
+    { ...sonioxed, speechInput: gradiumSpeechInput },
+    { ...sonioxed, languageModel: openaiLanguageModel },
+    { ...sonioxed, speechOutput: gradiumSpeechOutput },
+    { ...second, speechOutput: sonioxed.speechOutput },
+  ])
+    expect(await check(mixed)).toEqual({ value: null });
+
+  const refused = { refused: { status: 400, error: "invalid_execution_settings" } };
+
+  for (const speechInput of [
+    { ...gradiumSpeechInput, delayInFrames: 9 },
+    { ...gradiumSpeechInput, turnHorizon: 1.5 },
+    { ...gradiumSpeechInput, turnThreshold: 1.2 },
+    { ...gradiumSpeechInput, turnSteps: 0 },
+    { ...gradiumSpeechInput, turnSteps: 11 },
+    { ...gradiumSpeechInput, turnSteps: 2.5 },
+    { ...gradiumSpeechInput, model: "stt-rt-v6" },
+    { ...sonioxed.speechInput, provider: "gradium" },
+    Object.fromEntries(Object.entries(gradiumSpeechInput).filter(([key]) => key !== "turnSteps")),
+  ])
+    expect(await check({ ...second, speechInput })).toEqual(refused);
+
+  for (const languageModel of [
+    { ...openaiLanguageModel, reasoningEffort: "extreme" },
+    { ...openaiLanguageModel, model: "qwen-3.8-27b" },
+    // No output cap, and no stored prompt: literal instructions only.
+    { ...openaiLanguageModel, maxOutputTokens: 1_000 },
+    { ...openaiLanguageModel, prompt: { id: "pmpt_1" } },
+  ])
+    expect(await check({ ...second, languageModel })).toEqual(refused);
+
+  for (const speechOutput of [
+    { ...gradiumSpeechOutput, voice: "Adrian" },
+    { ...gradiumSpeechOutput, model: "tts-rt-v2" },
+    { ...sonioxed.speechOutput, provider: "gradium" },
+  ])
+    expect(await check({ ...second, speechOutput })).toEqual(refused);
+
+  // Each of Gradium's voices speaks one language: Everly English, Manon French. Soniox's voices
+  // speak both.
+  expect(await check(second, "fr")).toEqual({
+    refused: { status: 400, error: "unsupported_voice:Everly:fr" },
+  });
+  expect(
+    await check({ ...second, speechOutput: { ...gradiumSpeechOutput, voice: "Manon" } }, "en"),
+  ).toEqual({ refused: { status: 400, error: "unsupported_voice:Manon:en" } });
+  expect(
+    await check({ ...second, speechOutput: { ...gradiumSpeechOutput, voice: "Manon" } }, "FR"),
+  ).toEqual({ value: null });
+  expect(await check(second, "de")).toEqual({
+    refused: { status: 400, error: "unsupported_language:de" },
+  });
+
+  // A Run needs its chosen providers' keys, and no other.
+  expect(
+    await check(second, "en", { GRADIUM_API_KEY: "gd-test", OPENAI_API_KEY: "sk-test" }),
+  ).toEqual({ value: null });
+  expect(await check(second, "en", {})).toEqual({
+    refused: { status: 400, error: "missing_credentials:GRADIUM_API_KEY,OPENAI_API_KEY" },
+  });
+  expect(
+    await check({ ...sonioxed, speechOutput: gradiumSpeechOutput }, "en", {
+      SONIOX_API_KEY: "soniox-test",
+      CEREBRAS_API_KEY: "csk-test",
+    }),
+  ).toEqual({ refused: { status: 400, error: "missing_credentials:GRADIUM_API_KEY" } });
+});
 
 it("refuses a Gemini Live conversation that would not fit one Gemini session, before any socket", async () => {
   const selection = geminiLiveSelection;

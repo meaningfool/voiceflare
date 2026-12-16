@@ -5,9 +5,11 @@ import { watchPageErrors } from "../pageErrors.ts";
 // `alchemy dev` on a local stage, with no provider key and Gemini Live on its stand-in at Google's
 // edge (./run.ts). The page boots and reads Runtime's catalog through Lab: Runtime lists
 // Provider-led on Realtime, which lacks OpenAI's key, which the stage does not set, Provider-led on
-// Gemini Live, which its stand-in needs no key for, and Provider-led on Cascade, which lacks
-// Soniox's and Cerebras's keys. Realtime and Cascade stay selectable, so that their settings, read
-// from the catalog, and the keys their parts lack can be seen, with only Start disabled. The page
+// Gemini Live, which its stand-in needs no key for, and Provider-led on Cascade, which lacks the
+// keys of each part's providers: Soniox's or Gradium's for speech, Cerebras's or OpenAI's for the
+// model. Realtime and Cascade stay selectable, so that their settings, read from the catalog, and
+// the keys their parts lack can be seen, with only Start disabled; Cascade's parts can each be
+// switched to their second provider, whose settings, voices in the language and key show. The page
 // shows the provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
 // from the catalog, and holds a whole Gemini Live call over `ws-media-v1` in Chromium, its audio
 // paced at real time, with its fake microphone, the settings chosen and the language. The stack's
@@ -54,7 +56,7 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
 
   const cascadeOption = page.locator(`[data-lab-setting-option="${cascade.id}"]`);
   await expect(cascadeOption).toHaveText(
-    `${cascade.name} (missing SONIOX_API_KEY; CEREBRAS_API_KEY)`,
+    `${cascade.name} (missing SONIOX_API_KEY or GRADIUM_API_KEY; CEREBRAS_API_KEY or OPENAI_API_KEY)`,
   );
   await expect(cascadeOption).not.toHaveAttribute("data-disabled");
 
@@ -168,11 +170,82 @@ test("Lab lets Provider-led · Cascade be inspected without its keys: its three 
   await expect(page.locator("[data-lab-setting-option]")).toHaveText(["English", "French"]);
   await page.keyboard.press("Escape");
 
-  // The key each part lacks, and Start alone disabled.
-  await expect(page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]")).toHaveText([
+  // The key each part's chosen provider lacks, and Start alone disabled.
+  const missingParts = page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]");
+  await expect(missingParts).toHaveText([
     "speechInput: SONIOX_API_KEY",
     "languageModel: CEREBRAS_API_KEY",
     "speechOutput: SONIOX_API_KEY",
+  ]);
+  await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
+});
+
+test("Lab switches each of Provider-led · Cascade's parts to its second provider without its keys: Gradium's turn rule, OpenAI's reasoning efforts, Gradium's voices in the Run's language and the key each chosen provider lacks", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator('[data-lab-run-setting="conversationSelection"]').click();
+  await page.locator(`[data-lab-setting-option="${cascade.id}"]`).click();
+
+  /** Chooses one of a setting's options, as the operator clicks the setting, then the option. */
+  const choose = async (setting: string, value: string) => {
+    await page.locator(`[data-lab-run-setting="${setting}"]`).click();
+    await page.locator(`[data-lab-setting-option="${value}"]`).click();
+  };
+  const missingParts = page.getByTestId("lab-missing-keys").locator("[data-lab-missing-part]");
+
+  // Gradium's speech-to-text: its delay and Cascade's turn rule, at the values it recommends.
+  await choose("cascadeSpeechInputProvider", "gradium");
+  await expect(page.locator('[data-lab-run-setting="cascadeSpeechInputProvider"]')).toHaveText(
+    "Gradium",
+  );
+  await expect(page.locator("#cascade-endpoint-sensitivity")).toHaveCount(0);
+  await expect(page.locator('[data-lab-run-setting="gradiumDelayInFrames"]')).toHaveText("10");
+  await expect(page.locator('[data-lab-run-setting="gradiumTurnHorizon"]')).toHaveText("2");
+  await expect(page.locator("#cascade-turn-threshold")).toHaveValue("0.5");
+  await expect(page.locator('[data-lab-run-setting="gradiumTurnSteps"]')).toHaveText("3");
+  await expect(missingParts).toHaveText([
+    "speechInput: GRADIUM_API_KEY",
+    "languageModel: CEREBRAS_API_KEY",
+    "speechOutput: SONIOX_API_KEY",
+  ]);
+
+  // OpenAI Responses: every reasoning effort its model takes.
+  await choose("cascadeLanguageModelProvider", "openai");
+  const reasoningEffort = page.locator('[data-lab-run-setting="cascadeReasoningEffort"]');
+  await expect(reasoningEffort).toHaveText("none");
+  await reasoningEffort.click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText([
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+  ]);
+  await page.keyboard.press("Escape");
+
+  // Gradium's voices, each of which speaks one language: Everly in English, Manon in French.
+  await choose("cascadeSpeechOutputProvider", "gradium");
+  const voice = page.locator('[data-lab-run-setting="cascadeVoice"]');
+  await expect(voice).toHaveText("Everly");
+  await voice.click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText(["Everly"]);
+  await page.keyboard.press("Escape");
+  await choose("language", "fr");
+  await expect(voice).toHaveText("Manon");
+  await voice.click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText(["Manon"]);
+  await page.keyboard.press("Escape");
+
+  // The languages both Gradium parts support, and the key each chosen provider lacks.
+  await page.locator('[data-lab-run-setting="language"]').click();
+  await expect(page.locator("[data-lab-setting-option]")).toHaveText(["English", "French"]);
+  await page.keyboard.press("Escape");
+  await expect(missingParts).toHaveText([
+    "speechInput: GRADIUM_API_KEY",
+    "languageModel: OPENAI_API_KEY",
+    "speechOutput: GRADIUM_API_KEY",
   ]);
   await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
 });

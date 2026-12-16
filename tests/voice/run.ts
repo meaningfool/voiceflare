@@ -1,5 +1,10 @@
 // `pnpm test:voice`: the paid live voice suite (./voice.pw.ts) on the executions `VOICE_EXECUTION`
-// selects (./scenarios.ts), OpenAI Realtime, `realtime`, when it names none. It builds Lab's page,
+// selects (./scenarios.ts), OpenAI Realtime, `realtime`, when it names none. Cascade runs on Soniox,
+// Cerebras and Soniox unless `CASCADE_STT` (soniox or gradium), `CASCADE_LLM` (cerebras or openai)
+// or `CASCADE_TTS` (soniox or gradium) names another provider for its part, for a manual
+// spot-check: the run binds the chosen providers' keys, and Playwright gets the choice, which the
+// page's Cascade panel then makes, with the reasoning effort `CASCADE_REASONING_EFFORT` names, if
+// any, in place of the recommended one. It builds Lab's page,
 // then runs the stack (alchemy.run.ts) under `alchemy dev` once per Runtime the scenarios need,
 // one after the other on stages of their own, with the selected executions' provider keys, and
 // runs that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound
@@ -16,11 +21,12 @@ import { readDevVars, savedKeys } from "../../scripts/dev/providerKeys.ts";
 import { runtimeSecretNames } from "../../stack/environment.ts";
 import { formatReport, readResults, redact, redactFiles } from "./report.ts";
 import {
-  executions,
+  executionKeys,
   isKnownGap,
   runtimeNames,
   runtimes,
   scenarios,
+  selectCascadeProviders,
   selectExecutions,
   type RuntimeName,
 } from "./scenarios.ts";
@@ -32,8 +38,11 @@ const owned = new OwnedProcesses(root);
 /** The executions the run selects; an unknown name fails before anything starts. */
 const selected = selectExecutions(process.env.VOICE_EXECUTION);
 
-/** The provider keys the selected executions name. */
-const keyNames = [...new Set(selected.flatMap((execution) => executions[execution].keys))];
+/** Cascade's providers in the run; an unknown name fails before anything starts. */
+const cascade = selectCascadeProviders(process.env);
+
+/** The provider keys the selected executions name, Cascade's those of its providers. */
+const keyNames = [...new Set(selected.flatMap((execution) => executionKeys(execution, cascade)))];
 
 /**
  * Each key: the environment's, else the one `pnpm dev` saved in `.dev.vars`; empty when neither
@@ -76,7 +85,15 @@ async function runOn(name: RuntimeName, labPort: number): Promise<number> {
         "--pass-with-no-tests",
         ...process.argv.slice(2),
       ],
-      { ...keyless, TEST_LAB_ORIGIN: stack.urls.lab, TEST_RUNTIME_ORIGIN: stack.urls.runtime },
+      {
+        ...keyless,
+        TEST_LAB_ORIGIN: stack.urls.lab,
+        TEST_RUNTIME_ORIGIN: stack.urls.runtime,
+        // Cascade's providers, which the page's panel chooses.
+        CASCADE_STT: cascade.speechInput,
+        CASCADE_LLM: cascade.languageModel,
+        CASCADE_TTS: cascade.speechOutput,
+      },
     );
   } finally {
     await stack.stop();
@@ -120,16 +137,21 @@ runOwning(owned, async () => {
   const secrets = [...keys.values()].filter((key) => key !== "");
 
   const report = redact(
-    formatReport(await readResults(join(output, "results")), selected, (_execution, id) => {
-      const scenario = scenarios.find((candidate) => candidate.id === id);
-      const reason = scenario === undefined ? undefined : notRun.get(scenario.runtime);
+    formatReport(
+      await readResults(join(output, "results")),
+      selected,
+      (_execution, id) => {
+        const scenario = scenarios.find((candidate) => candidate.id === id);
+        const reason = scenario === undefined ? undefined : notRun.get(scenario.runtime);
 
-      if (reason !== undefined) return reason;
+        if (reason !== undefined) return reason;
 
-      return scenario !== undefined && isKnownGap(scenario) && !knownGaps
-        ? "outside the default run"
-        : "not selected";
-    }),
+        return scenario !== undefined && isKnownGap(scenario) && !knownGaps
+          ? "outside the default run"
+          : "not selected";
+      },
+      cascade,
+    ),
     secrets,
   );
 

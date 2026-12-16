@@ -3,9 +3,9 @@ import type { runtimeSecretNames } from "../../stack/environment.ts";
 
 /**
  * The executions the suite runs its scenarios on, by id: each one's combination in Runtime's
- * catalog, which Lab's page selects, the provider keys its stack binds, and whether Lab's page
- * offers it an output cap, which a long passage lifts. Every scenario runs on each selected
- * execution.
+ * catalog, which Lab's page selects, the provider keys its stack binds, Cascade's those of its
+ * providers (`cascadeKeys`), and whether Lab's page offers it an output cap, which a long passage
+ * lifts. Every scenario runs on each selected execution.
  */
 export const executions = {
   realtime: {
@@ -23,7 +23,7 @@ export const executions = {
   cascade: {
     title: "Provider-led · Cascade",
     conversation: "provider-led-cascade",
-    keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY"],
+    keys: "cascade",
     outputCap: false,
   },
 } as const satisfies Readonly<
@@ -32,11 +32,109 @@ export const executions = {
     Readonly<{
       title: string;
       conversation: string;
-      keys: readonly (typeof runtimeSecretNames)[number][];
+      keys: readonly RuntimeSecretName[] | "cascade";
       outputCap: boolean;
     }>
   >
 >;
+
+type RuntimeSecretName = (typeof runtimeSecretNames)[number];
+
+/**
+ * Cascade's providers in the suite, each part's with the key it needs: Soniox, Cerebras and
+ * Soniox by default, so that paid runs do not multiply across combinations, or, for a manual
+ * spot-check, the one `CASCADE_STT`, `CASCADE_LLM` or `CASCADE_TTS` names.
+ */
+const cascadeParts = {
+  speechInput: {
+    variable: "CASCADE_STT",
+    providers: { soniox: "SONIOX_API_KEY", gradium: "GRADIUM_API_KEY" },
+    fallback: "soniox",
+  },
+  languageModel: {
+    variable: "CASCADE_LLM",
+    providers: { cerebras: "CEREBRAS_API_KEY", openai: "OPENAI_API_KEY" },
+    fallback: "cerebras",
+  },
+  speechOutput: {
+    variable: "CASCADE_TTS",
+    providers: { soniox: "SONIOX_API_KEY", gradium: "GRADIUM_API_KEY" },
+    fallback: "soniox",
+  },
+} as const satisfies Readonly<
+  Record<
+    string,
+    Readonly<{
+      variable: string;
+      providers: Readonly<Record<string, RuntimeSecretName>>;
+      fallback: string;
+    }>
+  >
+>;
+
+type CascadePart = keyof typeof cascadeParts;
+
+/** The provider each of Cascade's parts runs on in the suite, by part. */
+export type CascadeProviders = Readonly<Record<CascadePart, string>>;
+
+const cascadePartNames: readonly CascadePart[] = ["speechInput", "languageModel", "speechOutput"];
+
+/**
+ * Cascade's providers in a run: each part's default, or the one its variable names in
+ * `environment`, unset or empty leaving the default. Any other name fails before anything starts,
+ * naming the ones there are.
+ */
+export function selectCascadeProviders(
+  environment: Readonly<Partial<Record<string, string>>>,
+): CascadeProviders {
+  const providerOf = (part: CascadePart) => {
+    const { variable, providers, fallback } = cascadeParts[part];
+    const named = environment[variable];
+
+    if (named === undefined || named === "") return fallback;
+
+    if (!Object.hasOwn(providers, named))
+      throw new Error(
+        `${variable} names no provider: "${named}". Name one of ${Object.keys(providers).join(", ")}.`,
+      );
+
+    return named;
+  };
+
+  return {
+    speechInput: providerOf("speechInput"),
+    languageModel: providerOf("languageModel"),
+    speechOutput: providerOf("speechOutput"),
+  };
+}
+
+/** The keys Cascade's providers need, each once, in its parts' order. */
+export function cascadeKeys(chosen: CascadeProviders): readonly RuntimeSecretName[] {
+  return [
+    ...new Set(
+      cascadePartNames.flatMap((part) => {
+        const providers: Readonly<Record<string, RuntimeSecretName>> = cascadeParts[part].providers;
+        const key = providers[chosen[part]];
+
+        return key === undefined ? [] : [key];
+      }),
+    ),
+  ];
+}
+
+/** The provider keys an execution's stack binds; Cascade's are those of the providers chosen. */
+export function executionKeys(
+  execution: ExecutionId,
+  cascade: CascadeProviders,
+): readonly RuntimeSecretName[] {
+  const { keys } = executions[execution];
+
+  return keys === "cascade" ? cascadeKeys(cascade) : keys;
+}
+
+/** How a run names Cascade's providers, as its report does: `soniox/cerebras/soniox`. */
+export const cascadeProvidersName = (chosen: CascadeProviders) =>
+  cascadePartNames.map((part) => chosen[part]).join("/");
 
 export type ExecutionId = keyof typeof executions;
 

@@ -1590,11 +1590,19 @@ describe("Interview Lab editors and execution panels", () => {
       "maxDurationMs",
       "interruption",
       "language",
+      "cascadeSpeechInputProvider",
       "cascadeSpeechInputModel",
       "endpointLatencyAdjustmentLevel",
+      "cascadeLanguageModelProvider",
       "cascadeReasoningEffort",
+      "cascadeSpeechOutputProvider",
       "cascadeVoice",
     ]);
+    // Each part starts on its first provider, the one whose settings the whole recommended ones
+    // name.
+    expect(settingShown(page.root, "cascadeSpeechInputProvider")).toBe("Soniox");
+    expect(settingShown(page.root, "cascadeLanguageModelProvider")).toBe("Cerebras");
+    expect(settingShown(page.root, "cascadeSpeechOutputProvider")).toBe("Soniox");
     expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("stt-rt-v6");
     expect(textField(page.root, "#cascade-endpoint-sensitivity").value).toBe("-0.3");
     expect(textField(page.root, "#cascade-max-endpoint-delay").value).toBe("3000");
@@ -1690,15 +1698,157 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.realtime.startRequests).toEqual([]);
   });
 
+  it("switches each of Cascade's parts to its second provider, showing that provider's settings, its voices in the Run's language and the key the chosen providers lack", async () => {
+    // Runtime holds Soniox's and Cerebras's keys only: Gradium and OpenAI can be chosen, not run.
+    const cascade = cascadeEntry({ soniox: true, cerebras: true });
+    const page = await mountCombinations([providerLed, cascade]);
+    const missingParts = () =>
+      [...page.root.querySelectorAll<HTMLElement>("[data-lab-missing-part]")].map(
+        (part) => part.textContent,
+      );
+
+    await page.choose("provider-led-cascade");
+    expect(missingParts()).toEqual([]);
+    expect(page.startButton().disabled).toBe(false);
+    expect(
+      (await settingOptions(page.root, "cascadeSpeechInputProvider")).map(({ label }) => label),
+    ).toEqual(["Soniox", "Gradium"]);
+
+    // Gradium's speech-to-text: its delay and Cascade's turn rule, at the values it recommends.
+    await chooseSetting(page.root, "cascadeSpeechInputProvider", "gradium");
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "cascadeSpeechInputProvider",
+      "cascadeSpeechInputModel",
+      "gradiumDelayInFrames",
+      "gradiumTurnHorizon",
+      "gradiumTurnSteps",
+      "cascadeLanguageModelProvider",
+      "cascadeReasoningEffort",
+      "cascadeSpeechOutputProvider",
+      "cascadeVoice",
+    ]);
+    expect(settingShown(page.root, "cascadeSpeechInputModel")).toBe("default");
+    expect(settingShown(page.root, "gradiumDelayInFrames")).toBe("10");
+    expect(settingShown(page.root, "gradiumTurnHorizon")).toBe("2");
+    expect(textField(page.root, "#cascade-turn-threshold").value).toBe("0.5");
+    expect(settingShown(page.root, "gradiumTurnSteps")).toBe("3");
+    expect(
+      (await settingOptions(page.root, "gradiumDelayInFrames")).map(({ value }) => value),
+    ).toEqual(["7", "8", "10", "12", "14", "16", "20", "24", "36", "48"]);
+    expect(
+      (await settingOptions(page.root, "gradiumTurnHorizon")).map(({ value }) => value),
+    ).toEqual(["0.5", "1", "2", "3"]);
+    // Runtime lacks Gradium's key: only that part is named, and Start is disabled.
+    expect(missingParts()).toEqual(["speechInput: GRADIUM_API_KEY"]);
+    expect(page.startButton().disabled).toBe(true);
+
+    // OpenAI's model, with every reasoning effort it takes.
+    await chooseSetting(page.root, "cascadeLanguageModelProvider", "openai");
+    expect(
+      (await settingOptions(page.root, "cascadeReasoningEffort")).map(({ value }) => value),
+    ).toEqual(["none", "minimal", "low", "medium", "high", "xhigh"]);
+    expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
+
+    // Gradium's voices, each of which speaks one language: English offers Everly alone.
+    await chooseSetting(page.root, "cascadeSpeechOutputProvider", "gradium");
+    expect(settingShown(page.root, "cascadeVoice")).toBe("Everly");
+    expect((await settingOptions(page.root, "cascadeVoice")).map(({ value }) => value)).toEqual([
+      "Everly",
+    ]);
+    expect(missingParts()).toEqual([
+      "speechInput: GRADIUM_API_KEY",
+      "languageModel: OPENAI_API_KEY",
+      "speechOutput: GRADIUM_API_KEY",
+    ]);
+
+    // French switches to Manon, French's voice, and offers it alone.
+    await chooseSetting(page.root, "language", "fr");
+    expect(settingShown(page.root, "cascadeVoice")).toBe("Manon");
+    expect((await settingOptions(page.root, "cascadeVoice")).map(({ value }) => value)).toEqual([
+      "Manon",
+    ]);
+
+    await chooseSetting(page.root, "gradiumDelayInFrames", "24");
+    await chooseSetting(page.root, "gradiumTurnHorizon", "1");
+    await chooseSetting(page.root, "gradiumTurnSteps", "5");
+    await chooseSetting(page.root, "cascadeReasoningEffort", "minimal");
+    // A threshold outside 0 to 1 keeps the run from starting, whatever the keys.
+    await page.fill("#cascade-turn-threshold", "1.2");
+    expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+      "Enter a number from 0 to 1.",
+    );
+    await page.fill("#cascade-turn-threshold", "0.7");
+
+    // Back on Soniox's parts, each keeps the settings it was left at, and the run starts with
+    // Gradium's speech-to-text alone, whose key is still missing: so back to Soniox's too.
+    await chooseSetting(page.root, "cascadeSpeechOutputProvider", "soniox");
+    expect(settingShown(page.root, "cascadeVoice")).toBe("Adrian");
+    await chooseSetting(page.root, "cascadeLanguageModelProvider", "cerebras");
+    expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
+    expect(missingParts()).toEqual(["speechInput: GRADIUM_API_KEY"]);
+    await chooseSetting(page.root, "cascadeSpeechInputProvider", "soniox");
+    expect(missingParts()).toEqual([]);
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig).toMatchObject({
+      language: "fr",
+      executionSettings: {
+        speechInput: { provider: "soniox", model: "stt-rt-v6" },
+        languageModel: { provider: "cerebras", reasoningEffort: "none" },
+        speechOutput: { provider: "soniox", voice: "Adrian" },
+      },
+    });
+  });
+
+  it("starts Cascade on Gradium and OpenAI Responses, chosen first when Runtime holds only their keys", async () => {
+    const cascade = cascadeEntry({ soniox: false, cerebras: false, gradium: true, openai: true });
+    const page = await mountCombinations([providerLed, cascade]);
+
+    await page.choose("provider-led-cascade");
+    // Each part starts on its first provider whose key Runtime holds.
+    expect(settingShown(page.root, "cascadeSpeechInputProvider")).toBe("Gradium");
+    expect(settingShown(page.root, "cascadeLanguageModelProvider")).toBe("OpenAI");
+    expect(settingShown(page.root, "cascadeSpeechOutputProvider")).toBe("Gradium");
+    expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
+
+    await chooseSetting(page.root, "language", "fr");
+    await chooseSetting(page.root, "cascadeReasoningEffort", "high");
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig).toMatchObject({
+      selection: cascade.selection,
+      language: "fr",
+      executionSettings: {
+        speechInput: {
+          provider: "gradium",
+          model: "default",
+          delayInFrames: 10,
+          turnHorizon: 2,
+          turnThreshold: 0.5,
+          turnSteps: 3,
+        },
+        languageModel: {
+          provider: "openai",
+          model: "gpt-5.4-mini-2026-03-17",
+          reasoningEffort: "high",
+        },
+        speechOutput: { provider: "gradium", model: "default", voice: "Manon" },
+      },
+    });
+  });
+
   it("offers Cascade without its keys, with its panel and the key each part lacks, and starts nothing", async () => {
     const page = await mountCombinations([
       providerLed,
       cascadeEntry({ soniox: false, cerebras: false }),
     ]);
 
+    // Any of a part's providers would serve it.
     expect((await page.offered()).map(({ label }) => label)).toEqual([
       "provider-led · realtime",
-      "Provider-led · Cascade (missing SONIOX_API_KEY; CEREBRAS_API_KEY)",
+      "Provider-led · Cascade (missing SONIOX_API_KEY or GRADIUM_API_KEY; CEREBRAS_API_KEY or OPENAI_API_KEY)",
     ]);
     await page.choose("provider-led-cascade");
     expect(page.settingNames()).toContain("cascadeVoice");

@@ -34,33 +34,11 @@ import {
   sonioxSynthesisConfiguration,
   synthesisStreamId,
   wordGrouper,
-  type SpokenWord,
   type SynthesisRequest,
 } from "./sonioxWire.ts";
+import type { SynthesisLink, SynthesisListener } from "./speech.ts";
 
 const sonioxSpeechOutputUrl = "https://tts-rt.soniox.com/tts-websocket";
-
-/** What a synthesis stream tells its owner. */
-export type SynthesisListener = Readonly<{
-  /** A stretch of the output's 24 kHz PCM16, whole samples. */
-  audio: (pcm: Uint8Array) => void;
-  /** Words whose timestamps are now whole, in order. */
-  words: (words: readonly SpokenWord[]) => void;
-  /** All of the output's audio arrived, and the stream completed. */
-  ended: () => void;
-  /** The stream ended without its owner asking: its code and reason. */
-  lost: (code: string, reason: string) => void;
-}>;
-
-/** An open synthesis stream. */
-export type SynthesisLink = Readonly<{
-  /** Sends a piece of the output's text, opening the stream with the first. */
-  text: (piece: string) => boolean;
-  /** The output's text is complete. */
-  end: () => boolean;
-  /** Stops the stream at Soniox and closes it: nothing is reported after this. */
-  cancel: () => void;
-}>;
 
 /** Wraps an accepted socket as a synthesis stream reporting to `listener`. */
 function synthesisOver(
@@ -199,6 +177,7 @@ export function openSonioxSynthesis(
       transport,
       url: sonioxSpeechOutputUrl,
       apiKey: input.apiKey,
+      keyHeader: "bearer",
       deadlineAt: input.deadlineAt,
       prefix: "soniox_tts",
     }),
