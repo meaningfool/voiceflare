@@ -4,11 +4,13 @@
  * and its own invariants judge what only Cascade has: interruption enforced by its own input gate
  * (Invariant 8), the gate opening only a cushion after the agent's output played, a cut output
  * filed with the words its speech's timestamps say played, the conversation the model reads
- * agreeing with the Record, a finish call from a reply closing the Run, and an output heard as
- * played only once the page's playhead says it played.
+ * agreeing with the Record, no tool offered before the participant has said anything, a finish
+ * call from a reply offered it closing the Run, and an output heard as played only once the page's
+ * playhead says it played.
  *
  * The world delivers what Cascade's providers could: a reply's events only for a reply asked for,
- * speech only for an output whose text is known, the participant's speech only while a
+ * a tool call only from a reply whose request offered tools, speech only for an output whose text
+ * is known, the participant's speech only while a
  * recognition stream is open and the page's audio reaches it, and nothing once a provider's
  * operation is lost or the Runtime restarted. As a leak the Runtime must still handle, a closed
  * recognition stream can report speech late, over the agent. Every message type the driver
@@ -69,7 +71,11 @@ type CascadeAction =
   | Readonly<{ kind: "provider" }>
   /** The model answers the oldest reply asked for, with words or none. */
   | Readonly<{ kind: "model"; words: boolean }>
-  /** The model answers the oldest reply asked for with words and a tool call. */
+  /**
+   * The model answers a reply with words and a tool call. Only a reply asked for once the
+   * participant said something offers tools, so when the reply the model owes offered none, the
+   * participant answers first (`reachTools`).
+   */
   | Readonly<{ kind: "call"; tool: ToolName }>
   /** The oldest output whose text is known and whose speech has not started starts it. */
   | Readonly<{ kind: "play"; timestamps: boolean }>
@@ -138,7 +144,7 @@ export const cascadeCoverage: CascadeCoverage = {
   "input.finalized": { fedBy: "the driver's answer to settling the last answer, in Ending" },
   "reply.started": { fedBy: "`model`, `call`, and winding down" },
   "reply.text": { fedBy: "`model` with words, `call`, and winding down" },
-  "reply.tool_call": { fedBy: "`call`" },
+  "reply.tool_call": { fedBy: "`call` on a reply whose request offered tools" },
   "reply.completed": { fedBy: "`model`, `call`, and winding down" },
   "speech.audio": { fedBy: "`play`, and winding down" },
   "speech.words": { fedBy: "`play` with timestamps, and winding down" },
@@ -167,6 +173,8 @@ type CallSeen = Readonly<{
   tool: ToolName;
   phase: Phase;
   after: Phase;
+  /** The request of the reply that made it offered that tool. */
+  offered: boolean;
   /** The Runtime had not cut the reply that made it. */
   uncut: boolean;
 }>;
@@ -183,6 +191,9 @@ export type CascadeObserved = Readonly<{
 
 /** The shortest cushion after an output played before the gate may open: 150 ms, as planned. */
 const shortestCushionMs = 150;
+
+/** The longest cushion after an output played before the gate opens: 200 ms, as planned. */
+const longestCushionMs = 200;
 
 function cascadeWorld<State, Input, Timer>(
   design: Design<State, Input, Timer>,
@@ -213,6 +224,69 @@ function cascadeWorld<State, Input, Timer>(
       .slice(0, sent)
       .some((command) => command.op === "cancel_output" && command.outputId === outputId);
 
+  /**
+   * The participant starts speaking, if the fake reports it, and the world keeps what it saw as
+   * they did. Returns whether they were heard.
+   */
+  const startSpeaking = (leak: boolean): boolean => {
+    const pending = cascade.pending();
+    const at = phase();
+    const now = sim.now();
+    const sent = sim.commands().length;
+
+    if (!cascade.speakUp("<words>", leak)) return false;
+    commits += 1;
+    speech.push({
+      commitId: `input-${String(commits)}`,
+      phase: at,
+      at: now,
+      over: pending.length > 0,
+      playing: pending
+        .filter((output) => output.startsAt !== null && output.startsAt <= now)
+        .map((output) => output.outputId),
+      stopped: sim
+        .commands()
+        .slice(sent)
+        .some((command) => command.op === "cancel_output"),
+    });
+
+    return true;
+  };
+
+  /**
+   * Brings the model to a reply whose request offered tools, as only an answer of the
+   * participant's does. When the reply the model owes offered none, or it owes none, the model
+   * answers that reply with words and its speech plays to its end, the clock moving on past the
+   * gate's cushion, and the participant then answers, heard by any recognition stream open, their
+   * turn ending with words.
+   */
+  const reachTools = (): void => {
+    cascade.answer();
+    const owed = cascade.outputs().find((output) => output.kind === "reply" && !output.replied);
+
+    if ((owed?.request?.tools.length ?? 0) > 0) return;
+
+    if (owed !== undefined) {
+      cascade.reply(replyWords);
+      cascade.answer();
+      cascade.speak(owed.outputId);
+      cascade.answer();
+    }
+
+    const quietAt = Math.max(
+      sim.now(),
+      ...cascade
+        .pending()
+        .flatMap((output) => (output.endsAt === null ? [] : [output.endsAt + longestCushionMs])),
+    );
+
+    if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
+    cascade.answer();
+
+    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn("<answer>");
+    cascade.answer();
+  };
+
   const act = (action: CascadeAction): void => {
     switch (action.kind) {
       case "connect":
@@ -224,16 +298,19 @@ function cascadeWorld<State, Input, Timer>(
 
         return;
       case "call": {
+        reachTools();
         const before = phase();
         const sent = sim.commands().length;
         const outputId = cascade.reply(replyWords, action.tool);
+        const output = cascade.outputs().find((candidate) => candidate.outputId === outputId);
 
-        if (outputId !== null)
+        if (outputId !== null && output?.called === action.tool)
           calls.push({
             outputId,
             tool: action.tool,
             phase: before,
             after: phase(),
+            offered: output.request?.tools.some(({ name }) => name === action.tool) === true,
             uncut: !cut(outputId, sent),
           });
 
@@ -260,30 +337,10 @@ function cascadeWorld<State, Input, Timer>(
         return;
       }
 
-      case "speech": {
-        const pending = cascade.pending();
-        const at = phase();
-        const now = sim.now();
-        const sent = sim.commands().length;
-
-        if (!cascade.speakUp("<words>", action.leak)) return;
-        commits += 1;
-        speech.push({
-          commitId: `input-${String(commits)}`,
-          phase: at,
-          at: now,
-          over: pending.length > 0,
-          playing: pending
-            .filter((output) => output.startsAt !== null && output.startsAt <= now)
-            .map((output) => output.outputId),
-          stopped: sim
-            .commands()
-            .slice(sent)
-            .some((command) => command.op === "cancel_output"),
-        });
+      case "speech":
+        startSpeaking(action.leak);
 
         return;
-      }
 
       case "turn_end":
         return cascade.endTurn(action.words ? "<answer>" : "");
@@ -517,12 +574,35 @@ export const cascadeInvariants = {
     },
   },
 
-  /** A `finish` call while live from a reply the Runtime had not cut closes the Run. */
+  /**
+   * A reply asked for before the participant said anything offers the model no tool, so the model
+   * cannot end the call before it starts (#114, which Cascade had too): the conversation its
+   * request carries holds no words of the participant's, which `history_agrees_with_record` holds
+   * to the Record.
+   */
+  opening_offers_no_tools: {
+    check: (trace) =>
+      firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
+        if (command.op !== "respond") return null;
+        const { history, tools: offered } = command.request;
+
+        return offered.length > 0 && history.every((turn) => turn.role !== "participant")
+          ? `pass ${String(index)} at ${String(at)} ms: ${command.outputId} offered ${offered
+              .map(({ name }) => name)
+              .join(", ")} before the participant said anything`
+          : null;
+      }),
+  },
+
+  /**
+   * A `finish` call while live closes the Run when the reply that made it was offered it and the
+   * Runtime had not cut it.
+   */
   offered_finish_closes: {
     check: (trace) =>
-      firstFailure(trace.observed.calls, ({ outputId, tool, phase, after, uncut }) =>
-        tool === "finish" && phase === "live" && uncut && after === "live"
-          ? `${outputId}'s finish call left the Run live`
+      firstFailure(trace.observed.calls, ({ outputId, tool, phase, after, offered, uncut }) =>
+        tool === "finish" && phase === "live" && offered && uncut && after === "live"
+          ? `${outputId}'s finish call, which its request offered, left the Run live`
           : null,
       ),
   },

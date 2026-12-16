@@ -3,11 +3,11 @@
 // which hears one built-in turn: Lab starts the Run with Cascade's settings, the page's media
 // WebSocket reaches the Run through Lab, the opening's speech arrives as binary frames paced at
 // real time between its control messages, the input gate opens a cushion after the opening
-// played, the page's audio reaches a fresh recognition stream which hears the turn, the model
-// answers it and finishes, the farewell plays, the attachment is told how the media ends before
-// it closes, and Lab records the result and the three parts' models. A Stop ends a live Run;
-// settings Cascade does not take are refused before any Run; and a Run whose page never attaches
-// fails at Lab's startup deadline.
+// played, the page's audio reaches a fresh recognition stream which hears the turn, the model,
+// offered no tools for its opening, answers the turn and finishes, the farewell plays, the
+// attachment is told how the media ends before it closes, and Lab records the result and the three
+// parts' models. A Stop ends a live Run; settings Cascade does not take are refused before any
+// Run; and a Run whose page never attaches fails at Lab's startup deadline.
 import * as Test from "@alchemy.run/test/Vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -38,7 +38,10 @@ afterAll(destroy(Stack), { timeout: 60_000 });
 
 const urls = Effect.flatMap(deployed, decodeUrls);
 
-/** The stand-in's marker: having heard its one turn, its model answers and calls `finish`. */
+/**
+ * The stand-in's marker: its model calls `finish` with any reply offered it, so only its answer to
+ * the one turn it hears can, the opening being offered no tools.
+ */
 const finishMarker = "[stand-in:finish]";
 
 const Reply = Schema.Struct({

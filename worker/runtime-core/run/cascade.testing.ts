@@ -2,15 +2,15 @@
  * Test support: Runs on the Cascade execution through the simulated host, with a fake Cascade
  * driver that answers the Performer's commands as the real driver and its providers do together:
  * a recognition stream that hears the participant only while one is open and the page's audio
- * reaches it, a model that answers each reply asked for, and speech that plays each output's
- * words, a word every 250 ms, on the page's playhead, with their timestamps or without. It
- * reports each recognition stream's usage as it closes, answers every Ending operation, settling
- * the last answer with the words the recognition stream heard and not yet ended, and closes on the
- * release. A recognition stream can also leak: report speech after it was closed, as a late
- * message would. As a witness it keeps every reply's request, every output it spoke, when its
- * audio started and ended on the playhead, its words and whether it was cancelled, and how many
- * recognition streams opened. Inputs are the Runtime's own samples, whose wording no model
- * receives, or placeholders.
+ * reaches it, a model that answers each reply asked for and calls a tool only when its request
+ * offered tools, and speech that plays each output's words, a word every 250 ms, on the page's
+ * playhead, with their timestamps or without. It reports each recognition stream's usage as it
+ * closes, answers every Ending operation, settling the last answer with the words the recognition
+ * stream heard and not yet ended, and closes on the release. A recognition stream can also leak:
+ * report speech after it was closed, as a late message would. As a witness it keeps every reply's
+ * request, every output it spoke, when its audio started and ended on the playhead, its words and
+ * whether it was cancelled, and how many recognition streams opened. Inputs are the Runtime's own
+ * samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -49,7 +49,7 @@ export type FakeOutput = {
   /** The farewell's sentence; a reply's text once the model wrote it. */
   text: string | null;
   replied: boolean;
-  /** The tool its reply called, if any. */
+  /** The tool its reply called, if any: only a reply whose request offered tools calls one. */
   called: string | null;
   cancelled: boolean;
   /** When it was cancelled, by the fake's clock. */
@@ -73,8 +73,9 @@ export interface CascadeFake {
   /** The page attached, once. */
   ready(): void;
   /**
-   * The model answers the oldest reply not yet answered: its words, a tool call when named, and
-   * its end. Returns the output it answered.
+   * The model answers the oldest reply not yet answered: its words, a tool call when named and the
+   * reply's request offered tools, and its end. A request that offered none gets no call, as a
+   * model can only call a tool it was offered. Returns the output it answered.
    */
   reply(words: string, call?: string): string | null;
   /** The output's speech starts: its words, with timestamps or without, on the playhead. */
@@ -296,7 +297,7 @@ export function fakeCascade(sim: CascadeSimulation): CascadeFake {
 
       if (words !== "") feed({ type: "reply.text", outputId: output.outputId });
 
-      if (call !== undefined) {
+      if (call !== undefined && (output.request?.tools.length ?? 0) > 0) {
         calls += 1;
         output.called = call;
         feed({

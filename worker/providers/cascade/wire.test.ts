@@ -169,10 +169,13 @@ describe("Soniox's text-to-speech messages", () => {
 });
 
 describe("Cerebras's Chat Completions", () => {
-  it("asks with the instructions, the conversation, an empty user turn while the participant said nothing, the tools and an effort-scaled cap", () => {
+  it("asks with the instructions, the conversation, the tools and an effort-scaled cap", () => {
     const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
       instructions: "<instructions>",
-      history: [{ role: "agent", text: "Hello." }],
+      history: [
+        { role: "agent", text: "Hello." },
+        { role: "participant", text: "Hi." },
+      ],
       tools: [{ name: "finish", description: "<finish>" }],
     });
 
@@ -182,7 +185,7 @@ describe("Cerebras's Chat Completions", () => {
       messages: [
         { role: "system", content: "<instructions>" },
         { role: "assistant", content: "Hello." },
-        { role: "user", content: "" },
+        { role: "user", content: "Hi." },
       ],
       tools: [
         {
@@ -199,22 +202,32 @@ describe("Cerebras's Chat Completions", () => {
     });
   });
 
-  it("sends no tools when the view offers none, and no empty turn once the participant spoke", () => {
+  it("asks the opening, which offers no tools, with an empty user turn while the participant said nothing, and sends no tools", () => {
     const body = cerebrasRequestBody(
       { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "high" },
-      {
-        instructions: "<instructions>",
-        history: [
-          { role: "agent", text: "Hello." },
-          { role: "participant", text: "Hi." },
-        ],
-        tools: [],
-      },
+      { instructions: "<instructions>", history: [], tools: [] },
     );
 
     expect(body).not.toHaveProperty("tools");
-    expect(body.messages.at(-1)).toEqual({ role: "user", content: "Hi." });
+    expect(body.messages).toEqual([
+      { role: "system", content: "<instructions>" },
+      { role: "user", content: "" },
+    ]);
     expect(body.max_completion_tokens).toBe(4_096);
+  });
+
+  it("follows an opening the model already said with the empty user turn while the participant said nothing", () => {
+    const body = cerebrasRequestBody(cascadeRecommendedSettings.languageModel, {
+      instructions: "<instructions>",
+      history: [{ role: "agent", text: "Hello." }],
+      tools: [],
+    });
+
+    expect(body.messages).toEqual([
+      { role: "system", content: "<instructions>" },
+      { role: "assistant", content: "Hello." },
+      { role: "user", content: "" },
+    ]);
   });
 
   it("reads a chunk's text, whole tool calls, finish reason and usage, and the end marker", () => {

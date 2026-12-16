@@ -442,6 +442,15 @@ building it:
   a turn through a pause. Soniox's endpointing is semantic and ended a complete sentence about
   0.3 s into a pause at every setting tried. Each execution keeps its provider's turn-detection
   settings, whose recommended values are starting points; Runtime adds no hold.
+- The opening offers no tools. A live run on `6bc5976` found Cerebras calling `finish` on the
+  opening request, before the participant had spoken, as Gemini Live once did
+  ([#114](https://github.com/meaningfool/voiceflare/issues/114)). A reply whose conversation holds
+  no words of the participant's is now offered no tools, and every later reply the view's, one
+  that takes the place of a cut or dropped opening included. Each output records what its own
+  request offered, and the voice Gate's `noTools` still withholds them all. The opening keeps its
+  empty `user` message: Cerebras's API reference requires `messages` and says nothing of their
+  roles, the pre-M1 adapter recorded that qwen refuses a request with no user message, and the
+  maintainer approved the empty one on 2026-11-05.
 - `#117` was parked on 2026-12-15, so Cascade's host part has no `firstAudioOutput(raw)`.
 
 - **Depends on:** Slice 1 (`#108`).

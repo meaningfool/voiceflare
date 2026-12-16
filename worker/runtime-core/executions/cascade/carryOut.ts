@@ -9,8 +9,13 @@
  * - X5, D13: one procedure at a time, as data: a reply or the closing lets what is in flight be
  *   heard, then asks for its output, which the page starts at once, and waits until it starts,
  *   bounded by a `Wait` (X8): a reply with the model's first event, the farewell with its first
- *   audio. A reply's request carries the view's instructions as written, the conversation and the
- *   view's tools.
+ *   audio. A reply's request carries the view's instructions as written, the conversation and,
+ *   once the participant has said something, the view's tools.
+ * - The opening offers no tools: a reply whose conversation holds no words of the participant yet
+ *   is offered none, so the model cannot call `finish` before the participant has spoken, as
+ *   Gemini Live once did (#114). Every reply after their first words is offered the view's tools,
+ *   one that takes the place of a cut or dropped opening included. Each output records the tools
+ *   its own request offered.
  * - An output's speech complete, Carry out sends its end to the page and sets its `PlaybackEnd`
  *   timer at the playhead's end, which is the output played.
  * - X3, D9: the Run's interruption setting decides.
@@ -348,7 +353,7 @@ function ask(work: Work, procedure: Procedure): Work {
   const view = next.state.view;
 
   if (view === null) return next;
-  const tools = next.state.inputClosed ? [] : view.tools;
+  const tools = next.state.inputClosed || !participantSpoke(next.state) ? [] : view.tools;
   const outputId = procedure.procedureId;
 
   return send(
@@ -370,6 +375,14 @@ function ask(work: Work, procedure: Procedure): Work {
       },
     },
   );
+}
+
+/**
+ * Whether the conversation the model reads holds words of the participant's: until it does, a reply
+ * is the opening, or takes its place, and is offered no tools.
+ */
+function participantSpoke(state: CascadeState): boolean {
+  return state.history.some((turn) => turn.role === "participant");
 }
 
 function askFarewell(work: Work, farewell: Farewell): Work {

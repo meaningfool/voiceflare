@@ -10,7 +10,8 @@
  *   audio hears "An answer the stand-in heard." and the turn's end. A finalization is answered at
  *   once.
  * - The model opens with a greeting, then answers each turn; when the instructions hold
- *   `[stand-in:finish]` and the reply offers `finish`, it calls it with its answer.
+ *   `[stand-in:finish]`, it calls `finish` with any reply whose request offers it, as a real model
+ *   may, so the opening, which Runtime offers no tools, never calls it.
  * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox does,
  *   with each word's timestamps, then ends.
  *
@@ -161,13 +162,15 @@ function synthesis(listener: SynthesisListener): SynthesisLink {
   };
 }
 
-/** The model's events for a reply: the opening, or the answer to a turn, with `finish` if asked. */
+/**
+ * The model's events for a reply: the opening, or the answer to a turn, with `finish` whenever the
+ * marker asks for it and the request offers it.
+ */
 function reply(
   request: Parameters<typeof CascadeConnector.Service.respond>[0]["request"],
 ): readonly LanguageModelEvent[] {
   const opening = request.history.every((turn) => turn.role !== "participant");
   const finishes =
-    !opening &&
     request.instructions.includes(finishMarker) &&
     request.tools.some((tool) => tool.name === "finish");
 

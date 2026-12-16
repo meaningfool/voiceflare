@@ -282,7 +282,12 @@ it.effect(
 );
 
 it.effect(
-  "offered_finish_closes · Cascade · over generated histories on every design, a finish call while live from a reply the Runtime had not cut closes the Run",
+  "opening_offers_no_tools · Cascade · over generated histories on every design, a reply asked for before the participant said anything offers the model no tool, so it cannot end the call before it starts",
+  () => holdsOnCascade(cascadeInvariants.opening_offers_no_tools),
+);
+
+it.effect(
+  "offered_finish_closes · Cascade · over generated histories on every design, a finish call while live from a reply offered it, which the Runtime had not cut, closes the Run",
   () => holdsOnCascade(cascadeInvariants.offered_finish_closes),
 );
 

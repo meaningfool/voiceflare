@@ -38,6 +38,14 @@ const agentTurns = (sim: CascadeSimulation) =>
 const participantTurns = (sim: CascadeSimulation) =>
   sim.stored().record.transcript.filter((entry) => entry.role === "participant");
 
+/** The tools each output's request offered, as the pass checks a call against them (X4). */
+const offered = (sim: CascadeSimulation) =>
+  sim.run().memory.performer?.playback.outputs.map((output) => [output.outputId, output.offered]);
+
+/** The tools of each reply's request, by name, in order. */
+const requestedTools = (cascade: CascadeFake) =>
+  cascade.requests().map((request) => request.tools.map(({ name }) => name));
+
 /** The opening, asked for once live, answered and spoken; it then plays to its end. */
 function opening(
   sim: CascadeSimulation,
@@ -58,7 +66,7 @@ describe("Cascade", () => {
     ]);
   });
 
-  it("asks the model for the opening once live, with the instructions as they are, no conversation yet and the view's tools", () => {
+  it("asks the model for the opening once live, with the instructions as they are, no conversation yet and no tools, so it cannot end the call before the participant spoke", () => {
     const { sim, cascade } = run();
 
     expect(sim.commands()).toEqual([]);
@@ -67,12 +75,9 @@ describe("Cascade", () => {
     expect(sim.stored().lifecycle.phase).toBe("live");
     expect(labels(sim)).toEqual(["respond reply-1"]);
     expect(cascade.requests()).toEqual([
-      {
-        instructions: "Sample instructions.",
-        history: [],
-        tools: [{ name: "finish", description: "Sample finish description." }],
-      },
+      { instructions: "Sample instructions.", history: [], tools: [] },
     ]);
+    expect(offered(sim)).toEqual([["reply-1", []]]);
   });
 
   it("not allowed: keeps the recognition stream closed while the opening plays, and opens a fresh one a cushion after it played", () => {
@@ -113,9 +118,17 @@ describe("Cascade", () => {
     cascade.answer();
 
     expect(labels(sim, 3)).toEqual(["respond reply-2", "deafen"]);
-    expect(cascade.requests()[1]?.history).toEqual([
-      { role: "agent", text: "Hello there, how are you?" },
-      { role: "participant", text: "Fine, thanks." },
+    expect(cascade.requests()[1]).toEqual({
+      instructions: "Sample instructions.",
+      history: [
+        { role: "agent", text: "Hello there, how are you?" },
+        { role: "participant", text: "Fine, thanks." },
+      ],
+      tools: [{ name: "finish", description: "Sample finish description." }],
+    });
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["reply-2", ["finish"]],
     ]);
     expect(participantTurns(sim)).toEqual([
       {
@@ -210,6 +223,12 @@ describe("Cascade", () => {
 
     const farewell = cascade.outputs().find((output) => output.kind === "farewell");
     expect(farewell?.text).toBe(sampleFarewell);
+    // The farewell is said with no model, and offered no tools.
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["reply-2", ["finish"]],
+      [farewell?.outputId, []],
+    ]);
     cascade.speak(farewell?.outputId ?? "");
     cascade.answer();
     sim.advance(60_000);
@@ -299,6 +318,121 @@ describe("Cascade", () => {
     cascade.answer();
 
     expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
+  });
+});
+
+describe("Cascade's tools", () => {
+  it("refuses a finish the model would call on the opening, which offered none: the call is filed not offered and the Run stays live", () => {
+    const { sim, cascade } = run();
+    goLiveOnCascade(sim, cascade);
+    // A model can only call a tool it was offered, so the fake never does: the driver's messages
+    // are fed as they would come.
+    sim.raw(
+      { type: "reply.started", outputId: "reply-1" },
+      { type: "reply.tool_call", outputId: "reply-1", callId: "call-1", name: "finish" },
+    );
+    cascade.answer();
+
+    expect(sim.stored().record.toolCalls).toEqual([
+      {
+        callId: "call-1",
+        name: "finish",
+        outputId: "reply-1",
+        step: "conversation",
+        disposition: "not_offered",
+      },
+    ]);
+    expect(sim.stored().lifecycle.phase).toBe("live");
+  });
+
+  it("allowed: a reply that takes the place of an opening cut as the participant spoke over it is offered the tools, and its finish closes the Run", () => {
+    const { sim, cascade } = run("allowed");
+    goLiveOnCascade(sim, cascade);
+    cascade.reply("One two three four five six.");
+    cascade.answer();
+    cascade.speak("reply-1");
+    cascade.answer();
+    sim.advance(2 * wordMs);
+    cascade.speakUp("Sorry, I have to go.");
+    cascade.answer();
+    cascade.endTurn("Sorry, I have to go.");
+    cascade.answer();
+
+    expect(agentTurns(sim).map(({ outputId, cut }) => [outputId, cut])).toEqual([
+      ["reply-1", true],
+    ]);
+    expect(requestedTools(cascade)).toEqual([[], ["finish"]]);
+    expect(cascade.requests()[1]?.history).toEqual([
+      { role: "agent", text: "One two" },
+      { role: "participant", text: "Sorry, I have to go." },
+    ]);
+    cascade.reply("Goodbye then.", "finish");
+    cascade.answer();
+
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["reply-2", ["finish"]],
+    ]);
+    expect(sim.stored().record.toolCalls.map(({ disposition }) => disposition)).toEqual([
+      "to_design",
+    ]);
+    expect(sim.stored().lifecycle.phase).toBe("closing");
+  });
+
+  it("allowed: a reply that takes the place of an opening dropped before the model answered it, once the participant spoke, is offered the tools", () => {
+    const { sim, cascade } = run("allowed");
+    goLiveOnCascade(sim, cascade);
+    cascade.speakUp("Hello?");
+    cascade.answer();
+    cascade.endTurn("Hello?");
+    cascade.answer();
+
+    expect(labels(sim)).toEqual([
+      "respond reply-1",
+      "listen",
+      "cancel reply-1",
+      "listen",
+      "respond reply-2",
+    ]);
+    expect(agentTurns(sim)).toEqual([]);
+    expect(cascade.requests()[1]).toEqual({
+      instructions: "Sample instructions.",
+      history: [{ role: "participant", text: "Hello?" }],
+      tools: [{ name: "finish", description: "Sample finish description." }],
+    });
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["reply-2", ["finish"]],
+    ]);
+  });
+
+  it("allowed: a turn the recognition gave no words for leaves the model nothing of the participant's to read, so the reply after it is offered none, and the reply after their first words is offered the tools", () => {
+    const { sim, cascade } = run("allowed");
+    opening(sim, cascade);
+    sim.advance(5 * wordMs);
+    cascade.answer();
+    cascade.speakUp("");
+    cascade.endTurn("");
+    cascade.answer();
+    cascade.reply("Are you still there?");
+    cascade.answer();
+    cascade.speak("reply-2");
+    cascade.answer();
+    sim.advance(4 * wordMs);
+    cascade.answer();
+    cascade.speakUp("Yes.");
+    cascade.endTurn("Yes.");
+    cascade.answer();
+
+    expect(requestedTools(cascade)).toEqual([[], [], ["finish"]]);
+    expect(cascade.requests()[1]?.history).toEqual([
+      { role: "agent", text: "Hello there, how are you?" },
+    ]);
+    expect(offered(sim)).toEqual([
+      ["reply-1", []],
+      ["reply-2", []],
+      ["reply-3", ["finish"]],
+    ]);
   });
 });
 

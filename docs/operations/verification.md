@@ -127,8 +127,9 @@ stops at the first failure:
    The Cascade stand-in sits at Soniox's and Cerebras's edge alone
    (`worker/providers/cascade/testing/standIn.ts`): recognition hears one built-in turn, once per
    Run, after 400 ms of the page's audio, and answers a finalization at once; the model opens with
-   a greeting and answers each turn, calling `finish` when the instructions hold
-   `[stand-in:finish]` and the reply offers it; speech says each word as 200 ms of a quiet tone,
+   a greeting and answers each turn, calling `finish` with any reply whose request offers it when
+   the instructions hold `[stand-in:finish]`, so it would end the Run on its opening if Runtime
+   offered the opening any tools; speech says each word as 200 ms of a quiet tone,
    faster than real time as Soniox sends it, with each word's timestamps. Only the harness selects
    it, through the build constant `LOCAL_CASCADE_STAND_IN`; `pnpm dev`, the Lab smoke test and the
    live voice suite never do. Cascade's adapters themselves are checked against Soniox's and
