@@ -55,7 +55,9 @@ Alchemy runs only locally here:
 - Every stage is local. The stack refuses to plan outside Alchemy's local mode, so nothing can be
   deployed, and no Cloudflare account is needed.
 - The stage's environment holds no Cloudflare credential and none of your shell's provider keys:
-  the stack strips them before starting Alchemy (`stack/environment.ts`).
+  the stack strips them before starting Alchemy (`stack/environment.ts`). A test stage that builds
+  Runtime on a provider's stand-in binds a placeholder for that execution's keys instead, since
+  Runtime starts an execution only with its keys held; `pnpm dev` selects no stand-in.
 - Besides `local`, the Lab smoke test runs on the stage `lab-smoke`, the live voice suite on
   `voice-tools` and `voice-gate`, and each harness test file of `pnpm test:stack` on a stage of its
   own.

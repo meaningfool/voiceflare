@@ -135,7 +135,7 @@ const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: Runt
       state,
       { OPENAI_API_KEY: "test-key" },
       declareRuntime({
-        "provider-led": [hostedRealtimeOn({ standIn: false, driver: realtimeTestDriver(script) })],
+        "provider-led": [hostedRealtimeOn({ driver: realtimeTestDriver(script) })],
       }),
       { delivery: Layer.succeed(HostDelivery, delivery) },
     ),

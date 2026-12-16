@@ -145,9 +145,7 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
       ctx,
       lab === undefined ? env : { ...env, LAB_CALLBACK_WORKER: reportingResults(lab, bound, ctx) },
       declareRuntime({
-        "provider-led": [
-          hostedRealtimeOn({ standIn: false, driver: driverFor(bound, ctx.id.name ?? "") }),
-        ],
+        "provider-led": [hostedRealtimeOn({ driver: driverFor(bound, ctx.id.name ?? "") })],
       }),
     );
   }

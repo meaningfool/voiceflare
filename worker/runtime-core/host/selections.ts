@@ -4,12 +4,12 @@
  * combinations the Runtime's entry declares (`declaration.ts`), with their ids, names,
  * selections, input contracts, connection profiles, usage and result warnings, every part of
  * their execution with its providers, each provider's settings and languages and whether the
- * Runtime holds its credential, whether it runs on stand-ins, and the Start's settings whole.
+ * Runtime holds its credential, and the Start's settings whole.
  * The catalog decides which design may run on which execution and checks the input with the
  * design's strict contract, as Start does; each execution checks the Start's settings and
- * language as its part of the host does, and needs the credentials of the providers they name,
- * none on stand-ins. An execution can start when each of its parts has a provider whose
- * credential the Runtime holds (#1198), or on stand-ins.
+ * language as its part of the host does, and needs the credentials of the providers they name.
+ * An execution can start when each of its parts has a provider whose credential the Runtime
+ * holds (#1198), whatever driver or connection its entry gives it.
  *
  * Piece: host
  * Implements: none
@@ -76,7 +76,7 @@ export function hostCredentialNames(declaration: RuntimeDeclaration): readonly P
 /**
  * The catalog, each declared combination with its execution's parts, always: each provider with
  * its settings, its languages and whether the Runtime holds its credential, named and never
- * valued. A combination on stand-ins says so, and needs no credential.
+ * valued.
  */
 export function selectionCatalog(
   declaration: RuntimeDeclaration,
@@ -109,7 +109,6 @@ export function selectionCatalog(
             }),
           ),
         })),
-        standIns: execution.standIns,
         executionSettings: selection.settings,
       };
     }),
@@ -153,7 +152,7 @@ export function checkSelectionInput(
   const started = execution.selection.check(check);
 
   if (Result.isFailure(started)) return started.failure;
-  const lacking = execution.standIns ? [] : lacked(started.success, credentials);
+  const lacking = lacked(started.success, credentials);
 
   return lacking.length > 0 ? `missing_credentials:${lacking.join(",")}` : null;
 }

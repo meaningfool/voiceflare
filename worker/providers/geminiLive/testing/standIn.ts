@@ -1,6 +1,7 @@
 /**
  * The Gemini Live stand-in: Google's edge replaced for the stack's harness tests and the Lab smoke
- * test, which run Runtime with no provider key (`LOCAL_GEMINI_LIVE_STAND_IN`,
+ * test, which run Runtime with no real provider key, only the placeholder their stage binds
+ * (`stack/environment.ts`), which this stand-in never reads (`LOCAL_GEMINI_LIVE_STAND_IN`,
  * `worker/runtimeLocalConfiguration.ts`). Only a test stage's build selects it: `pnpm dev` and a
  * deployed Runtime never can.
  *

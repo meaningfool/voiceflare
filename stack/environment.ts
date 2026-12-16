@@ -21,24 +21,43 @@ export const runtimeSecretNames = [
 
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
+/** The stand-ins a local stage may build Runtime with, as `LocalStageOptions` names them. */
+const standInOptions = ["realtimeStandIn", "geminiLiveStandIn", "cascadeStandIn"] as const;
+
+type StandInOption = (typeof standInOptions)[number];
+
+/**
+ * The provider keys each stand-in's execution needs, which a stage that selects the stand-in binds
+ * as placeholders: a stand-in reads no key, but Runtime reports and starts its execution only with
+ * its providers' keys held, as on the providers. Cascade's are every provider of each of its parts.
+ */
+const standInKeys: Readonly<Record<StandInOption, readonly RuntimeSecretName[]>> = {
+  realtimeStandIn: ["OPENAI_API_KEY"],
+  geminiLiveStandIn: ["GEMINI_API_KEY"],
+  cascadeStandIn: ["SONIOX_API_KEY", "CEREBRAS_API_KEY", "GRADIUM_API_KEY", "OPENAI_API_KEY"],
+};
+
+/** A placeholder provider key: not empty, so Runtime holds it, and no provider's real key. */
+const standInPlaceholderKey = "local-stand-in-placeholder";
+
 export type LocalStageOptions = Readonly<{
   /**
-   * Build Runtime with the Realtime stand-in at OpenAI's edge, which needs no key and calls no
-   * provider (worker/providers/openaiRealtime/testing/standInDriver.ts). Only the stack's harness
-   * tests set it (stack/harness.setup.ts).
+   * Build Runtime with the Realtime stand-in at OpenAI's edge, which reads no key and calls no
+   * provider (worker/providers/openaiRealtime/testing/standInDriver.ts), and bind a placeholder for
+   * OpenAI's key. Only the stack's harness tests set it (stack/harness.setup.ts).
    */
   realtimeStandIn: boolean;
   /**
-   * Build Runtime with the Gemini Live stand-in at Google's edge, which needs no key and calls no
-   * provider (worker/providers/geminiLive/testing/standIn.ts). Only the stack's harness tests and
-   * the Lab smoke test set it.
+   * Build Runtime with the Gemini Live stand-in at Google's edge, which reads no key and calls no
+   * provider (worker/providers/geminiLive/testing/standIn.ts), and bind a placeholder for Google's
+   * key. Only the stack's harness tests and the Lab smoke test set it.
    */
   geminiLiveStandIn?: boolean;
   /**
    * Build Runtime with the Cascade stand-in at its providers' edge, whichever each part's settings
-   * name, which needs no key, calls no provider and hears one built-in turn
-   * (worker/providers/cascade/testing/standIn.ts).
-   * Only the stack's harness tests set it.
+   * name, which reads no key, calls no provider and hears one built-in turn
+   * (worker/providers/cascade/testing/standIn.ts), and bind a placeholder for each of its providers'
+   * keys. Only the stack's harness tests set it.
    */
   cascadeStandIn?: boolean;
   /** The voice Gate's test options (#1059), which only a test's Runtime has. */
@@ -52,7 +71,10 @@ export type LocalStageOptions = Readonly<{
   startupBudgetMs?: number;
   /** The port Lab must listen on, when its origin is fixed before starting. */
   labPort?: number;
-  /** The provider keys the stage binds; the harness and the smoke test bind none. */
+  /**
+   * The provider keys the stage binds; the harness and the smoke test bind none. A stand-in's keys
+   * that these leave out are bound as placeholders (`standInPlaceholderKey`).
+   */
   secrets?: Readonly<Partial<Record<RuntimeSecretName, string>>>;
 }>;
 
@@ -88,8 +110,9 @@ const stageVariableNames = new Set<string>(Object.values(stageVariables));
 /**
  * `environment` without any Cloudflare credential, so a local stage cannot reach the account,
  * and without any provider key, page variable or stage setting of its own, so the stage binds
- * only what `options` gives it. Alchemy's telemetry is off and its registry of local Workers is
- * inside the checkout's `.alchemy`.
+ * only what `options` gives it: the keys of `secrets`, and a placeholder for each key of a selected
+ * stand-in's execution that they leave out. Alchemy's telemetry is off and its registry of local
+ * Workers is inside the checkout's `.alchemy`.
  */
 export function localStageEnvironment(
   environment: NodeJS.ProcessEnv,
@@ -122,6 +145,10 @@ export function localStageEnvironment(
 
   if (options.startupBudgetMs !== undefined)
     local[stageVariables.startupBudgetMs] = String(options.startupBudgetMs);
+
+  for (const option of standInOptions)
+    if (options[option] === true)
+      for (const name of standInKeys[option]) local[name] = standInPlaceholderKey;
 
   for (const [name, value] of Object.entries(options.secrets ?? {}))
     if (localSecrets.has(name) && value !== undefined && value !== "") local[name] = value;

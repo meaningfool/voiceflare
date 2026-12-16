@@ -57,7 +57,7 @@ export function runtimeOperations(
         return refusal === null ? null : yield* new RuntimeRefused({ status: 400, error: refusal });
       }),
     // Whether each combination can start is the catalog's: each part's providers, with whether
-    // Runtime holds each one's credential, and whether it runs on stand-ins.
+    // Runtime holds each one's credential.
     checkHealth: () => Effect.succeed({ ok: true as const, service: runtimeServiceName }),
   };
 }
