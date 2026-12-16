@@ -5,6 +5,8 @@
 // application client uses; the testing policy says why such a contract is not deleted because the
 // Lab does not need it.
 export { BrowserConversationSession, type BrowserEndingStrategy } from "./conversationSession.ts";
+export { WsMediaSession, type WsMediaAudio, type WsMediaPorts } from "./wsMediaSession.ts";
+export type { BrowserClock } from "./browserClock.ts";
 export {
   decodeRuntimeEnding,
   RuntimeEnding,
