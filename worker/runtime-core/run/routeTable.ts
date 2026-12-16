@@ -1,6 +1,5 @@
 /**
- * The route table: the one table saying which stages each kind of event visits. Its rows and
- * cells are the plan's, word for word, so the traceability check can compare them; `keys` names
+ * The route table: the one table saying which stages each kind of event visits. `keys` names
  * the route keys each row covers: an event's kind, and for a timer fired its owner and, for the
  * Lifecycle's, its type. A Performer's timer goes to Translate, which turns it into the
  * event its type names, and that event's row routes the rest of the pass. The pass reads every
@@ -22,7 +21,7 @@ type TranslateCell = "driver's only" | "yes" | typeof performerTimer | "–";
 
 type DesignCell =
   | "yes"
-  | "unless ignored (D9)"
+  | "unless ignored"
   | "if offered and not cut"
   | "may propose `close`"
   | typeof asTranslated
@@ -38,8 +37,8 @@ type LifecycleCell =
 type CarryOutCell =
   | "releases the opening moves"
   | "automatic reply"
-  | "cuts the output if interruption is allowed (X3)"
-  | "answers the call (X4)"
+  | "cuts the output if interruption is allowed"
+  | "answers the call"
   | "fresh, if not yet ended"
   | "yes"
   | typeof asTranslated
@@ -71,7 +70,7 @@ const routeTable = [
     event: "Participant turn ended; participant text final (driver)",
     keys: ["participant_turn_ended", "participant_text_final"],
     translate: "yes",
-    design: "unless ignored (D9)",
+    design: "unless ignored",
     lifecycle: "applies the proposal",
     carryOut: "automatic reply",
     record: "yes",
@@ -109,7 +108,7 @@ const routeTable = [
     translate: "yes",
     design: "–",
     lifecycle: "–",
-    carryOut: "cuts the output if interruption is allowed (X3)",
+    carryOut: "cuts the output if interruption is allowed",
     record: "yes",
   },
   {
@@ -118,7 +117,7 @@ const routeTable = [
     translate: "yes",
     design: "if offered and not cut",
     lifecycle: "applies the proposal",
-    carryOut: "answers the call (X4)",
+    carryOut: "answers the call",
     record: "yes",
   },
   {
@@ -194,7 +193,7 @@ const routeTable = [
     record: "yes",
   },
   {
-    event: "Stop, with its cause (browser, or the application that started the Run; D12)",
+    event: "Stop, with its cause (browser, or the application that started the Run)",
     keys: ["stop"],
     translate: "–",
     design: "–",
@@ -288,7 +287,7 @@ export type LifecycleHeardKey = Extract<
   { lifecycle: "yes" | "goes live when all are in" }
 >["keys"][number];
 
-/** The row for a route key. The traceability check proves each key is in exactly one row. */
+/** The row for a route key: the first row whose `keys` name it. */
 export function routeFor(key: RouteKey): Route {
   const route = routeTable.find((row): row is Row =>
     row.keys.some((candidate) => candidate === key),

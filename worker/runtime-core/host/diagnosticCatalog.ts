@@ -68,7 +68,7 @@ const diagnosticCatalog = {
     "One pass of the Run: the event it handled, and for an OpenAI message its event_id; the stages it visited; whether it wrote and how many bytes; the commands it sent; what it filed in the Record; and the phase after it. A pass that only took in a fragment of an OpenAI message, and did nothing else, has none.",
   ),
   "run.summary": declared(
-    "The Run's result froze: its passes, driver messages, saves, alarm requests and procedure gaps (D13), what its diagnostic log wrote by then, and the fragments of OpenAI messages that never closed.",
+    "The Run's result froze: its passes, driver messages, saves, alarm requests and procedure gaps, what its diagnostic log wrote by then, and the fragments of OpenAI messages that never closed.",
   ),
   "runtime.startup": declared("A startup stage the Runtime reached, or failed at."),
   "runtime.start_failed": declared(
