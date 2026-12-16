@@ -102,13 +102,23 @@ when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
 
 - `runner.testing.ts`, the shared runner: it holds the lifecycle's actions, which every execution
   has (audio ready, Stop, presence, a clock advance, a restart, a delivery outcome), runs a
-  history in an execution's world, keeps its trace and falsifies an invariant over it;
+  history in an execution's world, keeps its trace and falsifies an invariant over it. Besides
+  the commands that ask for speech or cut the agent and what the provider cut on its own, each
+  world reports two witnesses of its fake provider: what it still owed the Run, from when to when
+  (`debts`), and when each output's audio ended on the page's playhead (`playback`);
 - `coreInvariants.testing.ts`, the invariants every execution keeps, which import nothing of
-  any execution;
+  any execution. Among them, from those witnesses: an Ending that runs to its 10 s cutoff waited
+  only for work its provider still owed (`ending_waits_only_for_provider`), and the final output
+  counts as played only once its audio ended (`played_at_playhead_end`). A law that holds on every
+  execution is stated here once, not copied into each execution's module; a law about what one
+  model chooses to do, such as offering no tool on the opening, stays with the execution it
+  guards;
 - one module per execution, `realtime.testing.ts` for OpenAI Realtime and `geminiLive.testing.ts`
   for Gemini Live: its world, with its fake provider and its own actions (`Action<ExecAction>`),
-  which feed only what its drivers deliver, its coverage table, the invariants only it has, and the
-  designs it runs.
+  which feed only what its drivers deliver, how its provider answers each history (its refusals,
+  failures and late or partial answers, drawn once per history, so that no world always
+  succeeds), its coverage table, whose variants hold the histories to feeding those faults, the
+  invariants only it has, and the designs it runs.
 
 An execution added in M2 brings its own module, with its world, its coverage table and its
 compile-time check of that table (`histories.typecheck.ts` holds Realtime's), and the core
@@ -123,6 +133,12 @@ invariants are checked on it too.
   tests. A lint fence holds the oracle to this: its modules import nothing from `executions/`
   but the execution contract, an execution's raw and command messages (`messages.ts`), its
   performer and its test helpers ([verification](verification.md#pnpm-check)).
+- `pnpm check` runs the oracle at a committed depth and seed, 300 histories per invariant and
+  pairing and five times as many for Ending's cutoff, on seed 1087, so that it gives the same
+  answer on every run. The deep oracle, `pnpm test:oracle:deep`, runs it at 2000 histories on a
+  fresh seed each time, which it prints first, nightly and on every pull request that changes
+  `worker/runtime-core/` ([verification](verification.md#deep-oracle)). Its failure is handled as
+  any oracle failure, below: `ORACLE_SEED=<seed>` repeats it.
 - New invariants and tests take plain readable names, or cite `Invariant 1` to `Invariant 9` of
   the [runtime invariants](../invariants.md), as the oracle's do (`restart_ends_run` cites
   Invariant 4). They do not use the `D*`, `R*` and `X*` identifiers of the retired EventPulse

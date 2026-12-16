@@ -257,6 +257,67 @@ export type ProviderCutSeen = Readonly<{
 }>;
 
 /**
+ * Something the provider owed the Run, as the fake provider says: an answer to a command the
+ * Runtime sent, or something it said it would still deliver, such as a transcript of speech it
+ * committed. It is owed from the moment it became so until it was paid, or could no longer be: its
+ * connection gone, or the Runtime restarted with the session that owed it. Moments count the
+ * Run's passes: a debt is owed at pass `n` when `from <= n` and `until` is null or above `n`.
+ */
+export type Debt = Readonly<{
+  /** What is owed, as a short label. */
+  what: string;
+  /** How many passes had run when it became owed. */
+  from: number;
+  /** How many passes had run when it was paid or could no longer be; null while owed. */
+  until: number | null;
+}>;
+
+/** Whether the debt was owed once `passes` passes had run. */
+export function owedAt(debt: Debt, passes: number): boolean {
+  return debt.from <= passes && (debt.until === null || debt.until > passes);
+}
+
+/**
+ * For each command the simulated host sent, in order, the index of the pass that sent it: -1 for
+ * those sent as the Run was created.
+ */
+export function sentBy(host: Pick<Host<unknown>, "passes" | "commands">): readonly number[] {
+  const fromPasses = host.passes().flatMap((pass, index) => pass.commands.map(() => index));
+
+  return [
+    ...Array.from({ length: host.commands().length - fromPasses.length }, () => -1),
+    ...fromPasses,
+  ];
+}
+
+/**
+ * The debts of the commands a fake provider owes an answer to: `owes` says, by the command's
+ * index, what it owes and after how many passes it was paid, or null for a command that owes
+ * nothing. A command sent before a restart can no longer be paid once the Runtime restarted: the
+ * session that owed it is gone (`restarts`, the number of passes run before each).
+ */
+export function commandDebts(
+  sent: readonly number[],
+  restarts: readonly number[],
+  owes: (command: number) => Readonly<{ what: string; paidAfter: number | null }> | null,
+): readonly Debt[] {
+  return sent.flatMap((pass, command) => {
+    const owed = owes(command);
+
+    if (owed === null) return [];
+    const lost = restarts.find((restart) => restart > pass) ?? null;
+    const ends = [owed.paidAfter, lost].filter((end): end is number => end !== null);
+
+    return [
+      { what: owed.what, from: pass + 1, until: ends.length === 0 ? null : Math.min(...ends) },
+    ];
+  });
+}
+
+/** An output the page played, and when its playhead says its audio ended, as the fake says. */
+type PlaybackSeen = Readonly<{ outputId: string; endsAt: number }>;
+
+/**
  * One design on one execution, with the execution's fake provider: what the runner needs to drive
  * it, and what the invariants need to judge it by outside witnesses. `Observed` is what the
  * execution's own invariants read besides.
@@ -285,6 +346,10 @@ export interface World<Command, ExecAction extends ExecutionAction, Observed> {
   stops(command: Command): boolean;
   /** The replies the provider cut on its own, as it says, so far. */
   providerCuts(): readonly ProviderCutSeen[];
+  /** What the provider owed the Run, as it says, so far: the witness of what Ending waits for. */
+  debts(): readonly Debt[];
+  /** The outputs the page played, with when the playhead says each one's audio ended, so far. */
+  playback(): readonly PlaybackSeen[];
   /** The variants of the raw messages fed so far, as the coverage table names them. */
   fed(): readonly string[];
   /** What the execution's own invariants read, as it stands. */
@@ -347,6 +412,10 @@ export type Trace<Observed> = Readonly<{
   closing: ClosingPlan;
   /** The replies the provider cut on its own, as it says. */
   providerCuts: readonly ProviderCutSeen[];
+  /** What the provider owed the Run, as it says. */
+  debts: readonly Debt[];
+  /** The outputs the page played, with when the playhead says each one's audio ended. */
+  playback: readonly PlaybackSeen[];
   /** The variants of the raw messages the world fed, as the coverage table names them. */
   fed: readonly string[];
   /** What the execution's own invariants read. */
@@ -506,6 +575,8 @@ export function record<Command, ExecAction extends ExecutionAction, Answers, Obs
     thrown,
     closing,
     providerCuts: world.providerCuts(),
+    debts: world.debts(),
+    playback: world.playback(),
     fed: world.fed(),
     observed: world.observed(),
   };

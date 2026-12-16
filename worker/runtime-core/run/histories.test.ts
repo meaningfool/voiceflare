@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { expect } from "vitest";
 import {
   cascadeCoverage,
@@ -28,30 +28,87 @@ import {
   fedVariants,
   historiesWithout,
   uncovered,
+  type Histories,
   type Invariant,
+  type Pairing,
 } from "./histories/runner.testing.ts";
 
+/**
+ * How deep the oracle runs. `pnpm check` runs it at a committed depth and seed, so that it gives
+ * the same answer on every run; the deep oracle (`pnpm test:oracle:deep`) sets more runs and a
+ * seed of its own through `ORACLE_RUNS` and `ORACLE_SEED`, which it prints so a failure reproduces.
+ */
+const Depth = Schema.Struct({
+  ORACLE_RUNS: Schema.optional(
+    Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThan(0)),
+  ),
+  ORACLE_SEED: Schema.optional(Schema.NumberFromString.check(Schema.isInt())),
+});
+
+const depth = Schema.decodeSync(Depth)({
+  ORACLE_RUNS: process.env["ORACLE_RUNS"],
+  ORACLE_SEED: process.env["ORACLE_SEED"],
+});
+
 /** The fuzz runs: seeded, so a failure reproduces. */
-const runs = { runs: 100, seed: 1087 };
+const runs = { runs: depth.ORACLE_RUNS ?? 300, seed: depth.ORACLE_SEED ?? 1087 };
 
 /**
  * The fuzz runs for Ending's cutoff, which about one history in thirty reaches, fewer of them with
- * every operation answered: five times as many histories are checked.
+ * nothing owed: five times as many histories are checked.
  */
-const cutoffRuns = { ...runs, runs: 500 };
+const cutoffRuns = { ...runs, runs: runs.runs * 5 };
 
-/**
- * Checks the invariant over generated histories on every design Realtime runs, and fails with
- * each pairing's shrunk counterexample. Runs are seeded, so a failure reproduces.
- */
-function holdsOnRealtime(invariant: Invariant<RealtimeObserved>, options = runs) {
+/** Checks the invariant over generated histories on every pairing, and fails with each shrunk counterexample. */
+function holdsOver<ExecAction extends Readonly<{ kind: string }>, Answers, Observed>(
+  generated: Histories<ExecAction, Answers>,
+  pairings: readonly Pairing<ExecAction, Answers, Observed>[],
+  invariant: Invariant<Observed>,
+  options = runs,
+) {
   return Effect.gen(function* () {
-    const found = yield* Effect.forEach(realtimePairings, (pairing) =>
-      falsify(realtimeHistories, pairing, invariant, options),
+    const found = yield* Effect.forEach(pairings, (pairing) =>
+      falsify(generated, pairing, invariant, options),
     );
 
     expect(found.filter((failure) => failure !== null)).toEqual([]);
   });
+}
+
+/** Each invariant every execution keeps, with the runtime invariant it checks and its depth. */
+const everyExecution = [
+  ["single_terminal_outcome", "Invariant 6", runs],
+  ["monotonic_phases", "Invariant 6", runs],
+  ["restart_ends_run", "Invariant 4", runs],
+  ["unique_typed_timers", "Invariant 7", runs],
+  ["write_before_commands", "Invariant 3", runs],
+  ["delivery_settles_within_limit", "Invariant 9", runs],
+  ["closing_rules_and_cap", "Invariant 6", runs],
+  ["ending_waits_only_for_provider", "Invariant 6", cutoffRuns],
+  ["played_at_playhead_end", "Invariant 6", runs],
+] as const;
+
+it.effect.each(everyExecution)(
+  "%s · %s · Realtime · over generated histories on every design, the invariant every execution keeps holds",
+  ([name, , options]) =>
+    holdsOver(realtimeHistories, realtimePairings, coreInvariants[name], options),
+);
+
+it.effect.each(everyExecution)(
+  "%s · %s · Gemini Live · over generated histories on every design, the invariant every execution keeps holds",
+  ([name, , options]) => holdsOver(geminiHistories, geminiPairings, coreInvariants[name], options),
+);
+
+it.effect.each(everyExecution)(
+  "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
+  ([name, , options]) =>
+    holdsOver(cascadeHistories, cascadePairings, coreInvariants[name], options),
+);
+
+// Realtime: its own invariants.
+
+function holdsOnRealtime(invariant: Invariant<RealtimeObserved>) {
+  return holdsOver(realtimeHistories, realtimePairings, invariant);
 }
 
 /** The variants of the raw messages the histories fed, over every pairing on Realtime. */
@@ -62,38 +119,8 @@ function fedOnRealtime(generated = realtimeHistories) {
 }
 
 it.effect(
-  "single_terminal_outcome · Invariant 6 · over generated histories on every design and execution, every Run has one outcome and one end reason from the delivered lists, set once and kept, and every delivery carries them",
-  () => holdsOnRealtime(coreInvariants.single_terminal_outcome),
-);
-
-it.effect(
-  "monotonic_phases · Invariant 6 · over generated histories on every design and execution, the phase only moves forward through starting, live, closing, ending, ended and delivered",
-  () => holdsOnRealtime(coreInvariants.monotonic_phases),
-);
-
-it.effect(
-  "restart_ends_run · Invariant 4 · over generated histories on every design and execution, a restart is handled first and ends the Run, as runtime_failed unless closing had set the reason, and no decided step runs after it",
-  () => holdsOnRealtime(coreInvariants.restart_ends_run),
-);
-
-it.effect(
   "tool_calls_answered_before_reply · Realtime · over generated histories on every design, every tool call while live or closing is answered before the next reply",
   () => holdsOnRealtime(realtimeInvariants.tool_calls_answered_before_reply),
-);
-
-it.effect(
-  "unique_typed_timers · Invariant 7 · over generated histories on every design and execution, at most one Lifecycle timer of each type is armed, and its id is its type",
-  () => holdsOnRealtime(coreInvariants.unique_typed_timers),
-);
-
-it.effect(
-  "write_before_commands · Invariant 3 · over generated histories on every design and execution, a pass that changed stored state writes it once, before its commands; one that did not writes nothing",
-  () => holdsOnRealtime(coreInvariants.write_before_commands),
-);
-
-it.effect(
-  "delivery_settles_within_limit · Invariant 9 · over generated histories on every design and execution, the frozen result is delivered unchanged and settles as delivered, blocked or expired within 30 s",
-  () => holdsOnRealtime(coreInvariants.delivery_settles_within_limit),
 );
 
 it.effect(
@@ -104,16 +131,6 @@ it.effect(
 it.effect(
   "provider_cut_recorded · Invariant 8 · Realtime · over generated histories on every design, when OpenAI cuts the reply playing on its own while live or closing, as its WebRTC call does on hearing speech, the Record marks that reply cut with the text it had produced by then",
   () => holdsOnRealtime(realtimeInvariants.provider_cut_recorded),
-);
-
-it.effect(
-  "ending_waits_only_for_openai · Realtime · over generated histories on every design, an Ending that runs to its 10 s cutoff still waited then for an answer OpenAI had not given to a command sent since the Runtime last started, or for a transcript it could still deliver",
-  () => holdsOnRealtime(realtimeInvariants.ending_waits_only_for_openai, cutoffRuns),
-);
-
-it.effect(
-  "closing_rules_and_cap · Invariant 6 · over generated histories on every design and execution, a closing cuts no agent output, asks for no reply without a farewell and at most one with one, and ends within its declared cap, or at once when the Runtime runs again after being down past it",
-  () => holdsOnRealtime(coreInvariants.closing_rules_and_cap),
 );
 
 it.effect(
@@ -137,20 +154,10 @@ it.effect(
     }),
 );
 
-// Gemini Live: the core invariants every execution keeps, and Gemini Live's own.
+// Gemini Live: its own invariants.
 
-/**
- * Checks the invariant over generated histories on every design Gemini Live runs, and fails with
- * each pairing's shrunk counterexample.
- */
-function holdsOnGemini(invariant: Invariant<GeminiObserved>, options = runs) {
-  return Effect.gen(function* () {
-    const found = yield* Effect.forEach(geminiPairings, (pairing) =>
-      falsify(geminiHistories, pairing, invariant, options),
-    );
-
-    expect(found.filter((failure) => failure !== null)).toEqual([]);
-  });
+function holdsOnGemini(invariant: Invariant<GeminiObserved>) {
+  return holdsOver(geminiHistories, geminiPairings, invariant);
 }
 
 function fedOnGemini(generated = geminiHistories) {
@@ -158,19 +165,6 @@ function fedOnGemini(generated = geminiHistories) {
     Effect.map((fed) => fed.flatMap((variants) => [...variants])),
   );
 }
-
-it.effect.each([
-  ["single_terminal_outcome", "Invariant 6"],
-  ["monotonic_phases", "Invariant 6"],
-  ["restart_ends_run", "Invariant 4"],
-  ["unique_typed_timers", "Invariant 7"],
-  ["write_before_commands", "Invariant 3"],
-  ["delivery_settles_within_limit", "Invariant 9"],
-  ["closing_rules_and_cap", "Invariant 6"],
-] as const)(
-  "%s · %s · Gemini Live · over generated histories on every design, the invariant every execution keeps holds",
-  ([name]) => holdsOnGemini(coreInvariants[name]),
-);
 
 it.effect(
   "tool_calls_answered_before_prompt · Gemini Live · over generated histories on every design, every tool call while live or closing is answered before the next prompt",
@@ -198,11 +192,6 @@ it.effect(
 );
 
 it.effect(
-  "played_at_playhead_end · Gemini Live · over generated histories on every design, the final output counts as played only once the page's playhead says its audio ended",
-  () => holdsOnGemini(geminiInvariants.played_at_playhead_end),
-);
-
-it.effect(
   "the histories feed every message type the Gemini Live driver delivers at least once, over the seeded runs on every pairing",
   () =>
     Effect.gen(function* () {
@@ -226,20 +215,10 @@ it.effect(
     }),
 );
 
-// Cascade: the core invariants every execution keeps, and Cascade's own.
+// Cascade: its own invariants.
 
-/**
- * Checks the invariant over generated histories on every design Cascade runs, and fails with each
- * pairing's shrunk counterexample.
- */
-function holdsOnCascade(invariant: Invariant<CascadeObserved>, options = runs) {
-  return Effect.gen(function* () {
-    const found = yield* Effect.forEach(cascadePairings, (pairing) =>
-      falsify(cascadeHistories, pairing, invariant, options),
-    );
-
-    expect(found.filter((failure) => failure !== null)).toEqual([]);
-  });
+function holdsOnCascade(invariant: Invariant<CascadeObserved>) {
+  return holdsOver(cascadeHistories, cascadePairings, invariant);
 }
 
 function fedOnCascade(generated = cascadeHistories) {
@@ -247,19 +226,6 @@ function fedOnCascade(generated = cascadeHistories) {
     Effect.map((fed) => fed.flatMap((variants) => [...variants])),
   );
 }
-
-it.effect.each([
-  ["single_terminal_outcome", "Invariant 6"],
-  ["monotonic_phases", "Invariant 6"],
-  ["restart_ends_run", "Invariant 4"],
-  ["unique_typed_timers", "Invariant 7"],
-  ["write_before_commands", "Invariant 3"],
-  ["delivery_settles_within_limit", "Invariant 9"],
-  ["closing_rules_and_cap", "Invariant 6"],
-] as const)(
-  "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
-  ([name]) => holdsOnCascade(coreInvariants[name]),
-);
 
 it.effect(
   "interruption_enforcement · Invariant 8 · Cascade · over generated histories on every design, with interruption allowed and not: allowed, speech over the agent counts and cuts every output playing; not allowed, the Runtime cuts nothing for speech, and speech over an output in flight is filed ignored and never heard by the Design",
@@ -289,11 +255,6 @@ it.effect(
 it.effect(
   "offered_finish_closes · Cascade · over generated histories on every design, a finish call while live from a reply offered it, which the Runtime had not cut, closes the Run",
   () => holdsOnCascade(cascadeInvariants.offered_finish_closes),
-);
-
-it.effect(
-  "played_at_playhead_end · Cascade · over generated histories on every design, the final output counts as played only once the page's playhead says its audio ended",
-  () => holdsOnCascade(cascadeInvariants.played_at_playhead_end),
 );
 
 it.effect(

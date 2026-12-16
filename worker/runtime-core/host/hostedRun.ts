@@ -113,6 +113,7 @@ import {
 import { emptyLedger, ledgerOf, nextLedger, terminalResult, transcriptTurns } from "./result.ts";
 import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./services.ts";
 import { RunStore, type Loaded, type RunStoreService, type Undecodable } from "./store.ts";
+import { conversationTransition } from "./conversationTransition.ts";
 import { speechIgnoredBy } from "./ignoredSpeech.ts";
 import { createRunSummary } from "./runSummary.ts";
 import type { StoredDiagnosticsContext, StoredFailure, StoredStart } from "./storedState.ts";
@@ -777,28 +778,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         }
 
         const stepBefore = before.memory.design?.view.stepLabel ?? null;
-        const from = conversationPosition(was, stepBefore);
-        const to = conversationPosition(lifecycle, stepLabel());
+        // From the Lifecycle's phases, whichever event moved them (`conversationTransition.ts`).
+        const moved = conversationTransition(was, stepBefore, lifecycle, stepLabel());
 
-        if (from !== null && to !== null && from.phase === "live" && to.phase === "live") {
-          // The Run moved to another step.
-          if (!samePosition(from, to)) transition(from, to, at);
-        } else if (from !== null && to?.phase === "closing") {
-          if (from.phase !== "closing") transition(from, to, at);
-        } else if (from !== null && to === null && hasBegunEnding(lifecycle)) {
-          // The participant's Stop ends the Run; the closing ends when it was heard or cut.
-          const event = result.report.event;
-
-          const completes =
-            from.phase === "closing"
-              ? event === "stop" ||
-                event === "output_cut" ||
-                event === "timer_fired:lifecycle:MarginEnd" ||
-                event === "timer_fired:lifecycle:ClosingCutoff"
-              : event === "stop" && lifecycle.end?.reason === "participant_stopped";
-
-          if (completes) transition(from, { phase: "ending" }, at);
-        }
+        if (moved !== null) transition(moved.from, moved.to, at);
 
         const failure = result.report.failure;
 

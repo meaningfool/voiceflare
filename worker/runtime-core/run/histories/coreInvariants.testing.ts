@@ -4,10 +4,11 @@
  * [runtime invariants](../../../../docs/invariants.md) it checks. They read only what holds on
  * every execution: the passes with the stored state before and after each, the restarts, the
  * deliveries, the commands that ask for speech or cut the agent, and what the fake provider says
- * it cut on its own.
+ * it cut on its own, still owed the Run, and played on the page's playhead.
  *
  * The expected values come from the plan, not from the core: the delivery contract's lists of
- * outcomes and end reasons, the phase order, 30 s for delivery and the closing's declared cap.
+ * outcomes and end reasons, the phase order, 30 s for delivery, the closing's declared cap and
+ * Ending's 10 s cutoff; and from what the fake provider says, never from the core under test.
  *
  * Piece: run (test support)
  * Implements: none
@@ -23,8 +24,10 @@ import {
   agentEntry,
   firstFailure,
   json,
+  owedAt,
   passName,
   replyEntry,
+  type Debt,
   type Invariant,
 } from "./runner.testing.ts";
 
@@ -42,6 +45,28 @@ const phaseIndex = (phase: Phase) => planPhases.indexOf(phase);
 
 /** How long a frozen result may take to settle: 30 s, as the plan's defaults say. */
 const deliveryLimitMs = 30_000;
+
+/** How long Ending may wait for its operations: 10 s, as the plan's defaults say. */
+const endingCutoffMs = 10_000;
+
+/**
+ * What the provider owed while Ending ran, from pass `started` until pass `left`, each with when it
+ * was paid, if it was.
+ */
+function debtsDuring(debts: readonly Debt[], started: number, left: number): string {
+  const during = debts.filter(
+    (debt) => debt.from <= left && (debt.until === null || debt.until > started),
+  );
+
+  if (during.length === 0) return "none";
+
+  return during
+    .map(
+      ({ what, until }) =>
+        `${what} → ${until === null || until > left ? "still owed" : `paid after ${String(until)} passes`}`,
+    )
+    .join("; ");
+}
 
 /** The invariants every execution keeps, by name. */
 export const coreInvariants = {
@@ -288,6 +313,62 @@ export const coreInvariants = {
       return tookMs <= trace.closing.capMs || left.pass.report.event === "restart"
         ? null
         : `${passName(left, index)}: the closing ended ${String(tookMs)} ms after it began, past its ${String(trace.closing.capMs)} ms cap`;
+    },
+  },
+
+  /**
+   * Invariant 6 · an Ending that runs to its 10 s cutoff waited then for work its provider still
+   * owed: an answer to a command the Runtime sent since it last started, or what the provider said
+   * it would still deliver while its connection could carry it. The witness is what the fake
+   * provider says it owed when the cutoff came (`debts`); which of those waits Ending should have
+   * stopped sooner is for each execution's focused tests, such as `ending.test.ts`.
+   */
+  ending_waits_only_for_provider: {
+    check: (trace) => {
+      const started = trace.passes.findIndex(
+        ({ pass }) => pass.stored.lifecycle.phase === "ending",
+      );
+      const start = trace.passes[started];
+      const left = trace.passes.findIndex(
+        ({ pass }, index) => index > started && pass.stored.lifecycle.phase !== "ending",
+      );
+      const end = trace.passes[left];
+
+      // A Run that never ended is `delivery_settles_within_limit`'s to report.
+      if (start === undefined || end === undefined) return null;
+
+      // A Runtime that was down at the cutoff ends Ending when it runs again, at once.
+      if (end.pass.at - start.pass.at < endingCutoffMs || end.pass.report.event === "restart")
+        return null;
+
+      if (trace.debts.some((debt) => owedAt(debt, left))) return null;
+
+      return `${passName(end, left)}: Ending, from ${passName(start, started)}, ran to its ${String(endingCutoffMs)} ms cutoff, yet the provider owed nothing it could still deliver; what it owed during Ending: ${debtsDuring(trace.debts, started, left)}`;
+    },
+  },
+
+  /**
+   * Invariant 6 · the Lifecycle counts the final output played only once the page's playhead says
+   * its audio ended: the output's end of playback is the only signal that it played. The witness is
+   * when the fake provider's playhead says each output's audio ended (`playback`).
+   */
+  played_at_playhead_end: {
+    check: (trace) => {
+      const ends = new Map(trace.playback.map(({ outputId, endsAt }) => [outputId, endsAt]));
+
+      return firstFailure(trace.passes, (record, index) => {
+        const { before, pass } = record;
+        const final = pass.stored.lifecycle.finalOutput;
+        const earlier = before.lifecycle.finalOutput;
+
+        if (final?.played !== true || earlier?.played === true || final.outputId === null)
+          return null;
+        const endsAt = ends.get(final.outputId);
+
+        return endsAt === undefined || pass.at >= endsAt
+          ? null
+          : `${passName(record, index)}: ${final.outputId} counted played before its audio ended at ${String(endsAt)} ms`;
+      });
     },
   },
 } satisfies Readonly<Record<string, Invariant<unknown>>>;

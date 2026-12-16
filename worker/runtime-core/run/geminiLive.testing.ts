@@ -3,12 +3,16 @@
  * Live driver that answers the Performer's commands as the real driver and Gemini's session do
  * together: it opens a model turn for each user turn of text it is sent, streams the turn's
  * transcript and audio, plays an opened turn's audio on the page's playhead, ends the turn, answers
- * every Ending operation at once, and closes on the release. A turn can call a tool only when the
- * session had its tools as the turn started, as Gemini's does. It also does what Gemini does on its
- * own: start a reply at the end of a participant's turn, hear speech, interrupt its own reply when
- * its session interrupts, call a tool, and lose its session. As a witness it keeps every model
- * turn, whether its session interrupts, when the participant spoke and whether a turn was open
- * then. Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
+ * every Ending operation at once, and closes on the release. Ending's operations are the driver's
+ * own work, so it answers them even once Gemini's session is lost, as the real driver does. A turn
+ * can call a tool only when the session had its tools as the turn started, as Gemini's does. It
+ * also does what Gemini does on its own: start a reply at the end of a participant's turn, hear
+ * speech, interrupt its own reply when its session interrupts, call a tool, and lose its session.
+ * Its faults (`GeminiFaults`) make Gemini misbehave as it can: start a reply it was asked for late,
+ * refuse the tools by closing its session, stream a turn's words without its audio, and lose its
+ * session with any of the codes the driver reports. As a witness it keeps every model turn,
+ * whether its session interrupts, when the participant spoke and whether a turn was open then.
+ * Inputs are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -52,6 +56,26 @@ type FakeTurn = {
 /** How long each produced fragment of a reply lasts. */
 const fragmentMs = 1_000;
 
+/** How Gemini misbehaves, all along a Run. */
+export type GeminiFaults = Readonly<{
+  /** How long after a user turn of text reaches it Gemini starts the turn that answers it. */
+  replyDelayMs: number;
+  /** Whether Gemini closes its session when it is given the tools, as on a setup it refuses. */
+  refusesTools: boolean;
+  /** Whether a turn's audio reaches the page; without it, Gemini streams the turn's words alone. */
+  audio: boolean;
+  /** The code the driver reports when Gemini's session ends without the Run asking. */
+  lostWith: string;
+}>;
+
+/** Gemini as it behaves when nothing goes wrong. */
+const steadyGemini: GeminiFaults = {
+  replyDelayMs: 0,
+  refusesTools: false,
+  audio: true,
+  lostWith: "gemini_closed_1011",
+};
+
 export interface GeminiFake {
   /** Answers every command sent since it last answered. */
   answer(): void;
@@ -91,9 +115,14 @@ export interface GeminiFake {
   speaking(): boolean;
 }
 
-export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): GeminiFake {
+export function fakeGemini(
+  sim: GeminiSimulation,
+  interruption: Interruption,
+  faults: GeminiFaults = steadyGemini,
+): GeminiFake {
   let answeredUpTo = 0;
-  let owed = 0;
+  /** When each user turn of text Gemini still owes a turn for reached it, in order. */
+  const owed: number[] = [];
   let listening = false;
   let hasTools = false;
   let closed = false;
@@ -111,6 +140,13 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
   };
 
   const open = () => turns.find((turn) => turn.generating) ?? null;
+
+  /** Gemini's session ends without the Run asking. */
+  const lose = (code: string) => {
+    if (closed) return;
+    feed({ type: "session.lost", code });
+    closed = true;
+  };
 
   const turnOf = (number: number) => turns.find((turn) => turn.turn === number) ?? null;
 
@@ -144,12 +180,14 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
           finishTurn(current);
         }
 
-        owed += 1;
+        owed.push(sim.now());
 
         return;
       }
 
       case "tools_on":
+        // Gemini closes its session on a setup it refuses, with 1007.
+        if (faults.refusesTools) return lose("gemini_closed_1007");
         hasTools = true;
 
         return;
@@ -185,7 +223,8 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
 
       case "ending":
         if (command.operation === "release_session") listening = false;
-        feed({ type: "ending.answered", directiveId: command.directiveId });
+        // The driver's own work: answered even once Gemini's session is lost.
+        sim.raw({ type: "ending.answered", directiveId: command.directiveId });
 
         if (command.operation === "release_session") closed = true;
     }
@@ -210,10 +249,13 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
       feed({ type: "session.ready", sessionId: "gemini-session-1" });
     },
     startTurn(own) {
-      if (closed || open() !== null || (!own && owed === 0)) return null;
-      const requested = !own && owed > 0;
+      const asked = owed[0];
+      const due = asked !== undefined && asked + faults.replyDelayMs <= sim.now();
 
-      if (requested) owed -= 1;
+      if (closed || open() !== null || (!own && !due)) return null;
+      const requested = !own && due;
+
+      if (requested) owed.shift();
       const turn: FakeTurn = {
         turn: turns.length + 1,
         requested,
@@ -238,6 +280,7 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
       const text = turn.words.length === 0 ? words : ` ${words}`;
       turn.words.push(words);
       feed({ type: "model.transcript", turn: turn.turn, text, audioMs: turn.audioMs });
+      if (!faults.audio) return;
       turn.audioMs += fragmentMs;
 
       if (turn.opened === null || turn.cancelled) return;
@@ -287,9 +330,7 @@ export function fakeGemini(sim: GeminiSimulation, interruption: Interruption): G
       if (words !== null) feed({ type: "input.transcript", text: words });
     },
     lose() {
-      if (closed) return;
-      feed({ type: "session.lost", code: "gemini_closed_1011" });
-      closed = true;
+      lose(faults.lostWith);
     },
     forget() {
       answeredUpTo = sim.commands().length;
