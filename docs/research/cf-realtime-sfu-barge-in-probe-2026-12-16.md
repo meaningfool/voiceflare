@@ -23,14 +23,14 @@ The bar is not met two ways, and the clocked adapter's result has one condition:
 
 - **An adapter that does not clock its feed misses the bar.**
   - **Stopping packets between outputs:** p95 325 ms to 1,079 ms.
-  - **A timer that adds silence when no output plays:** p95 886 ms to 1,324 ms, growing with every
+  - **A timer that adds silence when no output plays:** p95 887 ms to 1,324 ms, growing with every
     cancel.
   - **Why:** Buffer Mode has no flush. Audio fed faster than real time piles up in the SFU and
     stays there. Gaps in the feed inflate the browser's jitter buffer.
 - **Strategy C, muting on `output.cancelled`, fails the drain condition on its own.**
   - Unmuting on the next `output.started` lets the cancelled reply's stale audio into the start of
-    the next one: up to 139 ms with a 250 ms gap, and about 115 ms to 130 ms with the clocked feed
-    and no gap.
+    the next one. With a 250 ms gap, p95 88 ms to 139 ms leaked, up to 197 ms. With the clocked feed
+    and no gap, the median leak was 112 ms to 129 ms.
   - Strategy A does not need it.
 - **The jitter buffer must stay small.** Once something has inflated the browser's jitter buffer,
   the clocked adapter inherits its delay.
@@ -45,7 +45,7 @@ The bar is not met two ways, and the clocked adapter's result has one condition:
 | Instant Stop under invariant 8             | **Holds.** Remote track muted to silence: p50 55 ms, p95 57 ms to 61 ms (5 per run, 3 runs).          |
 | Strategy A, adapter stops sending          | **Passes when clocked.** p95 159 ms and 147 ms. Unclocked feeds fail (see below).                     |
 | Strategy B, SFU-side flush                 | **No flush API** (docs, below). Not testable.                                                         |
-| Strategy C, browser mutes the remote track | **Fails the drain condition.** Stale audio reaches the next reply when it starts within about 150 ms. |
+| Strategy C, browser mutes the remote track | **Fails the drain condition.** Stale audio reaches the next reply, even when it starts 250 ms later.  |
 | `ws-media-v1` baseline, same rig           | p95 80 ms, 54 ms and 71 ms over three runs.                                                           |
 | GA status                                  | Generally available since 2026-09-30.                                                                 |
 | Durable Object routing                     | Works: the SFU dialed a front Worker route that forwards the upgrade to the object. Token in the URL. |
@@ -157,11 +157,11 @@ runner. So it is pessimistic too.
 | `clocked`           | 3   | 132      | **147**  | 147   | 33                                  | 23                          |
 | `clocked`, run last | 3   | 645      | 657      | 658   | 475                                 | 22 to 23                    |
 | `stop`              | 1   | 915      | 1,079    | 1,079 | 769 (target 1,540)                  | 0                           |
-| `stop`              | 2   | 310      | 325      | 330   | 11                                  | 0                           |
+| `stop`              | 2   | 310      | 326      | 330   | 11                                  | 0                           |
 | `stop`              | 3   | 309      | 325      | 326   | 18                                  | 0                           |
 | `silence`           | 1   | 1,041    | 1,324    | 1,324 | 1,214 (18 of 25 still on at 1.5 s)  | 23                          |
 | `silence`           | 2   | 588      | 894      | 934   | 20                                  | 23                          |
-| `silence`           | 3   | 535      | 886      | 903   | 21                                  | 22 to 23                    |
+| `silence`           | 3   | 535      | 887      | 903   | 21                                  | 22 to 23                    |
 
 #### Clocked
 
@@ -220,7 +220,7 @@ had pushed the browser's jitter buffer target to about 480 ms.
   So unmuting on the next `output.started` replays the stale audio into the participant's ear:
   - **`stop` feed, no gap:** the queue grows by about 65 ms per back-to-back cancel, the cushion
     again, to 1.6 s.
-  - **`stop` feed, 250 ms gap:** up to 139 ms leaks.
+  - **`stop` feed, 250 ms gap:** p95 88 ms to 139 ms leaks, up to 197 ms.
   - **Clocked feed:** the queue is the fixed pipeline, about 140 ms, which still leaks into a reply
     that starts at once.
 - **What C would need.** It would have to hold the mute until the stale audio has played out. With
