@@ -43,7 +43,7 @@ function firstAnswer(sim: RealtimeSimulation, openai: OpenAiFake, answer = "<ans
  */
 const firstAnswerCommands = ["call create", "respond reply-1.3"];
 
-test("E0 · Realtime · the first view sets up the call; the opening is asked for once browser audio is ready and the call connected", () => {
+test("Realtime · the first view sets up the call; the opening is asked for once browser audio is ready and the call connected", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   expect(sim.commands()).toStrictEqual([
@@ -82,7 +82,7 @@ test("E0 · Realtime · the first view sets up the call; the opening is asked fo
   expect(sim.stored().lifecycle.phase).toBe("live");
 });
 
-test("E1 · Realtime · next_question with speech beside it: the speech plays out, nothing cut, then the move's reply asks for the next step from its view", () => {
+test("Realtime · next_question with speech beside it: the speech plays out, nothing cut, then the move's reply asks for the next step from its view", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
@@ -118,7 +118,7 @@ test("E1 · Realtime · next_question with speech beside it: the speech plays ou
   });
 });
 
-test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once with participant_stopped; only Ending's commands go out, none of the Design's", () => {
+test("Realtime · Stop while a question is spoken: Ending at once with participant_stopped; only Ending's commands go out, none of the Design's", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
@@ -150,7 +150,7 @@ test("E2 · X9 · Realtime · Stop while a question is spoken: Ending at once wi
   ]);
 });
 
-test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for: the reply is cancelled when it is created, which settles Ending's cancel", () => {
+test("Realtime · Stop before OpenAI creates the reply asked for: the reply is cancelled when it is created, which settles Ending's cancel", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
@@ -179,7 +179,7 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for: th
   ]);
 });
 
-test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, and the call ends before it does: the call's end settles Ending's cancel, with no timeout warning", () => {
+test("Realtime · Stop before OpenAI creates the reply asked for, and the call ends before it does: the call's end settles Ending's cancel, with no timeout warning", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   goLive(sim);
@@ -218,7 +218,7 @@ test("E2 · X9 · Realtime · Stop before OpenAI creates the reply asked for, an
   ]);
 });
 
-test("E6 · Realtime · a restart while live ends the Run; a fresh Performer carries out Ending through the stored handle", () => {
+test("Realtime · a restart while live ends the Run; a fresh Performer carries out Ending through the stored handle", () => {
   const sim = onRealtime(providerLedDesign, withFarewell);
   const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);
@@ -251,7 +251,7 @@ test("E6 · Realtime · a restart while live ends the Run; a fresh Performer car
   ]);
 });
 
-test("D20 · Realtime · a browser that stops reporting its presence ends the live Run with participant_disconnected fifteen seconds after its last report", () => {
+test("Realtime · a browser that stops reporting its presence ends the live Run with participant_disconnected fifteen seconds after its last report", () => {
   const sim = stepped();
   const claims = claim(sim, label, observable);
   const openai = fakeOpenAi(sim);

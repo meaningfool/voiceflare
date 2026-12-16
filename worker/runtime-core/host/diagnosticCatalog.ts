@@ -24,7 +24,7 @@
  * the execution's settings and its language and settings became required (#108).
  *
  * Piece: host
- * Implements: D15
+ * Implements: none
  * I/O: none; the declarations of what the diagnostic log writes (`diagnosticLog.ts`).
  */
 import type { Schema } from "effect";

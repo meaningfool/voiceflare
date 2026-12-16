@@ -2,10 +2,10 @@
  * The catalog: which design may run on which execution, found by the input contract the Lab or
  * an application sends; it lists one design, provider-led, on Realtime, Gemini Live and Cascade. It is the only module
  * that imports individual designs. Starting a Run through it refuses an execution the design is
- * not listed for, before the design's contract checks the input (D11).
+ * not listed for, before the design's contract checks the input.
  *
  * Piece: catalog
- * Implements: D11
+ * Implements: none
  */
 import type { Schema } from "effect";
 import { providerLedDesign } from "./designs/providerLed/design.ts";
@@ -74,7 +74,7 @@ export function catalogOffers(offers: readonly Offer[], execution: string, contr
 
 /**
  * The catalog's check of an input before any Run, as Start checks it: the pairing the catalog
- * lists, then the design's strict contract (D11). It starts nothing.
+ * lists, then the design's strict contract. It starts nothing.
  */
 export function checkCatalogInput(
   execution: string,

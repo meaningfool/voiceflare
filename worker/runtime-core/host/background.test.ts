@@ -145,9 +145,9 @@ const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: Runt
 const settledTo = (state: ReturnType<typeof memoryHostState>, count: number) =>
   Effect.promise(() => state.retained.settledTo(count));
 
-describe("D27 · Realtime · the host's background work is retained by its object", () => {
+describe("Realtime · the host's background work is retained by its object", () => {
   it.effect(
-    "D27 · Realtime · a hang-up, and the result's delivery it leads to, each run in a task the object retains until it settles",
+    "Realtime · a hang-up, and the result's delivery it leads to, each run in a task the object retains until it settles",
     () =>
       Effect.gen(function* () {
         const state = memoryHostState();
@@ -203,7 +203,7 @@ describe("D27 · Realtime · the host's background work is retained by its objec
   );
 
   it.effect(
-    "E6 · Realtime · a restart's release of a call stored before its handle runs in a task the object retains until it settles",
+    "Realtime · a restart's release of a call stored before its handle runs in a task the object retains until it settles",
     () =>
       Effect.gen(function* () {
         const state = memoryHostState();
@@ -257,7 +257,7 @@ describe("D27 · Realtime · the host's background work is retained by its objec
   );
 
   it.effect(
-    "D20 · Realtime · the side connection's opening runs in a task the object retains, with each attempt's native request; the Run's end stops it, and no attempt follows",
+    "Realtime · the side connection's opening runs in a task the object retains, with each attempt's native request; the Run's end stops it, and no attempt follows",
     () =>
       Effect.gen(function* () {
         const state = memoryHostState();
@@ -309,7 +309,7 @@ describe("D27 · Realtime · the host's background work is retained by its objec
   );
 
   it.effect(
-    "D26 · a request to the object's alarm runs in a task the object retains, and the alarm returns only once the platform answered it",
+    "a request to the object's alarm runs in a task the object retains, and the alarm returns only once the platform answered it",
     () =>
       Effect.gen(function* () {
         const memory = memoryHostState();
@@ -354,9 +354,9 @@ describe("D27 · Realtime · the host's background work is retained by its objec
   );
 });
 
-describe("D21 · Realtime · the alarm after a restart", () => {
+describe("Realtime · the alarm after a restart", () => {
   it.effect(
-    "D21 · E6 · Realtime · an alarm that wakes a restarted object returns only once the restart's hang-up and the result's delivery it led to have settled",
+    "Realtime · an alarm that wakes a restarted object returns only once the restart's hang-up and the result's delivery it led to have settled",
     () =>
       Effect.gen(function* () {
         const state = memoryHostState();
@@ -414,12 +414,12 @@ describe("D21 · Realtime · the alarm after a restart", () => {
   );
 });
 
-describe("E6 · Realtime · a Run that ends while OpenAI creates its call", () => {
+describe("Realtime · a Run that ends while OpenAI creates its call", () => {
   it.effect.each([
     { when: "before OpenAI names the call", identifiedFirst: false },
     { when: "after OpenAI names the call", identifiedFirst: true },
   ])(
-    "E6 · Realtime · a required stop $when hangs that call up once, opens no side connection, and the Start fails with no answer kept",
+    "Realtime · a required stop $when hangs that call up once, opens no side connection, and the Start fails with no answer kept",
     ({ identifiedFirst }) =>
       Effect.gen(function* () {
         const state = memoryHostState();

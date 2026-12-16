@@ -1,13 +1,13 @@
 /**
  * Creating a Run, and resuming one after a restart. A design runs only with an input its strict,
- * versioned contract accepts; otherwise the start is refused (D11). The Design is created with
+ * versioned contract accepts; otherwise the start is refused. The Design is created with
  * the Run from the parsed input; its first view sets up the call, and its opening moves wait
- * until the Run goes live (D4). A Run created from stored state after a restart has no Design,
+ * until the Run goes live. A Run created from stored state after a restart has no Design,
  * no Performer and no timers: memory is lost, and the restart event, taken first from its
- * inbox, ends the Run (D14, D21, R12).
+ * inbox, ends the Run.
  *
  * Piece: run
- * Implements: D4, D11, D14, R12, X10, E6
+ * Implements: none
  */
 import { Result } from "effect";
 import type { Design } from "../designs/api/design.ts";

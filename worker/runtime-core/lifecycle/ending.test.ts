@@ -16,7 +16,7 @@ function answer(sim: FakeSimulation, directiveId: string, outcome: "done" | "fai
   sim.raw({ type: "operation_done", directiveId, outcome });
 }
 
-test("D19 · at Ending's cutoff, what is still outstanding fails with its timeout warnings and the Run ends", () => {
+test("at Ending's cutoff, what is still outstanding fails with its timeout warnings and the Run ends", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -36,7 +36,7 @@ test("D19 · at Ending's cutoff, what is still outstanding fails with its timeou
   ]);
 });
 
-test("D12 · a Stop ends a live Run with the end reason its request names: participant_disconnected for a page that left, runtime_failed for a failed application start", () => {
+test("a Stop ends a live Run with the end reason its request names: participant_disconnected for a page that left, runtime_failed for a failed application start", () => {
   const reasons = (["participant_disconnected", "runtime_failed"] as const).map((cause) => {
     const sim = scenario();
     goLive(sim);
@@ -55,7 +55,7 @@ test("D12 · a Stop ends a live Run with the end reason its request names: parti
   ]);
 });
 
-test("D12 · D22 · a Stop for a failed application start during Ending keeps the reason and adds runtime_failed_during_finalization", () => {
+test("a Stop for a failed application start during Ending keeps the reason and adds runtime_failed_during_finalization", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -71,7 +71,7 @@ test("D12 · D22 · a Stop for a failed application start during Ending keeps th
   ]);
 });
 
-test("D20 · a Run whose browser audio is not ready fifteen seconds after the execution connected fails", () => {
+test("a Run whose browser audio is not ready fifteen seconds after the execution connected fails", () => {
   const sim = scenario();
   sim.advance(5_000);
   sim.raw({ type: "connected", handle: "session-1" });
@@ -85,7 +85,7 @@ test("D20 · a Run whose browser audio is not ready fifteen seconds after the ex
   ]);
 });
 
-test("D20 · an execution that never connects within the start budget fails the Run", () => {
+test("an execution that never connects within the start budget fails the Run", () => {
   const sim = scenario();
   sim.send({ source: "browser", kind: "browser_audio_ready" });
   sim.advance(29_999);
@@ -106,7 +106,7 @@ function report(sim: FakeSimulation, mediaPresent: boolean): void {
   });
 }
 
-test("D20 · the presence deadline is set fifteen seconds after the Run goes live, and each presence report moves it to fifteen seconds after that report", () => {
+test("the presence deadline is set fifteen seconds after the Run goes live, and each presence report moves it to fifteen seconds after that report", () => {
   const sim = scenario();
   sim.presence(null);
   sim.raw({ type: "connected", handle: "session-1" });
@@ -127,7 +127,7 @@ test("D20 · the presence deadline is set fifteen seconds after the Run goes liv
   expect([starting, live, renewed, absent]).toStrictEqual([null, 17_000, 21_000, 25_000]);
 });
 
-test("D20 · a browser that stops reporting, or whose media stays absent, ends the live Run with participant_disconnected fifteen seconds after the last renewal", () => {
+test("a browser that stops reporting, or whose media stays absent, ends the live Run with participant_disconnected fifteen seconds after the last renewal", () => {
   const silent = scenario();
   goLive(silent);
   silent.advance(12_000);
@@ -180,7 +180,7 @@ test("D20 · a browser that stops reporting, or whose media stays absent, ends t
   expect(back.stored().lifecycle.phase).toBe("live");
 });
 
-test("D20 · R8 · in closing, reports still renew the presence deadline, and running out ends the closing like Stop: the reason is kept, with closing_interrupted if the final output had not played", () => {
+test("in closing, reports still renew the presence deadline, and running out ends the closing like Stop: the reason is kept, with closing_interrupted if the final output had not played", () => {
   const outcomes = (["not played", "played"] as const).map((farewell) => {
     const sim = scenario({}, { ...fakeInput(), closingAllowanceMs: 60_000 });
     goLive(sim);
@@ -212,7 +212,7 @@ test("D20 · R8 · in closing, reports still renew the presence deadline, and ru
   ]);
 });
 
-test("D20 · D6 · a presence deadline due at exactly the time limit: the time limit wins", () => {
+test("a presence deadline due at exactly the time limit: the time limit wins", () => {
   const outcomes = (["speak", "close"] as const).map((onTimeLimit) => {
     const sim = scenario({ onTimeLimit }, { ...fakeInput(), timeLimitMs: 15_000 });
     goLive(sim);
@@ -224,7 +224,7 @@ test("D20 · D6 · a presence deadline due at exactly the time limit: the time l
   });
 
   // The time limit ends the Run, or closes it; the presence deadline then ends that closing
-  // like Stop, with the time limit's reason kept (D20).
+  // like Stop, with the time limit's reason kept.
   expect(outcomes).toStrictEqual([
     [{ outcome: "ended", endReason: "timebox_reached", warnings: [] }],
     [
@@ -237,7 +237,7 @@ test("D20 · D6 · a presence deadline due at exactly the time limit: the time l
   ]);
 });
 
-test("R12 · an execution that connects after Stop is released, and its handle never becomes the Run's", () => {
+test("an execution that connects after Stop is released, and its handle never becomes the Run's", () => {
   const sim = scenario();
   sim.send({ source: "browser", kind: "browser_audio_ready" });
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -284,7 +284,7 @@ function answerDelivery(sim: FakeSimulation, outcome: DeliveryOutcome): void {
   });
 }
 
-test("D27 · after a temporary failure a DeliveryRetry timer delivers again, 2 s then doubling to at most 8 s; retries stop 30 s after the result froze", () => {
+test("after a temporary failure a DeliveryRetry timer delivers again, 2 s then doubling to at most 8 s; retries stop 30 s after the result froze", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -309,7 +309,7 @@ test("D27 · after a temporary failure a DeliveryRetry timer delivers again, 2 s
   });
 });
 
-test("D27 · each attempt is recorded before it goes out, with a retry set for when the next would be due had it failed at its bound; an outcome answers only the attempt it names", () => {
+test("each attempt is recorded before it goes out, with a retry set for when the next would be due had it failed at its bound; an outcome answers only the attempt it names", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -346,7 +346,7 @@ test("D27 · each attempt is recorded before it goes out, with a retry set for w
   });
 });
 
-test("D27 · a permanent refusal stops delivery at once; the status is recorded with the Run", () => {
+test("a permanent refusal stops delivery at once; the status is recorded with the Run", () => {
   const outcomes = (["permanent_refusal", "delivered"] as const).map((outcome) => {
     const sim = scenario();
     goLive(sim);
@@ -568,7 +568,7 @@ const everyRuntimeWarning = {
   closing_interrupted: true,
 } satisfies Record<RuntimeWarning, true>;
 
-test("D22 · closing and Ending produce each warning in its scenario, and every warning Runtime declares", () => {
+test("closing and Ending produce each warning in its scenario, and every warning Runtime declares", () => {
   const produced = Object.fromEntries(
     Object.entries(warningScenarios).map(([name, steps]) => [name, warningsOf(steps)]),
   );

@@ -57,7 +57,7 @@ const contractCases: readonly (readonly [string, Json, boolean])[] = [
   ["no object", null, false],
 ];
 
-test("D11 · provider-led's input contract is strict: optional farewell and closing cap, no excess property, no other contract", () => {
+test("provider-led's input contract is strict: optional farewell and closing cap, no excess property, no other contract", () => {
   expect(
     Object.fromEntries(contractCases.map(([name, input]) => [name, accepted(input)])),
   ).toStrictEqual(Object.fromEntries(contractCases.map(([name, , expected]) => [name, expected])));
@@ -88,7 +88,7 @@ function requestOf(input: Json, event: DesignEvent) {
   return proposal.kind === "request" ? proposal.request : proposal;
 }
 
-test("D7 · provider-led's view gives the model its input's instructions and one finish tool, with or without a farewell", () => {
+test("provider-led's view gives the model its input's instructions and one finish tool, with or without a farewell", () => {
   const views = [withoutFarewell, withFarewell].map((input) =>
     designHarness(providerLedDesign, input).view(),
   );
@@ -102,27 +102,27 @@ test("D7 · provider-led's view gives the model its input's instructions and one
   expect(views).toStrictEqual([view, view]);
 });
 
-test("D5 · finish closes with no farewell when the input sets none, and with its farewell when it does", () => {
+test("finish closes with no farewell when the input sets none, and with its farewell when it does", () => {
   expect([
     requestOf(withoutFarewell, toolCall("finish")),
     requestOf(withFarewell, toolCall("finish")),
   ]).toStrictEqual([noFarewell, farewell]);
 });
 
-test("D6 · the time limit closes with no farewell when the input sets none, and with its farewell when it does", () => {
+test("the time limit closes with no farewell when the input sets none, and with its farewell when it does", () => {
   expect([requestOf(withoutFarewell, timeLimit), requestOf(withFarewell, timeLimit)]).toStrictEqual(
     [noFarewell, farewell],
   );
 });
 
-test("D5 · only finish closes: any other tool changes nothing", () => {
+test("only finish closes: any other tool changes nothing", () => {
   expect(requestOf(withFarewell, toolCall("other_tool"))).toStrictEqual({
     kind: "moves",
     moves: [],
   });
 });
 
-test("D11 · the time limit is the input's duration, and the closing allowance its cap, 45 s when it sets none", () => {
+test("the time limit is the input's duration, and the closing allowance its cap, 45 s when it sets none", () => {
   const decode = Schema.decodeUnknownSync(providerLedDesign.input.schema);
   const { timeLimitMs, closingAllowanceMs } = providerLedDesign.declarations;
   const plain = decode(withoutFarewell);
@@ -133,7 +133,7 @@ test("D11 · the time limit is the input's duration, and the closing allowance i
   );
 });
 
-test("D11 · the catalog starts provider-led by its input's contract, only on an execution it lists", () => {
+test("the catalog starts provider-led by its input's contract, only on an execution it lists", () => {
   const onListed = startFromCatalog(
     realtimeExecution(defaultRealtimeSettings),
     "provider-led-input/v1",
@@ -150,7 +150,7 @@ test("D11 · the catalog starts provider-led by its input's contract, only on an
   });
 });
 
-test("D11 · the catalog refuses an input contract it does not hold", () => {
+test("the catalog refuses an input contract it does not hold", () => {
   const contract = "unlisted-input/v1";
 
   expect(

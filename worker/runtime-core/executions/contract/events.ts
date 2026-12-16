@@ -1,19 +1,19 @@
 /**
  * Driver events: what Translate (S1) reports from a driver's raw message or a Performer's timer,
  * as one closed union. Participant words carry the step current when the input was committed and
- * a commit identity, so the Record can file them by commit order rather than arrival (X7);
+ * a commit identity, so the Record can file them by commit order rather than arrival;
  * outputs carry the step current when they were created. Every other event of a Run (browser,
  * clock, Runtime) is declared by the piece that produces it and composed in run/.
  *
  * Part of the execution contract:
  *
- * - Result warnings (D22): an execution reports the warnings it declares, with what gives rise
+ * - Result warnings: an execution reports the warnings it declares, with what gives rise
  *   to them: speech after Ending closed input with the speech, from Translate; what Ending's
  *   release cannot observe when the release starts, from Carry out. The Record keeps them.
- * - Usage (D29): a usage event whenever a provider reports consumption (`usage.ts`). The one
+ * - Usage: a usage event whenever a provider reports consumption (`usage.ts`). The one
  *   that settles an output's reply also names the output and its output tokens (#1273).
  * - Final-input evidence: the outcome of settling the last answer names the commit that holds it.
- * - Interruption (D9, `interruption.ts`): each participant commit says whether it is ignored,
+ * - Interruption (`interruption.ts`): each participant commit says whether it is ignored,
  *   because its speech started over the agent while the Run does not allow interruption.
  *   An ignored commit reaches no Design and no reply answers it; the Record keeps its words,
  *   marked ignored.
@@ -26,11 +26,11 @@
  * - An output's whole text, once known before the output ends, is reported, so a restart before
  *   the end keeps it (decided on #1148). Realtime reports none.
  * - An output the provider cut on its own, before it played to its end, is reported cut, with the
- *   text it had then: the Record marks it cut and keeps that text (X3, #10). OpenAI's Realtime
+ *   text it had then: the Record marks it cut and keeps that text (#10). OpenAI's Realtime
  *   WebRTC call clears the audio playing when it hears speech, even with `interrupt_response` off.
  *
  * Piece: executions/contract
- * Implements: X3, X7, D22, D29, D9
+ * Implements: none
  */
 import type { ResultWarning } from "../../../shared/contracts/resultWarnings.ts";
 import type { OutputUsage, UsageEvidence } from "./usage.ts";
@@ -50,7 +50,7 @@ export type DriverEvent =
       kind: "participant_turn_ended";
       step: string;
       commitId: string;
-      /** Spoken over the agent while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed. */
       ignored: boolean;
     }>
   /**
@@ -62,7 +62,7 @@ export type DriverEvent =
       kind: "participant_words_heard";
       step: string;
       commitId: string;
-      /** Spoken over the agent while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed. */
       ignored: boolean;
     }>
   | Readonly<{
@@ -71,13 +71,13 @@ export type DriverEvent =
       step: string;
       commitId: string;
       text: string;
-      /** Spoken over the agent while interruption is not allowed (D9). */
+      /** Spoken over the agent while interruption is not allowed. */
       ignored: boolean;
     }>
   | Readonly<{
       source: "driver";
       kind: "participant_started_speaking";
-      /** The result warnings this speech gives rise to (D22). */
+      /** The result warnings this speech gives rise to. */
       warnings: readonly ResultWarning[];
     }>
   | Readonly<{
@@ -161,7 +161,7 @@ export type DriverEvent =
        * or, when it did not come out, the one whose words it waited for.
        */
       commitId: string | null;
-      /** The result warnings the operation gives rise to (D22). */
+      /** The result warnings the operation gives rise to. */
       warnings: readonly ResultWarning[];
     }>
   | Readonly<{

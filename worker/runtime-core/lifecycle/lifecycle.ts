@@ -1,57 +1,57 @@
 /**
  * The Lifecycle (S3): the Run's phases, Stop, failures, hard deadlines, the end reason, the
  * warnings, the directives of closing and Ending, and attempt records. It applies proposals and
- * never refuses one; only it changes the phase (D2, R4). It never runs design code and has no
- * notion of steps (R8). Moves are a type parameter: it passes them through and cannot look
+ * never refuses one; only it changes the phase. It never runs design code and has no
+ * notion of steps. Moves are a type parameter: it passes them through and cannot look
  * inside them.
  *
  * - Starting: the execution must connect within the start budget, then browser audio must be
- *   ready within the media deadline, or the Run fails (D20). Both in, the Run
- *   goes live and the Design's opening moves are released (D4); the time limit and the presence
+ *   ready within the media deadline, or the Run fails. Both in, the Run
+ *   goes live and the Design's opening moves are released; the time limit and the presence
  *   deadline start then.
  * - Live: `close` enters closing: input closes, the cutoff comes from the declared allowance, the
- *   final output is noted, and the reason comes from the cause (D5, D12). The output in flight
+ *   final output is noted, and the reason comes from the cause. The output in flight
  *   always finishes: the farewell's output is the final one, or with no farewell the output in
  *   flight is, and with neither there is nothing to hear and the margin starts at once. `fail`
  *   enters Ending.
  * - The time limit is heard by the Design first: `close` in that pass closes with
  *   `timebox_reached`, a `fail` in that pass fails the Run, otherwise the Run ends with it and
- *   the pass's moves are dropped (D6, D2).
- * - Closing ends at the final output played plus the margin (D18) or at the cutoff, whichever
+ *   the pass's moves are dropped.
+ * - Closing ends at the final output played plus the margin or at the cutoff, whichever
  *   comes first; `closing_cutoff_exhausted` is added only when the final output had not played,
- *   and the reason is kept (R8). A provider failure that ends the closing keeps the reason and
- *   interrupts the conversation (D12, #1154).
+ *   and the reason is kept. A provider failure that ends the closing keeps the reason and
+ *   interrupts the conversation (#1154).
  * - Ending has its own cutoff: what is still outstanding then fails with timeout warnings and the
- *   Run ends (D19, D22).
- * - A restart ends the Run (D14) and is handled before any deadline that fell due while the
- *   Runtime was down (D21); Ending's directives then go to a fresh Performer. One while live
+ *   Run ends.
+ * - A restart ends the Run and is handled before any deadline that fell due while the
+ *   Runtime was down; Ending's directives then go to a fresh Performer. One while live
  *   warns that the final input may be incomplete once Ending's settlement of the last answer has
  *   an outcome.
  * - Every deadline is one of the Lifecycle's typed timers, stored here through its codec; it
- *   reaches the Run only as a timer fired on the one clock, and only the Lifecycle interprets it
- *   (R11, D26).
- * - Presence (D20): the presence deadline is set 15 s after the Run goes live,
+ *   reaches the Run only as a timer fired on the one clock, and only the Lifecycle interprets
+ *   it.
+ * - Presence: the presence deadline is set 15 s after the Run goes live,
  *   and each browser presence report, live or closing, moves it to 15 s after that report,
  *   unless the report says the participant's media is absent and the previous report already
  *   did. Running out ends a live Run with `participant_disconnected`, and ends a closing like
- *   Stop, with the reason kept (R8). When it falls due at exactly the time limit, the time limit
+ *   Stop, with the reason kept. When it falls due at exactly the time limit, the time limit
  *   is handled first: the time limit is armed before the
  *   presence deadline, and each renewal stores the presence deadline after it.
  * - The execution handle is the Run's own execution's, kept as the execution reports it until
- *   the Run ends (R12).
+ *   the Run ends.
  * - Delivery: the frozen result is delivered once the Run has ended. Each attempt is recorded
  *   before it goes out, with a `DeliveryRetry` timer set for when the next attempt would be due
  *   had this one failed at its 4 s bound, so an attempt lost with the Runtime is sent again on
- *   D27's schedule and never counted twice. A temporary failure moves that timer to 2 s after the
+ *   the retry schedule and never counted twice. A temporary failure moves that timer to 2 s after the
  *   attempt, doubling up to 8 s; retries stop 30 s
  *   after the result froze (expired), and a permanent refusal stops them at once (blocked). An
- *   outcome answers only the attempt it names. Each attempt's own bound is the delivery driver's
- *   (R11). The status is stored with the Run (D27).
+ *   outcome answers only the attempt it names. Each attempt's own bound is the delivery
+ *   driver's. The status is stored with the Run.
  * - The times the result reports: when the Run went live and when it began to end, kept as they
- *   happen (D12).
+ *   happen.
  *
  * Piece: lifecycle
- * Implements: S3, R4, R8, R11, R12, D2, D4, D5, D6, D12, D14, D18, D19, D20, D21, D22, D26, D27, E0, E2, E3, E6
+ * Implements: S3
  */
 import {
   applicationStartupBudgetMs,
@@ -98,10 +98,10 @@ import {
   type StoredTimerBody,
 } from "./timers.ts";
 
-/** The margin after the final output has played before the closing ends (D18, #1018). */
+/** The margin after the final output has played before the closing ends (#1018). */
 const marginMs = 2_000;
 
-/** Ending's cutoff: the finalization allowance (D19). */
+/** Ending's cutoff: the finalization allowance. */
 const endingCutoffMs = runtimeFinalizationAllowanceMs;
 
 /** The execution connects within the start budget, counted from the Run's creation. */
@@ -133,17 +133,17 @@ export const closingOutputId = "run:closing";
 
 export type LifecycleLimits = Readonly<{ timeLimitMs: number; closingAllowanceMs: number }>;
 
-/** How delivering the frozen result stands: still trying, or how it stopped (D27). */
+/** How delivering the frozen result stands: still trying, or how it stopped. */
 type Delivery = Readonly<{
   status: "pending" | "delivered" | "blocked" | "expired";
   attempts: number;
   frozenAt: number;
 }>;
 
-/** What the delivery driver says of one attempt (D27). */
+/** What the delivery driver says of one attempt. */
 export type DeliveryOutcome = "delivered" | "temporary_failure" | "permanent_refusal";
 
-/** The delivery driver's answer for one attempt, which it names by its number (D27). */
+/** The delivery driver's answer for one attempt, which it names by its number. */
 export type DeliveryAnswer = Readonly<{ attempt: number; outcome: DeliveryOutcome }>;
 
 type End = Readonly<{
@@ -151,7 +151,7 @@ type End = Readonly<{
   outcome: RuntimeTerminalOutcome;
   cause: string;
   /**
-   * Whether the application receives the Run as interrupted rather than completed (D12): the end
+   * Whether the application receives the Run as interrupted rather than completed: the end
    * reason is not one of completion, or a provider failure ended the closing (#1154).
    */
   interrupted: boolean;
@@ -173,15 +173,15 @@ export type LifecycleState = Readonly<{
   /** Whether the execution was asked to connect; a Run whose Design faulted at creation never was. */
   executionRequested: boolean;
   limits: LifecycleLimits;
-  /** The Lifecycle's armed timers, stored through their codec (D26). */
+  /** The Lifecycle's armed timers, stored through their codec. */
   timers: readonly StoredTimer[];
   inputClosed: boolean;
   finalOutput: FinalOutput | null;
   end: End | null;
   attempts: readonly AttemptRecord[];
-  /** Opaque: what a fresh Performer needs to carry out Ending after a restart (R12). */
+  /** Opaque: what a fresh Performer needs to carry out Ending after a restart. */
   executionHandle: string | null;
-  /** Whether the last browser presence report said the participant's media is present (D20). */
+  /** Whether the last browser presence report said the participant's media is present. */
   mediaPresent: boolean | null;
   delivery: Delivery | null;
   /** When the Run went live, or null while it never did. */
@@ -239,7 +239,7 @@ export type LifecycleOutput<M> = Readonly<{
   deliver: boolean;
 }>;
 
-/** A Run just created: its execution was asked to connect, within the start budget (D20). */
+/** A Run just created: its execution was asked to connect, within the start budget. */
 export function createLifecycle(limits: LifecycleLimits, now: number): LifecycleState {
   return {
     phase: "starting",
@@ -260,7 +260,7 @@ export function createLifecycle(limits: LifecycleLimits, now: number): Lifecycle
 }
 
 /**
- * A Run whose Design faulted while it was being created fails before it starts (X10). No
+ * A Run whose Design faulted while it was being created fails before it starts. No
  * execution was asked to connect, so Ending has nothing to do and the Run ends at once. The
  * declared limits are kept when the declarations themselves did not fault.
  */
@@ -316,7 +316,7 @@ export function lifecycleStep<M>(
 }
 
 /**
- * One of the Lifecycle's timers fell due (D26). A timer no longer armed is stale and changes
+ * One of the Lifecycle's timers fell due. A timer no longer armed is stale and changes
  * nothing; an armed one is disarmed, decoded through its codec and matched by its type.
  */
 function timerFired<M>(
@@ -347,7 +347,7 @@ function unchanged<M>(state: LifecycleState): LifecycleOutput<M> {
   return { state, moves: [], directives: [], warnings: [], deliver: false };
 }
 
-/** The pass runs the Design only while live (R5), so a proposal always meets a live Run. */
+/** The pass runs the Design only while live, so a proposal always meets a live Run. */
 function applyProposal<M>(
   state: LifecycleState,
   proposal: LifecycleProposal<M>,
@@ -376,7 +376,7 @@ function becomeReady<M>(
   opening: LifecycleProposal<M> | null,
   context: LifecycleContext,
 ): LifecycleOutput<M> {
-  // A readiness already reported changes nothing, so the pass sees the state unchanged (D13).
+  // A readiness already reported changes nothing, so the pass sees the state unchanged.
   const ready: LifecycleState =
     readiness.browserAudio === state.readiness.browserAudio &&
     readiness.execution === state.readiness.execution
@@ -399,7 +399,7 @@ function becomeReady<M>(
     return unchanged(ready);
   }
 
-  // The time limit first: a presence deadline due at the same time comes after it (D20).
+  // The time limit first: a presence deadline due at the same time comes after it.
   const live: LifecycleState = withTimer(
     withTimer(
       { ...withoutTimer(ready, "Starting"), phase: "live", liveAt: context.now },
@@ -440,7 +440,7 @@ function connected<M>(
 }
 
 /**
- * A browser presence report, live or closing (D20): the presence deadline moves to 15 s after it,
+ * A browser presence report, live or closing: the presence deadline moves to 15 s after it,
  * unless the media is absent and the previous report already said so, which keeps the deadline
  * the first absence set.
  */
@@ -470,7 +470,7 @@ function timeLimitReached<M>(
   if (proposal?.kind === "request")
     return applyRequest(state, proposal.request, { kind: "time_limit" }, context);
 
-  // The Lifecycle's own event takes the Run out of live: this pass's moves are dropped (D2).
+  // The Lifecycle's own event takes the Run out of live: this pass's moves are dropped.
   return enterEnding(state, { kind: "time_limit" }, context);
 }
 
@@ -482,7 +482,7 @@ function enterClosing<M>(
 ): LifecycleOutput<M> {
   const reason = endReasonFor(cause);
 
-  // The output in flight always finishes (D5): with no farewell it is the closing's last output.
+  // The output in flight always finishes: with no farewell it is the closing's last output.
   const retained =
     request.farewell.kind === "none" ? (unplayedOutput(context.playback)?.outputId ?? null) : null;
 
@@ -499,7 +499,7 @@ function enterClosing<M>(
       played: nothingToHear,
       retainedReply: retained !== null,
     },
-    // The time limit is over; the presence deadline keeps running (D20).
+    // The time limit is over; the presence deadline keeps running.
     timers: state.timers.filter((timer) => timer.id === "PresenceGrace"),
   };
 
@@ -558,8 +558,8 @@ function finalOutputPlayed<M>(
 }
 
 /**
- * A Stop, carrying the end reason of the request that asked for it (D12): from
- * starting or live that reason ends the Run; a closing keeps its own and ends early (R8). A Stop
+ * A Stop, carrying the end reason of the request that asked for it: from
+ * starting or live that reason ends the Run; a closing keeps its own and ends early. A Stop
  * because the application's own start failed (`runtime_failed`) during Ending notes that the
  * Runtime failed while finalizing, unless the Run was already failing.
  */
@@ -688,7 +688,7 @@ function endOf(reason: RuntimeEndReason, cause: EndCause): End {
   };
 }
 
-/** The cause a Run that restarted while starting or live keeps (D14). */
+/** The cause a Run that restarted while starting or live keeps. */
 const restartCause = describeCause({ kind: "restart" });
 
 /**
@@ -696,7 +696,7 @@ const restartCause = describeCause({ kind: "restart" });
  * once Ending's settlement of the last answer has an outcome, whatever the fresh execution could
  * still tell, the final input may be incomplete: no session carried its settlement. The warning
  * arises with that outcome: after a release whose start reports what the side connection may
- * have missed, and before the release's answer (D22). A restart while closing
+ * have missed, and before the release's answer. A restart while closing
  * comes after the closing settled the last answer, and its own warning says what is uncertain.
  */
 function lostWithRestart(
@@ -771,7 +771,7 @@ function operationSettled<M>(
   );
 }
 
-/** Ending's cutoff (D19): what is still outstanding fails with timeout warnings. */
+/** Ending's cutoff: what is still outstanding fails with timeout warnings. */
 function endingCutoff<M>(state: LifecycleState, context: LifecycleContext): LifecycleOutput<M> {
   if (state.phase !== "ending") return unchanged(state);
   const outstanding = state.attempts.filter((attempt) => attempt.status === "sent");
@@ -822,8 +822,8 @@ function afterSettling<M>(
 }
 
 /**
- * Ending's operations have all settled, or its cutoff passed: the Run has ended (D23). The
- * result freezes now and its first delivery goes out after this pass's write (D27).
+ * Ending's operations have all settled, or its cutoff passed: the Run has ended. The
+ * result freezes now and its first delivery goes out after this pass's write.
  */
 function finalize<M>(
   state: LifecycleState,
@@ -840,7 +840,7 @@ function finalize<M>(
   return { ...unchanged<M>(awaitingAttempt(ended, context.now)), warnings, deliver: true };
 }
 
-/** The wait before the attempt after this one: 2 s, doubling up to 8 s (D27). */
+/** The wait before the attempt after this one: 2 s, doubling up to 8 s. */
 export function retryWait(attempts: number): number {
   return Math.min(deliveryRetryMaxMs, deliveryRetryFirstMs * 2 ** (attempts - 1));
 }
@@ -848,7 +848,7 @@ export function retryWait(attempts: number): number {
 /**
  * The attempt now recorded goes out after this pass's write. Its `DeliveryRetry` timer falls due
  * when the next attempt would, had this one failed at its bound, and no later than the limit: an
- * attempt lost with the Runtime is then sent again on D27's schedule, and an outcome that does
+ * attempt lost with the Runtime is then sent again on the retry schedule, and an outcome that does
  * arrive moves or clears the timer first.
  */
 function awaitingAttempt(state: LifecycleState, now: number): LifecycleState {
@@ -869,7 +869,7 @@ function awaitingAttempt(state: LifecycleState, now: number): LifecycleState {
 }
 
 /**
- * What one delivery attempt came to (D27): delivered, refused for good (blocked), or failed for
+ * What one delivery attempt came to: delivered, refused for good (blocked), or failed for
  * now, when the next attempt waits on a `DeliveryRetry` timer unless it would fall 30 s or more
  * after the result froze (expired).
  */
@@ -914,7 +914,7 @@ function deliveryOutcome<M>(
   }
 }
 
-/** Delivers the frozen result again as the given attempt, unless its time has run out (D27). */
+/** Delivers the frozen result again as the given attempt, unless its time has run out. */
 function attemptDelivery<M>(
   state: LifecycleState,
   attempt: number,
@@ -939,11 +939,11 @@ function attemptDelivery<M>(
 }
 
 /**
- * A restart (D14, D21). Starting or live, the Run ends; closing, it ends early with the reason
+ * A restart. Starting or live, the Run ends; closing, it ends early with the reason
  * kept. In Ending, a fresh Performer knows only the handle: what needs the lost playback state
  * (cancelling the reply, stopping output) is settled as uncertain, which leaves no warning, and
  * the rest (settling the last answer, discarding later input, releasing) goes
- * again as the next attempt, for the fresh Performer to answer from what the handle keeps (R12).
+ * again as the next attempt, for the fresh Performer to answer from what the handle keeps.
  * After the end, the frozen result is delivered again when its retry timer falls due.
  */
 function restarted<M>(state: LifecycleState, context: LifecycleContext): LifecycleOutput<M> {
@@ -1004,7 +1004,7 @@ function isArmed(state: LifecycleState, tag: LifecycleTimerTag): boolean {
 }
 
 /**
- * The execution handle as the Run's own execution now holds it, which the pass writes (R12). An
+ * The execution handle as the Run's own execution now holds it, which the pass writes. An
  * execution that never became the Run's, such as one that connected after the Run began ending,
  * never changes it, and nothing does once the Run has ended.
  */

@@ -1,40 +1,40 @@
 /**
- * Gemini Live's Carry out (S4): the only place driver commands come from (R9). In each pass it
+ * Gemini Live's Carry out (S4): the only place driver commands come from. In each pass it
  * reacts to the pass's event, adopts the Design's view, applies the moves, then the directives,
  * and runs the one procedure in progress as far as it can.
  *
- * - E0: the first view sets Gemini's session up with its instructions, as they are, and no tools.
+ * - The first view sets Gemini's session up with its instructions, as they are, and no tools.
  *   Gemini's session keeps that view.
  * - The view's tools are given once the opening is over (`openingOver`, `state.ts`), while the Run
  *   is live and its input open: offered from the setup, Gemini 4 Live sometimes called `finish`
  *   during its opening, whatever the opening's request said (#114). The closing removes them; a
  *   Run that closes or ends before then never gives them.
  * - Going live opens the participant's audio to Gemini; until then the driver drops it.
- * - X1, D8: Gemini starts the automatic reply at the turn's end, from the session it has.
- * - X2: a reply the Performer did not ask for may play only while live, with no procedure running
+ * - Gemini starts the automatic reply at the turn's end, from the session it has.
+ * - A reply the Performer did not ask for may play only while live, with no procedure running
  *   other than one waiting for that reply; any other is never opened at the page and is never
- *   heard. So is Gemini's reply to an ignored commit (D9), and a reply asked for by a procedure the
+ *   heard. So is Gemini's reply to an ignored commit, and a reply asked for by a procedure the
  *   closing or Ending abandoned.
- * - X3, D9: the Run's interruption setting decides. Allowed, Gemini's session interrupts its reply
+ * - The Run's interruption setting decides. Allowed, Gemini's session interrupts its reply
  *   when it hears speech (`START_OF_ACTIVITY_INTERRUPTS`), and speech over the agent has Carry out
  *   cut the output playing at once: the page clears it, and the Record marks it cut with the words
  *   heard by then. Not allowed, Gemini's session does not interrupt (`NO_INTERRUPTION`), Carry out
  *   cuts nothing, and Translate marks a commit spoken over the agent ignored.
- * - X4: every tool call is answered at once with a fixed answer.
- * - X5, D13: one procedure at a time, as data: a `speak` lets what is in flight be heard, then asks
- *   Gemini with a user turn and waits until Gemini starts its reply, bounded by a `Wait` (X8).
+ * - Every tool call is answered at once with a fixed answer.
+ * - One procedure at a time, as data: a `speak` lets what is in flight be heard, then asks
+ *   Gemini with a user turn and waits until Gemini starts its reply, bounded by a `Wait`.
  * - An output's audio is all sent once its turn ends: the page lets it play, and its
  *   `PlaybackEnd` timer, at the playhead's end, is the output played.
- * - X6, D5: the closing stops the participant's audio, removes the tools, lets what is in flight
- *   play to its end, then asks Gemini to say the farewell word for word, filed under `closing`
- *   (D28). With no farewell there is nothing to say. No closing cuts the agent.
+ * - The closing stops the participant's audio, removes the tools, lets what is in flight
+ *   play to its end, then asks Gemini to say the farewell word for word, filed under
+ *   `closing`. With no farewell there is nothing to say. No closing cuts the agent.
  * - Ending: input closes, nothing new starts, and each operation goes to the driver, which
  *   carries it out at once: the reply cancelled and the page's playback cleared, the
  *   participant's audio stopped, and the release closing Gemini's session and the page's
  *   attachment, its last control message saying how the media ends.
  *
  * Piece: executions/geminiLive
- * Implements: S4, R9, X1, X2, X3, X4, X5, X6, X8, D5, D8, D9, D13, D28, E0
+ * Implements: S4
  */
 import type { Directive, Farewell } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";
@@ -64,7 +64,7 @@ export type Work = Readonly<{
   warnings: readonly ResultWarning[];
 }>;
 
-/** How long Gemini may take to start the reply a procedure asked for (X8). */
+/** How long Gemini may take to start the reply a procedure asked for. */
 const replyStartMs = 10_000;
 
 /**
@@ -79,7 +79,7 @@ const replyStartMs = 10_000;
 const replyPrompt =
   "[Call note, not the participant's words: the participant has just joined the call and has not said anything yet. Start the conversation now, exactly as your instructions say to begin.]";
 
-/** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
+/** The step label the closing's outputs are filed under: closing is a Lifecycle phase. */
 const closingStep = "closing";
 
 /**
@@ -109,7 +109,7 @@ export function carryOut(state: GeminiLiveState, input: CarryOutInput): Work {
   return timePlayback(runProcedures(toolsOn(directed, input.phase), input.phase, input.now));
 }
 
-/** E0: Gemini's session is set up with the first view's instructions, and no tools yet. */
+/** Gemini's session is set up with the first view's instructions, and no tools yet. */
 function setUp(work: Work, view: View): Work {
   return send(
     { ...work, state: { ...work.state, view, setUp: true } },
@@ -138,14 +138,14 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 
   switch (event.kind) {
     case "participant_started_speaking":
-      // Allowed, speech over the agent cuts the output playing at once (X3).
+      // Allowed, speech over the agent cuts the output playing at once.
       return live && work.state.settings.interruption === "allowed"
         ? work.state.outputs
             .filter((output) => inFlight(output) && output.opened)
             .reduce((current, output) => cutOutput(current, output.outputId, input.now), work)
         : work;
     case "participant_turn_ended": {
-      // A commit spoken over the agent is no turn: Gemini's reply to it is never heard (D9).
+      // A commit spoken over the agent is no turn: Gemini's reply to it is never heard.
       if (event.ignored) return withState(work, { ignoringReply: true });
 
       return withState(work, {
@@ -186,9 +186,9 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 }
 
 /**
- * X2: the reply a running procedure asked for plays; a reply Gemini started on its own plays
+ * The reply a running procedure asked for plays; a reply Gemini started on its own plays
  * only while live, for a turn that just ended or with no procedure running, and never in answer to
- * an ignored commit (D9). Any other is never heard.
+ * an ignored commit. Any other is never heard.
  */
 function admitReply(work: Work, outputId: string, live: boolean): Work {
   const output = outputOf(work.state, outputId);
@@ -257,7 +257,7 @@ function applyDirective(
       ),
     );
 
-    // No closing cuts the agent: what is in flight plays to its end (D5).
+    // No closing cuts the agent: what is in flight plays to its end.
     return withState(toolsOff(closed), {
       queued: [{ kind: "closing", farewell: directive.farewell }],
     });

@@ -45,7 +45,7 @@ const stop = {
   cause: "participant_stopped",
 } as const;
 
-test("D12 · the first end holds: Stop after the Run began ending keeps its end reason, and nothing reopens an ended Run", () => {
+test("the first end holds: Stop after the Run began ending keeps its end reason, and nothing reopens an ended Run", () => {
   const sim = scenario({ onTimeLimit: "speak" });
   goLive(sim);
   sim.advance(60_000);
@@ -70,7 +70,7 @@ test("D12 · the first end holds: Stop after the Run began ending keeps its end 
   expect(commandsSince(sim, commands)).toStrictEqual([]);
 });
 
-test("D6 · the time limit runs from when the Run goes live, not from its creation", () => {
+test("the time limit runs from when the Run goes live, not from its creation", () => {
   const sim = scenario({ onTimeLimit: "speak" });
   sim.raw({ type: "connected", handle: "session-1" });
   sim.advance(12_000);
@@ -83,7 +83,7 @@ test("D6 · the time limit runs from when the Run goes live, not from its creati
   expect(sim.stored().lifecycle.end?.reason).toBe("timebox_reached");
 });
 
-test("D6 · a time limit due during closing changes nothing: the closing keeps its reason and its own cutoff", () => {
+test("a time limit due during closing changes nothing: the closing keeps its reason and its own cutoff", () => {
   const sim = scenario();
   goLive(sim);
   sim.advance(55_000);
@@ -103,7 +103,7 @@ test("D6 · a time limit due during closing changes nothing: the closing keeps i
   ]);
 });
 
-test("D4 · browser audio ready after Stop releases no opening: the Run ends as the participant stopped", () => {
+test("browser audio ready after Stop releases no opening: the Run ends as the participant stopped", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   sim.send(stop);
@@ -117,7 +117,7 @@ test("D4 · browser audio ready after Stop releases no opening: the Run ends as 
   ]);
 });
 
-test("D12 · a provider failure before the Run is live fails it, and no opening is released", () => {
+test("a provider failure before the Run is live fails it, and no opening is released", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   sim.raw({ type: "failure", code: "x" });
@@ -131,7 +131,7 @@ test("D12 · a provider failure before the Run is live fails it, and no opening 
   ]);
 });
 
-test("D19 · D14 · a restart in Ending keeps Ending's original cutoff", () => {
+test("a restart in Ending keeps Ending's original cutoff", () => {
   const sim = scenario();
   goLive(sim);
   sim.advance(1_000);
@@ -146,7 +146,7 @@ test("D19 · D14 · a restart in Ending keeps Ending's original cutoff", () => {
   expect(result(sim)[0]?.warnings.includes("drain_timed_out")).toBe(true);
 });
 
-test("D27 · D14 · after a restart a retry already set keeps its time, and delivery still stops 30 s after the result froze", () => {
+test("after a restart a retry already set keeps its time, and delivery still stops 30 s after the result froze", () => {
   const sim = scenario();
   goLive(sim);
   sim.send(stop);
@@ -174,7 +174,7 @@ test("D27 · D14 · after a restart a retry already set keeps its time, and deli
   });
 });
 
-test("D12 · S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
+test("S1 · a session the provider closes while live ends the Run as runtime_failed", () => {
   const realtime = onRealtime(providerLedDesign, withFarewell);
   goLiveOnRealtime(realtime);
   feedRealtime(realtime, realtimeDrivers.sessionClosed());

@@ -81,7 +81,7 @@ function providerCuts(sim: RealtimeSimulation): number {
   return sim.passes().filter((pass) => pass.report.event === "output_cut").length;
 }
 
-test("#10 · X3 · D9 · Realtime · interruption not allowed: OpenAI clears and truncates the reply on leaked speech before its end; the Record marks it cut with the text it had then, no later text or end of the reply changes that, the leaked speech counts as no turn, and nothing is sent for the cut", () => {
+test("#10 · Realtime · interruption not allowed: OpenAI clears and truncates the reply on leaked speech before its end; the Record marks it cut with the text it had then, no later text or end of the reply changes that, the leaked speech counts as no turn, and nothing is sent for the cut", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -144,7 +144,7 @@ test.each([
   ["a clear that names no response, the output playing", recorded.cleared(null)],
   ["a truncation that names no end, of the reply's item", recorded.truncated(replyItem, null)],
 ] satisfies readonly (readonly [string, readonly RealtimeRaw[]])[])(
-  "#10 · X3 · Realtime · OpenAI cutting the reply before its end with %s marks it cut, and its later text and end leave it so",
+  "#10 · Realtime · OpenAI cutting the reply before its end with %s marks it cut, and its later text and end leave it so",
   (_case, cut) => {
     const sim = notAllowed();
     const openai = fakeOpenAi(sim);
@@ -164,7 +164,7 @@ test.each([
   },
 );
 
-test("#10 · X3 · Realtime · a clear or truncation of a reply that already played, or of none, cuts nothing", () => {
+test("#10 · Realtime · a clear or truncation of a reply that already played, or of none, cuts nothing", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -181,7 +181,7 @@ test("#10 · X3 · Realtime · a clear or truncation of a reply that already pla
   });
 });
 
-test("#10 · X3 · Realtime · interruption allowed: the reply Carry out cut on speech is cut once; OpenAI's own clear and truncation that follow change nothing", () => {
+test("#10 · Realtime · interruption allowed: the reply Carry out cut on speech is cut once; OpenAI's own clear and truncation that follow change nothing", () => {
   const sim = interruptible();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -204,7 +204,7 @@ test("#10 · X3 · Realtime · interruption allowed: the reply Carry out cut on 
   });
 });
 
-test("#10 · X9 · Realtime · the clear and truncation that answer Ending's stop are no provider cut: Ending cut the reply playing", () => {
+test("#10 · Realtime · the clear and truncation that answer Ending's stop are no provider cut: Ending cut the reply playing", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -228,7 +228,7 @@ test("#10 · X9 · Realtime · the clear and truncation that answer Ending's sto
   });
 });
 
-test("#10 · X6 · D5 · Realtime · a closing waiting for the reply in flight goes on to its farewell once OpenAI cuts that reply", () => {
+test("#10 · Realtime · a closing waiting for the reply in flight goes on to its farewell once OpenAI cuts that reply", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -253,7 +253,7 @@ test("#10 · X6 · D5 · Realtime · a closing waiting for the reply in flight g
   });
 });
 
-test("#26 · D5 · Realtime · a provider cut of a no-farewell retained reply in closing leaves closing immediately with agent_output_not_fully_delivered instead of stalling until ClosingCutoff", () => {
+test("#26 · Realtime · a provider cut of a no-farewell retained reply in closing leaves closing immediately with agent_output_not_fully_delivered instead of stalling until ClosingCutoff", () => {
   const sim = notAllowedWithoutFarewell();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -290,7 +290,7 @@ test("#26 · D5 · Realtime · a provider cut of a no-farewell retained reply in
   ]);
 });
 
-test("#26 · D5 · Realtime · a provider cut of the closing farewell leaves closing immediately with closing_interrupted instead of stalling until ClosingCutoff", () => {
+test("#26 · Realtime · a provider cut of the closing farewell leaves closing immediately with closing_interrupted instead of stalling until ClosingCutoff", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);
@@ -331,7 +331,7 @@ test("#26 · D5 · Realtime · a provider cut of the closing farewell leaves clo
   ]);
 });
 
-test("#26 · X3 · Realtime · conversation.item.truncated without output_audio_buffer.cleared clears output.audio so unexpected follow-up replies still get output_audio_buffer.clear and Ending sends no stop_output", () => {
+test("#26 · Realtime · conversation.item.truncated without output_audio_buffer.cleared clears output.audio so unexpected follow-up replies still get output_audio_buffer.clear and Ending sends no stop_output", () => {
   const sim = notAllowed();
   const openai = fakeOpenAi(sim);
   const reply = replyPlaying(sim, openai);

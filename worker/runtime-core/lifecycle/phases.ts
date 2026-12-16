@@ -1,10 +1,10 @@
 /**
  * The Run's phases: starting, live, closing, ending, ended, delivered; there is no separate
- * finalizing phase (D23). Only the Lifecycle changes the phase (D2). There is no notion of a step
+ * finalizing phase. Only the Lifecycle changes the phase. There is no notion of a step
  * here: steps are the Design's.
  *
  * Piece: lifecycle
- * Implements: D23, R8
+ * Implements: none
  */
 
 export const phases = ["starting", "live", "closing", "ending", "ended", "delivered"] as const;

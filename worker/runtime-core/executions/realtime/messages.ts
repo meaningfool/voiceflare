@@ -100,14 +100,14 @@ export type ClientEvent =
       event_id: string;
       item: Readonly<{ type: "function_call_output"; call_id: string; output: string }>;
     }>
-  /** Removes an input item from OpenAI's conversation: an ignored commit's (D9). */
+  /** Removes an input item from OpenAI's conversation: an ignored commit's. */
   | Readonly<{ type: "conversation.item.delete"; event_id: string; item_id: string }>
   | Readonly<{ type: "input_audio_buffer.commit"; event_id: string }>
   | Readonly<{ type: "input_audio_buffer.clear"; event_id: string }>
   | Readonly<{ type: "output_audio_buffer.clear"; event_id: string }>;
 
 export type RealtimeCommand =
-  /** Creates the call with the session its first view sets up (E0). */
+  /** Creates the call with the session its first view sets up. */
   | Readonly<{ driver: "call"; op: "create"; session: SessionConfig }>
   /** Hangs the exact call up; with no call id, abandons a call still being created. */
   | Readonly<{ driver: "call"; op: "hang_up"; callId: string | null }>

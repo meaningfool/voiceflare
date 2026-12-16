@@ -5,7 +5,7 @@ import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
 import { fakeInput, goLive, scenario, scenarioOf, settleEnding } from "./scenario.testing.ts";
 import { startRun } from "./start.ts";
 
-test("X10 · an exception in the Design fails the Run and is kept in diagnostics", () => {
+test("an exception in the Design fails the Run and is kept in diagnostics", () => {
   const sim = scenario({
     fault: { on: "participant_turn_ended", kind: "throw" },
   });
@@ -21,7 +21,7 @@ test("X10 · an exception in the Design fails the Run and is kept in diagnostics
   ]);
 });
 
-test("X10 · a proposal outside the closed lists fails the Run in the same pass", () => {
+test("a proposal outside the closed lists fails the Run in the same pass", () => {
   // Each of these passes the compiler; the checks at run time refuse them.
   const sneaked = {
     kind: "close",
@@ -79,7 +79,7 @@ test("X10 · a proposal outside the closed lists fails the Run in the same pass"
   expect(outcomes).toStrictEqual([failed, failed, failed, failed]);
 });
 
-test("D26 · X10 · a timer whose body is not of the design's declared timer type fails the Run", () => {
+test("a timer whose body is not of the design's declared timer type fails the Run", () => {
   const base = fakeDesign({ nudgeAfterMs: 5_000 });
   const sim = scenarioOf({
     ...base,
@@ -99,7 +99,7 @@ test("D26 · X10 · a timer whose body is not of the design's declared timer typ
   expect(sim.run().memory.clock.timers.length).toBe(0);
 });
 
-test("X10 · a fault while the Design is created fails the Run before it starts", () => {
+test("a fault while the Design is created fails the Run before it starts", () => {
   const throwing = {
     ...fakeDesign(),
     start: () => {
@@ -119,7 +119,7 @@ test("X10 · a fault while the Design is created fails the Run before it starts"
   ]);
 });
 
-test("X10 · opening moves outside the closed list fail the Run before it starts", () => {
+test("opening moves outside the closed list fail the Run before it starts", () => {
   const base = fakeDesign();
 
   const sim = scenarioOf({
@@ -140,7 +140,7 @@ test("X10 · opening moves outside the closed list fail the Run before it starts
   expect(sim.stored().record.diagnostics.map(({ stage }) => stage)).toStrictEqual(["start"]);
 });
 
-test("D7 · X10 · a view carrying anything beyond the minimal view's fields is a fault and fails the Run", () => {
+test("a view carrying anything beyond the minimal view's fields is a fault and fails the Run", () => {
   const sim = scenario({
     fault: { on: "participant_turn_ended", kind: "invalid_view" },
   });
@@ -154,7 +154,7 @@ test("D7 · X10 · a view carrying anything beyond the minimal view's fields is 
   expect(diagnostic?.message ?? "").toMatch(/voice/u);
 });
 
-test("R6 · the Design gets the input frozen; writing to it is a fault that fails the Run", () => {
+test("the Design gets the input frozen; writing to it is a fault that fails the Run", () => {
   const sim = scenario({
     fault: { on: "participant_turn_ended", kind: "write_input" },
   });
@@ -165,7 +165,7 @@ test("R6 · the Design gets the input frozen; writing to it is a fault that fail
   expect(sim.stored().record.diagnostics.map(({ stage }) => stage)).toStrictEqual(["on"]);
 });
 
-test("D11 · an input the design's strict contract does not accept refuses the start", () => {
+test("an input the design's strict contract does not accept refuses the start", () => {
   const refusals = [
     { ...fakeInput(), extra: "<not in the contract>" },
     { ...fakeInput(), steps: [] },

@@ -56,7 +56,7 @@ function playClosing(sim: FakeSimulation): void {
   sim.raw({ type: "output_played", outputId: "run:closing" });
 }
 
-test("R4 · the Lifecycle applies moves as proposed, whatever they are, and keeps the phase", () => {
+test("the Lifecycle applies moves as proposed, whatever they are, and keeps the phase", () => {
   const output = lifecycleStep(
     liveLifecycle(),
     {
@@ -74,7 +74,7 @@ test("R4 · the Lifecycle applies moves as proposed, whatever they are, and keep
   expect(output.directives).toStrictEqual([]);
 });
 
-test("R4 · a request changes the phase: close enters closing, fail enters Ending", () => {
+test("a request changes the phase: close enters closing, fail enters Ending", () => {
   const closed = lifecycleStep(
     liveLifecycle(),
     {
@@ -100,7 +100,7 @@ test("R4 · a request changes the phase: close enters closing, fail enters Endin
   expect(failed.state.phase).toBe("ending");
 });
 
-test("D4 · the first view sets up the call when the Run is created", () => {
+test("the first view sets up the call when the Run is created", () => {
   const sim = scenario();
 
   expect(sim.commands()).toStrictEqual([
@@ -116,7 +116,7 @@ test("D4 · the first view sets up the call when the Run is created", () => {
   expect(sim.stored().lifecycle.phase).toBe("starting");
 });
 
-test("D4 · the opening moves wait for browser audio and the execution, in either order", () => {
+test("the opening moves wait for browser audio and the execution, in either order", () => {
   const executionFirst = scenario();
   executionFirst.raw({ type: "connected", handle: "session-1" });
   expect(commandsSince(executionFirst, 1)).toStrictEqual([]);
@@ -131,7 +131,7 @@ test("D4 · the opening moves wait for browser audio and the execution, in eithe
   expect(audioFirst.stored().lifecycle.phase).toBe("live");
 });
 
-test("D4 · the Design is dropped when the Run leaves live: later conversation events are recorded only", () => {
+test("the Design is dropped when the Run leaves live: later conversation events are recorded only", () => {
   const sim = scenario();
   goLive(sim);
   closeByTool(sim);
@@ -146,7 +146,7 @@ test("D4 · the Design is dropped when the Run leaves live: later conversation e
   expect(sim.stored().record.toolCalls.at(-1)?.disposition).toBe("not_live");
 });
 
-test("D4 · when the Design is dropped, its timers are cleared", () => {
+test("when the Design is dropped, its timers are cleared", () => {
   const sim = scenario({ nudgeAfterMs: 5_000 });
   goLive(sim);
   sim.raw({ type: "turn_ended" });
@@ -168,7 +168,7 @@ test("D4 · when the Design is dropped, its timers are cleared", () => {
   expect(sim.passes().some((pass) => pass.report.event === "timer_fired:design")).toBe(false);
 });
 
-test("D5 · close enters closing: input closes, the cutoff comes from the allowance, the farewell goes to the execution", () => {
+test("close enters closing: input closes, the cutoff comes from the allowance, the farewell goes to the execution", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({
@@ -203,7 +203,7 @@ test("D5 · close enters closing: input closes, the cutoff comes from the allowa
   expect(commandsSince(sim, afterClose)).toStrictEqual([]);
 });
 
-test("D6 · the time limit closes the Run if the Design answers close, otherwise ends it; both with timebox_reached", () => {
+test("the time limit closes the Run if the Design answers close, otherwise ends it; both with timebox_reached", () => {
   const answered = scenario({ onTimeLimit: "close" });
   goLive(answered);
   answered.advance(60_000);
@@ -222,7 +222,7 @@ test("D6 · the time limit closes the Run if the Design answers close, otherwise
   ]);
 });
 
-test("D2 · when the time limit takes the Run out of live, that pass's moves are dropped with the Design", () => {
+test("when the time limit takes the Run out of live, that pass's moves are dropped with the Design", () => {
   const sim = scenario({ onTimeLimit: "speak" });
   goLive(sim);
   const before = sim.commands().length;
@@ -237,7 +237,7 @@ test("D2 · when the time limit takes the Run out of live, that pass's moves are
   ]);
 });
 
-test("D12 · the end reason comes from what caused the end, never from the Design", () => {
+test("the end reason comes from what caused the end, never from the Design", () => {
   const ends = [
     {
       name: "Stop",
@@ -284,7 +284,7 @@ function closeByToolAndFinish(sim: FakeSimulation): void {
   sim.advance(2_000);
 }
 
-test("D6 · D12 · a fail request in the time-limit pass fails the Run, whatever the cause it names", () => {
+test("a fail request in the time-limit pass fails the Run, whatever the cause it names", () => {
   const sim = scenario({ onTimeLimit: "fail" });
   goLive(sim);
   sim.advance(60_000);
@@ -295,7 +295,7 @@ test("D6 · D12 · a fail request in the time-limit pass fails the Run, whatever
   ]);
 });
 
-test("D12 · the delivered result carries the outcome, the end reason, the warnings and the transcript", () => {
+test("the delivered result carries the outcome, the end reason, the warnings and the transcript", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });
@@ -346,7 +346,7 @@ test("D12 · the delivered result carries the outcome, the end reason, the warni
   expect(sim.stored().lifecycle.phase).toBe("delivered");
 });
 
-test("R8 · D18 · closing ends two seconds after the final output played, not after close", () => {
+test("closing ends two seconds after the final output played, not after close", () => {
   const sim = scenario();
   goLive(sim);
   closeByTool(sim);
@@ -365,7 +365,7 @@ test("R8 · D18 · closing ends two seconds after the final output played, not a
   ).toStrictEqual([{ endReason: "agent_requested_end", warnings: [] }]);
 });
 
-test("R8 · the cutoff while the final output has not played ends the Run, keeps the reason and warns", () => {
+test("the cutoff while the final output has not played ends the Run, keeps the reason and warns", () => {
   const sim = scenario();
   goLive(sim);
   closeByTool(sim);
@@ -382,7 +382,7 @@ test("R8 · the cutoff while the final output has not played ends the Run, keeps
   ]);
 });
 
-test("R8 · the cutoff during the margin ends the Run early without a warning", () => {
+test("the cutoff during the margin ends the Run early without a warning", () => {
   const sim = scenario();
   goLive(sim);
   closeByTool(sim);
@@ -399,7 +399,7 @@ test("R8 · the cutoff during the margin ends the Run early without a warning", 
   ).toStrictEqual([{ endReason: "agent_requested_end", warnings: [] }]);
 });
 
-test("R8 · Stop in closing keeps the reason; it warns only if the final output had not yet played", () => {
+test("Stop in closing keeps the reason; it warns only if the final output had not yet played", () => {
   const beforePlayed = scenario();
   goLive(beforePlayed);
   closeByTool(beforePlayed);
@@ -457,7 +457,7 @@ test("S3 · with no farewell and the reply left to finish, the reply in flight i
   expect(sim.stored().record.warnings).toStrictEqual([]);
 });
 
-test("D23 · a Run passes through starting, live, closing, ending, ended and delivered, and no other phase", () => {
+test("a Run passes through starting, live, closing, ending, ended and delivered, and no other phase", () => {
   const sim = scenario();
   goLive(sim);
   closeByToolAndFinish(sim);

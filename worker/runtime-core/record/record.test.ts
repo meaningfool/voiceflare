@@ -13,7 +13,7 @@ const filing = (fact: RecordFact | null, cut: readonly CutFact[] = []) => ({
   ended: null,
 });
 
-test("X3 · #10 · an output cut before its end keeps the text it had then, marked cut: the text its end files later, the same cut again, or a later cut change neither", () => {
+test("#10 · an output cut before its end keeps the text it had then, marked cut: the text its end files later, the same cut again, or a later cut change neither", () => {
   const passes = [
     filing({ kind: "agent_words", outputId: "out-1", replyId: "resp-1" }),
     filing(null, [{ outputId: "out-1", step: "step-1", text: "<heard part>" }]),
@@ -57,7 +57,7 @@ test("X3 · #10 · an output cut before its end keeps the text it had then, mark
   expect(afterSecondCut.transcript).toStrictEqual([{ ...entry, text: "", cut: true }]);
 });
 
-test("D12 · D14 · late provider facts after the Run ended change neither the frozen result nor what a restart delivers again", () => {
+test("late provider facts after the Run ended change neither the frozen result nor what a restart delivers again", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });
@@ -86,7 +86,7 @@ test("D12 · D14 · late provider facts after the Run ended change neither the f
     warnings: frozen.warnings,
   });
   sim.restart();
-  // The attempt in flight was lost with the Runtime: it goes again when its retry falls due (D27).
+  // The attempt in flight was lost with the Runtime: it goes again when its retry falls due.
   sim.advance(6_000);
 
   expect(sim.deliveries().length).toBe(2);

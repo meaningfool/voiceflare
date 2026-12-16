@@ -2,21 +2,21 @@
  * The Design API: what one conversation design provides. An input contract (versioned and strict;
  * model-facing wording arrives only through it), declarations (its timer type, where the time
  * limit and closing allowance come from), and three pure functions over a private state. The
- * input is frozen and passed read-only (D11). A Design hears conversation events not tied to cut
- * outputs, its own timers and the time-limit notice; never a lifecycle event (R5). The API holds
+ * input is frozen and passed read-only. A Design hears conversation events not tied to cut
+ * outputs, its own timers and the time-limit notice; never a lifecycle event. The API holds
  * no storage and no I/O.
  *
  * Its view is what the model should have now: the step label, the instructions and the tools it
- * offers, and nothing else (D7). Every reply is automatic: the model replies when the
+ * offers, and nothing else. Every reply is automatic: the model replies when the
  * participant's turn ends. Its timers carry a body of its declared timer type, an Effect
- * `Schema` tagged union it matches by type and id (D26).
+ * `Schema` tagged union it matches by type and id.
  *
  * The API declares every type a design consumes and produces; run/ hands values across and the
  * compiler checks that they fit the execution contract and the Lifecycle. Designs import only
  * this folder, so what they need is exported here.
  *
  * Piece: designs/api
- * Implements: D4, D11, R5, R6, D7, D26, X10
+ * Implements: none
  */
 import { Schema } from "effect";
 import type { DesignTimer, MoveOf, ProposalOf, ProposalRules } from "./proposal.ts";
@@ -25,7 +25,7 @@ import { strictProblems } from "./strict.ts";
 export { Schema };
 
 /**
- * The closing's cap when a design's input sets none (D5, #1227).
+ * The closing's cap when a design's input sets none (#1227).
  */
 export { defaultMaximumClosingDurationMs } from "../../../shared/contracts/runtimeLifecyclePolicy.ts";
 
@@ -34,7 +34,7 @@ export { propose, proposalProblems, requestClose, type Farewell } from "./propos
 /** A tool the view offers the model: its name, and its description from the design's input. */
 type ToolOffer = Readonly<{ name: string; description: string }>;
 
-/** What the model should have now: the step label, the instructions and the tools (D7). */
+/** What the model should have now: the step label, the instructions and the tools. */
 export type View = Readonly<{
   stepLabel: string;
   instructions: string;
@@ -45,7 +45,7 @@ type Move<Timer = never> = MoveOf<Timer>;
 
 type Proposal<Timer = never> = ProposalOf<Move<Timer>>;
 
-/** The events a Design may hear (R5); lifecycle events are not among them. */
+/** The events a Design may hear; lifecycle events are not among them. */
 export type DesignEvent<Timer = never> =
   | Readonly<{ source: "driver"; kind: "participant_turn_ended"; step: string; commitId: string }>
   | Readonly<{
@@ -78,7 +78,7 @@ export type DesignEvent<Timer = never> =
       timer: DesignTimer<Timer> & Readonly<{ owner: "design" }>;
     }>;
 
-/** Deeply read-only: what a Design receives as its input (D11). */
+/** Deeply read-only: what a Design receives as its input. */
 export type Frozen<Value> = Value extends readonly (infer Item)[]
   ? readonly Frozen<Item>[]
   : Value extends object
@@ -87,7 +87,7 @@ export type Frozen<Value> = Value extends readonly (infer Item)[]
 
 /**
  * The input contract: its versioned name, as the application sends it and the catalog finds
- * the design by, and the strict schema the Run applies at creation (D11).
+ * the design by, and the strict schema the Run applies at creation.
  */
 type InputContract<Input> = Readonly<{
   version: string;
@@ -98,7 +98,7 @@ type InputContract<Input> = Readonly<{
 export const noTimers: Schema.Codec<never> = Schema.Never;
 
 export type DesignDeclarations<Input, Timer> = Readonly<{
-  /** Its timer type: an Effect `Schema` tagged union, or `noTimers` (D26). */
+  /** Its timer type: an Effect `Schema` tagged union, or `noTimers`. */
   timers: Schema.Codec<Timer, unknown>;
   timeLimitMs: (input: Frozen<Input>) => number;
   closingAllowanceMs: (input: Frozen<Input>) => number;
@@ -115,13 +115,13 @@ export interface Design<State, Input, Timer = never> {
   readonly name: string;
   readonly input: InputContract<Input>;
   readonly declarations: DesignDeclarations<Input, Timer>;
-  /** The first state and the opening moves, applied when the Run goes live (D4). */
+  /** The first state and the opening moves, applied when the Run goes live. */
   start(input: Frozen<Input>): DesignStart<State, Timer>;
   on(state: State, event: DesignEvent<Timer>, input: Frozen<Input>): DesignStep<State, Timer>;
   view(state: State, input: Frozen<Input>): View;
 }
 
-/** What the Run checks a design's proposals against at run time (X10). */
+/** What the Run checks a design's proposals against at run time. */
 export function rulesOf<Input, Timer>(
   declarations: DesignDeclarations<Input, Timer>,
 ): ProposalRules {
@@ -146,7 +146,7 @@ const viewSchema = Schema.Struct({
 
 /**
  * The problems with a view, checked strictly: a view carrying anything else, or tools without
- * valid, distinct names, is a fault in custom code and fails the Run (X10). Empty when valid.
+ * valid, distinct names, is a fault in custom code and fails the Run. Empty when valid.
  */
 export function viewProblems(view: View): readonly string[] {
   return strictProblems(viewSchema, view, "view");

@@ -261,7 +261,7 @@ const realtimeCases: readonly Case<RealtimeRun>[] = [
   },
 ];
 
-test("D12 · D22 · Realtime · the result's transcript completeness and its reasons, for each way the Run ends", () => {
+test("Realtime · the result's transcript completeness and its reasons, for each way the Run ends", () => {
   const measured = realtimeCases.map(({ name, run }) => {
     const opened = realtimeOpened();
     run(opened);
@@ -291,7 +291,7 @@ type EndingCommit = Readonly<{
  * call waits for its words until the 9 s checkpoint, and the transcript is incomplete without
  * them.
  */
-test("D19 · D22 · Realtime · an item that Ending's commit makes with no participant speech since the answer before never leaves the transcript incomplete; an answer still being transcribed at the end is awaited, then pending", () => {
+test("Realtime · an item that Ending's commit makes with no participant speech since the answer before never leaves the transcript incomplete; an answer still being transcribed at the end is awaited, then pending", () => {
   const cases = ["the closing's end", "Stop", "Stop while speaking"] as const;
 
   const measured = cases.map((cause): EndingCommit => {
@@ -356,7 +356,7 @@ test("D19 · D22 · Realtime · an item that Ending's commit makes with no parti
   ]);
 });
 
-test("D12 · D21 · Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, whatever began the closing", () => {
+test("Realtime · a restart during a farewell closing leaves the transcript incomplete with an evidence gap, whatever began the closing", () => {
   const measured = (["finish", "the time limit"] as const).map((cause) => {
     const opened = realtimeOpened("with farewell");
     const { sim, openai } = opened;
@@ -430,9 +430,9 @@ function openAiEnds(
  * streamed words (#1150): the Run fails with `runtime_failed` and no warning, whatever the
  * status, and the transcript is complete. The reply's words are kept whether or not OpenAI sent
  * its final transcript before its end: without one, the streamed words are kept, as a cut
- * reply's are (X3).
+ * reply's are.
  */
-test("D12 · D22 · X3 · Realtime · a reply OpenAI cancels or fails on its own while live fails the Run and keeps the words it produced", () => {
+test("Realtime · a reply OpenAI cancels or fails on its own while live fails the Run and keeps the words it produced", () => {
   const measured = (["cancelled", "failed"] as const).flatMap((status) =>
     ([true, false] as const).map((finalTranscript) => {
       const opened = realtimeOpened();
@@ -545,7 +545,7 @@ function closingReplyEnds(
   if (design === "without farewell" && audio) openai.speak(answered, words);
   openai.call(answered, "finish");
 
-  // The reply that called finish ends with no words; the closing waits for it (D5).
+  // The reply that called finish ends with no words; the closing waits for it.
   if (design !== "without farewell") openai.finish(answered);
   openai.settle();
   expect(sim.stored().lifecycle.phase).toBe("closing");
@@ -574,7 +574,7 @@ function closingReplyEnds(
  * finishing reply without farewell warns `agent_output_not_fully_delivered` alone. The transcript
  * keeps the reply's words and is complete.
  */
-test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on its own interrupts the conversation, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
+test("Realtime · a closing reply OpenAI cancels or fails on its own interrupts the conversation, keeps the reason and its words, and warns, on a farewell closing and on a closing without farewell", () => {
   const measured = (["with farewell", "without farewell"] as const).flatMap((design) =>
     (["cancelled", "failed"] as const).map((status) => closingReplyEnds(design, status)),
   );
@@ -617,7 +617,7 @@ test("D12 · D22 · X3 · Realtime · a closing reply OpenAI cancels or fails on
  * A Realtime reply cut before its final transcript, by Stop or by the side connection's loss,
  * keeps its streamed words and the transcript is complete (decided on #1148).
  */
-test("D12 · D22 · X3 · a reply cut before its final transcript keeps its words, delivered cut, and the transcript is complete", () => {
+test("a reply cut before its final transcript keeps its words, delivered cut, and the transcript is complete", () => {
   const realtime = (["Stop", "the side connection lost"] as const).map((end) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;
@@ -661,7 +661,7 @@ test("D12 · D22 · X3 · a reply cut before its final transcript keeps its word
  * incomplete with `conversation_evidence_gap`. A reply cut before the restart keeps its words and
  * leaves no gap.
  */
-test("D12 · D14 · D22 · a restart while the agent's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
+test("a restart while the agent's reply is in progress loses the words the Record does not have and leaves an evidence gap; a reply cut before it keeps them", () => {
   const realtime = (["in progress", "cut by Stop first"] as const).map((reply) => {
     const opened = realtimeOpened();
     const { sim, openai } = opened;

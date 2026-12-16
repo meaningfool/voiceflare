@@ -90,9 +90,9 @@ const refusalOf = (start: RuntimeStartRequest) =>
     );
   });
 
-describe("D11 · HostRun runs a Start on the execution its selection names", () => {
+describe("HostRun runs a Start on the execution its selection names", () => {
   it.effect(
-    "D11 · each execution refuses another's connection profile, whichever execution accepts that profile",
+    "each execution refuses another's connection profile, whichever execution accepts that profile",
     () =>
       Effect.gen(function* () {
         const unavailableProfile = { status: 409, error: "connection_profile_unavailable" };
@@ -108,7 +108,7 @@ describe("D11 · HostRun runs a Start on the execution its selection names", () 
   );
 
   it.effect(
-    "D11 · a Start reaches the execution its selection names, which checks its own settings",
+    "a Start reaches the execution its selection names, which checks its own settings",
     () =>
       Effect.gen(function* () {
         const invalidSettings = { status: 400, error: "invalid_execution_settings" };
@@ -124,7 +124,7 @@ describe("D11 · HostRun runs a Start on the execution its selection names", () 
   );
 
   it.effect.each(["ws-media-v1", "realtime-v1"] as const)(
-    "D11 · a Start naming an execution the Runtime does not declare is refused as unavailable, over %s",
+    "a Start naming an execution the Runtime does not declare is refused as unavailable, over %s",
     (profile) =>
       Effect.gen(function* () {
         expect(yield* refusalOf(startOf("cascade", profile, geminiLiveSettings))).toEqual({

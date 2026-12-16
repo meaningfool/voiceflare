@@ -1,6 +1,6 @@
 /**
- * What the host stores for a Run, as versioned Effect Schema codecs (D30): the accepted Start, the Lifecycle with its timers and the execution handle (R12,
- * D26), each Record change a pass filed (D13), and the identity of a call created before the
+ * What the host stores for a Run, as versioned Effect Schema codecs: the accepted Start, the Lifecycle with its timers and the execution handle, each
+ * Record change a pass filed, and the identity of a call created before the
  * execution connected. Each stored shape carries its version; a decoder accepts only the current
  * one, which for a call is its own (`callVersion`), and refuses a property the shape does not
  * declare, since Effect Schema would otherwise strip it. Storage is a trust boundary: every raw row is decoded through its codec, and a
@@ -11,7 +11,7 @@
  * codec decodes exactly them.
  *
  * Piece: host
- * Implements: R12, D13, D26, D30
+ * Implements: none
  * I/O: decodes the rows the Durable Object's storage returns.
  */
 import { Cause, Exit, Schema } from "effect";
@@ -33,13 +33,13 @@ import type { RecordInput } from "../record/record.ts";
 /**
  * The version every stored shape but the call is written at; a decoder accepts only this one.
  * Version 2 adds
- * the Lifecycle's live and ending times (D12) and the Start's delivery callbacks (D27); version 3
+ * the Lifecycle's live and ending times and the Start's delivery callbacks; version 3
  * adds the Record's facts for an output's first words and for a restart; version 4 adds whether
- * the Lifecycle's end interrupts the conversation (D12, #1154); version 5 adds the Start's
+ * the Lifecycle's end interrupts the conversation (#1154); version 5 adds the Start's
  * diagnostics context (#1156); version 6 drops the Start's callback addresses, since every
  * callback goes to its delivery target's application (#1104), and keeps the answer's
  * diagnostics, which a repeated exchange answers with; version 7 adds whether a participant
- * commit was ignored, spoken over the agent, and the Start's interruption setting (D9);
+ * commit was ignored, spoken over the agent, and the Start's interruption setting;
  * version 8 adds OpenAI's reply id to an output's first words and the output whose reply a usage
  * fact settles, with its output tokens (#1273); version 9 renames an output's facts, named for
  * the speaker's former name, to `agent_words` and `agent_text`; version 10 makes the Start's reply
@@ -79,7 +79,7 @@ const Lifecycle = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       at: Schema.Number,
-      // D26's codec: a stored timer holds its body in the encoded form.
+      // The timers' codec: a stored timer holds its body in the encoded form.
       body: Schema.toEncoded(LifecycleTimer),
     }),
   ),
@@ -107,7 +107,7 @@ const Lifecycle = Schema.Struct({
       attempts: Schema.Number,
     }),
   ),
-  /** The execution's handle, opaque here (R12). */
+  /** The execution's handle, opaque here. */
   executionHandle: Schema.NullOr(Schema.String),
   mediaPresent: Schema.NullOr(Schema.Boolean),
   delivery: Schema.NullOr(
@@ -266,7 +266,7 @@ const Start = Schema.Struct({
   contract: Schema.String,
   input: Schema.Json,
   settings: Schema.Json,
-  /** Whether the participant may interrupt the agent, as Start set it or by default (D9). */
+  /** Whether the participant may interrupt the agent, as Start set it or by default. */
   interruption: Schema.Literals(["allowed", "not_allowed"]),
   deliveryTarget: Schema.NullOr(
     Schema.Struct({ integration: Schema.String, context: Schema.Json }),

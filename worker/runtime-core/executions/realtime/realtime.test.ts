@@ -30,7 +30,7 @@ const withFarewellRun = () => onRealtime(providerLedDesign, withFarewell);
 
 const stepped = () => onSteps();
 
-/** The same designs on a Run that allows interruption (D9). */
+/** The same designs on a Run that allows interruption. */
 const interruptible = {
   withFarewell: () => onRealtime(providerLedDesign, withFarewell, "allowed"),
   stepped: () => onSteps("allowed"),
@@ -92,7 +92,7 @@ function eventsSince(sim: RealtimeSimulation, count: number): readonly (string |
     .map((pass) => pass.report.event);
 }
 
-test("S1 · X7 · Realtime · a committed input item is the commit, under the step current then; its transcript arrives later under the same id and fills the commit's place", () => {
+test("S1 · Realtime · a committed input item is the commit, under the step current then; its transcript arrives later under the same id and fills the commit's place", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -172,7 +172,7 @@ const speaksAtTurnEnd: Design<null, null> = {
   }),
 };
 
-test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end from the view it has; the Design's new view reaches the session after it, and a speak in that pass waits for that reply", () => {
+test("Realtime · OpenAI starts the automatic reply at a turn's end from the view it has; the Design's new view reaches the session after it, and a speak in that pass waits for that reply", () => {
   const sim = onRealtime(perTurnDesign, steps);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -230,7 +230,7 @@ test("X1 · D8 · Realtime · OpenAI starts the automatic reply at a turn's end 
   ]);
 });
 
-test("X2 · Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, during a procedure, once the closing began", () => {
+test("Realtime · a reply the Performer did not ask for is cancelled before it is heard: while starting, during a procedure, once the closing began", () => {
   const starting = withFarewellRun();
   const startingClaims = claim(starting, label);
   feed(starting, recorded.connected("call-1"), recorded.responseCreated("resp-early", null));
@@ -239,7 +239,7 @@ test("X2 · Realtime · a reply the Performer did not ask for is cancelled befor
     "cancel resp-early",
     "clear output clear.resp-early",
   ]);
-  // Its creation still reports usage (D29).
+  // Its creation still reports usage.
   expect(startingClaims.writes()).toEqual(["start", "execution_connected", "usage_reported"]);
 
   // The move's reply waits for the reply that called the tool to play out.
@@ -391,7 +391,7 @@ function participantEntries(sim: RealtimeSimulation) {
   return sim.stored().record.transcript.filter((entry) => entry.role === "participant");
 }
 
-test("D9 · X3 · Realtime · interruption not allowed, the default: speech over the agent cuts nothing, its commit reaches no Design, the reply OpenAI starts from it is cancelled before it is heard, the item leaves OpenAI's conversation once transcribed, and the Record keeps the words marked ignored", () => {
+test("Realtime · interruption not allowed, the default: speech over the agent cuts nothing, its commit reaches no Design, the reply OpenAI starts from it is cancelled before it is heard, the item leaves OpenAI's conversation once transcribed, and the Record keeps the words marked ignored", () => {
   const sim = withFarewellRun();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -454,7 +454,7 @@ test("D9 · X3 · Realtime · interruption not allowed, the default: speech over
   ]);
 });
 
-test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no reply from the ignored commit, as it may while the model is responding, the reply to the participant's next turn still plays", () => {
+test("Realtime · interruption not allowed: when OpenAI starts no reply from the ignored commit, as it may while the model is responding, the reply to the participant's next turn still plays", () => {
   const sim = withFarewellRun();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -476,7 +476,7 @@ test("D9 · X2 · Realtime · interruption not allowed: when OpenAI starts no re
   expect(openai.inProgress()).toStrictEqual([answered]);
 });
 
-test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
+test("Realtime · interruption allowed: speech over the agent cuts it at once, OpenAI still cuts nothing itself, the commit is a normal turn the next reply answers, and in closing input is closed", () => {
   const sim = interruptible.withFarewell();
   const openai = fakeOpenAi(sim);
   openingPlayed(sim, openai);
@@ -547,8 +547,8 @@ test("D9 · X3 · R10 · Realtime · interruption allowed: speech over the agent
   expect(closing.stored().record.transcript.some((item) => "cut" in item && item.cut)).toBe(false);
 });
 
-test("X4 · Realtime · every call is answered at once with its fixed output; one not offered, or from a cut output, is recorded only", () => {
-  // Interruption is allowed, so speech over the agent cuts it (X3).
+test("Realtime · every call is answered at once with its fixed output; one not offered, or from a cut output, is recorded only", () => {
+  // Interruption is allowed, so speech over the agent cuts it.
   const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -647,7 +647,7 @@ const toolViewsDesign: Design<number, Steps, typeof MoveOn.Type> = {
   }),
 };
 
-test("X4 · Realtime · a call is checked against the view its reply started from, not the current view", () => {
+test("Realtime · a call is checked against the view its reply started from, not the current view", () => {
   const sim = onRealtime(toolViewsDesign, steps);
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -683,7 +683,7 @@ test("X4 · Realtime · a call is checked against the view its reply started fro
 });
 
 test("S1 · S4 · Realtime · output stages: requested when Carry out asks, started when OpenAI creates the reply, ended at its end, played when its audio stopped, cut when stopped before", () => {
-  // Interruption is allowed, so speech over the agent cuts it (X3).
+  // Interruption is allowed, so speech over the agent cuts it.
   const sim = interruptible.stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -728,7 +728,7 @@ test("S1 · S4 · Realtime · output stages: requested when Carry out asks, star
   });
 });
 
-test("X6 · R7 · Realtime · the closing removes the tools and closes input, commits the last words, then has the model repeat the farewell with no history, no tools and the lowest reasoning", () => {
+test("Realtime · the closing removes the tools and closes input, commits the last words, then has the model repeat the farewell with no history, no tools and the lowest reasoning", () => {
   const sim = withFarewellRun();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -796,7 +796,7 @@ test("X6 · R7 · Realtime · the closing removes the tools and closes input, co
   ]);
 });
 
-test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an update OpenAI never acknowledges fails the Run 5 s after it was sent, not before", () => {
+test("Realtime · a Wait timer's expiry is a provider failure: an update OpenAI never acknowledges fails the Run 5 s after it was sent, not before", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);
@@ -830,7 +830,7 @@ test("X8 · D26 · Realtime · a Wait timer's expiry is a provider failure: an u
   });
 });
 
-test("R9 · S4 · Realtime · commands go out only from Carry out; in Ending input closes, nothing new starts and each operation is its commands", () => {
+test("S4 · Realtime · commands go out only from Carry out; in Ending input closes, nothing new starts and each operation is its commands", () => {
   const sim = stepped();
   const claims = claim(sim, label);
   const openai = fakeOpenAi(sim);

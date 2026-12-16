@@ -2,31 +2,31 @@
  * One Run as the host holds it, whatever its execution: the core in memory, its stored state in
  * the Durable Object, its execution's drivers (`execution.ts`) and the browser's event stream.
  * Every event, from the browser, a driver, the alarm or a restart, enters the core's inbox and is
- * handled one pass at a time (R1, R2).
+ * handled one pass at a time.
  *
  * Each pass, its write, the alarm and the driver commands run as one synchronous step: the host
  * runs the pass, writes what it changed as one transaction, and only once that write has
- * committed adopts the pass's state and sends its commands (D31). A write that throws latches:
+ * committed adopts the pass's state and sends its commands. A write that throws latches:
  * nothing of that pass goes out, its state is not adopted, and the object is reset, so that its
  * next wake, by the alarm or a browser request, ends the Run from the last stored state through
  * the restart path as `runtime_failed`.
  *
  * A Durable Object that wakes with a Run in storage has lost the Run's memory: it handles a
- * restart first (D14, D21), which a fresh Performer answers from the stored execution handle
- * (E6, R12). Stored state that no longer decodes ends the Run as `runtime_failed`, with a
- * diagnostic naming the shape, its version and the reason; the Run is never resumed (D30). Its
+ * restart first, which a fresh Performer answers from the stored execution handle
+ *. Stored state that no longer decodes ends the Run as `runtime_failed`, with a
+ * diagnostic naming the shape, its version and the reason; the Run is never resumed. Its
  * stored call is hung up, and when its Start still decodes, its result goes to the Start's
  * delivery target (`failedResult`): `lost` once the Run got its call, which it may have gone live
  * on, and `failed_to_start` before. The stored failure seals the object for good: it answers as
  * the ended Run, even when its Start no longer decodes, takes no Start and stores no fence.
  *
- * A Stop carries the end reason of the request that asked for it (D12): `/complete` names it,
+ * A Stop carries the end reason of the request that asked for it: `/complete` names it,
  * and an application's required stop gives `runtime_failed`; `runtime.ending` names each cause's
  * source. `/complete` before the Run is live changes nothing: the Run goes on to start or fails at
  * its starting bound. A required stop or an acceptance query for a Run never accepted here stores
  * a fence, so no later Start is accepted.
  *
- * The frozen result is delivered to whoever started the Run (D27): each attempt the Lifecycle
+ * The frozen result is delivered to whoever started the Run: each attempt the Lifecycle
  * records goes out after the pass's write, in the delivery contract's formats (`result.ts`,
  * `delivery.ts`), and its outcome comes back to the inbox naming the attempt. The object retains
  * each attempt, and the alarm waits for those in flight (`background.ts`), so a failed attempt is
@@ -43,7 +43,7 @@
  * failed before its Run was created keeps that record in the object's log (#1243).
  *
  * Piece: host
- * Implements: R1, R2, R12, D12, D13, D14, D20, D21, D26, D27, D30, D31, E0, E6
+ * Implements: none
  * I/O: the Run's storage, alarm, delivery callbacks and browser event stream.
  */
 import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
@@ -374,7 +374,7 @@ function toolOutcome(
 
 /**
  * The result of a Run ended because its stored state no longer decodes, as its Start and its
- * stored call tell it (D30): ended when its failure was stored, with the Start's Runtime version,
+ * stored call tell it: ended when its failure was stored, with the Start's Runtime version,
  * and its usage incomplete, since its Record is not read. Its Lifecycle or its Record did not
  * decode, so it can vouch neither for its going live nor for a transcript: its result carries
  * neither. A Run with no call stored never got its provider call, so it never went live: it failed
@@ -444,7 +444,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
     const runtime = yield* Effect.context<never>();
 
-    // In memory only (R12): lost with the Durable Object, which is what a restart is.
+    // In memory only: lost with the Durable Object, which is what a restart is.
     let start: StoredStart | null = null;
     let run: Run<Raw, Command> | null = null;
     let failed: StoredFailure | null = null;
@@ -475,7 +475,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
     /** The transcript's revision and transcribed commits, as `result.ts` tells them. */
     let ledger = emptyLedger;
-    /** The source the last Stop's request named, for `runtime.ending` (D12). */
+    /** The source the last Stop's request named, for `runtime.ending`. */
     let stopSource: string | null = null;
     let presenceSeen = false;
     let lastDeliveryError: string | null = null;
@@ -486,7 +486,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
      */
     let failedDelivery: "none" | "due" | "sending" | "settled" = "none";
     let failedAttempts = 0;
-    /** What the Run cost in saves, recorded once its result froze (D13). */
+    /** What the Run cost in saves, recorded once its result froze. */
     const summary = createRunSummary();
 
     const now = Clock.currentTimeMillis;
@@ -574,7 +574,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
         if (lifecycle === undefined) return;
         // A Realtime Run counts as live for a degradation once its side connection opens, before
-        // the browser's audio is ready; the core goes live only once both are in (D20), so what
+        // the browser's audio is ready; the core goes live only once both are in, so what
         // the execution observes counts from its connection on.
         const connected = lifecycle.phase === "starting" && lifecycle.readiness.execution;
 
@@ -644,7 +644,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           yield* background.awaited(deliverAttempt(attempt));
       });
 
-    // Delivery (D27).
+    // Delivery.
 
     const targetOf = (kept: StoredStart) =>
       kept.deliveryTarget === null
@@ -787,7 +787,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
         if (failure !== null) degrade(failure.code, was, at);
 
-        // A commit spoken over the agent in a Run that does not allow interruption (D9), once,
+        // A commit spoken over the agent in a Run that does not allow interruption, once,
         // from whichever pass filed it ignored.
         for (const ignored of speechIgnoredBy(before.stored.record, result.run.stored.record))
           record("run.participant_speech_ignored", at, ignored);
@@ -882,7 +882,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         ctx.abort("run_write_failed");
       });
 
-    // One pass, its write and its commands are never cut short (D31): a driver's fiber that
+    // One pass, its write and its commands are never cut short: a driver's fiber that
     // delivered the event may be one a command of the pass interrupts, once the passes are done.
     const drain: Effect.Effect<void> = Effect.uninterruptible(
       Effect.gen(function* () {
@@ -1030,9 +1030,9 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     // Restart, and stored state that no longer decodes.
 
     /**
-     * One attempt of a failed Run's result (`failedResult`), on D27's schedule without a
+     * One attempt of a failed Run's result (`failedResult`), on the retry schedule without a
      * Lifecycle: bounded as the Run's attempts are, refused for good it is blocked, and failed for
-     * now it is due again when the alarm wakes D27's wait later, unless that falls 30 s or more
+     * now it is due again when the alarm wakes after the retry's wait, unless that is 30 s or more
      * after the failure (expired). Each outcome is recorded as the Run's deliveries' are.
      */
     const deliverFailed = (kept: StoredStart, failure: StoredFailure, callStored: boolean) =>

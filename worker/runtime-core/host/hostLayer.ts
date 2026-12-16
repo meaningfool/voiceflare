@@ -5,13 +5,13 @@
  * Runtime's Alchemy Effect Durable Object (`worker/runtimeHost.ts`), and tests host the
  * same Layer in a plain one (`worker/runtime/testing/platformHost.ts`).
  *
- * Waking with a Run in storage is a restart, which the Run handles before any entry runs (D14,
- * D21). The host keeps its own clock and the object's one native alarm (D26, R11), and registers
- * no Alchemy callback. Its clock is the one it was opened on: Effect's own in production, and the
- * clock a test opens it on (`worker/runtime/testing/platformHost.ts`).
+ * Waking with a Run in storage is a restart, which the Run handles before any entry runs. The
+ * host keeps its own clock and the object's one native alarm, and registers no Alchemy callback.
+ * Its clock is the one it was opened on: Effect's own in production, and the clock a test opens it
+ * on (`worker/runtime/testing/platformHost.ts`).
  *
  * Piece: host
- * Implements: D14, D21
+ * Implements: none
  * I/O: the Durable Object's RPC methods, its media upgrade and its alarm.
  */
 import { Clock, Context, Effect, Exit, Layer, Scope } from "effect";
@@ -111,7 +111,7 @@ export type OpenHost = Readonly<{
 
 /**
  * Opens the host of one Durable Object instance: builds its Layer in a scope of the instance's
- * own, then restarts a Run found in storage, which comes first (D21). The object runs it before
+ * own, then restarts a Run found in storage, which comes first. The object runs it before
  * any call or alarm reaches it.
  *
  * The scope lives as long as the instance: workerd tells an object nothing when it drops it, and

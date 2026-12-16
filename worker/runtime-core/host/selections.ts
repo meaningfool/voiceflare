@@ -6,13 +6,13 @@
  * their execution with its providers, each provider's settings and languages and whether the
  * Runtime holds its credential, whether it runs on stand-ins, and the Start's settings whole.
  * The catalog decides which design may run on which execution and checks the input with the
- * design's strict contract, as Start does (D11); each execution checks the Start's settings and
+ * design's strict contract, as Start does; each execution checks the Start's settings and
  * language as its part of the host does, and needs the credentials of the providers they name,
  * none on stand-ins. An execution can start when each of its parts has a provider whose
  * credential the Runtime holds (#1198), or on stand-ins.
  *
  * Piece: host
- * Implements: D11
+ * Implements: none
  */
 import { Result } from "effect";
 import type {

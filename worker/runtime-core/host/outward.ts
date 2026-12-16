@@ -1,18 +1,18 @@
 /**
  * The host's outward vocabulary: the Run as its browser events, controller state and completion
  * describe it. The live events take the core's own names (#1230, decided with the user on
- * 2026-11-23): the Run's phase as the Lifecycle names it (D23), and while live the design's own
+ * 2026-11-23): the Run's phase as the Lifecycle names it, and while live the design's own
  * step label (`conversation`). The closing is the phase `closing`, saying
- * whether it speaks a farewell; its outputs are filed under the step label `closing` (D28), which
+ * whether it speaks a farewell; its outputs are filed under the step label `closing`, which
  * the browser is not told. Lab's page stops the microphone when the closing starts.
  * Runtime's records name where the conversation stands the same way (#1257,
  * `conversationPosition`). The stream carries only the declared live events (`liveEventNames`).
- * The completion names the outcome, end reason and warnings (D12, D22). Only the controller
+ * The completion names the outcome, end reason and warnings. Only the controller
  * state and the live completion event carry it; the result delivered to the application
  * (`result.ts`) has no warnings.
  *
  * Piece: host
- * Implements: D23, D28
+ * Implements: none
  */
 import type { ConversationPosition } from "../../shared/contracts/conversationRecords.ts";
 import type { RuntimeEnding } from "../../shared/contracts/runtimeEnding.ts";
@@ -184,7 +184,7 @@ export function failedCompletion(runId: string): Completion {
 
 type ControllerPhase = "starting" | "live" | "closing" | "ending" | "ended";
 
-/** The Run's phase (D23); a delivered Run is still `ended`, whose `callback` says it was delivered. */
+/** The Run's phase; a delivered Run is still `ended`, whose `callback` says it was delivered. */
 function controllerPhase(lifecycle: LifecycleState): ControllerPhase {
   return lifecycle.phase === "delivered" ? "ended" : lifecycle.phase;
 }

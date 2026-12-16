@@ -10,7 +10,7 @@ import {
   scenario,
 } from "./scenario.testing.ts";
 
-test("R1 · an overdue deadline is handled before the outside event waiting in the inbox", () => {
+test("an overdue deadline is handled before the outside event waiting in the inbox", () => {
   const sim = scenario({ onTimeLimit: "close" }, { ...fakeInput(), timeLimitMs: 10_000 });
   goLive(sim);
   // No presence report runs a pass meanwhile: the turn waits in the inbox until the deadline.
@@ -26,7 +26,7 @@ test("R1 · an overdue deadline is handled before the outside event waiting in t
   expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S4", "S5"]);
 });
 
-test("R1 · the other events of one raw message wait at the front, before later arrivals, one pass each", () => {
+test("the other events of one raw message wait at the front, before later arrivals, one pass each", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });
@@ -61,7 +61,7 @@ test("R1 · the other events of one raw message wait at the front, before later 
   expect(passKinds(sim).slice(before)).toStrictEqual(["tool_call", "output_ended", "stop"]);
 });
 
-test("R2 · each event visits the stages its route table row names", () => {
+test("each event visits the stages its route table row names", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S3", "S4", "S5"]);
@@ -90,7 +90,7 @@ test("R2 · each event visits the stages its route table row names", () => {
   expect(lastPass(sim).report.stages).toStrictEqual(["S3", "S5"]);
 });
 
-test("R3 · a pass is a function of the Run, the entry and the time, and changes neither", () => {
+test("a pass is a function of the Run, the entry and the time, and changes neither", () => {
   const sim = scenario();
   goLive(sim);
   sim.enqueue({
@@ -114,7 +114,7 @@ test("R3 · a pass is a function of the Run, the entry and the time, and changes
   expect(second?.report).toStrictEqual(first?.report);
 });
 
-test("D1 · the warning the Lifecycle raises in a pass is in the Record of that pass's write", () => {
+test("the warning the Lifecycle raises in a pass is in the Record of that pass's write", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({
@@ -176,7 +176,7 @@ test("S4 · Carry out reads the phase: a turn that ends while starting starts no
   expect(commandsSince(sim, 1)).toStrictEqual([{ op: "reply", outputId: "out-1" }]);
 });
 
-test("D15 · a pass that changes nothing stored writes nothing", () => {
+test("a pass that changes nothing stored writes nothing", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });
@@ -187,7 +187,7 @@ test("D15 · a pass that changes nothing stored writes nothing", () => {
   expect(lastPass(sim).wrote).toBe(true);
 });
 
-test("R5 · the Design hears nothing before the Run is live", () => {
+test("the Design hears nothing before the Run is live", () => {
   const sim = scenario();
   sim.raw({ type: "connected", handle: "session-1" });
   sim.raw({ type: "turn_ended" });
@@ -195,7 +195,7 @@ test("R5 · the Design hears nothing before the Run is live", () => {
   expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S4", "S5"]);
 });
 
-test("R5 · a tool call from a cut output, or for a tool not offered, is recorded and not heard", () => {
+test("a tool call from a cut output, or for a tool not offered, is recorded and not heard", () => {
   const sim = scenario();
   goLive(sim);
   // The move to step 2 asks for out-2; the participant speaking over it cuts it.
@@ -248,7 +248,7 @@ test("R5 · a tool call from a cut output, or for a tool not offered, is recorde
   ]);
 });
 
-test("S5 · X7 · participant words are filed at their commit, under its step, whenever their text arrives", () => {
+test("S5 · participant words are filed at their commit, under its step, whenever their text arrives", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });

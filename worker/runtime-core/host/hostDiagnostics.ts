@@ -4,7 +4,7 @@
  * an execution's and the voice Gate's. Readers of the log decode its rows with them.
  *
  * Piece: host
- * Implements: D15
+ * Implements: none
  * I/O: none
  */
 import { Schema } from "effect";

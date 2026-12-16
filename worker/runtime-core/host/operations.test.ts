@@ -178,20 +178,18 @@ const ending = (host: OpenHost) =>
 const phaseOf = (host: OpenHost) =>
   Effect.map(host.methods.readState(runId), (state) => state?.phase ?? null);
 
-describe("D12 · the host's operations decode their requests", () => {
-  it.effect(
-    "D12 · a media report reaches the started Run, which goes live, and is answered ok",
-    () =>
-      Effect.gen(function* () {
-        const { host, listening } = yield* startedHost();
-        yield* listening;
+describe("the host's operations decode their requests", () => {
+  it.effect("a media report reaches the started Run, which goes live, and is answered ok", () =>
+    Effect.gen(function* () {
+      const { host, listening } = yield* startedHost();
+      yield* listening;
 
-        expect(yield* phaseOf(host)).toBe("starting");
-        expect(yield* outcomeOf(host.methods.reportMediaReady(runId))).toEqual({
-          answered: { ok: true },
-        });
-        expect(yield* phaseOf(host)).toBe("live");
-      }),
+      expect(yield* phaseOf(host)).toBe("starting");
+      expect(yield* outcomeOf(host.methods.reportMediaReady(runId))).toEqual({
+        answered: { ok: true },
+      });
+      expect(yield* phaseOf(host)).toBe("live");
+    }),
   );
 
   it.effect.each([
@@ -202,7 +200,7 @@ describe("D12 · the host's operations decode their requests", () => {
     { stop: { endReason: "timebox_reached", source: null }, source: "browser_request" },
     { stop: { endReason: "timebox_reached", source: { kind: "lab" } }, source: "browser_request" },
   ])(
-    "D12 · a Stop names one of the end reasons, and its source only when it is nonempty text: %j",
+    "a Stop names one of the end reasons, and its source only when it is nonempty text: %j",
     ({ stop, source }) =>
       Effect.gen(function* () {
         const host = yield* liveHost;
@@ -215,7 +213,7 @@ describe("D12 · the host's operations decode their requests", () => {
   );
 
   it.effect.each([{}, { endReason: "participant_left" }, { endReason: 3 }])(
-    "D12 · a Stop without one of the end reasons is refused before it reaches the Run: %j",
+    "a Stop without one of the end reasons is refused before it reaches the Run: %j",
     (stop) =>
       Effect.gen(function* () {
         const host = yield* liveHost;
@@ -227,31 +225,29 @@ describe("D12 · the host's operations decode their requests", () => {
       }),
   );
 
-  it.effect(
-    "D20 · a presence report says whether the browser's media is present, as a boolean",
-    () =>
-      Effect.gen(function* () {
-        const host = yield* liveHost;
+  it.effect("a presence report says whether the browser's media is present, as a boolean", () =>
+    Effect.gen(function* () {
+      const host = yield* liveHost;
 
-        expect(yield* outcomeOf(host.methods.reportPresence(runId, false))).toMatchObject({
-          answered: { accepted: true },
-        });
+      expect(yield* outcomeOf(host.methods.reportPresence(runId, false))).toMatchObject({
+        answered: { accepted: true },
+      });
 
-        const refused = [];
+      const refused = [];
 
-        for (const mediaPresent of [undefined, "true", 1])
-          refused.push(yield* outcomeOf(asSent(host.methods).reportPresence(runId, mediaPresent)));
+      for (const mediaPresent of [undefined, "true", 1])
+        refused.push(yield* outcomeOf(asSent(host.methods).reportPresence(runId, mediaPresent)));
 
-        expect(refused).toEqual([
-          refusal(400, "invalid_runtime_presence_request"),
-          refusal(400, "invalid_runtime_presence_request"),
-          refusal(400, "invalid_runtime_presence_request"),
-        ]);
-      }),
+      expect(refused).toEqual([
+        refusal(400, "invalid_runtime_presence_request"),
+        refusal(400, "invalid_runtime_presence_request"),
+        refusal(400, "invalid_runtime_presence_request"),
+      ]);
+    }),
   );
 
   it.effect(
-    "D12 · an operation its Run failed with a defect is refused as runtime_controller_failed",
+    "an operation its Run failed with a defect is refused as runtime_controller_failed",
     () =>
       Effect.gen(function* () {
         // The application's admission fails with a defect: the Start the Run takes in dies.
@@ -268,7 +264,7 @@ describe("D12 · the host's operations decode their requests", () => {
   );
 
   it.effect(
-    "D12 · the media attachment is served for the Run its path names, without surrounding space, and nothing else",
+    "the media attachment is served for the Run its path names, without surrounding space, and nothing else",
     () =>
       Effect.gen(function* () {
         const { host } = yield* startedHost();

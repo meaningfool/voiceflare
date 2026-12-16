@@ -3,21 +3,21 @@
  * Translate (S1) turns a raw driver message, or one of its own timers, into typed events and
  * keeps the playback state; Carry out (S4) turns the phase, applied moves, directives and the
  * view into driver commands and sets its timers. Its state is in memory only; after a restart a
- * fresh Performer is made from the stored execution handle, to carry out Ending (R12).
+ * fresh Performer is made from the stored execution handle, to carry out Ending.
  *
  * The execution handle is opaque to the Run: it holds what the execution needs to carry out
  * Ending after a restart. The Performer keeps it up to date as its reports change what it
- * holds, and the pass writes it with the Lifecycle (R12).
+ * holds, and the pass writes it with the Lifecycle.
  *
  * Carry out reports the result warnings that carrying out a directive gives rise to, such as
- * what the release cannot observe, in the pass that starts it (D22).
+ * what the release cannot observe, in the pass that starts it.
  *
  * Every execution implements the whole contract whatever the design: its Performer, automatic
  * replies, tool calls, the playback state, the closing directive and Ending's operations. So is
- * the Run's interruption setting, which every execution honours (D9, `interruption.ts`).
+ * the Run's interruption setting, which every execution honours (`interruption.ts`).
  *
  * Piece: executions/contract
- * Implements: R12, S4, D22, D9
+ * Implements: S4
  */
 import type { Directive } from "./directives.ts";
 import type { DriverEvent, ResultWarning } from "./events.ts";
@@ -27,15 +27,15 @@ import type { PlaybackState } from "./playback.ts";
 import type { PerformerTimerValue } from "./timers.ts";
 import type { View } from "./view.ts";
 
-/** The Run's phase as Carry out reads it (S4): only live allows unrequested replies (X2). */
+/** The Run's phase as Carry out reads it (S4): only live allows unrequested replies. */
 type ExecutionPhase = "starting" | "live" | "closing" | "ending" | "ended" | "delivered";
 
-/** Translate's inputs: a raw driver message, or one of the Performer's timers fired (D26). */
+/** Translate's inputs: a raw driver message, or one of the Performer's timers fired. */
 export type TranslateInput<Raw> =
   | Readonly<{ kind: "raw"; raw: Raw }>
   | Readonly<{ kind: "timer"; timer: PerformerTimerValue }>;
 
-/** Carry out's own timers, set on the one clock and cleared by id (R11, D26). */
+/** Carry out's own timers, set on the one clock and cleared by id. */
 export type ClockRequest =
   | Readonly<{ kind: "set"; timer: PerformerTimerValue; at: number }>
   | Readonly<{ kind: "clear"; timerId: string }>;
@@ -57,7 +57,7 @@ export type CarryOutInput = Readonly<{
   now: number;
 }>;
 
-/** An output Carry out cut in this pass, with the text it had submitted, for the Record (X3). */
+/** An output Carry out cut in this pass, with the text it had submitted, for the Record. */
 export type CutOutput = Readonly<{ outputId: string; step: string; text: string }>;
 
 type CarryOut<Raw, Command> = Readonly<{
@@ -65,13 +65,13 @@ type CarryOut<Raw, Command> = Readonly<{
   commands: readonly Command[];
   clock: readonly ClockRequest[];
   cut: readonly CutOutput[];
-  /** The result warnings that carrying out this pass's directives gives rise to (D22). */
+  /** The result warnings that carrying out this pass's directives gives rise to. */
   warnings: readonly ResultWarning[];
 }>;
 
 export interface Performer<Raw, Command> {
   readonly playback: PlaybackState;
-  /** The execution handle as the execution now holds it; null before it connected (R12). */
+  /** The execution handle as the execution now holds it; null before it connected. */
   readonly handle: string | null;
   translate(input: TranslateInput<Raw>): Translation<Raw, Command>;
   /** S1's per-event half: update the playback state for the event this pass handles. */
@@ -82,9 +82,9 @@ export interface Performer<Raw, Command> {
 /** One execution, configured by its settings: makes Performers. */
 export interface Execution<Raw, Command> {
   readonly name: string;
-  /** Whether the Run lets the participant interrupt the agent, which it honours (D9). */
+  /** Whether the Run lets the participant interrupt the agent, which it honours. */
   readonly interruption: Interruption;
-  /** The result warnings it may report, by name (D22). */
+  /** The result warnings it may report, by name. */
   readonly resultWarnings: readonly ResultWarning[];
   create(): Performer<Raw, Command>;
   /** A Performer for a Run that restarted: it knows nothing but the stored handle. */

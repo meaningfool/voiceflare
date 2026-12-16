@@ -83,7 +83,7 @@ export function labelsSince(sim: RealtimeSimulation, count: number): readonly st
 /**
  * The writes from the Run's creation until its opening has played: each pass that changed the
  * Lifecycle or the Record writes, the opening's usage report when OpenAI creates it and when it
- * ends among them (D29), and its first words.
+ * ends among them, and its first words.
  */
 export const openingWrites = [
   "start",

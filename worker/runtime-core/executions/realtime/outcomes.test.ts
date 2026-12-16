@@ -135,7 +135,7 @@ test("S1 · Realtime · a reply OpenAI ends failed, incomplete or cancelled on i
   });
 });
 
-test("S1 · X8 · Realtime · OpenAI refusing a command of the running procedure fails the Run; an error naming no command of it changes nothing", () => {
+test("S1 · Realtime · OpenAI refusing a command of the running procedure fails the Run; an error naming no command of it changes nothing", () => {
   const opened = openingSpoken();
   const { sim, openai, claims } = opened;
   expect(opened.opening).toStrictEqual(openingSent);
@@ -220,7 +220,7 @@ function stoppedWhileOpening(
 /** Each of Ending's five operations settles. */
 const settled = repeated("ending_operation_outcome", 5);
 
-test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do as done; any other refusal, or a failed transcription of the last answer, keeps its warning", () => {
+test("Realtime · Ending settles what OpenAI says there was nothing to do as done; any other refusal, or a failed transcription of the last answer, keeps its warning", () => {
   const nothingToDo = stopWhileOpening(({ cancel, commit }) => [
     ...recorded.providerError(cancel, "response_cancel_not_active"),
     ...recorded.providerError(commit, "input_audio_buffer_commit_empty"),
@@ -263,7 +263,7 @@ test("D22 · Realtime · Ending settles what OpenAI says there was nothing to do
   });
 });
 
-test("X4 · S5 · Realtime · each tool call is recorded once, under the step of the reply that made it", () => {
+test("S5 · Realtime · each tool call is recorded once, under the step of the reply that made it", () => {
   const opened = openingSpoken();
   const { sim, openai, claims } = opened;
   expect(opened.opening).toStrictEqual(openingSent);
@@ -283,7 +283,7 @@ test("X4 · S5 · Realtime · each tool call is recorded once, under the step of
     "usage_reported",
   ]);
   // The move's reply starts from the second, last step: a tool it does not offer is recorded
-  // only; its next_question closes, letting the reply finish (D5).
+  // only; its next_question closes, letting the reply finish.
   const second = openai.latest();
   openai.call(second, "finish");
   openai.call(second, "next_question");

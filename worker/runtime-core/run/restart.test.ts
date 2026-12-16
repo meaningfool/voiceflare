@@ -18,7 +18,7 @@ function endingOperation(directiveId: string, operation: string, attempt: number
   };
 }
 
-test("R11 · D26 · each owner's timer is a typed value the clock delivers unchanged: the Lifecycle's stored through its codec, the Design's in memory and never stored", () => {
+test("each owner's timer is a typed value the clock delivers unchanged: the Lifecycle's stored through its codec, the Design's in memory and never stored", () => {
   const sim = scenario({ nudgeAfterMs: 5_000 });
   goLive(sim);
   sim.raw({ type: "turn_ended" });
@@ -44,7 +44,7 @@ test("R11 · D26 · each owner's timer is a typed value the clock delivers uncha
   expect(sim.writes().some((write) => JSON.stringify(write).includes("nudge-1"))).toBe(false);
 });
 
-test("R11 · a cleared timer never fires", () => {
+test("a cleared timer never fires", () => {
   const sim = scenario({ nudgeAfterMs: 5_000 });
   goLive(sim);
   sim.raw({ type: "turn_ended" });
@@ -54,7 +54,7 @@ test("R11 · a cleared timer never fires", () => {
   expect(passKinds(sim).includes("timer_fired:design")).toBe(false);
 });
 
-test("R12 · stored state is the Lifecycle and the Record as plain data, with the execution handle", () => {
+test("stored state is the Lifecycle and the Record as plain data, with the execution handle", () => {
   const sim = scenario({ nudgeAfterMs: 5_000 });
   goLive(sim);
   sim.raw({ type: "turn_ended" });
@@ -65,7 +65,7 @@ test("R12 · stored state is the Lifecycle and the Record as plain data, with th
   expect(stored.lifecycle.executionHandle).toBe("session-1");
 });
 
-test("D14 · a restart while live ends the Run; a fresh Performer hangs up through the stored handle", () => {
+test("a restart while live ends the Run; a fresh Performer hangs up through the stored handle", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({ type: "output_started", outputId: "out-1" });
@@ -95,7 +95,7 @@ test("D14 · a restart while live ends the Run; a fresh Performer hangs up throu
   ]);
 });
 
-test("D14 · a restart while closing ends the Run, keeps the reason and warns closing_recovery_uncertain", () => {
+test("a restart while closing ends the Run, keeps the reason and warns closing_recovery_uncertain", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({
@@ -123,7 +123,7 @@ test("D14 · a restart while closing ends the Run, keeps the reason and warns cl
   ]);
 });
 
-test("D14 · a restart in Ending sends again, as the next attempt, only what the handle allows and was not done", () => {
+test("a restart in Ending sends again, as the next attempt, only what the handle allows and was not done", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -154,7 +154,7 @@ test("D14 · a restart in Ending sends again, as the next attempt, only what the
   ).toStrictEqual([{ endReason: "participant_stopped", warnings: [] }]);
 });
 
-test("D14 · D27 · a restart after the Run ended carries out nothing; the attempt it lost goes again, unchanged, when its retry falls due", () => {
+test("a restart after the Run ended carries out nothing; the attempt it lost goes again, unchanged, when its retry falls due", () => {
   const sim = scenario();
   goLive(sim);
   sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
@@ -172,7 +172,7 @@ test("D14 · D27 · a restart after the Run ended carries out nothing; the attem
   expect(sim.deliveries()[1]).toStrictEqual(sim.deliveries()[0]);
 });
 
-test("D21 · a restart is handled before a time limit that fell due while the Runtime was down", () => {
+test("a restart is handled before a time limit that fell due while the Runtime was down", () => {
   const sim = scenario();
   goLive(sim);
   const before = sim.commands().length;
@@ -192,7 +192,7 @@ test("D21 · a restart is handled before a time limit that fell due while the Ru
   ]);
 });
 
-test("D21 · a restart in a closing whose last output is the reply left to finish ends with agent_output_not_fully_delivered", () => {
+test("a restart in a closing whose last output is the reply left to finish ends with agent_output_not_fully_delivered", () => {
   const sim = scenario({}, { ...fakeInput(), farewell: null });
   goLive(sim);
   sim.raw({
@@ -226,7 +226,7 @@ test("D21 · a restart in a closing whose last output is the reply left to finis
   ]);
 });
 
-test("D21 · a restart in closing is handled before a closing cutoff that fell due meanwhile", () => {
+test("a restart in closing is handled before a closing cutoff that fell due meanwhile", () => {
   const sim = scenario();
   goLive(sim);
   sim.raw({

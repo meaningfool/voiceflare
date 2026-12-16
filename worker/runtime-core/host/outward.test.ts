@@ -107,7 +107,7 @@ describe("runtime.ending's strategy: how the page's media ends", () => {
     const reply = openai.latest();
     sim.advance(60_000 - sim.now());
     openai.settle();
-    // The closing lets the reply in progress finish (D5); it plays, then the margin ends the Run.
+    // The closing lets the reply in progress finish; it plays, then the margin ends the Run.
     openai.reply(reply, ["<question 2>"]);
     openai.settle();
     sim.advance(2_000);

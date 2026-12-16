@@ -1,19 +1,19 @@
 /**
- * Realtime's procedures, written as data (D13): the fixed sequence of provider operations Carry
+ * Realtime's procedures, written as data: the fixed sequence of provider operations Carry
  * out uses for one move, each a list of commands to send and conditions to wait for, with the
- * time each acknowledgement may take (X8). A procedure never reads conversation or Run state: a
- * session update it sends is built when its step runs, from the view current then (X5).
+ * time each acknowledgement may take. A procedure never reads conversation or Run state: a
+ * session update it sends is built when its step runs, from the view current then.
  *
  * - A reply (`speak`, the opening): once nothing is left to hear, the session gets the current
  *   view if it changed, then the reply is asked for, tagged with the procedure.
  * - The closing (`closing.ts`).
  *
  * Each turn detection keeps `interrupt_response` off, so OpenAI never cuts a reply on its own
- * when the participant starts speaking: the Run's interruption setting decides (D9). While live,
+ * when the participant starts speaking: the Run's interruption setting decides. While live,
  * OpenAI starts each reply on its own when a turn ends.
  *
  * Piece: executions/realtime
- * Implements: D13, X5, X8, D9
+ * Implements: none
  */
 import type { View } from "../contract/view.ts";
 import type { ProviderTool, SessionConfig } from "./messages.ts";

@@ -230,14 +230,14 @@ const answeredObservations = [
   quantity,
 }));
 
-test("D29 · Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
+test("Realtime · each response and each participant transcription reports its usage, summed by component, model and measure", () => {
   expect(recordedUsage(answered)).toStrictEqual({
     sent: liveWithSent(answeredWrites),
     usage: { completeness: "complete", observations: answeredObservations },
   });
 });
 
-test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
+test("Realtime · a failed transcription, a usage OpenAI's decoder refuses and a reply that never ended each add no usage and leave the usage incomplete", () => {
   const cases: readonly Readonly<{
     added: readonly OpenAiEvent[];
     writes: readonly string[];
@@ -289,7 +289,7 @@ test("D29 · Realtime · a failed transcription, a usage OpenAI's decoder refuse
   );
 });
 
-test("D29 · Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
+test("Realtime · a session that closes while live, or a restart, may leave usage unreported: the usage is incomplete", () => {
   const { sim: closed, claims: closedClaims, sent: closedSent } = liveWith(answered);
   expect(closedSent).toStrictEqual(liveWithSent(answeredWrites));
   feed(closed, recorded.sessionClosed());
@@ -307,7 +307,7 @@ test("D29 · Realtime · a session that closes while live, or a restart, may lea
   ).toStrictEqual(["incomplete", "incomplete"]);
 });
 
-test("D29 · Realtime · each reply's end gives its output OpenAI's output tokens of it, text and audio together, and none when the decoder refuses OpenAI's account", () => {
+test("Realtime · each reply's end gives its output OpenAI's output tokens of it, text and audio together, and none when the decoder refuses OpenAI's account", () => {
   const refused: readonly OpenAiEvent[] = [
     { type: "response.created", response: { id: "resp-3" } },
     {

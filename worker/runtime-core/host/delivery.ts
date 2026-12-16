@@ -1,5 +1,5 @@
 /**
- * One delivery attempt of the frozen result (D27), over the host's delivery transport
+ * One delivery attempt of the frozen result, over the host's delivery transport
  * (`createRuntimeHostDelivery`, the applications' RPC methods), in the callback formats and with
  * the receipt rules of the delivery contract:
  *
@@ -15,14 +15,14 @@
  *   permanent; a retryable status (408, 429, 5xx), the deadline and a
  *   transport failure are temporary.
  * - A transport failure is classified from the properties Cloudflare sets where it sets them:
- *   `overloaded` is temporary, so the receiver gets D27's retries within the limit (decided on
+ *   `overloaded` is temporary, so the receiver is retried within the limit (decided on
  *   2026-11-06), and `retryable: false` is permanent. On workerd a receiver's exception crosses a
  *   service binding with `remote` and with its own properties, and nothing sets `retryable`, so
  *   such a failure counts as temporary.
  * - A live transcript revision goes out the same way, best effort: its outcome changes nothing.
  *
  * Piece: host
- * Implements: D27
+ * Implements: none
  * I/O: the host's delivery transport.
  */
 import { Data, Effect, Option, Schema } from "effect";
@@ -71,7 +71,7 @@ const fromFields = (failure: typeof FailureFields.Type): TransportFailure => ({
     failure.message !== undefined && failure.message.length > 0
       ? failure.message
       : "callback_failed",
-  // An overloaded receiver gets D27's retries; only an explicit `retryable: false` is final.
+  // An overloaded receiver is retried; only an explicit `retryable: false` is final.
   permanent: failure.overloaded !== true && failure.retryable === false,
 });
 
@@ -119,7 +119,7 @@ export type CallbackOutcome =
   | Readonly<{ delivered: true }>
   | Readonly<{ delivered: false; error: string; permanent: boolean }>;
 
-/** The frozen result's attempt: its transcript, then the result, by `deadlineAt` (D27). */
+/** The frozen result's attempt: its transcript, then the result, by `deadlineAt`. */
 export function deliverResult(
   transport: RuntimeDelivery,
   plan: DeliveryPlan,

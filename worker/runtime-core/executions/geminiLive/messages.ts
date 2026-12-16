@@ -27,7 +27,7 @@ import type { UsageReading } from "../contract/usage.ts";
 export type SessionSetup = Readonly<{ instructions: string }>;
 
 export type GeminiLiveCommand =
-  /** Opens Gemini's session with the first view's setup (E0). */
+  /** Opens Gemini's session with the first view's setup. */
   | Readonly<{ op: "setup"; setup: SessionSetup }>
   /** The Run went live: the page's audio goes to Gemini from now on. */
   | Readonly<{ op: "listen"; on: boolean }>

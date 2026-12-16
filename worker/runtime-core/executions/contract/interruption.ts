@@ -1,10 +1,10 @@
 /**
  * Interruption, part of the execution contract: whether the participant may interrupt the
- * agent is a setting of each Run, chosen at Start (D11), and every execution honours it
- * the same way (D9). A Run that sets nothing does not allow it.
+ * agent is a setting of each Run, chosen at Start, and every execution honours it
+ * the same way. A Run that sets nothing does not allow it.
  *
  * - Allowed: speech over the agent cuts the output in flight at once, and the
- *   participant's words are a normal turn (X3).
+ *   participant's words are a normal turn.
  * - Not allowed: the execution never cuts the agent for speech over it. The commit that
  *   speech goes into is ignored: it reaches no Design, no reply answers it, and the Record keeps
  *   its words marked as spoken over the agent and ignored. The execution assumes such
@@ -18,7 +18,7 @@
  * or was cut.
  *
  * Piece: executions/contract
- * Implements: D9, X3
+ * Implements: none
  */
 
 export type Interruption = "allowed" | "not_allowed";

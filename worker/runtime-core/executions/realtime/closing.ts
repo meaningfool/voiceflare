@@ -1,18 +1,18 @@
 /**
- * Realtime's closing, built from the farewell (X6, #1025, R7). Input closes when closing starts
- * (D5): the
+ * Realtime's closing, built from the farewell (#1025). Input closes when closing starts
+ *: the
  * session update that stops automatic turns also removes the tools, and speech still buffered is
  * committed, so the last answer settles before the closing. Realtime cannot speak a given text
  * without its model, so the model repeats the farewell: one reply with its own instructions, the
  * approved instruction around the sentence, an empty `input` so it starts from no history, no
  * tools and the lowest reasoning, in the default conversation, tagged with the closing so its
  * output carries the identity the Lifecycle names and is filed under the step label `closing`
- * (D28). No closing cuts the agent (D5, #1227): the farewell is asked for once what is in
+ *. No closing cuts the agent (#1227): the farewell is asked for once what is in
  * flight has played to its end. With no farewell there is nothing to say: the reply in flight, if
  * any, is the closing's last output.
  *
  * Piece: executions/realtime
- * Implements: X6, R7, D5, D28
+ * Implements: none
  */
 import type { Farewell } from "../contract/directives.ts";
 import type { ClosingResponse } from "./messages.ts";
@@ -28,7 +28,7 @@ const closingInstruction =
 
 const closingProcedureId = "closing";
 
-/** The step label the closing's outputs are filed under: closing is a Lifecycle phase (D28). */
+/** The step label the closing's outputs are filed under: closing is a Lifecycle phase. */
 export const closingStep = "closing";
 
 export function closingProcedure(farewell: Farewell): Procedure {

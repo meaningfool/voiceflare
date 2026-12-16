@@ -70,8 +70,8 @@ const change: RecordInput = {
   ended: { reason: "participant_stopped", outcome: "ended" },
 };
 
-describe("D30 · the host's stored shapes", () => {
-  it("D30 · R12 · the Lifecycle is stored as its versioned shape, its timers in D26's encoded form", () => {
+describe("the host's stored shapes", () => {
+  it("the Lifecycle is stored as its versioned shape, its timers in their codec's encoded form", () => {
     expect(JSON.parse(encodeLifecycle(lifecycle))).toEqual({
       kind: "lifecycle",
       version: 11,
@@ -98,7 +98,7 @@ describe("D30 · the host's stored shapes", () => {
     );
   });
 
-  it("D30 · a stored Lifecycle and a stored Record change decode to what was stored", () => {
+  it("a stored Lifecycle and a stored Record change decode to what was stored", () => {
     expect(decodeStoredLifecycle(encodeLifecycle(lifecycle))).toEqual(lifecycle);
     expect(decodeStoredRecordChange(encodeRecordChange(change))).toEqual(change);
 
@@ -114,7 +114,7 @@ describe("D30 · the host's stored shapes", () => {
     expect(decodeStoredRecordChange(encodeRecordChange(words))).toEqual(words);
   });
 
-  it("D30 · a stored row with a property its shape does not declare is refused at decode", () => {
+  it("a stored row with a property its shape does not declare is refused at decode", () => {
     const stored = storedRow(encodeLifecycle(lifecycle));
 
     const extra = JSON.stringify({ ...stored, value: { ...stored.value, resumed: true } });
@@ -122,7 +122,7 @@ describe("D30 · the host's stored shapes", () => {
     expect(refusalOf("lifecycle", extra)).toContain("resumed");
   });
 
-  it("D30 · a stored row of another version, the version before #108 included, is refused at decode, naming the version", () => {
+  it("a stored row of another version, the version before #108 included, is refused at decode, naming the version", () => {
     for (const version of ["10", "12"]) {
       const other = encodeRecordChange(change).replace('"version":11', `"version":${version}`);
       expect(() => decodeStoredRecordChange(other)).toThrow();
@@ -130,7 +130,7 @@ describe("D30 · the host's stored shapes", () => {
     }
   });
 
-  it("D30 · a stored Start keeps the diagnostics context its Start named, and a context with a field its shape does not declare, or a field that is not text, is refused at decode", () => {
+  it("a stored Start keeps the diagnostics context its Start named, and a context with a field its shape does not declare, or a field that is not text, is refused at decode", () => {
     const start: StoredStart = {
       runId: "run-1",
       exchangeId: "exchange-1",
@@ -165,7 +165,7 @@ describe("D30 · the host's stored shapes", () => {
     expect(() => decodeStoredStart(withContext({ surface: 7 }))).toThrow();
   });
 
-  it("D30 · D9 · a stored Start keeps its interruption setting, and refuses one missing or outside its two values; a stored participant commit keeps whether it was ignored, and refuses one that does not say", () => {
+  it("a stored Start keeps its interruption setting, and refuses one missing or outside its two values; a stored participant commit keeps whether it was ignored, and refuses one that does not say", () => {
     const start: StoredStart = {
       runId: "run-1",
       exchangeId: "exchange-1",
@@ -217,7 +217,7 @@ describe("D30 · the host's stored shapes", () => {
     ).toThrow();
   });
 
-  it("D30 · a stored Start keeps its reply by connection profile, Realtime's answer or WebSocket media's formats, and refuses a reply that names no profile, as version 9 stored it", () => {
+  it("a stored Start keeps its reply by connection profile, Realtime's answer or WebSocket media's formats, and refuses a reply that names no profile, as version 9 stored it", () => {
     const start: StoredStart = {
       runId: "run-1",
       exchangeId: "exchange-1",

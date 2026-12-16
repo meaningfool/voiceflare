@@ -2,14 +2,14 @@
  * The route table: the one table saying which stages each kind of event visits. Its rows and
  * cells are the plan's, word for word, so the traceability check can compare them; `keys` names
  * the route keys each row covers: an event's kind, and for a timer fired its owner and, for the
- * Lifecycle's, its type (D26). A Performer's timer goes to Translate, which turns it into the
+ * Lifecycle's, its type. A Performer's timer goes to Translate, which turns it into the
  * event its type names, and that event's row routes the rest of the pass. The pass reads every
  * column from here and nowhere else; the events the Design and the Lifecycle hear are derived
  * from the table, and the compiler checks them against what those pieces declare. The Design
  * column applies only while the Run is live.
  *
  * Piece: run
- * Implements: R2, D1, D26, D29, D9
+ * Implements: none
  */
 import type { RouteKey } from "./events.ts";
 

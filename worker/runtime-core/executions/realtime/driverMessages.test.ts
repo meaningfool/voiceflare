@@ -7,7 +7,7 @@ const read = sideMessageReader({
   speechToText: "<transcription model>",
 });
 
-test("D15 · Realtime · the side driver keeps the id OpenAI gives each server event it reads, and null for one it cannot read", () => {
+test("Realtime · the side driver keeps the id OpenAI gives each server event it reads, and null for one it cannot read", () => {
   const done = {
     type: "response.done",
     response: { id: "resp-1", status: "completed" },
@@ -33,7 +33,7 @@ test("D15 · Realtime · the side driver keeps the id OpenAI gives each server e
   expect(ids).toStrictEqual(["evt-9", "evt-9", null, null, "evt-10", "evt-11"]);
 });
 
-test("D22 · Realtime · the side driver reads a speech start's event id, so Translate can tell a start that arrives again, and still delivers a start whose id it cannot read", () => {
+test("Realtime · the side driver reads a speech start's event id, so Translate can tell a start that arrives again, and still delivers a start whose id it cannot read", () => {
   const start = {
     type: "input_audio_buffer.speech_started",
     item_id: "item-1",
@@ -69,7 +69,7 @@ test("D22 · Realtime · the side driver reads a speech start's event id, so Tra
   ]);
 });
 
-test("#10 · X3 · Realtime · the side driver reads OpenAI's truncation of a reply's item and the items it adds to a response, so Translate can name the output OpenAI cut", () => {
+test("#10 · Realtime · the side driver reads OpenAI's truncation of a reply's item and the items it adds to a response, so Translate can name the output OpenAI cut", () => {
   const outcomes = [
     // As voice run 47372052765 observed them.
     {

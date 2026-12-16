@@ -3,7 +3,7 @@
  * becomes the raw message Translate reads (`messages.ts`), or nothing when Translate has no use
  * for it. The usage OpenAI reports with a response's end and with a participant transcription is
  * read through the provider's decoders (`worker/providers/openaiRealtime/usage.ts`), naming the
- * models the Run's settings chose. The driver decides nothing (R9): it only reads.
+ * models the Run's settings chose. The driver decides nothing: it only reads.
  *
  * Every message keeps the id OpenAI gave its server event (`event_id`), or null when it gave none
  * readable, so a pass's record can name the event it handled (`run.pass`).

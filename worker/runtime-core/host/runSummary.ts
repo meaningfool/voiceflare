@@ -7,10 +7,10 @@
  * records it dropped past its ceiling. As the end of the Run, it also carries the fragments of
  * provider messages that arrived and never closed, which no other record carries
  * (`diagnosticCatalog.ts`). It is a diagnostic like every other: none of it is Run
- * state (D15).
+ * state.
  *
  * Piece: host
- * Implements: D13, D15
+ * Implements: none
  */
 
 /** What the store saved for the Run: its writes, their bytes and the largest. */

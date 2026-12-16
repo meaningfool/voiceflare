@@ -1,13 +1,13 @@
 /**
  * Every event of a Run, composed here from the pieces that produce them: driver events from the
- * execution contract, and the browser's, the clock's and the Runtime's own, which run/ declares. Every event enters the inbox (R1). The clock delivers one kind of
- * event, timer fired, carrying the timer its owner set, unchanged (D26). The browser reports its
- * presence, saying whether the participant's media is present (D20). The route table names the
+ * execution contract, and the browser's, the clock's and the Runtime's own, which run/ declares. Every event enters the inbox. The clock delivers one kind of
+ * event, timer fired, carrying the timer its owner set, unchanged. The browser reports its
+ * presence, saying whether the participant's media is present. The route table names the
  * stages each event visits, by its route key: its kind, and for a timer its owner and, for the
  * Lifecycle's, its type.
  *
  * Piece: run
- * Implements: R1, D26, D20
+ * Implements: none
  */
 import { driverEventKinds, type DriverEvent } from "../executions/contract/events.ts";
 import type { PerformerTimerValue } from "../executions/contract/timers.ts";
@@ -17,9 +17,9 @@ import { lifecycleTimerTags, type LifecycleTimerTag } from "../lifecycle/timers.
 
 type BrowserEvent =
   | Readonly<{ source: "browser"; kind: "browser_audio_ready" }>
-  /** A Stop, with the end reason of the request that asked for it (D12). */
+  /** A Stop, with the end reason of the request that asked for it. */
   | Readonly<{ source: "browser"; kind: "stop"; cause: StopCause }>
-  /** The browser is still there; `mediaPresent` says whether the participant's media is (D20). */
+  /** The browser is still there; `mediaPresent` says whether the participant's media is. */
   | Readonly<{ source: "browser"; kind: "browser_presence_report"; mediaPresent: boolean }>;
 
 /** A Design's timer as the clock holds it: its body is the design's own, opaque here. */
@@ -27,14 +27,14 @@ export type FiredDesignTimer = Readonly<{ id: string; owner: "design"; body: unk
 
 export type FiredPerformerTimer = PerformerTimerValue & Readonly<{ owner: "performer" }>;
 
-/** A timer as its owner set it: an id, the owner and a body of the owner's type (D26). */
+/** A timer as its owner set it: an id, the owner and a body of the owner's type. */
 type FiredTimer = FiredLifecycleTimer | FiredDesignTimer | FiredPerformerTimer;
 
-/** The one clock's one kind of event (R11, D26). */
+/** The one clock's one kind of event. */
 export type ClockEvent = Readonly<{ source: "clock"; kind: "timer_fired"; timer: FiredTimer }>;
 
 type RuntimeEvent =
-  /** The delivery driver's answer for the attempt it names (D27). */
+  /** The delivery driver's answer for the attempt it names. */
   | (Readonly<{ source: "runtime"; kind: "delivery_outcome" }> & DeliveryAnswer)
   | Readonly<{ source: "runtime"; kind: "restart" }>;
 
@@ -68,7 +68,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 /** Compile-time proof that the list above names exactly the route keys. */
 void (true satisfies Same<RouteKey, (typeof routeKeys)[number]>);
 
-/** An event's route key: its row depends on the timer's owner and type (D26). */
+/** An event's route key: its row depends on the timer's owner and type. */
 export function routeKeyOf(event: RunEvent): RouteKey {
   if (event.kind !== "timer_fired") return event.kind;
   const timer = event.timer;

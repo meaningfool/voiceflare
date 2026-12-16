@@ -45,8 +45,8 @@ function reported(usage: readonly UsageEvidence[]) {
     .translate({ kind: "raw", raw: null }).events;
 }
 
-describe("D29 · the host's usage declarations check", () => {
-  it("D29 · usage whose entries the provider declares reaches the Record unchanged", () => {
+describe("the host's usage declarations check", () => {
+  it("usage whose entries the provider declares reaches the Record unchanged", () => {
     const usage: readonly UsageEvidence[] = [
       {
         status: "satisfied",
@@ -62,7 +62,7 @@ describe("D29 · the host's usage declarations check", () => {
     ]);
   });
 
-  it("D29 · an entry the provider does not declare is dropped, and the Run's usage may be incomplete", () => {
+  it("an entry the provider does not declare is dropped, and the Run's usage may be incomplete", () => {
     const undeclared = { ...declared, measure: "output_video" };
     expect(
       reported([

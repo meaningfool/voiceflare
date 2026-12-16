@@ -36,7 +36,7 @@ const satisfied = (
   measurements,
 });
 
-test("D29 · an operation settled again, or under another key naming the one it settles, is summed once and settles that operation", () => {
+test("an operation settled again, or under another key naming the one it settles, is summed once and settles that operation", () => {
   const admission = [expected("reply-1")];
   const settlement = [satisfied("resp-1", [entry("output_text", 5)], "reply-1")];
   const replayed = [admission, settlement, admission, settlement].reduce(addUsage, emptyUsage);
@@ -47,7 +47,7 @@ test("D29 · an operation settled again, or under another key naming the one it 
   });
 });
 
-test("D29 · the usage is incomplete while an expected operation never settled, once one settled with unknown usage, and once usage may have gone unreported", () => {
+test("the usage is incomplete while an expected operation never settled, once one settled with unknown usage, and once usage may have gone unreported", () => {
   const settledUnknown: UsageEvidence = {
     status: "unavailable",
     componentRole: "speech_to_speech",
@@ -70,7 +70,7 @@ test("D29 · the usage is incomplete while an expected operation never settled, 
   ]);
 });
 
-test("D29 · entries are summed by component, provider, model, measure and unit, in one order", () => {
+test("entries are summed by component, provider, model, measure and unit, in one order", () => {
   const account = addUsage(emptyUsage, [
     satisfied("reply-1", [entry("output_text", 2, "<first model>"), entry("input_text", 3)]),
     satisfied("reply-2", [entry("output_text", 4, "<first model>")]),
@@ -84,7 +84,7 @@ test("D29 · entries are summed by component, provider, model, measure and unit,
   ]);
 });
 
-test("D29 · a sum that would no longer be a safe integer keeps the sums before it and makes the usage incomplete", () => {
+test("a sum that would no longer be a safe integer keeps the sums before it and makes the usage incomplete", () => {
   const account = addUsage(emptyUsage, [
     satisfied("reply-1", [entry("output_text", Number.MAX_SAFE_INTEGER)]),
     satisfied("reply-2", [entry("output_text", 1)]),

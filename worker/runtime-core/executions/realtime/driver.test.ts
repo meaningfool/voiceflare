@@ -35,7 +35,7 @@ function sideConnection() {
 }
 
 it.effect(
-  "R1 · Realtime · the side driver delivers every server event it reads, in arrival order, even when observing one fails: the observation's defect neither drops the event nor stops the connection delivering",
+  "Realtime · the side driver delivers every server event it reads, in arrival order, even when observing one fails: the observation's defect neither drops the event nor stops the connection delivering",
   () =>
     Effect.gen(function* () {
       const side = sideConnection();

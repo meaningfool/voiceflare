@@ -1,17 +1,17 @@
 /**
- * The Realtime Performer's state, in memory only (R12): the view the Design wants and the session
- * last sent to OpenAI (the desired provider state and what the provider was told, X5); the view
- * as OpenAI has acknowledged it, which every reply starts from (X1, X4); the session updates not
+ * The Realtime Performer's state, in memory only: the view the Design wants and the session
+ * last sent to OpenAI (the desired provider state and what the provider was told); the view
+ * as OpenAI has acknowledged it, which every reply starts from; the session updates not
  * yet acknowledged, in the order sent; every output, from when it was asked for or, for a reply
  * OpenAI started on its own, created, with the procedure that asked for it, OpenAI's response
  * once it exists and that response's items, how far it got and its transcript; the participant's
  * commits, each with the step
- * current when it was committed (X7); the procedure running and those waiting; the Ending
- * operations waiting for an answer; and what the execution handle keeps (R12): the call's id,
+ * current when it was committed; the procedure running and those waiting; the Ending
+ * operations waiting for an answer; and what the execution handle keeps: the call's id,
  * whether speech is buffered, whether the answer last committed still awaits its transcript and
  * whether the side connection is open; the speech started over the agent while the Run does
  * not allow interruption, and whether a reply from an ignored commit is still to be cancelled
- * (D9); with what follows from them for Ending's warnings (D22):
+ *; with what follows from them for Ending's warnings:
  * whether events the side connection carried may be missing, whether Ending closed input, and
  * which speech starts the side connection has already carried.
  * Translate (S1) and Carry out (S4) both read it; each returns a new value.
@@ -20,7 +20,7 @@
  * keeps no history.
  *
  * Piece: executions/realtime
- * Implements: X7, X5, R12, D22, D9
+ * Implements: none
  */
 import type { EndingOperation, Farewell } from "../contract/directives.ts";
 import type { Interruption } from "../contract/interruption.ts";
@@ -33,7 +33,7 @@ import type { SessionConfig } from "./messages.ts";
 /**
  * A Run's settings: the turn detection they choose, a semantic VAD and its eagerness,
  * and whether the participant may interrupt the agent, which Start sets for every
- * execution (D9).
+ * execution.
  */
 export type RealtimeSettings = Readonly<{
   turnDetection: Readonly<{ type: string; eagerness: string }>;
@@ -41,8 +41,8 @@ export type RealtimeSettings = Readonly<{
 }>;
 
 /**
- * What a reply starts from: the step label and the tools of a view (X4), and whether the session
- * that carries it has OpenAI start replies on its own (X1).
+ * What a reply starts from: the step label and the tools of a view, and whether the session
+ * that carries it has OpenAI start replies on its own.
  */
 export type ViewSnapshot = Readonly<{
   stepLabel: string;
@@ -97,7 +97,7 @@ export type Procedure = Readonly<{
   sent: readonly string[];
 }>;
 
-/** A procedure waiting for its turn: built when it starts, from what is current then (X5). */
+/** A procedure waiting for its turn: built when it starts, from what is current then. */
 export type Intent =
   | Readonly<{ kind: "reply" }>
   | Readonly<{ kind: "closing"; farewell: Farewell }>;
@@ -105,7 +105,7 @@ export type Intent =
 /** A session update sent and not yet acknowledged, with the view it gives the provider. */
 type PendingUpdate = Readonly<{ eventId: string; snapshot: ViewSnapshot | null }>;
 
-/** A committed input item: the step current then, and whether it was ignored (D9). */
+/** A committed input item: the step current then, and whether it was ignored. */
 type Commit = Readonly<{ itemId: string; step: string; ignored: boolean }>;
 
 /** An Ending operation sent and waiting for the provider's answer. */
@@ -120,11 +120,11 @@ export type PendingOperation = Readonly<{
 export type RealtimeState = Readonly<{
   settings: RealtimeSettings;
   callId: string | null;
-  /** The view the Design wants: the desired provider state, besides a procedure's needs (X5). */
+  /** The view the Design wants: the desired provider state, besides a procedure's needs. */
   view: View | null;
   /** The session last sent to OpenAI. */
   sent: SessionConfig | null;
-  /** The view OpenAI has, as last acknowledged (X1). */
+  /** The view OpenAI has, as last acknowledged. */
   applied: ViewSnapshot | null;
   updates: readonly PendingUpdate[];
   syncs: number;
@@ -139,17 +139,17 @@ export type RealtimeState = Readonly<{
   speechSinceCommit: boolean;
   /**
    * The items whose speech started while the agent spoke and the Run does not allow
-   * interruption: their commits are ignored (D9).
+   * interruption: their commits are ignored.
    */
   overAgent: readonly string[];
   /**
    * An ignored commit was made: a reply OpenAI starts on its own from it is cancelled before it
-   * is heard, until the participant's next commit that counts (D9).
+   * is heard, until the participant's next commit that counts.
    */
   ignoringReply: boolean;
   /**
    * The event ids of the speech starts the side connection has carried, so that a start arriving
-   * again is told apart (D22).
+   * again is told apart.
    */
   speechStarts: readonly string[];
   /**
@@ -160,7 +160,7 @@ export type RealtimeState = Readonly<{
   inputClosed: boolean;
   /** The Performer asked for a commit: the next committed item answers it. */
   committing: boolean;
-  /** A turn ended while live: OpenAI starts the reply on its own (X1). */
+  /** A turn ended while live: OpenAI starts the reply on its own. */
   expectingAutomatic: boolean;
   running: Procedure | null;
   queued: readonly Intent[];
@@ -169,13 +169,13 @@ export type RealtimeState = Readonly<{
   closingOutputId: string | null;
   /**
    * The closing's farewell reply, once OpenAI ended it on its own after its audio began: its
-   * audio ran on past the closing's end, which Ending's cancel of it warns of (D22, #1154).
+   * audio ran on past the closing's end, which Ending's cancel of it warns of (#1154).
    */
   leakedOutputId: string | null;
   pending: readonly PendingOperation[];
   /** Ending asked to release while no call existed: hang up the one that connects. */
   releaseOnConnect: boolean;
-  /** Whether the side connection is open, as the handle keeps it (R12). */
+  /** Whether the side connection is open, as the handle keeps it. */
   sideOpen: boolean;
   /**
    * Events the side connection carried may be missing: it closed when nothing asked for it, or
@@ -263,12 +263,12 @@ export function restoredState(settings: RealtimeSettings, stored: string | null)
   };
 }
 
-/** The execution handle as the state now holds it: null until the call exists (R12). */
+/** The execution handle as the state now holds it: null until the call exists. */
 export function handleOf(state: RealtimeState): string | null {
   return state.callId === null ? null : callHandle(state, state.callId);
 }
 
-/** The execution handle for this call, with what the state now holds of it (R12). */
+/** The execution handle for this call, with what the state now holds of it. */
 export function callHandle(state: RealtimeState, callId: string): string {
   return storedHandle({
     callId,
@@ -346,7 +346,7 @@ export function inFlight(output: RealtimeOutput): boolean {
 }
 
 /**
- * The agent speaks with this output (D9): OpenAI is producing it, or its audio plays, and
+ * The agent speaks with this output: OpenAI is producing it, or its audio plays, and
  * it was not cut. A reply that ended without audio no longer speaks.
  */
 export function speaking(output: RealtimeOutput): boolean {
@@ -394,7 +394,7 @@ export function awaitedSettlement(state: RealtimeState): PendingOperation | null
     : null;
 }
 
-/** A procedure's wait, bounded on the clock (X8, D26). */
+/** A procedure's wait, bounded on the clock. */
 export function waitTimer(procedureId: string, wait: Wait): PerformerTimerValue {
   return { id: `wait:${procedureId}`, body: PerformerTimer.cases.Wait.make({ procedureId, wait }) };
 }
@@ -404,7 +404,7 @@ export const lastAnswerWait = "last_answer";
 
 /**
  * The wait for the words that settle the last answer, named by the settlement's directive and
- * bounded on the clock as a procedure's wait is (X8, D26): its expiry is that settlement's
+ * bounded on the clock as a procedure's wait is: its expiry is that settlement's
  * failure, timed out.
  */
 export function lastAnswerTimer(directiveId: string): PerformerTimerValue {

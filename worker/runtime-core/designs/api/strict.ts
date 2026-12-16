@@ -1,9 +1,9 @@
 /**
  * Strict decoding of what custom code returns or a caller sends: a design's input, its
- * proposals and its views. A field the schema does not declare is a problem (X10, D11).
+ * proposals and its views. A field the schema does not declare is a problem.
  *
  * Piece: designs/api
- * Implements: X10, D11
+ * Implements: none
  */
 import { Result, Schema, SchemaIssue } from "effect";
 

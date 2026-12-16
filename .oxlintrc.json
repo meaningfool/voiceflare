@@ -222,63 +222,63 @@
             "globals": [
               {
                 "name": "setTimeout",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "setInterval",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "setImmediate",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "clearTimeout",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "clearInterval",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "clearImmediate",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "queueMicrotask",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "Date",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "performance",
-                "message": "Time comes from the clock as a timer-fired event (R11, D26); only host/ and the execution drivers read it."
+                "message": "Time comes from the clock as a timer-fired event (Invariants 2 and 7); only host/ and the execution drivers read it."
               },
               {
                 "name": "fetch",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               },
               {
                 "name": "WebSocket",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               },
               {
                 "name": "crypto",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               },
               {
                 "name": "process",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               },
               {
                 "name": "console",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               },
               {
                 "name": "globalThis",
-                "message": "The core does no I/O (R3); only host/ and the execution drivers do."
+                "message": "The core does no I/O (Invariant 2); only host/ and the execution drivers do."
               }
             ]
           }
@@ -288,102 +288,102 @@
           {
             "object": "Math",
             "property": "random",
-            "message": "The core has no random source (R3); only host/ and the execution drivers do."
+            "message": "The core has no random source (Invariant 2); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runCallback",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runCallbackWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runFork",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runForkWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runPromise",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runPromiseExit",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runPromiseExitWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runPromiseWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runSync",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runSyncExit",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runSyncExitWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "runSyncWith",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "forkChild",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "forkDetach",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "forkIn",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "forkScoped",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "sleep",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "promise",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           },
           {
             "object": "Effect",
             "property": "tryPromise",
-            "message": "The core runs no Effect, wait or promise (R3, D26); only host/ and the execution drivers do."
+            "message": "The core runs no Effect, wait or promise (Invariants 2 and 7); only host/ and the execution drivers do."
           }
         ],
         "runtime-core/no-module-mutable-state": "error"
@@ -399,11 +399,11 @@
             "patterns": [
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
+                "message": "The core imports no package but effect (Invariant 2); only host/ and the execution drivers do I/O."
               },
               {
                 "group": ["./host/**", "./executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
@@ -412,7 +412,7 @@
               {
                 "group": ["../shared/**", "!../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
+                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (Invariant 2)."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -441,11 +441,11 @@
               },
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
+                "message": "The core imports no package but effect (Invariant 2); only host/ and the execution drivers do I/O."
               },
               {
                 "group": ["../host/**", "../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
@@ -454,7 +454,7 @@
               {
                 "group": ["../../shared/**", "!../../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
+                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (Invariant 2)."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -483,11 +483,11 @@
               },
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
+                "message": "The core imports no package but effect (Invariant 2); only host/ and the execution drivers do I/O."
               },
               {
                 "group": ["../host/**", "../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
@@ -496,7 +496,7 @@
               {
                 "group": ["../../shared/**", "!../../shared/contracts/runtimeLifecyclePolicy.ts"],
                 "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
+                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (Invariant 2)."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -525,11 +525,11 @@
               },
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
+                "message": "The core imports no package but effect (Invariant 2); only host/ and the execution drivers do I/O."
               },
               {
                 "group": ["../../host/**", "../../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^\\.\\./\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
@@ -541,7 +541,7 @@
                   "!../../../shared/contracts/runtimeLifecyclePolicy.ts"
                 ],
                 "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
+                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (Invariant 2)."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -632,15 +632,15 @@
               },
               {
                 "group": ["./driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^(?:[^./e]|e[^f]|ef[^f]|eff[^e]|effe[^c]|effec[^t]|effect.)",
-                "message": "The core imports no package but effect (R3); only host/ and the execution drivers do I/O."
+                "message": "The core imports no package but effect (Invariant 2); only host/ and the execution drivers do I/O."
               },
               {
                 "group": ["../../host/**", "../../executions/*/driver*"],
-                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (R3)."
+                "message": "The core imports neither host/ nor the execution drivers, which do its I/O (Invariant 2)."
               },
               {
                 "regex": "^\\.\\./\\.\\./\\.\\./(?:[^s]|s[^h]|sh[^a]|sha[^r]|shar[^e]|share[^d]|shared[^/])",
@@ -652,7 +652,7 @@
                   "!../../../shared/contracts/runtimeLifecyclePolicy.ts"
                 ],
                 "allowTypeImports": true,
-                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (R3)."
+                "message": "The core imports only types from worker/shared/, and its lifecycle numbers as values (Invariant 2)."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -978,7 +978,15 @@
           }
         ],
         "vitest/valid-expect-in-promise": "error",
-        "vitest/valid-title": "error",
+        "vitest/valid-title": [
+          "error",
+          {
+            "mustNotMatch": [
+              "(?:^|·\\s*)[DRXE]\\d+\\s*·",
+              "Test titles cite no identifier of the retired EventPulse target design (D*, R*, X*, E*): use a plain name, or cite Invariant 1 to Invariant 9 (docs/operations/testing-policy.md)."
+            ]
+          }
+        ],
         "vitest/no-conditional-expect": "off",
         "vitest/no-standalone-expect": "off",
         "vitest/require-mock-type-parameters": "off",
