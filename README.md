@@ -68,7 +68,9 @@ The Lab's "Conversation and execution" list has three combinations, one per exec
   - speech-to-text, on Soniox's real-time model (recommended), with when Soniox takes the
     participant's turn as ended (its endpoint sensitivity, longest delay and latency adjustment),
     or on Gradium's, with its delay and the turn rule Runtime applies to the probabilities Gradium
-    reports that the participant stopped (its horizon, threshold and steps in a row);
+    reports that the participant stopped (its horizon, threshold and steps in a row). Each turn is
+    heard on a fresh Gradium session, which lasts at most 300 seconds: a single answer longer than
+    that is lost;
   - the model, Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's `gpt-5.4-mini` over its
     Responses API, and its reasoning effort (`none` recommended for each);
   - text-to-speech, on Soniox's real-time voices (Adrian recommended, then the others by initial)

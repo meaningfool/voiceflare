@@ -332,7 +332,7 @@ function gradiumRecognition(scenario: string): Response {
       flushes += 1;
 
       // The second flush, a finalization, settles words the first did not.
-      if (flushes === 2) sendGradium(server, { type: "text", text: "Oui", start_s: 1.2 });
+      if (flushes === 2) sendGradium(server, { type: "text", text: " Oui ", start_s: 1.2 });
       sendGradium(server, { type: "flushed", flush_id: message.flush_id });
 
       return;

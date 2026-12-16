@@ -6,8 +6,8 @@
  * message of its own (`gradiumWire.ts`).
  *
  * - Each `text` is final words: Gradium commits them a delay after their speech
- *   (`delayInFrames`) and never revises them. Its words carry no leading space, so each after the
- *   stream's first is joined to the turn's words with one.
+ *   (`delayInFrames`) and never revises them. Each after the stream's first is joined to the
+ *   turn's words with one space.
  * - Gradium sends no end of turn: every 80 ms a `step` says how likely it is that the participant
  *   stopped, and Cascade's turn rule (`gradiumTurnRule`) decides from it. Once it holds while words
  *   are pending, the stream sends a `flush`; Gradium sends the text it settled, then `flushed`,
@@ -109,8 +109,10 @@ function recognitionOver(
       case "ready":
         return ready.settle(null);
       case "text": {
-        if (read.text.trim() === "") return;
-        const text = spoken ? ` ${read.text}` : read.text;
+        const words = read.text.trim();
+
+        if (words === "") return;
+        const text = spoken ? ` ${words}` : words;
         spoken = true;
         pending = true;
         listener.heard([{ kind: "final", text }]);
