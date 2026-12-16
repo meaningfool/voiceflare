@@ -319,13 +319,16 @@ test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with t
     )
     .toBeGreaterThan(0);
 
-  // Runtime paces the opening to the page at real time, though the stand-in sends its 1.2 s at
-  // once: 60 frames of 20 ms (960 bytes at 24 kHz), the last no sooner than its time less the
-  // 60 ms cushion.
+  // Runtime paces the opening to the page, though the stand-in sends its 1.2 s at once: 60 frames
+  // of 20 ms (960 bytes at 24 kHz) that reach the page spread over time, not in one burst. The
+  // page clocks each frame when it handles it, and a busy page on a shared runner can handle the
+  // first frames late, so this checks only that pacing is there: unpaced, the 60 frames would
+  // land within a few ms. The exact rhythm, a cushion then a frame every 20 ms, is checked on a
+  // fake clock in worker/media/mediaSession.test.ts.
   await expect.poll(() => frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(60);
   const opening = frames.slice(0, 60);
   expect(opening.every(({ bytes }) => bytes === 960)).toBe(true);
-  expect((opening.at(-1)?.at ?? 0) - (opening[0]?.at ?? 0)).toBeGreaterThanOrEqual(1_000);
+  expect((opening.at(-1)?.at ?? 0) - (opening[0]?.at ?? 0)).toBeGreaterThanOrEqual(500);
 
   // End: the page silences its playback at once, before Runtime answers.
   await page.getByTestId("lab-finish-interview").click();
