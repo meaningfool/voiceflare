@@ -82,8 +82,8 @@ stops at the first failure:
    so that a test that depends on another's state fails. Each run prints its seed
    (`Running tests with seed "<n>"`); `pnpm test:run --sequence.seed=<n>` repeats that order.
 
-   Among them, `stack/standalone.test.ts` plans the stack offline, with no Cloudflare credential,
-   as a deploy would: Runtime alone, from its standalone entry (`worker/runtime.ts`), with no Lab,
+   Among them, `stack/standalone.test.ts` plans the stack offline, five stages in one process,
+   with no Cloudflare credential, as a deploy would: Runtime alone, from its standalone entry (`worker/runtime.ts`), with no Lab,
    no Lab database or assets and no build constant, binding as secret text the jurisdiction and
    the provider keys its environment sets, and refusing a jurisdiction Durable Objects do not
    have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
@@ -461,35 +461,39 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on `17bdc41` (2026-12-16), in a 4-CPU cloud session, each stage alone, on a fresh
+Measured on `ecce9f6` (2026-12-16), in a 4-CPU cloud session, each stage alone, on a fresh
 checkout with its dependencies installed. The times leave out the checkout and the install, which
 the budget counts:
 
 | Stage                | Time       |
 | -------------------- | ---------- |
-| `lint`               | 6 s        |
-| `architecture:check` | 9 s        |
-| `effect:check`       | 1 s        |
+| `lint`               | 7 s        |
+| `architecture:check` | 11 s       |
+| `effect:check`       | 2 s        |
 | `knip:check`         | 3 s        |
-| `worker:types:check` | 4 s        |
-| `typecheck`          | 5 s        |
-| `build`              | 1 s        |
-| `test:run`           | 46 s       |
-| `test:stack`         | 53 s       |
-| **Total**            | **~130 s** |
+| `worker:types:check` | 5 s        |
+| `typecheck`          | 6 s        |
+| `build`              | 2 s        |
+| `test:run`           | 55 s       |
+| `test:stack`         | 63 s       |
+| **Total**            | **~155 s** |
 
-On the same machine the Lab smoke test took about 24 s, its page's build and its stage included.
-The earlier measurement, about 240 s on `7a783f6`, came from a slower session: on this machine,
-`aa94f27`, before the stack tests shared one stage
-([#156](https://github.com/meaningfool/voiceflare/issues/156)), took about 170 s, 90 s of it in
-`test:stack`.
+On the same machine the Lab smoke test took about 27 s, its page's build and its stage included.
+This session was slower than the one that measured `17bdc41` at about 130 s (46 s in `test:run`,
+53 s in `test:stack`): on it, `ac3909e`, before the standalone test planned its stages in one
+process, took 65 to 75 s in `test:run` over three runs, and `ecce9f6` 55 to 65 s over four. The
+earlier measurement, about 240 s on `7a783f6`, came from a slower session still.
 
 Notes on the largest stages:
 
 - `test:run` includes the property-based oracle at its committed depth. On its own, that file
-  takes about 25 s; it runs beside the other files. The stage also holds the restart test of each
-  execution on workerd (`worker/runtime-core/host/host.platform.test.ts`). From one run to the
-  next it took 45 to 53 s.
+  takes about 25 s; it runs beside the other files, and its slowest case, Ending's cutoff over
+  1500 histories, comes within a few seconds of Vitest's 5 s per test when the files beside it
+  load the processors, even on `main`: CPU-heavy work added beside it, such as a test that starts
+  processes, is what takes it over. The stage also holds the restart test of each execution on
+  workerd (`worker/runtime-core/host/host.platform.test.ts`), and the standalone test's five plans
+  of the stack, in one process (`describeStacks`, `stack/description.ts`): each plan in a process
+  of its own cost about 15 CPU-seconds and timed out on GitHub's runner.
 - The stack tests are about 40% of the total. The steady files share one stage, started once, and
   run at once. The restart test, one Cascade case on a stage of its own, which it starts twice,
   takes about 23 s.

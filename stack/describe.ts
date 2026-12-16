@@ -1,14 +1,26 @@
-// Prints what the stack declares on a stage as JSON (stack/description.ts): `node stack/describe.ts
-// <stage> [--deploy]`, from the stack's plan (stack/plan.ts): the plan `alchemy dev` makes, or with
-// `--deploy` the one a deploy makes. The process environment configures the stage; `describeStack`
-// passes one without credentials or secrets.
+// Prints what the stack declares on each stage it is asked for as JSON (stack/description.ts),
+// from the stack's plan (stack/plan.ts): the plan `alchemy dev` makes, or the one a deploy makes.
+// `node stack/describe.ts` reads its stages from its standard input, each with the process
+// environment that configures it, and plans them one after another in this one process:
+// importing the stack's module graph is most of a plan's cost, so it is paid once. A stage Alchemy
+// refuses to plan is reported refused, with why, and the next stage is planned all the same.
+// `describeStacks` passes environments without credentials or secrets.
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { relative, resolve } from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
-import type { DescribedBinding, DescribedWorker, StackDescription } from "./description.ts";
+import {
+  StageRequests,
+  type DescribedBinding,
+  type DescribedWorker,
+  type PlannedStage,
+  type StackDescription,
+} from "./description.ts";
 import { withPlan, type PlannedResource } from "./plan.ts";
 
 const checkout = fileURLToPath(new URL("..", import.meta.url));
@@ -187,14 +199,8 @@ const describeWorker = (node: PlannedResource) =>
     return described;
   });
 
-const [stage, mode] = process.argv.slice(2);
-
-if (stage === undefined || (mode !== undefined && mode !== "--deploy")) {
-  console.error("Usage: node stack/describe.ts <stage> [--deploy]");
-  process.exit(2);
-}
-
-const description = await Effect.runPromise(
+/** What the stack declares on `stage`, from the plan `alchemy dev` makes or, with `dev` false, a deploy's. */
+const describe = (stage: string, dev: boolean) =>
   withPlan(
     stage,
     (resources) =>
@@ -210,8 +216,25 @@ const description = await Effect.runPromise(
 
         return { resources: types, workers } satisfies StackDescription;
       }),
-    { dev: mode === undefined },
-  ),
-);
+    { dev },
+  );
 
-process.stdout.write(`${JSON.stringify(description)}\n`);
+const requests = Schema.decodeUnknownSync(Schema.fromJsonString(StageRequests))(
+  await text(process.stdin),
+);
+const planned: PlannedStage[] = [];
+
+for (const { stage, deploy, environment } of requests) {
+  // Alchemy evaluates the stack against the process environment, which it reads afresh on each
+  // plan: each stage plans under its own, and nothing of the stage before it is left.
+  for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
+  Object.assign(process.env, environment);
+
+  const exit = await Effect.runPromiseExit(describe(stage, !deploy));
+
+  planned.push(
+    Exit.isSuccess(exit) ? { described: exit.value } : { refused: Cause.pretty(exit.cause) },
+  );
+}
+
+process.stdout.write(`${JSON.stringify(planned)}\n`);
