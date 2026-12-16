@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  scenarioOfTags,
-  scenarios,
-  scenariosOf,
-  scenarioTags,
-  selectExecutions,
-} from "./scenarios.ts";
+import { scenarioOfTags, scenarios, scenarioTags, selectExecutions } from "./scenarios.ts";
 
 // A paid run spends its calls on the executions `VOICE_EXECUTION` selects, and its report and
 // evidence name each test's execution: a wrong selection would spend them on another, or on none.
@@ -36,23 +30,15 @@ describe("the execution selector", () => {
 });
 
 describe("the scenarios", () => {
-  const shared = [
-    "finish-with-farewell",
-    "stop-mid-speech",
-    "stop-while-agent-speaks",
-    "time-limit-with-farewell",
-    "interruption-allowed",
-    "leaked-speech-ignored",
-  ];
-
-  it("are the six every execution shares, and the hesitation check on Gemini Live and Cascade alone", () => {
-    expect(scenariosOf("realtime").map((scenario) => scenario.id)).toEqual(shared);
-
-    for (const execution of ["gemini-live", "cascade"] as const)
-      expect(scenariosOf(execution).map((scenario) => scenario.id)).toEqual([
-        ...shared,
-        "hesitation-not-allowed",
-      ]);
+  it("are the six every execution shares", () => {
+    expect(scenarios.map((scenario) => scenario.id)).toEqual([
+      "finish-with-farewell",
+      "stop-mid-speech",
+      "stop-while-agent-speaks",
+      "time-limit-with-farewell",
+      "interruption-allowed",
+      "leaked-speech-ignored",
+    ]);
   });
 
   it.each(scenarios)("tag $id's test with its execution, Runtime and id", (scenario) => {

@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { Schema } from "effect";
 import {
   isKnownGap,
-  scenariosOf,
+  scenarios,
   type ExecutionId,
   type Scenario,
   type ScenarioId,
@@ -75,8 +75,8 @@ function formatExecution(
     return `| ${scenario.title} | ${statusLabels[result.status]} (${minutes} min) | ${cell(result.finding)} |`;
   };
 
-  const checked = scenariosOf(execution).filter((scenario) => !isKnownGap(scenario));
-  const gaps = scenariosOf(execution).filter(isKnownGap);
+  const checked = scenarios.filter((scenario) => !isKnownGap(scenario));
+  const gaps = scenarios.filter(isKnownGap);
   const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
   return [

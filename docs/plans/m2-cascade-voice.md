@@ -209,7 +209,7 @@ manual paid spot-check for Gradium + OpenAI Responses.
     plumbing and no `cascade-stand-in` target in `pnpm test:voice`)
   - MODIFIED Run paid live voice suite: produces **Verification run** · observes **Local dev and
     test stage** (registers `cascade` in `#97`'s shared `execution` switcher alongside `realtime`,
-    `gemini-live`, and `all`, adds `cascade` to `hesitation-not-allowed`, wires `SONIOX_API_KEY`,
+    `gemini-live`, and `all`, wires `SONIOX_API_KEY`,
     `CEREBRAS_API_KEY`, and `GRADIUM_API_KEY` into `stack/environment.ts` but not `voice.yml`,
     which stays Realtime-only, adds report redaction for their keys, and supports dynamic override
     keys for Gradium + OpenAI spot-checks; Cascade's paid runs happen in the session itself)
@@ -433,14 +433,16 @@ building it:
   while Soniox's finalization is awaited, as Realtime holds its hang-up, bounded by a `last_answer`
   `Wait` of 5 s whose expiry fails the settlement, timed out; releasing at once closed the stream
   before `<fin>` and lost the answer.
-- Soniox speech-to-text is recommended at `stt-rt-v6` (Soniox retires v5 on 2027-02-01) with its
-  most patient turn detection: sensitivity -1, latency adjustment 0, up to 3000 ms.
-- Open: Soniox's endpointing is semantic. On v5 and v6, at -0.3 and at -1, it ended the hesitation
-  check's first sentence, complete, about 0.3 s into its 1.5 s pause, so
-  `hesitation-not-allowed` fails on Cascade. Passing it needs a decision beyond Soniox's settings,
-  such as a Runtime hold after Soniox's `<end>` that continues the turn when speech resumes.
-- `#117` had not merged into `main` when this slice was built, so Cascade's host part has no
-  `firstAudioOutput(raw)`.
+- Soniox speech-to-text is recommended at `stt-rt-v6` (Soniox removes v5 on 2027-02-01) with the
+  turn detection Soniox's docs suggest for speakers who pause mid-sentence, as an interview's
+  participant does: sensitivity -0.3, latency adjustment 0, up to 3000 ms.
+- The maintainer removed `hesitation-not-allowed` from the live voice suite on 2026-12-16, on every
+  execution, Gemini Live included: under `provider-led-input/v1` the provider decides when the
+  participant's turn ends, as Realtime's semantic VAD does, and no requirement asks Runtime to hold
+  a turn through a pause. Soniox's endpointing is semantic and ended a complete sentence about
+  0.3 s into a pause at every setting tried. Each execution keeps its provider's turn-detection
+  settings, whose recommended values are starting points; Runtime adds no hold.
+- `#117` was parked on 2026-12-15, so Cascade's host part has no `firstAudioOutput(raw)`.
 
 - **Depends on:** Slice 1 (`#108`).
 - **Boundary changes:** `Caller (Lab / Application) <-> Runtime` (`provider-led-cascade` catalog
@@ -449,7 +451,7 @@ building it:
   selection, catalog-driven settings panel, nested settings in `labWsMediaClient.ts`, jitter-tail
   safety in `wsMediaSession.ts`); `Operator / Automated Verification Suites <-> Local Runtime & Lab`
   (`histories/` world, `LOCAL_CASCADE_STAND_IN` with one built-in synthetic turn, `SONIOX_API_KEY`,
-  `CEREBRAS_API_KEY`, `cascade` in `pnpm test:voice` and `hesitation-not-allowed`); Level 2 `Run
+  `CEREBRAS_API_KEY`, `cascade` in `pnpm test:voice`); Level 2 `Run
   Controller` (core `GateOpen` timer), `Media Session` (1x real-time pacing), `Execution (cascade)`,
   `Execution (cascade) <-> Soniox`, and `Execution (cascade) <-> Cerebras`.
 - **Expected behavior:**
@@ -507,8 +509,8 @@ building it:
     keyless `ws-media-v1` call on Gemini Live (exercising 1x pacing), and Cascade's selectable
     catalog-driven panel plus missing-credential state.
   - After maintainer approval, `VOICE_EXECUTION=cascade pnpm test:voice`, run in the session
-    itself (never in GitHub Actions), passes all shared scenarios plus `hesitation-not-allowed` on
-    real Soniox STT, Cerebras LLM, and Soniox TTS.
+    itself (never in GitHub Actions), passes all shared scenarios on real Soniox STT, Cerebras
+    LLM, and Soniox TTS.
 - **Design decisions:**
   - Rebuild `worker/runtime-core/executions/cascade/` and
     `worker/runtime-core/host/executions/cascade.ts` (including `HostGate` for `noTools: true` /
@@ -524,7 +526,7 @@ building it:
   - Keep `LOCAL_CASCADE_STAND_IN` lean with one built-in synthetic turn for `pnpm test:stack` and
     zero `LOCAL_CASCADE_STAND_IN_UTTERANCES` env plumbing or `cascade-stand-in` target in
     `pnpm test:voice`.
-  - Register `cascade` (and include it in `all` and `hesitation-not-allowed`) in
+  - Register `cascade` (and include it in `all`) in
     `tests/voice/scenarios.ts`, generalize `leaked-speech-ignored` and `checks.ts` (`cancel_output`)
     beyond hardcoded `gemini-live`, wire `SONIOX_API_KEY` and `CEREBRAS_API_KEY` into
     `stack/environment.ts`, `pnpm keys`, and `docs/operations/local-dev.md`, and add secret

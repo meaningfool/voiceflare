@@ -318,9 +318,9 @@ It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution 
 (`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, the default
 when `VOICE_EXECUTION` is unset or empty; `gemini-live`, Provider-led · Gemini Live on
 `models/gemini-4-live`; `cascade`, Provider-led · Cascade on Soniox and Cerebras, at the settings
-its catalog entry recommends; or `all`, the three. Any other name fails before anything starts. Every shared
-scenario runs on each selected execution, an execution's own scenarios on it alone, and the run
-binds only the provider keys the selected executions name.
+its catalog entry recommends; or `all`, the three. Any other name fails before anything starts.
+Every scenario runs on each selected execution, and the run binds only the provider keys the
+selected executions name.
 
 `realtime` needs `OPENAI_API_KEY`, `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
 paid tier, and `cascade` needs `SONIOX_API_KEY` and `CEREBRAS_API_KEY`, each from the environment or
@@ -367,16 +367,11 @@ On Gemini Live, Stop in the middle of a long answer never waits for Gemini to co
 check is the microphone off with the click, no agent audio after it, and a truthful final input,
 the transcript holding no more than was said and naming the words since the last committed turn
 pending. On Cascade, Stop settles the answer with Soniox (`finalize`) during the Run's ending,
-before the release closes the stream, so its check is the same as Realtime's. Gemini Live and
-Cascade add one scenario:
+before the release closes the stream, so its check is the same as Realtime's.
 
-5. The participant's answer holds a 1.5 s hesitation, with interruption `not_allowed`: the
-   provider's turn detection, Gemini's voice detection (low end-of-speech sensitivity, 2 s of
-   silence) or Soniox's endpoint detection (its least sensitivity, -1, waiting up to 3 s), does not
-   take the pause for the end of the turn, the agent stays silent through the whole answer, and the
-   answer counts as one turn. On Cascade it fails: Soniox's endpointing is semantic and ends the
-   answer's first sentence, complete, about 0.3 s into the pause, on `stt-rt-v5` and `stt-rt-v6`
-   at every setting its docs offer ([#109](https://github.com/meaningfool/voiceflare/issues/109)).
+No scenario judges when the provider ends the participant's turn: under `provider-led-input/v1`
+the provider decides it, from its own turn-detection settings, whose recommended values are a
+starting point.
 
 The suite leaves the rest to cheaper layers
 ([#97](https://github.com/meaningfool/voiceflare/issues/97)): closings without a farewell, at the

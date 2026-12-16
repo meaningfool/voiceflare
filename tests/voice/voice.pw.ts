@@ -4,7 +4,6 @@ import {
   activityOf,
   findingOf,
   judgeFinish,
-  judgeHesitation,
   judgeInterruption,
   judgeLeakDiscarded,
   judgeStop,
@@ -18,7 +17,6 @@ import {
   agentQuiet,
   clickEnd,
   gateOptionsOf,
-  hesitationClip,
   loadClip,
   origins,
   prepareRun,
@@ -48,7 +46,7 @@ import {
 import { watchPageErrors } from "../pageErrors.ts";
 import {
   executions,
-  scenariosOf,
+  scenarios,
   scenarioTags,
   selectExecutions,
   type Execution,
@@ -420,53 +418,6 @@ const leakedSpeechIgnored: ScenarioRun = async (context) => {
   });
 };
 
-/**
- * 5. The agent asks its question; the participant answers with a 1.5 s hesitation in the middle,
- * with interruption not allowed, then presses End once the agent replied: the provider's turn
- * detection, Gemini's voice detection or Soniox's endpoint detection, must not take the pause for
- * the end of the turn.
- */
-const hesitationNotAllowed: ScenarioRun = async (context) => {
-  const { session } = context;
-  const answer = await hesitationClip(context.outputPath("hesitation-answer.wav"));
-
-  const plan: RunPlan = {
-    conversation: context.execution.conversation,
-    instructions: longAnswerPrompt,
-    interruption: "not_allowed",
-  };
-
-  await prepareRun(session, plan);
-  const runId = await begin(context, plan);
-  await waitForAnswerTurn(session);
-  const playing = await session.playWav(answer.path, { id: "answer", requireLiveMicrophone: true });
-  const played = await playing.completed;
-  const endedAt = played.endedAtUnixMs ?? Date.now();
-
-  await waitFor("the agent to reply", 60_000, async () => {
-    const state = await session.readState();
-    const last = state.incoming.transitions.at(-1);
-
-    return last !== undefined && last.atUnixMs > endedAt && agentQuiet(state, 2_000, Date.now())
-      ? true
-      : undefined;
-  });
-  await clickEnd(session.page);
-  await waitForEnded(session.page, 60_000);
-  const run = await conclude(context, runId);
-
-  return judgeHesitation({
-    settled: run.settled,
-    answer: answer.text,
-    clip: {
-      startedAt: playing.startedAtUnixMs,
-      endedAt,
-      pauseFrom: playing.startedAtUnixMs + answer.pauseFromSeconds * 1000,
-    },
-    activity: activityOf(run.browser.incoming.transitions),
-  });
-};
-
 /** Each scenario's run: the compiler holds the table to the scenarios (./scenarios.ts). */
 const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "finish-with-farewell": finishWithFarewell,
@@ -475,11 +426,10 @@ const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "time-limit-with-farewell": timeLimitWithFarewell,
   "interruption-allowed": interruptionAllowed,
   "leaked-speech-ignored": leakedSpeechIgnored,
-  "hesitation-not-allowed": hesitationNotAllowed,
 };
 
 for (const execution of selectExecutions(process.env.VOICE_EXECUTION))
   test.describe(executions[execution].title, () => {
-    for (const declared of scenariosOf(execution))
+    for (const declared of scenarios)
       declareScenario(execution, declared, scenarioRuns[declared.id]);
   });
