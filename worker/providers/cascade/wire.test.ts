@@ -10,6 +10,9 @@ import {
   cascadeRecommendedSettings,
   cerebrasRecommended,
   decodeCascadeExecutionSettings,
+  gradiumSpeechInputRecommended,
+  gradiumSpeechOutputRecommended,
+  openaiRecommended,
   sonioxSpeechInputRecommended,
   sonioxSpeechOutputRecommended,
 } from "./settings.ts";
@@ -273,6 +276,26 @@ describe("Cascade's execution settings", () => {
     );
   });
 
+  it("takes each part's second provider, Gradium's speech and OpenAI's model, at its own settings", () => {
+    const second = {
+      speechInput: gradiumSpeechInputRecommended,
+      languageModel: openaiRecommended,
+      speechOutput: gradiumSpeechOutputRecommended,
+    };
+
+    expect(decodeCascadeExecutionSettings(second)).toEqual(second);
+    expect(cascadeModelSummary(second)).toBe(
+      "gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default",
+    );
+    // Any part on either provider.
+    expect(
+      decodeCascadeExecutionSettings({
+        ...cascadeRecommendedSettings,
+        speechOutput: second.speechOutput,
+      }),
+    ).toEqual({ ...cascadeRecommendedSettings, speechOutput: second.speechOutput });
+  });
+
   const { speechOutput: _left, ...withoutSpeechOutput } = cascadeRecommendedSettings;
 
   it.each([
@@ -313,10 +336,45 @@ describe("Cascade's execution settings", () => {
       },
     ],
     [
-      "another provider",
+      "another provider's settings",
       {
         ...cascadeRecommendedSettings,
         speechInput: { ...cascadeRecommendedSettings.speechInput, provider: "gradium" },
+      },
+    ],
+    [
+      "a delay Gradium does not list",
+      {
+        ...cascadeRecommendedSettings,
+        speechInput: { ...gradiumSpeechInputRecommended, delayInFrames: 9 },
+      },
+    ],
+    [
+      "a turn threshold above 1",
+      {
+        ...cascadeRecommendedSettings,
+        speechInput: { ...gradiumSpeechInputRecommended, turnThreshold: 1.5 },
+      },
+    ],
+    [
+      "an output cap for OpenAI",
+      {
+        ...cascadeRecommendedSettings,
+        languageModel: { ...openaiRecommended, maxOutputTokens: 1_000 },
+      },
+    ],
+    [
+      "a voice Gradium does not offer",
+      {
+        ...cascadeRecommendedSettings,
+        speechOutput: { ...gradiumSpeechOutputRecommended, voice: "Adrian" },
+      },
+    ],
+    [
+      "a provider Cascade does not have",
+      {
+        ...cascadeRecommendedSettings,
+        languageModel: { provider: "anthropic", model: "x", reasoningEffort: "none" },
       },
     ],
   ])("refuses %s", (_case, requested) => {

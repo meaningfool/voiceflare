@@ -8,10 +8,23 @@
 // - `stt`: a recognition stream in French, sent two frames, finalized, then closed.
 // - `tts`: one output's speech in French, sent its text in two pieces, then ended; or, with
 //   `cancel`, cancelled after its first piece.
-// - `llm`: one reply, with the conversation and a tool, collected or failed.
+// - `llm`: one reply, with the conversation and a tool, collected or failed; or, with `opening`,
+//   the opening's, with no conversation and no tool.
+//
+// Each runs on the part's first provider, Soniox's or Cerebras's, or on the one `provider`
+// names, at the settings it recommends, by a deadline 5 s away unless `deadlineMs` says otherwise.
 import { Effect, Stream } from "effect";
 import { cascadeConnector, CascadeConnector } from "./connection.ts";
-import { cascadeRecommendedSettings } from "./settings.ts";
+import {
+  cerebrasRecommended,
+  gradiumSpeechInputRecommended,
+  openaiRecommended,
+  sonioxSpeechInputRecommended,
+  sonioxSpeechOutputRecommended,
+  type LanguageModelSettings,
+  type SpeechInputSettings,
+  type SpeechOutputSettings,
+} from "./settings.ts";
 import type { RecognitionPiece } from "./speech.ts";
 
 /** The key a scenario's requests carry, which names the scenario to the fake providers. */
@@ -20,9 +33,27 @@ const keyOf = (scenario: string) => `probe-key-${scenario}`;
 const connection = () =>
   Effect.runPromise(Effect.provide(Effect.service(CascadeConnector), cascadeConnector()));
 
-const deadline = () => Date.now() + 5_000;
+/** What a probe was asked: its scenario, the part's provider and the opening's deadline. */
+type ProbeParams = Readonly<{ scenario: string; provider: string; deadlineMs: number }>;
 
-async function recognize(scenario: string): Promise<Response> {
+const deadline = (params: ProbeParams) => Date.now() + params.deadlineMs;
+
+const speechInputOf = (provider: string): SpeechInputSettings =>
+  provider === "gradium" ? gradiumSpeechInputRecommended : sonioxSpeechInputRecommended;
+
+// French speech: Soniox's voices each speak it; Gradium's Manon does.
+const speechOutputOf = (provider: string): SpeechOutputSettings =>
+  provider === "gradium"
+    ? { provider: "gradium", model: "default", voice: "Manon" }
+    : { ...sonioxSpeechOutputRecommended, voice: "Manon" };
+
+const languageModelOf = (provider: string): LanguageModelSettings =>
+  provider === "openai"
+    ? { ...openaiRecommended, reasoningEffort: "medium" }
+    : { ...cerebrasRecommended, reasoningEffort: "medium" };
+
+async function recognize(params: ProbeParams): Promise<Response> {
+  const { scenario } = params;
   const cascade = await connection();
   const heard: RecognitionPiece[] = [];
   const lost: string[] = [];
@@ -34,9 +65,9 @@ async function recognize(scenario: string): Promise<Response> {
   const opening = await Effect.runPromise(
     cascade.openRecognition({
       apiKey: keyOf(scenario),
-      settings: cascadeRecommendedSettings.speechInput,
+      settings: speechInputOf(params.provider),
       language: "fr",
-      deadlineAt: deadline(),
+      deadlineAt: deadline(params),
       listener: {
         heard: (pieces) => {
           heard.push(...pieces);
@@ -60,7 +91,8 @@ async function recognize(scenario: string): Promise<Response> {
   return Response.json({ sent, finalizing, heard, lost });
 }
 
-async function speak(scenario: string, cancel: boolean): Promise<Response> {
+async function speak(params: ProbeParams, cancel: boolean): Promise<Response> {
+  const { scenario } = params;
   const cascade = await connection();
   const audio: number[] = [];
   const words: unknown[] = [];
@@ -71,14 +103,17 @@ async function speak(scenario: string, cancel: boolean): Promise<Response> {
   const opening = await Effect.runPromise(
     cascade.openSynthesis({
       apiKey: keyOf(scenario),
-      settings: { ...cascadeRecommendedSettings.speechOutput, voice: "Manon" },
+      settings: speechOutputOf(params.provider),
       language: "fr",
-      deadlineAt: deadline(),
+      deadlineAt: deadline(params),
       listener: {
         audio: (pcm) => audio.push(pcm.byteLength),
         words: (spoken) => words.push(...spoken),
         ended: end,
-        lost: (code) => lost.push(code),
+        lost: (code) => {
+          lost.push(code);
+          end();
+        },
       },
     }),
   );
@@ -96,25 +131,28 @@ async function speak(scenario: string, cancel: boolean): Promise<Response> {
   opening.link.end();
   await ended;
 
-  return Response.json({ audio, words, lost, ended: true });
+  return Response.json({ audio, words, lost, ended: lost.length === 0 });
 }
 
-async function reply(scenario: string): Promise<Response> {
+async function reply(params: ProbeParams, opening: boolean): Promise<Response> {
   const cascade = await connection();
 
   const outcome = await Effect.runPromise(
     Stream.runCollect(
       cascade.respond({
-        apiKey: keyOf(scenario),
-        settings: { ...cascadeRecommendedSettings.languageModel, reasoningEffort: "medium" },
-        request: {
-          instructions: "<instructions>",
-          history: [
-            { role: "agent", text: "Hello." },
-            { role: "participant", text: "Hi." },
-          ],
-          tools: [{ name: "finish", description: "<finish>" }],
-        },
+        apiKey: keyOf(params.scenario),
+        settings: languageModelOf(params.provider),
+        // The opening's request: no conversation yet, and no tool, as Cascade asks it.
+        request: opening
+          ? { instructions: "<instructions>", history: [], tools: [] }
+          : {
+              instructions: "<instructions>",
+              history: [
+                { role: "agent", text: "Hello." },
+                { role: "participant", text: "Hi." },
+              ],
+              tools: [{ name: "finish", description: "<finish>" }],
+            },
       }),
     ).pipe(
       Effect.map((events) => ({ events: [...events] })),
@@ -127,16 +165,20 @@ async function reply(scenario: string): Promise<Response> {
 
 export default {
   async fetch(request) {
-    const params = new URL(request.url).searchParams;
-    const scenario = params.get("scenario") ?? "";
+    const query = new URL(request.url).searchParams;
+    const params: ProbeParams = {
+      scenario: query.get("scenario") ?? "",
+      provider: query.get("provider") ?? "",
+      deadlineMs: Number(query.get("deadlineMs") ?? 5_000),
+    };
 
-    switch (params.get("probe") ?? "") {
+    switch (query.get("probe") ?? "") {
       case "stt":
-        return await recognize(scenario);
+        return await recognize(params);
       case "tts":
-        return await speak(scenario, params.get("cancel") === "yes");
+        return await speak(params, query.get("cancel") === "yes");
       case "llm":
-        return await reply(scenario);
+        return await reply(params, query.get("opening") === "yes");
       default:
         return new Response("no such probe", { status: 400 });
     }
