@@ -1,20 +1,22 @@
-// Runtime (#1326), Alchemy-native: Runtime's entry makes its Worker and its Run controller here,
-// with the combinations it declares (`worker/runtime.ts`). The classes are
-// `worker/runtimeController.ts`.
+// Runtime (#1326), Alchemy-native: the factory every Runtime entry makes its Worker and its Run
+// controller with, given what the entry wires (`runtimeEntry`): the combinations it declares, the
+// one application Worker it serves (1:1), its Worker's props, an optional jurisdiction for its Run
+// controllers, optional host Layers, and whether it answers a Run's state and diagnostics over
+// HTTP. VoiceFlare's local entry is `worker/runtime.ts`. The classes are `worker/runtimeController.ts`.
 //
 // Each Run controller instance hosts one Run (`worker/runtime-core/host/hostLayer.ts`) and serves its
 // operations as typed RPC methods (`worker/runtime-core/host/operations.ts`); its `fetch` serves only
 // the browser's media attachment upgrade. The host keeps its own clock and the object's one native
 // alarm, through the `alarm` handler, and registers no Alchemy callback.
 //
-// The Worker serves Lab's RPC methods (`worker/runtimeLabMethods.ts`), which call a Run's
-// controller over the typed stubs of its namespace, and over HTTP only the reads the test tools
-// make and a Run's media upgrade, which Lab forwards (`localRuntimeReads`). It binds Lab with
-// `bindWorker`, and its Run controller delivers to Lab over that binding's typed stub
-// (`worker/runtimeLabDelivery.ts`). It reads the provider keys its declared executions name, each
-// from the binding the stack gives it (stack/runtime.ts): a Secrets Store secret, read with `get()`
-// where a Start or an operation needs it, as OpenAI's key is, or secret text. The Worker's version
-// is its version metadata binding, which the entry yields.
+// The Worker serves its application's RPC methods (`worker/runtimeRunMethods.ts`), which call a
+// Run's controller over the typed stubs of its namespace, and over HTTP a Run's media upgrade,
+// which the application forwards, and, where the entry exposes them, the test tools' reads
+// (`runtimeHttp`). It binds its application with `bindWorker`, and its Run controller delivers to
+// it over that binding's typed stub (`worker/runtimeApplicationDelivery.ts`). It reads the provider
+// keys its declared executions name, each from the binding its props give it: a Secrets Store
+// secret, read with `get()` where a Start or an operation needs it, or secret text. The Worker's
+// version is its version metadata binding, which the entry yields.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -23,20 +25,19 @@ import type { Mutable } from "effect/Types";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { runtimeProps } from "../stack/runtime.ts";
+import type { Rpc } from "alchemy/Rpc";
 import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import { hostLayer, openHost, type HostLayers } from "./runtime-core/host/hostLayer.ts";
 import { hostCredentialNames } from "./runtime-core/host/selections.ts";
 import type { HostEnvironment } from "./runtime-core/host/services.ts";
-import { Lab } from "./labWorker.ts";
 import type { ApplicationCallbacks } from "./runtime/applicationCallbacks.ts";
 import type { RuntimeKeys } from "./runtime/types.ts";
+import { deliveryCallbacks } from "./runtimeApplicationDelivery.ts";
 import { RunController, Runtime } from "./runtimeController.ts";
-import { labCallbacks } from "./runtimeLabDelivery.ts";
-import { labRuntimeMethods } from "./runtimeLabMethods.ts";
-import { localRuntimeReads, runtimeOperations, type RunControllers } from "./runtimeWorker.ts";
+import { applicationRuntimeMethods } from "./runtimeRunMethods.ts";
+import { runtimeHttp, runtimeOperations, type RunControllers } from "./runtimeWorker.ts";
+import type { ApplicationMethods } from "./shared/contracts/application.ts";
 import type { ProviderKeyName } from "./shared/contracts/conversationSelection.ts";
-import type { LabMethods } from "./shared/contracts/lab.ts";
 import type { RpcClient } from "./shared/contracts/runtime.ts";
 import {
   readStoredSecret,
@@ -45,14 +46,46 @@ import {
 } from "./shared/secretsStore.ts";
 
 /**
- * Runtime's environment as the stack binds it: each provider key a Secrets Store binding, as
- * OpenAI's is, or secret text (stack/runtime.ts).
+ * Runtime's environment as its props bind it: each provider key a Secrets Store binding or secret
+ * text, and an optional hang-up setting.
  */
 type RuntimeBindings = Readonly<{ [Name in ProviderKeyName]?: SecretsStoreBinding | string }> &
   Readonly<{ PROVIDER_HANGUP_TIMEOUT_MS?: string }>;
 
-/** The applications a Run controller delivers to, over their `bindWorker` stubs. */
-type Applications = Readonly<{ lab: RpcClient<LabMethods> }>;
+/**
+ * The application Worker a Runtime serves (1:1): an Alchemy Worker class whose RPC methods are
+ * `ApplicationMethods`, which Runtime binds with `bindWorker`.
+ */
+type ApplicationWorker<Requirements> = Effect.Effect<
+  Cloudflare.Workers.Worker & Rpc<ApplicationMethods>,
+  never,
+  Requirements
+>;
+
+/** Runtime's Worker props, as `Runtime.make` takes them, with what they require. */
+type RuntimeProps<Requirements> = Parameters<typeof Runtime.make<Requirements>>[0];
+
+/** What a Runtime entry wires: everything Runtime's factory takes from it. */
+export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Readonly<{
+  /** The combinations the Runtime declares. */
+  declaration: RuntimeDeclaration;
+  /** The one application Worker it serves and delivers to. */
+  application: ApplicationWorker<ApplicationRequirements>;
+  /** Its Worker's props: its name, entry module, bindings and build. */
+  props: RuntimeProps<PropsRequirements>;
+  /**
+   * Where its Run controllers' objects are created and stored, such as `eu`; anywhere when unset.
+   * Local workerd does not implement jurisdictions, so `alchemy dev` runs them unrestricted.
+   */
+  jurisdiction?: Cloudflare.Workers.DurableObjectJurisdiction;
+  /** The host's Layers it replaces, such as a local build's log reader. */
+  layers?: HostLayers;
+  /**
+   * Whether it answers a Run's state and its diagnostics over HTTP, for local test tools; it
+   * always answers a Run's media upgrade.
+   */
+  localReads?: boolean;
+}>;
 
 /** The Worker's version, as its version metadata binding gives it within a call. */
 type VersionAccessor = Cloudflare.Workers.VersionMetadataAccessor;
@@ -102,7 +135,7 @@ const platformRequest = (request: HttpServerRequest.HttpServerRequest) =>
   request.source as Request;
 
 /**
- * An application's callbacks, each call run with the Worker's environment, where a `bindWorker`
+ * The application's callbacks, each call run with the Worker's environment, where a `bindWorker`
  * stub finds its binding when it is called. The host runs its deliveries in fibers of its own,
  * which do not carry the call's services.
  */
@@ -148,13 +181,13 @@ const instanceHost = (
   state: Cloudflare.DurableObjectState["Service"],
   workerEnvironment: Cloudflare.Workers.WorkerEnvironment["Service"],
   declaration: RuntimeDeclaration,
-  applications: Applications,
+  application: RpcClient<ApplicationMethods>,
   version: VersionAccessor,
   layers: HostLayers | undefined,
 ) =>
   Effect.gen(function* () {
-    // SAFETY: the stack binds Runtime these keys and settings (stack/runtime.ts); each is
-    // optional, and a missing one is read as unset.
+    // SAFETY: the entry's props bind Runtime these keys and settings; each is optional, and a
+    // missing one is read as unset.
     const env = workerEnvironment as RuntimeBindings;
 
     const hangupTimeout = env.PROVIDER_HANGUP_TIMEOUT_MS;
@@ -170,7 +203,7 @@ const instanceHost = (
     const environment: HostEnvironment = {
       ...(yield* keysOf(env, hostCredentialNames(declaration))),
       ...present,
-      LAB_CALLBACK_WORKER: withEnvironment(labCallbacks(applications.lab), workerEnvironment),
+      APPLICATION_CALLBACKS: withEnvironment(deliveryCallbacks(application), workerEnvironment),
     };
 
     const host = yield* openHost(hostLayer(state.raw, environment, declaration, layers));
@@ -189,29 +222,36 @@ const instanceHost = (
 
 /**
  * The Run controller of Runtime's entry, hosting the combinations it declares and delivering to
- * `applications`. Each instance opens its host as it starts, inside the object's concurrency
+ * `application`. Each instance opens its host as it starts, inside the object's concurrency
  * gate: a Run found in storage restarts before any call or alarm reaches it.
  */
 const runController = (
   declaration: RuntimeDeclaration,
-  applications: Applications,
+  application: RpcClient<ApplicationMethods>,
   version: VersionAccessor,
   layers: HostLayers | undefined,
 ) =>
   RunController.make(
     Effect.map(
       Effect.all([Cloudflare.DurableObjectState, Cloudflare.Workers.WorkerEnvironment]),
-      ([state, env]) => instanceHost(state, env, declaration, applications, version, layers),
+      ([state, env]) => instanceHost(state, env, declaration, application, version, layers),
     ),
   );
 
 /**
- * What the entry makes: Lab's binding, the version metadata binding, the Run controller
- * delivering to Lab, and the Runs' controllers by run id.
+ * What the entry makes: the application's binding, the version metadata binding, the Run
+ * controller delivering to the application, and the Runs' controllers by run id, in the
+ * entry's jurisdiction when it names one.
  */
-const runtimeParts = (declaration: RuntimeDeclaration, layers: HostLayers | undefined) =>
+const runtimeParts = <ApplicationRequirements>(
+  declaration: RuntimeDeclaration,
+  applicationWorker: ApplicationWorker<ApplicationRequirements>,
+  jurisdiction: Cloudflare.Workers.DurableObjectJurisdiction | undefined,
+  layers: HostLayers | undefined,
+) =>
   Effect.gen(function* () {
-    const lab: RpcClient<LabMethods> = yield* Cloudflare.Workers.bindWorker(Lab);
+    const application: RpcClient<ApplicationMethods> =
+      yield* Cloudflare.Workers.bindWorker(applicationWorker);
 
     const version = yield* Cloudflare.Workers.VersionMetadata("VERSION_METADATA");
 
@@ -219,7 +259,10 @@ const runtimeParts = (declaration: RuntimeDeclaration, layers: HostLayers | unde
     // delivers over.
     const { controllers, forward } = yield* Effect.provide(
       Effect.gen(function* () {
-        const namespace = yield* RunController;
+        const unrestricted = yield* RunController;
+
+        const namespace =
+          jurisdiction === undefined ? unrestricted : unrestricted.jurisdiction(jurisdiction);
 
         const byRun: RunControllers = (runId) => asRpcClient(namespace.getByName(runId));
 
@@ -239,7 +282,7 @@ const runtimeParts = (declaration: RuntimeDeclaration, layers: HostLayers | unde
 
         return { controllers: byRun, forward: upgrade };
       }),
-      runController(declaration, { lab }, version, layers),
+      runController(declaration, application, version, layers),
     );
 
     const env: RuntimeBindings = yield* Cloudflare.Workers.WorkerEnvironment;
@@ -253,31 +296,41 @@ const runtimeParts = (declaration: RuntimeDeclaration, layers: HostLayers | unde
   }).pipe(Effect.provide(Cloudflare.Workers.VersionMetadataBinding));
 
 /**
- * Runtime's HTTP: a Run's state, its diagnostics and its media upgrade (`localRuntimeReads`);
- * `not_found` for any other request.
+ * Runtime's HTTP: a Run's media upgrade and, when `localReads` exposes them, a Run's state and
+ * its diagnostics (`runtimeHttp`); `not_found` for any other request.
  */
-const localReads = (parts: Effect.Success<ReturnType<typeof runtimeParts>>) => {
-  const read = localRuntimeReads(parts.controllers, parts.forward);
+const http = (
+  parts: Readonly<{
+    controllers: RunControllers;
+    forward: (runId: string, request: Request) => Effect.Effect<Response>;
+  }>,
+  localReads: boolean,
+) => {
+  const serve = runtimeHttp(parts.controllers, parts.forward, { reads: localReads });
 
   return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-    Effect.map(read(platformRequest(request)), asIs),
+    Effect.map(serve(platformRequest(request)), asIs),
   );
 };
 
 /**
- * Runtime, from the entry module `main`, serving the combinations it declares: Lab's methods, and
- * over HTTP only a Run's state, its diagnostics and its media upgrade. It binds Lab, which binds it
- * back, and its Run controller delivers to Lab over Lab's methods.
+ * A Runtime, from what its entry wires (`RuntimeEntryOptions`), serving the combinations it
+ * declares: its application's methods, and over HTTP a Run's media upgrade and, when the entry
+ * exposes them, a Run's state and diagnostics. It binds its application, which binds it back, and
+ * its Run controller delivers to that application over its methods.
  */
-export const localRuntimeEntry = (
-  main: string,
-  declaration: RuntimeDeclaration,
-  layers?: HostLayers,
-) =>
+export const runtimeEntry = <ApplicationRequirements, PropsRequirements = never>({
+  declaration,
+  application,
+  props,
+  jurisdiction,
+  layers,
+  localReads = false,
+}: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) =>
   Runtime.make(
-    runtimeProps(main),
-    Effect.map(runtimeParts(declaration, layers), (parts) => ({
-      ...labRuntimeMethods(parts.controllers, parts.operations),
-      fetch: localReads(parts),
+    props,
+    Effect.map(runtimeParts(declaration, application, jurisdiction, layers), (parts) => ({
+      ...applicationRuntimeMethods(parts.controllers, parts.operations),
+      fetch: http(parts, localReads),
     })),
   );

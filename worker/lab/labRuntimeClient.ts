@@ -1,23 +1,24 @@
-// Lab's calls to Runtime (#1328): Runtime's RPC methods for Lab (worker/shared/contracts/runtime.ts),
-// which Lab calls through Alchemy's typed stub over its binding. No deadline crosses a call: a
-// caller that bounds its wait does so here, and Runtime may still finish the operation unobserved.
+// Lab's calls to Runtime (#1328): Runtime's RPC methods for its application
+// (worker/shared/contracts/runtime.ts), which Lab calls through Alchemy's typed stub over its
+// binding, as any application does. No deadline crosses a call: a caller that bounds its wait does
+// so here, and Runtime may still finish the operation unobserved.
 import type { Mutable } from "effect/Types";
 import { makeRpcStub, type RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Clock, Effect } from "effect";
 import { untilDeadline } from "../shared/deadline.ts";
 import {
   RuntimeRefused,
-  type LabRuntimeBinding,
-  type LabRuntimeMethods,
+  type ApplicationRuntimeMethods,
   type RequiredStopAcknowledgement,
   type RpcClient,
+  type RuntimeBinding,
 } from "../shared/contracts/runtime.ts";
 
 /**
- * Runtime's methods for Lab, as Alchemy's stub answers them: Runtime's refusal revived as
+ * Runtime's methods, as Alchemy's stub answers them: Runtime's refusal revived as
  * `RuntimeRefused`, and a call Runtime did not answer failed with `RpcCallError`.
  */
-export type LabRuntimeRpc = RpcClient<LabRuntimeMethods>;
+export type LabRuntimeRpc = RpcClient<ApplicationRuntimeMethods>;
 
 /** Runtime's refusal of one call: the status and error code it answers, and what else it named. */
 export type LabRuntimeRefusal = Readonly<{
@@ -80,7 +81,7 @@ function unanswered({ cause }: RpcCallError): LabRuntimeAnswer<never> {
  * called once the deadline has passed; a call that outlasts it counts as unanswered.
  */
 export function callLabRuntime<Value>(
-  binding: LabRuntimeBinding,
+  binding: RuntimeBinding,
   operation: (runtime: LabRuntimeRpc) => Effect.Effect<Value, RuntimeRefused | RpcCallError>,
   deadlineAt?: number,
 ): Effect.Effect<LabRuntimeAnswer<Value>> {
@@ -114,7 +115,7 @@ const requiredStopAnswerLimitMs = 4_000;
  * one attempt, bounded by its own limit, and answers null without an acknowledgement.
  */
 export const requestLabRequiredStop = (
-  runtime: LabRuntimeBinding,
+  runtime: RuntimeBinding,
   runId: string,
 ): Effect.Effect<RequiredStopAcknowledgement | null> =>
   Effect.gen(function* () {

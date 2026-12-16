@@ -27,6 +27,7 @@ import {
   type RuntimeConnectionExchange,
   type RuntimeConnectionResult,
 } from "../../shared/contracts/runtimeConnection.ts";
+import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import type { RunDiagnosticReader } from "./diagnosticLog.ts";
 import type { DiagnosticPage } from "./diagnosticPage.ts";
@@ -39,11 +40,14 @@ type Answer<Value> = Effect.Effect<Value, RuntimeRefused>;
 
 /**
  * The Run controller's RPC methods, one per operation on its Run, which Runtime's Worker calls
- * for its applications (`worker/runtimeRunMethods.ts`).
+ * for its application (`worker/runtimeRunMethods.ts`).
  */
 export type RunControllerMethods = {
-  /** A Start, already decoded and checked against its delivery target by Runtime's Worker. */
-  startRun: (start: RuntimeStartRequest) => Answer<RuntimeConnectionResult>;
+  /**
+   * A Start, already decoded by Runtime's Worker, with the delivery target it gave it for its one
+   * bound application.
+   */
+  startRun: (start: HostedStartRequest) => Answer<RuntimeConnectionResult>;
   /** A repeated connection exchange, answered from the retained Start. */
   continueConnection: (
     runId: string,

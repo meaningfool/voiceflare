@@ -17,13 +17,13 @@ import { labHttp } from "./lab/labApi.ts";
 import { labDeliveries } from "./lab/labDeliveries.ts";
 import { labStartupDeadline } from "./lab/labStartupDeadline.ts";
 import { LabStartupDeadlineUnavailable, type LabFetchBinding } from "./lab/types.ts";
-import type { LabRuntimeBinding } from "./shared/contracts/runtime.ts";
+import type { RuntimeBinding } from "./shared/contracts/runtime.ts";
 
 export { LabStartupDeadline } from "./labWorker.ts";
 
 /** What Lab reads of its environment: Runtime's binding and its page's files, where bound. */
 type LabBindings = Readonly<{
-  RUNTIME_WORKER?: LabRuntimeBinding;
+  RUNTIME_WORKER?: RuntimeBinding;
   ASSETS?: LabFetchBinding;
 }>;
 

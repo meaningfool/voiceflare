@@ -1,5 +1,5 @@
 // The Runtime Worker of the host's composition on workerd (host.platform.test.ts): Runtime's real
-// methods for Lab, serving provider-led on Realtime, with the host as the Run's controller
+// methods for its application, serving provider-led on Realtime, with the host as the Run's controller
 // (`TestHost`). Each Run's object keeps the evidence the test reads, by its run id:
 //
 // - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
@@ -18,7 +18,8 @@
 // Runtime's.
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
-import { ApplicationRefused, ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
+import { ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
+import { ApplicationRefused } from "../../shared/contracts/application.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
@@ -98,6 +99,8 @@ type Evidence = {
   writes: number[];
   readiness: unknown[];
   deliveries: Delivered[];
+  /** The delivery target each authorization and each delivery was given, in order. */
+  targets: unknown[];
   recorded: Parameters<RunDiagnosticLog["Service"]["record"]>[0][];
 };
 
@@ -121,6 +124,7 @@ function evidenceOf(name: string): Evidence {
     writes: [],
     readiness: [],
     deliveries: [],
+    targets: [],
     recorded: [],
   };
   evidence.set(name, created);
@@ -293,8 +297,10 @@ const storeFor = (name: string, runEvidence: Evidence) =>
  */
 const deliveryFor = (name: string, runEvidence: Evidence) =>
   Layer.succeed(HostDelivery, {
-    authorize: () =>
+    authorize: (target) =>
       Effect.suspend(() => {
+        runEvidence.targets.push(target);
+
         if (name.includes("authorization-refused"))
           return Effect.fail(
             new AuthorizationFailure({ message: "runtime_delivery_unauthorized" }),
@@ -317,8 +323,10 @@ const deliveryFor = (name: string, runEvidence: Evidence) =>
 
         return Effect.void;
       }),
-    deliver: (_target, callback, delivered) =>
+    deliver: (target, callback, delivered) =>
       Effect.gen(function* () {
+        runEvidence.targets.push(target);
+
         if (callback === "reportReadiness") {
           runEvidence.readiness.push(delivered);
 
@@ -432,6 +440,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           writes: runEvidence.writes,
           readiness: runEvidence.readiness,
           deliveries: runEvidence.deliveries,
+          targets: runEvidence.targets,
           recorded: runEvidence.recorded,
           alarmAt: await this.ctx.storage.getAlarm(),
         });

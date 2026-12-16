@@ -228,7 +228,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
           RUNTIME_WORKER: fakeRuntime({
-            startLabRun: (start) => {
+            startRun: (start) => {
               dispatched.push(start);
 
               return Effect.succeed({
@@ -296,7 +296,7 @@ describe("Lab Worker routes", () => {
     const runtimeStarts: unknown[] = [];
 
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         runtimeStarts.push(start);
 
         return Effect.succeed({
@@ -445,7 +445,7 @@ describe("Lab Worker routes", () => {
         LAB_STARTUP_DEADLINE: startupDeadline,
         RUNTIME_WORKER: fakeRuntime({
           // Runtime's reply is lost: the Start never answers.
-          startLabRun: (start) => {
+          startRun: (start) => {
             observe();
             received.push(start.runId);
 
@@ -477,7 +477,7 @@ describe("Lab Worker routes", () => {
     const received: unknown[] = [];
 
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         received.push(start);
 
         return Effect.succeed({
@@ -854,7 +854,7 @@ describe("Lab Worker routes", () => {
 
     // Runtime's Start answer, whose diagnostics carry the settings its provider confirmed.
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         starts.push(start);
 
         return Effect.succeed({
@@ -879,7 +879,6 @@ describe("Lab Worker routes", () => {
       // The page's settings and language, as it sent them: Lab fills in none.
       executionSettings: chosen,
       language: "fr",
-      deliveryTarget: { integration: "lab", context: { runId } },
       diagnosticsContext: {
         surface: "lab",
         environment: "local",
@@ -1468,7 +1467,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           RUNTIME_WORKER: fakeRuntime({
             checkConversationInput: notRunning,
-            startLabRun: notRunning,
+            startRun: notRunning,
           }).binding,
           log: logs.sink,
         },
@@ -1515,7 +1514,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           RUNTIME_WORKER: fakeRuntime({
             // The call fails, and whether Runtime started the Run is unknown.
-            startLabRun: () => Effect.die(new Error("ambiguous_service_binding_failure")),
+            startRun: () => Effect.die(new Error("ambiguous_service_binding_failure")),
           }).binding,
         },
       );

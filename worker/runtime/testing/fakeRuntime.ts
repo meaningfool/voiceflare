@@ -1,5 +1,5 @@
 // Runtime's binding as Lab holds it, for Lab's tests: a fake Runtime whose methods a test writes as
-// Runtime's typed methods for Lab (worker/shared/contracts/runtime.ts), each answering as Alchemy's
+// Runtime's typed methods for its application (worker/shared/contracts/runtime.ts), each answering as Alchemy's
 // Worker bridge does, so Lab's typed stub reads it as it would over RPC. Its catalog, its check of
 // a selection's input and its health are Runtime's own, as a Runtime holding the credentials the
 // test names; any other method the test gives no fake for is a call Lab should not have made, and
@@ -8,14 +8,14 @@
 import { Effect } from "effect";
 import { fullRuntime } from "../../runtime.local.ts";
 import { runtimeOperations } from "../../runtimeWorker.ts";
-import type { LabRuntimeBinding, LabRuntimeMethods } from "../../shared/contracts/runtime.ts";
+import type { ApplicationRuntimeMethods, RuntimeBinding } from "../../shared/contracts/runtime.ts";
 import type { RuntimeKeys } from "../types.ts";
-import { bridgedLabMethods } from "./rpcBridge.ts";
+import { bridgedRuntimeMethods } from "./rpcBridge.ts";
 
-type MethodName = keyof LabRuntimeMethods;
+type MethodName = keyof ApplicationRuntimeMethods;
 
 /** A fake Runtime: Lab's binding, and each method Lab called, in order. */
-export type FakeRuntime = Readonly<{ binding: LabRuntimeBinding; calls: readonly MethodName[] }>;
+export type FakeRuntime = Readonly<{ binding: RuntimeBinding; calls: readonly MethodName[] }>;
 
 /** A method the test gave no fake for. */
 const unexpected = (method: MethodName) => () =>
@@ -34,7 +34,7 @@ const noUpgrade = async (): Promise<Response> => {
  * health, as a Runtime holding `credentials` (by default every key its providers need).
  */
 export function fakeRuntime(
-  fakes: Partial<LabRuntimeMethods> = {},
+  fakes: Partial<ApplicationRuntimeMethods> = {},
   options: Readonly<{
     credentials?: RuntimeKeys;
     fetch?: (request: Request) => Promise<Response>;
@@ -43,11 +43,11 @@ export function fakeRuntime(
   const calls: MethodName[] = [];
   const own = runtimeOperations(fullRuntime, Effect.succeed(options.credentials ?? everyKey));
 
-  const methods: LabRuntimeMethods = {
+  const methods: ApplicationRuntimeMethods = {
     listConversationSelections: own.listConversationSelections,
     checkConversationInput: own.checkConversationInput,
     checkHealth: own.checkHealth,
-    startLabRun: unexpected("startLabRun"),
+    startRun: unexpected("startRun"),
     continueConnection: unexpected("continueConnection"),
     stopRun: unexpected("stopRun"),
     reportPresence: unexpected("reportPresence"),
@@ -58,7 +58,7 @@ export function fakeRuntime(
   };
 
   /** The method `name`, its call recorded. */
-  const called = <Name extends MethodName>(name: Name): LabRuntimeMethods[Name] => {
+  const called = <Name extends MethodName>(name: Name): ApplicationRuntimeMethods[Name] => {
     calls.push(name);
 
     return methods[name];
@@ -66,11 +66,11 @@ export function fakeRuntime(
 
   return {
     binding: {
-      ...bridgedLabMethods({
+      ...bridgedRuntimeMethods({
         listConversationSelections: () => called("listConversationSelections")(),
         checkConversationInput: (check) => called("checkConversationInput")(check),
         checkHealth: () => called("checkHealth")(),
-        startLabRun: (start) => called("startLabRun")(start),
+        startRun: (start) => called("startRun")(start),
         continueConnection: (runId, connection) => called("continueConnection")(runId, connection),
         stopRun: (runId, stop) => called("stopRun")(runId, stop),
         reportPresence: (runId, mediaPresent) => called("reportPresence")(runId, mediaPresent),

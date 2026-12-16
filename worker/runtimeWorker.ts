@@ -10,7 +10,7 @@ import {
 import { decodeConversationInputCheck } from "./shared/contracts/conversationSelection.ts";
 import {
   RuntimeRefused,
-  type LabRuntimeMethods,
+  type ApplicationRuntimeMethods,
   type RpcClient,
 } from "./shared/contracts/runtime.ts";
 import { readRuntimeCredentials, type RuntimeKeys } from "./runtime/types.ts";
@@ -22,7 +22,7 @@ export type RunControllers = (runId: string) => RpcClient<RunControllerMethods>;
 
 /** Runtime's operations that reach no Run: they answer from the combinations it declares. */
 export type RuntimeOperations = Pick<
-  LabRuntimeMethods,
+  ApplicationRuntimeMethods,
   "checkHealth" | "listConversationSelections" | "checkConversationInput"
 >;
 
@@ -62,8 +62,8 @@ export function runtimeOperations(
   };
 }
 
-/** A local read's path: a Run's state, its diagnostics, or its media attachment. */
-const localReadPath = /^\/_runtime\/controllers\/([^/]+)(?:\/(diagnostics|attachment))?$/;
+/** A path Runtime serves: a Run's state, its diagnostics, or its media attachment. */
+const runPath = /^\/_runtime\/controllers\/([^/]+)(?:\/(diagnostics|attachment))?$/;
 
 const notFound = () => Response.json({ error: "not_found" }, { status: 404 });
 
@@ -76,7 +76,7 @@ const refusalResponse = (refused: RuntimeRefused) =>
     { status: refused.status },
   );
 
-/** A local read's answer: its value as JSON, or its refusal. */
+/** A read's answer: its value as JSON, or its refusal. */
 const readAnswer = <Value>(read: Effect.Effect<Value, RuntimeRefused | RpcCallError>) =>
   read.pipe(
     Effect.map((value) => Response.json(value)),
@@ -88,20 +88,22 @@ const readAnswer = <Value>(read: Effect.Effect<Value, RuntimeRefused | RpcCallEr
   );
 
 /**
- * Runtime's HTTP: a Run's state, its diagnostics and its media attachment, the only requests
- * Runtime answers over HTTP. Lab forwards a Run's media WebSocket upgrade over its binding, since
- * RPC cannot carry a socket, and the test tools read a Run's state and diagnostics
- * (`stack/harness.ts`). Each reaches the Run's controller: the reads over its RPC methods, the
- * upgrade through its `fetch`. Any other request answers `not_found`.
+ * Runtime's HTTP: a Run's media attachment and, where `reads` exposes them, a Run's state and its
+ * diagnostics, the only requests Runtime answers over HTTP. The application forwards a Run's media
+ * WebSocket upgrade over its binding, since RPC cannot carry a socket, and a local entry's test
+ * tools read a Run's state and diagnostics (`stack/harness.ts`). Each reaches the Run's
+ * controller: the reads over its RPC methods, the upgrade through its `fetch`. Any other request,
+ * and a read the entry does not expose, answers `not_found`.
  */
-export const localRuntimeReads =
+export const runtimeHttp =
   (
     controllers: RunControllers,
     forward: (runId: string, request: Request) => Effect.Effect<Response>,
+    { reads }: Readonly<{ reads: boolean }>,
   ) =>
   (request: Request): Effect.Effect<Response> => {
     const url = new URL(request.url);
-    const match = request.method === "GET" ? localReadPath.exec(url.pathname) : null;
+    const match = request.method === "GET" ? runPath.exec(url.pathname) : null;
     const encoded = match?.[1];
 
     if (match === null || encoded === undefined) return Effect.sync(notFound);
@@ -121,6 +123,8 @@ export const localRuntimeReads =
     const read = match[2];
 
     if (read === "attachment") return forward(runId, request);
+
+    if (!reads) return Effect.sync(notFound);
 
     if (read === "diagnostics")
       return readAnswer(controllers(runId).readDiagnostics(runId, url.searchParams.get("cursor")));

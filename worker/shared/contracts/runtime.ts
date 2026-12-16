@@ -1,14 +1,15 @@
-// Runtime's RPC interface (#1328): the operations Lab calls for its Starts and Runs. Lab binds
-// Runtime and calls these methods; a binding grants every method Runtime serves, and a Start
-// through them delivers to Lab. Runtime also forwards a Run's media WebSocket upgrade, which Lab
-// sends over its binding, and answers the test tools' reads of a Run's state and diagnostics
-// (worker/runtimeWorker.ts).
+// Runtime's RPC interface (#1328): the operations its one bound application (1:1) calls for its
+// Starts and Runs. The application binds Runtime and calls these methods; a binding grants every
+// method Runtime serves, and a Start through them delivers to that application, the one Runtime's
+// entry binds (worker/shared/contracts/application.ts). Runtime also forwards a Run's media
+// WebSocket upgrade, which the application sends over its binding, and, where its entry exposes
+// them, answers the test tools' reads of a Run's state and diagnostics (worker/runtimeWorker.ts).
 //
 // The methods carry TypeScript types between owned Workers, with no schema. A refusal Runtime
 // answers with a status and an error code crosses as `RuntimeRefused`, by its `_tag`, which the
 // caller's Alchemy RPC stub revives; a call Runtime did not answer fails the caller's stub with
 // `RpcCallError` (`RpcClient`). No deadline crosses a call: each caller bounds its wait itself.
-// Runtime's methods are `worker/runtimeLabMethods.ts`.
+// Runtime's methods are `applicationRuntimeMethods` (`worker/runtimeRunMethods.ts`).
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
@@ -57,7 +58,7 @@ export type RequiredStopAcknowledgement = Readonly<{
   acceptance: "accepted" | "not_accepted";
 }>;
 
-/** Runtime's health, which Lab relays to its page. */
+/** Runtime's health, which the application may relay. */
 type RuntimeHealth = Readonly<{ ok: true; service: string }>;
 
 /**
@@ -93,16 +94,19 @@ export type RunMethods = {
 };
 
 /**
- * Runtime's methods for Lab: its catalog, the check of a selection's input, and a Start that
- * delivers to Lab, beside the operations on a Run.
+ * Runtime's methods for its application: its catalog, the check of a selection's input, and a
+ * Start, beside the operations on a Run.
  */
-export type LabRuntimeMethods = RunMethods & {
+export type ApplicationRuntimeMethods = RunMethods & {
   /** The combinations Runtime declares, each with whether it can start now. */
   listConversationSelections: () => Answer<ConversationCatalog>;
   /** Check a selection's input and settings as a Start would; nothing starts. */
   checkConversationInput: (check: ConversationInputCheck) => Answer<null>;
-  /** Start a Run that delivers to Lab; a refusal names its acceptance. */
-  startLabRun: (start: RuntimeStartRequest) => Answer<RuntimeConnectionResult>;
+  /**
+   * Start a Run, named by its `runId`, that delivers to Runtime's one bound application; the
+   * Start names no delivery target. A refusal names its acceptance.
+   */
+  startRun: (start: RuntimeStartRequest) => Answer<RuntimeConnectionResult>;
 };
 
 /**
@@ -124,8 +128,8 @@ export type RpcClient<Methods> = {
 };
 
 /**
- * Runtime's binding as Lab holds it: Lab's methods, which it calls through a stub, and `fetch`,
- * which forwards a Run's media WebSocket upgrade.
+ * Runtime's binding as its application holds it: Runtime's methods, which it calls through a stub,
+ * and `fetch`, which forwards a Run's media WebSocket upgrade.
  */
-export type LabRuntimeBinding = RpcBinding<LabRuntimeMethods> &
+export type RuntimeBinding = RpcBinding<ApplicationRuntimeMethods> &
   Readonly<{ fetch(request: Request): Promise<Response> }>;

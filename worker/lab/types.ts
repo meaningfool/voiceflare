@@ -1,7 +1,7 @@
 import * as Data from "effect/Data";
 import type { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
-import type { LabRuntimeBinding } from "../shared/contracts/runtime.ts";
+import type { RuntimeBinding } from "../shared/contracts/runtime.ts";
 import type { StructuredLogSink } from "../shared/structuredLog.ts";
 
 export type LabFetchBinding = Readonly<{
@@ -35,7 +35,7 @@ type LabStartupDeadlines = Readonly<{
  */
 export type LabEnvironmentCapabilities = Readonly<{
   LAB_DB?: SqlClient.SqlClient | undefined;
-  RUNTIME_WORKER?: LabRuntimeBinding | undefined;
+  RUNTIME_WORKER?: RuntimeBinding | undefined;
   LAB_STARTUP_DEADLINE?: LabStartupDeadlines | undefined;
   ASSETS?: LabFetchBinding | undefined;
   ALLOWED_ORIGIN?: string;

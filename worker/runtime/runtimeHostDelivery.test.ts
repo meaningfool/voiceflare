@@ -2,9 +2,10 @@ import { describe, expect, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { createRuntimeHostDelivery } from "../runtimeHostDelivery.ts";
+import { ApplicationRefused } from "../shared/contracts/application.ts";
 import {
+  applicationDeliveryTarget,
   decodeRetainedDeliveryTarget,
-  type RuntimeDeliveryTarget,
 } from "../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeTerminalResult } from "../shared/contracts/runtimeTerminalResult.ts";
 import {
@@ -12,14 +13,13 @@ import {
   type RuntimeTranscriptUpdatedCallback,
 } from "../shared/runtimeControllerCallback.ts";
 import {
-  ApplicationRefused,
   ApplicationUnanswered,
   type ApplicationCallback,
   type ApplicationCallbacks,
 } from "./applicationCallbacks.ts";
-import type { TestApplicationEnvironment } from "./testing/applicationCallbacks.ts";
 
-const target: RuntimeDeliveryTarget = { integration: "test", context: { runId: "run_a" } };
+/** The target Runtime gives a Start of `run_a` for its one bound application. */
+const target = applicationDeliveryTarget("run_a");
 
 /** How an application answers a Run's admission. */
 type Admit = ApplicationCallbacks["confirmRun"];
@@ -87,16 +87,11 @@ function application() {
   };
 }
 
+/** A Runtime's delivery to its one bound application. */
 function fixture() {
-  const testApp = application();
-  const lab = application();
+  const app = application();
 
-  const env: TestApplicationEnvironment = {
-    TEST_CALLBACK_WORKER: testApp.callbacks,
-    LAB_CALLBACK_WORKER: lab.callbacks,
-  };
-
-  return { testApp, lab, delivery: createRuntimeHostDelivery(env) };
+  return { app, delivery: createRuntimeHostDelivery({ APPLICATION_CALLBACKS: app.callbacks }) };
 }
 
 const readiness = (runId: string) => ({ runId, liveAt: 1 });
@@ -149,12 +144,14 @@ const refusalOf = (authorization: Effect.Effect<void, Error>) =>
   });
 
 describe("host-owned Runtime delivery targets", () => {
-  it.effect.each(["test", "lab"] as const)(
-    "admits and calls each named callback of the configured %s application",
+  it.effect.each(["application", "lab", "test"] as const)(
+    "admits and calls each named callback of the one bound application, for a stored target naming %s",
     (integration) =>
       Effect.gen(function* () {
         const f = fixture();
 
+        // A target the host stored, Runtime's own or one an earlier version stored for Lab:
+        // Runtime serves one application, so the integration chooses none.
         const selection = decodeRetainedDeliveryTarget(
           JSON.stringify({ integration, context: { runId: "run_a" } }),
         );
@@ -163,34 +160,34 @@ describe("host-owned Runtime delivery targets", () => {
         yield* f.delivery.deliver(selection, "reportReadiness", readiness("run_a"));
         yield* f.delivery.deliver(selection, "recordTranscript", transcript("run_a"));
         yield* f.delivery.deliver(selection, "completeRun", result("run_a"));
-        const [called, other] = integration === "test" ? [f.testApp, f.lab] : [f.lab, f.testApp];
-        expect(called.admissions()).toEqual(["run_a"]);
-        expect(called.calls()).toEqual([
+        expect(f.app.admissions()).toEqual(["run_a"]);
+        expect(f.app.calls()).toEqual([
           { name: "reportReadiness", runId: "run_a" },
           { name: "recordTranscript", runId: "run_a" },
           { name: "completeRun", runId: "run_a" },
         ]);
-        expect(other.admissions()).toEqual([]);
-        expect(other.calls()).toEqual([]);
       }),
   );
 
+  it("gives each Start the target of the one bound application, with its run id as context", () => {
+    expect(applicationDeliveryTarget("run_a")).toEqual({
+      integration: "application",
+      context: { runId: "run_a" },
+    });
+  });
+
   it.effect.each([
-    { integration: "unknown", context: { runId: "run_a" } },
-    { integration: "test", context: {} },
-    { integration: "test", context: { runId: 42 } },
-    { integration: "test", context: { runId: "run_b" } },
-    { integration: "test", context: { runId: "run_a", extra: true } },
+    { integration: "application", context: {} },
+    { integration: "application", context: { runId: 42 } },
+    { integration: "application", context: { runId: "run_b" } },
+    { integration: "application", context: { runId: "run_a", extra: true } },
     { integration: "lab", context: { runId: { id: "run_a" } } },
-  ])("refuses invalid or mismatched context before calling a receiver: %j", (candidate) =>
+  ])("refuses invalid or mismatched context before calling the application: %j", (candidate) =>
     Effect.gen(function* () {
       const f = fixture();
       expect(yield* refusalOf(f.delivery.authorize(candidate, "run_a", expiresAt))).not.toBeNull();
-
-      for (const called of [f.testApp, f.lab]) {
-        expect(called.admissions()).toEqual([]);
-        expect(called.calls()).toEqual([]);
-      }
+      expect(f.app.admissions()).toEqual([]);
+      expect(f.app.calls()).toEqual([]);
     }),
   );
 
@@ -201,10 +198,10 @@ describe("host-owned Runtime delivery targets", () => {
       Object.setPrototypeOf(context, { runId: "run_a" });
       expect(
         yield* refusalOf(
-          f.delivery.authorize({ integration: "test", context }, "run_a", expiresAt),
+          f.delivery.authorize({ integration: "application", context }, "run_a", expiresAt),
         ),
       ).not.toBeNull();
-      expect(f.testApp.admissions()).toEqual([]);
+      expect(f.app.admissions()).toEqual([]);
     }),
   );
 
@@ -212,26 +209,25 @@ describe("host-owned Runtime delivery targets", () => {
     for (const json of [
       '{"context":{}}',
       '{"integration":42,"context":{}}',
-      '{"integration":"test","context":null,"extra":true}',
+      '{"integration":"application","context":null,"extra":true}',
     ])
       expect(() => decodeRetainedDeliveryTarget(json)).toThrow();
   });
 
-  it.effect("refuses a delivery for another Run without calling either application", () =>
+  it.effect("refuses a delivery for another Run without calling the application", () =>
     Effect.gen(function* () {
       const f = fixture();
       expect(
         yield* unansweredCode(f.delivery.deliver(target, "completeRun", result("run_b"))),
       ).toBe("runtime_delivery_run_mismatch");
-      expect(f.testApp.calls()).toEqual([]);
-      expect(f.lab.calls()).toEqual([]);
+      expect(f.app.calls()).toEqual([]);
     }),
   );
 
   it.effect("keeps a contradictory admission reply and original expiry from accepting a Run", () =>
     Effect.gen(function* () {
       const f = fixture();
-      f.testApp.answerNext(() => Effect.succeed({ runId: "run_b", authorized: true as const }));
+      f.app.answerNext(() => Effect.succeed({ runId: "run_b", authorized: true as const }));
       expect(yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt))).toMatchObject({
         code: "runtime_delivery_run_mismatch",
       });
@@ -239,7 +235,7 @@ describe("host-owned Runtime delivery targets", () => {
       expect(yield* refusalOf(f.delivery.authorize(target, "run_a", 0))).toMatchObject({
         code: "runtime_delivery_admission_expired",
       });
-      expect(f.testApp.admissions()).toEqual(["run_a"]);
+      expect(f.app.admissions()).toEqual(["run_a"]);
     }),
   );
 
@@ -253,42 +249,30 @@ describe("host-owned Runtime delivery targets", () => {
     Effect.gen(function* () {
       const f = fixture();
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: an answer that breaks the admission's contract, which the host decodes.
-      f.testApp.answerNext(() => Effect.succeed(receipt as never));
+      f.app.answerNext(() => Effect.succeed(receipt as never));
       expect(yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt))).not.toBeNull();
-      expect(f.testApp.calls()).toEqual([]);
+      expect(f.app.calls()).toEqual([]);
     }),
   );
 
-  it.effect.each([
-    { configured: "lab", refused: "test" },
-    { configured: "test", refused: "lab" },
-  ] as const)(
-    "refuses $refused delivery as unconfigured on a Runtime that binds $configured alone",
-    ({ configured, refused }) =>
-      Effect.gen(function* () {
-        const only = application();
-
-        const env: TestApplicationEnvironment =
-          configured === "lab"
-            ? { LAB_CALLBACK_WORKER: only.callbacks }
-            : { TEST_CALLBACK_WORKER: only.callbacks };
-
-        const delivery = createRuntimeHostDelivery(env);
-        const selection = { integration: refused, context: { runId: "run_a" } };
-        expect(yield* refusalOf(delivery.authorize(selection, "run_a", expiresAt))).toMatchObject({
-          code: "runtime_delivery_unconfigured",
-        });
-        expect(
-          yield* unansweredCode(delivery.deliver(selection, "completeRun", result("run_a"))),
-        ).toBe("runtime_delivery_unconfigured");
-        expect(only.admissions()).toEqual([]);
-        expect(only.calls()).toEqual([]);
-      }),
+  it.effect("refuses a delivery as unconfigured on a Runtime that binds no application", () =>
+    Effect.gen(function* () {
+      const delivery = createRuntimeHostDelivery({});
+      expect(yield* refusalOf(delivery.authorize(target, "run_a", expiresAt))).toMatchObject({
+        code: "runtime_delivery_unconfigured",
+      });
+      expect(yield* unansweredCode(delivery.deliver(target, "completeRun", result("run_a")))).toBe(
+        "runtime_delivery_unconfigured",
+      );
+      expect(yield* unansweredCode(delivery.deliver(null, "completeRun", result("run_a")))).toBe(
+        "runtime_delivery_unconfigured",
+      );
+    }),
   );
 
   /**
    * An admission the application did not answer, an RPC error such as a local binding's gap while
-   * Lab restarts its worker, is tried once more within the same bound (#1243). Answered by
+   * the application restarts its worker, is tried once more within the same bound (#1243). Answered by
    * neither, or not within the bound, the application is unavailable; an answer is never retried.
    */
   describe("an unanswered admission", () => {
@@ -316,28 +300,28 @@ describe("host-owned Runtime delivery targets", () => {
     it.effect("is retried once, and an answer to the retry admits the Run", () =>
       Effect.gen(function* () {
         const f = fixture();
-        f.testApp.answerNext(lost);
+        f.app.answerNext(lost);
         expect(yield* after(f.delivery.authorize(target, "run_a", expiresAt), 4_000)).toBeNull();
-        expect(f.testApp.admissions()).toEqual(["run_a", "run_a"]);
+        expect(f.app.admissions()).toEqual(["run_a", "run_a"]);
       }),
     );
 
     it.effect("unanswered twice, is unavailable with the last failure as its cause", () =>
       Effect.gen(function* () {
         const f = fixture();
-        f.testApp.answerAll(lost);
+        f.app.answerAll(lost);
         expect(yield* after(f.delivery.authorize(target, "run_a", expiresAt), 4_000)).toEqual({
           code: "runtime_delivery_unavailable",
           cause: 'Worker "voiceflare-lab" not found.',
         });
-        expect(f.testApp.admissions()).toEqual(["run_a", "run_a"]);
+        expect(f.app.admissions()).toEqual(["run_a", "run_a"]);
       }),
     );
 
     it.effect("unanswered within its bound, is unavailable at the bound, with no retry", () =>
       Effect.gen(function* () {
         const f = fixture();
-        f.testApp.answerAll(() => Effect.never);
+        f.app.answerAll(() => Effect.never);
 
         const fiber = yield* Effect.forkChild(
           refusalOf(f.delivery.authorize(target, "run_a", 100)),
@@ -351,7 +335,7 @@ describe("host-owned Runtime delivery targets", () => {
           code: "runtime_delivery_unavailable",
           cause: "runtime_delivery_admission_timeout",
         });
-        expect(f.testApp.admissions()).toEqual(["run_a"]);
+        expect(f.app.admissions()).toEqual(["run_a"]);
       }),
     );
 
@@ -360,25 +344,25 @@ describe("host-owned Runtime delivery targets", () => {
       () =>
         Effect.gen(function* () {
           const f = fixture();
-          f.testApp.answerAll(lost);
+          f.app.answerAll(lost);
 
           // The clock does not move: the failure stands without waiting.
           expect(yield* after(f.delivery.authorize(target, "run_a", 100), 0)).toEqual({
             code: "runtime_delivery_unavailable",
             cause: 'Worker "voiceflare-lab" not found.',
           });
-          expect(f.testApp.admissions()).toEqual(["run_a"]);
+          expect(f.app.admissions()).toEqual(["run_a"]);
         }),
     );
 
     it.effect("is told apart from a refusal the application answered, which is never retried", () =>
       Effect.gen(function* () {
         const f = fixture();
-        f.testApp.answerAll(() => Effect.fail(new ApplicationRefused({ status: 403 })));
+        f.app.answerAll(() => Effect.fail(new ApplicationRefused({ status: 403 })));
         expect(yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt))).toMatchObject({
           code: "runtime_delivery_unauthorized",
         });
-        expect(f.testApp.admissions()).toEqual(["run_a"]);
+        expect(f.app.admissions()).toEqual(["run_a"]);
       }),
     );
 
@@ -387,14 +371,14 @@ describe("host-owned Runtime delivery targets", () => {
       () =>
         Effect.gen(function* () {
           const f = fixture();
-          f.testApp.answerAll(() =>
+          f.app.answerAll(() =>
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: an answer that breaks the admission's contract, which the host decodes.
             Effect.succeed({ authorized: true } as never),
           );
           expect(
             yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt)),
           ).not.toMatchObject({ code: "runtime_delivery_unavailable" });
-          expect(f.testApp.admissions()).toEqual(["run_a"]);
+          expect(f.app.admissions()).toEqual(["run_a"]);
         }),
     );
   });

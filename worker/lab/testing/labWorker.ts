@@ -1,15 +1,15 @@
 // Lab's Worker in unit tests: its HTTP API (worker/lab/labApi.ts) over a test database, reaching
 // Runtime as Lab's Worker does over RPC, and its deliveries as Runtime reaches them over RPC
-// (worker/lab/labDeliveries.ts, worker/runtimeLabDelivery.ts). A test gives Runtime's binding as
+// (worker/lab/labDeliveries.ts, worker/runtimeApplicationDelivery.ts). A test gives Runtime's binding as
 // Lab holds it, such as a fake Runtime's (worker/runtime/testing/fakeRuntime.ts).
 import { Effect } from "effect";
 import * as HttpEffect from "effect/http/HttpEffect";
 import type * as Schema from "effect/Schema";
-import { labStub } from "../../runtime/testing/applicationCallbacks.ts";
+import { applicationStub } from "../../runtime/testing/applicationCallbacks.ts";
 import { deliveryAnswer, type DeliveryAnswer } from "../../runtime/testing/deliveryAnswer.ts";
 import { overTheBridge } from "../../runtime/testing/rpcBridge.ts";
-import type { LabMethods, LabRefused } from "../../shared/contracts/lab.ts";
-import type { LabRuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
+import type { ApplicationMethods, ApplicationRefused } from "../../shared/contracts/application.ts";
+import type { RuntimeBinding, RpcClient } from "../../shared/contracts/runtime.ts";
 import type { D1DatabaseCapability } from "../../shared/testing/d1.ts";
 import type { StructuredLogSink } from "../../shared/structuredLog.ts";
 import { labHttp } from "../labApi.ts";
@@ -39,7 +39,7 @@ type TestStartupDeadlines =
 /** Lab's environment as a test gives it. */
 export type TestLabEnvironment = Readonly<{
   LAB_DB?: D1DatabaseCapability;
-  RUNTIME_WORKER?: LabRuntimeBinding;
+  RUNTIME_WORKER?: RuntimeBinding;
   LAB_STARTUP_DEADLINE?: TestStartupDeadlines;
   ASSETS?: LabFetchBinding;
   ALLOWED_ORIGIN?: string;
@@ -100,7 +100,7 @@ export const labWorkerTestHarness = {
 };
 
 /** Lab's methods as Runtime's typed stub reaches them, over a test database. */
-function labOver(env: TestLabEnvironment): RpcClient<LabMethods> {
+function labOver(env: TestLabEnvironment): RpcClient<ApplicationMethods> {
   if (env.LAB_DB === undefined) throw new Error("lab_test_database_missing");
   const deadlines = env.LAB_STARTUP_DEADLINE;
 
@@ -120,7 +120,7 @@ function labOver(env: TestLabEnvironment): RpcClient<LabMethods> {
 const delivery =
   (method: "reportReadiness" | "recordTranscript" | "completeRun") =>
   (
-    carried: Parameters<LabMethods[typeof method]>[0] | Schema.Json,
+    carried: Parameters<ApplicationMethods[typeof method]>[0] | Schema.Json,
     env: TestLabEnvironment,
   ): Promise<DeliveryAnswer> => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Lab decodes each delivery where it stores it; the test sends what it names, which Lab refuses if it cannot read it.
@@ -158,23 +158,23 @@ export function settleLabStartup(env: TestLabEnvironment, runId: string, now: nu
 function labMethodsOver(
   d1: D1DatabaseCapability,
   wake: (runId: string) => Effect.Effect<void> = () => Effect.void,
-): RpcClient<LabMethods> {
+): RpcClient<ApplicationMethods> {
   const methods = Effect.map(
     Effect.promise(() => sqlClientOver(d1)),
     (sql) => labDeliveries({ sql, wake }),
   );
 
-  const call = <A>(method: (lab: LabMethods) => Effect.Effect<A, LabRefused>) =>
+  const call = <A>(method: (lab: ApplicationMethods) => Effect.Effect<A, ApplicationRefused>) =>
     overTheBridge(Effect.flatMap(methods, method));
 
   // Lab's binding as Runtime holds it: each method answered as Alchemy's bridge answers it.
-  return labStub({
+  return applicationStub({
     confirmRun: (runId: string) => call((lab) => lab.confirmRun(runId)),
-    reportReadiness: (callback: Parameters<LabMethods["reportReadiness"]>[0]) =>
+    reportReadiness: (callback: Parameters<ApplicationMethods["reportReadiness"]>[0]) =>
       call((lab) => lab.reportReadiness(callback)),
-    recordTranscript: (callback: Parameters<LabMethods["recordTranscript"]>[0]) =>
+    recordTranscript: (callback: Parameters<ApplicationMethods["recordTranscript"]>[0]) =>
       call((lab) => lab.recordTranscript(callback)),
-    completeRun: (result: Parameters<LabMethods["completeRun"]>[0]) =>
+    completeRun: (result: Parameters<ApplicationMethods["completeRun"]>[0]) =>
       call((lab) => lab.completeRun(result)),
   });
 }

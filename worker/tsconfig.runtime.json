@@ -27,8 +27,6 @@
     "runtime.local.ts",
     "runtimeHost.ts",
     "runtimeRunMethods.ts",
-    "runtimeLabMethods.ts",
-    "runtimeLabDelivery.ts",
     "runtimeApplicationDelivery.ts",
     "labWorker.ts",
     "runtimeController.ts",
