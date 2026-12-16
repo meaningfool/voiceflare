@@ -1,8 +1,10 @@
 // Prints what the stack declares on a stage as JSON (stack/description.ts): `node stack/describe.ts
-// <stage>`, from the stack's plan (stack/plan.ts). The process environment configures a local
-// stage, as for `alchemy dev`; `describeStack` passes one without credentials or secrets.
+// <stage> [--deploy]`, from the stack's plan (stack/plan.ts): the plan `alchemy dev` makes, or with
+// `--deploy` the one a deploy makes. The process environment configures the stage; `describeStack`
+// passes one without credentials or secrets.
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -159,6 +161,12 @@ const describeWorker = (node: PlannedResource) =>
         );
       }
 
+    // A value the Worker's init read from its configuration, which Alchemy adds to its `env`
+    // once the plan's bindings are made and deploys as secret text, as any secret in `env`.
+    for (const [name, value] of Object.entries(env))
+      if (bindings[name] === undefined && Redacted.isRedacted(value))
+        bindings[name] = { type: "secret_text" };
+
     // Alchemy binds a Worker's assets as ASSETS when it uploads them.
     if (props.assets !== undefined) bindings.ASSETS = { type: "assets" };
 
@@ -179,23 +187,30 @@ const describeWorker = (node: PlannedResource) =>
     return described;
   });
 
-const stage = process.argv[2];
+const [stage, mode] = process.argv.slice(2);
 
-if (stage === undefined) {
-  console.error("Usage: node stack/describe.ts <stage>");
+if (stage === undefined || (mode !== undefined && mode !== "--deploy")) {
+  console.error("Usage: node stack/describe.ts <stage> [--deploy]");
   process.exit(2);
 }
 
 const description = await Effect.runPromise(
-  withPlan(stage, (resources) =>
-    Effect.gen(function* () {
-      const workers: Record<string, DescribedWorker> = {};
+  withPlan(
+    stage,
+    (resources) =>
+      Effect.gen(function* () {
+        const types: Record<string, string> = {};
+        const workers: Record<string, DescribedWorker> = {};
 
-      for (const [id, resource] of Object.entries(resources))
-        if (resource.type === "Cloudflare.Worker") workers[id] = yield* describeWorker(resource);
+        for (const [id, resource] of Object.entries(resources)) {
+          types[id] = resource.type;
 
-      return workers satisfies StackDescription;
-    }),
+          if (resource.type === "Cloudflare.Worker") workers[id] = yield* describeWorker(resource);
+        }
+
+        return { resources: types, workers } satisfies StackDescription;
+      }),
+    { dev: mode === undefined },
   ),
 );
 

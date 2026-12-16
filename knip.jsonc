@@ -4,11 +4,13 @@
 {
   "$schema": "./node_modules/knip/schema-jsonc.json",
   "entry": [
-    // What ships: the stack, Runtime's and Lab's Worker entries (stack/runtime.ts, stack/lab.ts),
-    // the Lab page (index.html) and `pnpm dev` and `pnpm keys`. Knip finds the last two through
-    // package.json's scripts too, but only outside `--production`.
+    // What ships: the stack, Runtime's standalone and local Worker entries (worker/runtime.ts,
+    // worker/runtime.dev.ts), Lab's (stack/lab.ts), the Lab page (index.html) and `pnpm dev` and
+    // `pnpm keys`. Knip finds the last two through package.json's scripts too, but only outside
+    // `--production`.
     "alchemy.run.ts!",
     "worker/runtime.ts!",
+    "worker/runtime.dev.ts!",
     "worker/lab.ts!",
     "src/main.ts!",
     "scripts/dev/dev.ts!",

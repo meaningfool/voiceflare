@@ -1,9 +1,9 @@
 /**
  * The full Runtime's combinations: provider-led on Realtime, on Gemini Live and on Cascade, with
- * what a local build configures
- * (`runtimeLocalConfiguration.ts`). The stack runs it through `worker/runtime.ts`; the tests and
- * the test compositions host it from here, with no Alchemy module
- * (`worker/runtime/testing/runtimeEntrypoint.ts`).
+ * what a local build configures (`runtimeLocalConfiguration.ts`). The local stack runs it through
+ * `worker/runtime.dev.ts`; the tests and the test compositions host it from here, with no Alchemy
+ * module (`worker/runtime/testing/runtimeEntrypoint.ts`). The standalone Runtime a deploy runs
+ * (`worker/runtime.ts`) imports nothing of this module.
  */
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { gateLayer } from "./runtime-core/host/gate.ts";

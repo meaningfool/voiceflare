@@ -45,7 +45,7 @@ export type TypeScriptFoundation = Readonly<{
  * them on a stage of the check's own, with nothing deployed.
  */
 async function stackCompatibility(): Promise<readonly WorkerCompatibility[]> {
-  return Object.entries(await describeStack("foundation")).map(([id, worker]) => ({
+  return Object.entries((await describeStack("foundation")).workers).map(([id, worker]) => ({
     source: `alchemy.run.ts (${id})`,
     compatibilityDate: worker.compatibility.date,
     compatibilityFlags: worker.compatibility.flags,
@@ -61,22 +61,13 @@ export const typeScriptFoundation: TypeScriptFoundation = {
 
 /**
  * The TypeScript projects of what ships, the Lab page and the two Workers, each with the test code
- * it may resolve.
+ * it may resolve: none. Runtime's is the standalone Runtime a deploy builds; the build-gated
+ * stand-ins, which only Runtime's local entry selects, are its local project's
+ * (worker/tsconfig.runtime.local.json).
  */
 const productionProjects: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["tsconfig.browser.json", new Set<string>()],
-  // The build-gated stand-ins: worker/runtimeLocalConfiguration.ts imports them and selects each
-  // only on a local build's constant, LOCAL_REALTIME_STAND_IN, LOCAL_GEMINI_LIVE_STAND_IN or
-  // LOCAL_CASCADE_STAND_IN. The Realtime stand-in builds on its test driver.
-  [
-    "worker/tsconfig.runtime.json",
-    new Set([
-      "worker/providers/openaiRealtime/testing/standInDriver.ts",
-      "worker/providers/openaiRealtime/testing/testDriver.ts",
-      "worker/providers/geminiLive/testing/standIn.ts",
-      "worker/providers/cascade/testing/standIn.ts",
-    ]),
-  ],
+  ["worker/tsconfig.runtime.json", new Set<string>()],
   ["worker/tsconfig.lab.json", new Set<string>()],
 ]);
 

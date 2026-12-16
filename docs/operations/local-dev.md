@@ -52,10 +52,14 @@ Ctrl-C stops both Workers. `pnpm dev --port <port>` gives the Lab another port.
 
 Alchemy runs only locally here:
 
-- Every stage is local. The stack refuses to plan outside Alchemy's local mode, so nothing can be
-  deployed, and no Cloudflare account is needed.
+- Every stage these commands run is local, and no Cloudflare account is needed. Outside Alchemy's
+  local mode the stack declares the standalone Runtime alone (`worker/runtime.ts`), with no Lab and
+  no stand-in, its Run controllers restricted to the jurisdiction `VOICEFLARE_RUNTIME_JURISDICTION`
+  names, such as `eu`; no voiceflare command deploys it, and the stack's tests only plan it,
+  offline (`stack/standalone.test.ts`).
 - The stage's environment holds no Cloudflare credential and none of your shell's provider keys:
-  the stack strips them before starting Alchemy (`stack/environment.ts`). A test stage that builds
+  the stack strips them before starting Alchemy (`stack/environment.ts`). Runtime's local entry
+  (`worker/runtime.dev.ts`) binds the Lab and the build-gated stand-ins. A test stage that builds
   Runtime on a provider's stand-in binds a placeholder for that execution's keys instead, since
   Runtime starts an execution only with its keys held; `pnpm dev` selects no stand-in.
 - Besides `local`, the Lab smoke test runs on the stage `lab-smoke`, the live voice suite on

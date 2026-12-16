@@ -1,0 +1,28 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "rootDir": "..",
+    "declarationDir": "../node_modules/.cache/voiceflare-tsc/runtime-local",
+    "tsBuildInfoFile": "../node_modules/.cache/voiceflare-tsc/runtime-local.tsbuildinfo",
+    "types": ["node"]
+  },
+  // Runtime as the local stack runs it under `alchemy dev`: its local entry, which binds Lab, the
+  // local build's configuration, and the build-gated stand-ins it selects with the test driver the
+  // Realtime one builds on. A deployed Runtime builds from tsconfig.runtime.json, which holds none
+  // of them.
+  "files": [
+    "runtime.dev.ts",
+    "runtime.local.ts",
+    "runtimeLocalConfiguration.ts",
+    "providers/openaiRealtime/testing/standInDriver.ts",
+    "providers/openaiRealtime/testing/testDriver.ts",
+    "providers/geminiLive/testing/standIn.ts",
+    "providers/cascade/testing/standIn.ts",
+    "../stack/runtime.ts",
+    "../stack/secrets.ts"
+  ],
+  "references": [{ "path": "./tsconfig.runtime.json" }, { "path": "./tsconfig.lab.json" }]
+}

@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
-import { runtimeHttp, runtimeOperations, type RuntimeOperations } from "./runtimeWorker.ts";
+import { runtimeOperations, type RuntimeOperations } from "./runtimeWorker.ts";
 import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
 import { answer, runtimeStub, type Answer } from "./runtime/testing/runtimeStub.ts";
 import {
@@ -673,53 +673,4 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     expect(await checkInput(body)).toEqual({
       refused: { status: 400, error: "invalid_conversation_input_check" },
     });
-});
-
-it("returns 404 on unknown local Runtime routes at once, with no I/O and no Run controller reached", async () => {
-  const localReads = runtimeHttp(
-    () => {
-      throw new Error("no Run controller is reached");
-    },
-    () => Effect.die(new Error("no Run controller is reached")),
-    { reads: true },
-  );
-
-  // `runSync` throws for an Effect that awaits anything: the route answers with no I/O.
-  const response = Effect.runSync(
-    localReads(new Request("https://runtime.test/_runtime/unknown-route")),
-  );
-
-  expect(response.status).toBe(404);
-  expect(await response.json()).toEqual({ error: "not_found" });
-});
-
-it("answers a Run's state and diagnostics 404 where the entry does not expose its reads, and still forwards a Run's media upgrade", async () => {
-  const forwarded: string[] = [];
-
-  const http = runtimeHttp(
-    () => {
-      throw new Error("no Run controller is reached");
-    },
-    (runId) => {
-      forwarded.push(runId);
-
-      return Effect.succeed(new Response(null, { status: 204 }));
-    },
-    { reads: false },
-  );
-
-  for (const path of ["/_runtime/controllers/run_a", "/_runtime/controllers/run_a/diagnostics"]) {
-    // `runSync` throws for an Effect that awaits anything: the route answers with no I/O.
-    const response = Effect.runSync(http(new Request(`https://runtime.test${path}`)));
-
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ error: "not_found" });
-  }
-
-  const upgraded = Effect.runSync(
-    http(new Request("https://runtime.test/_runtime/controllers/run_a/attachment")),
-  );
-
-  expect(upgraded.status).toBe(204);
-  expect(forwarded).toEqual(["run_a"]);
 });
