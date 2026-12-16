@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 /**
  * What an application vendors, from the root of a voiceflare checkout: Runtime's production

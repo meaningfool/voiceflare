@@ -196,10 +196,6 @@ describe("the verification of a vendored folder", () => {
       added: [],
       removed: [],
     });
-
-    const run = verifyCommand(vendored);
-    expect(run.status).toBe(1);
-    expect(run.output).toContain("edited:  worker/runtime-core/catalog.ts");
   });
 
   it("fails on an added file, a test included", () => {
@@ -212,10 +208,6 @@ describe("the verification of a vendored folder", () => {
       added: ["worker/runtime-core/host/patch.ts", "worker/runtime-core/run/pass.test.ts"],
       removed: [],
     });
-
-    const run = verifyCommand(vendored);
-    expect(run.status).toBe(1);
-    expect(run.output).toContain("added:   worker/runtime-core/host/patch.ts");
   });
 
   it("fails on a removed file", () => {
@@ -227,9 +219,19 @@ describe("the verification of a vendored folder", () => {
       added: [],
       removed: ["src/browser/pcm.ts"],
     });
+  });
+
+  // One run of the command for the three kinds of drift: each run starts Node and loads Effect.
+  it("exits with 1 as CI runs it, listing each edited, added and removed file", () => {
+    const vendored = mirror(root, lock);
+    appendFileSync(join(vendored, "worker/runtime-core/catalog.ts"), "// local fix\n");
+    write(vendored, "worker/runtime-core/run/pass.test.ts", "export {};\n");
+    unlinkSync(join(vendored, "src/browser/pcm.ts"));
 
     const run = verifyCommand(vendored);
     expect(run.status).toBe(1);
+    expect(run.output).toContain("edited:  worker/runtime-core/catalog.ts");
+    expect(run.output).toContain("added:   worker/runtime-core/run/pass.test.ts");
     expect(run.output).toContain("removed: src/browser/pcm.ts");
   });
 
