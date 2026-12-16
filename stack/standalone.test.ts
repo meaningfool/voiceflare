@@ -3,9 +3,15 @@
 // stage still declares Runtime's local entry with Lab (worker/runtime.dev.ts), which serves its page's
 // built files unless the stage starts it without them, as the harness's stages do. Each plan runs with
 // no Cloudflare credential, no provider key and no stage variable but those it names, and reaches
-// no account; nothing is deployed.
+// no account; nothing is deployed. The five stages are planned in one process, one after another,
+// which imports the stack's module graph once (`describeStacks`).
 import { beforeAll, expect, it } from "vitest";
-import { describedWorker, describeStack, type StackDescription } from "./description.ts";
+import {
+  describedWorker,
+  describeStacks,
+  type PlannedStage,
+  type StackDescription,
+} from "./description.ts";
 import { stageVariables } from "./stageVariables.ts";
 
 /** A provider key's placeholder, which a plan binds as secret text and never prints. */
@@ -13,28 +19,46 @@ const placeholderKey = "standalone-test-placeholder";
 
 let standalone: StackDescription;
 let inEurope: StackDescription;
-/** The standard error of a description refused, or none for one that was not. */
+/** Why Alchemy refused to plan a stage, or none for one it planned. */
 let elsewhere: string | undefined;
 let local: StackDescription;
 let withoutPage: StackDescription;
 
+/** The description of a stage Alchemy planned. */
+function described(planned: PlannedStage | undefined): StackDescription {
+  if (planned === undefined || "refused" in planned)
+    throw new Error(`The stage was not planned: ${planned?.refused ?? "no plan"}`);
+
+  return planned.described;
+}
+
 beforeAll(async () => {
-  [standalone, inEurope, elsewhere, local, withoutPage] = await Promise.all([
-    describeStack("standalone", undefined, { kind: "deploy" }),
-    describeStack("standalone-eu", undefined, {
-      kind: "deploy",
-      variables: { [stageVariables.runtimeJurisdiction]: "eu", GEMINI_API_KEY: placeholderKey },
-    }),
-    describeStack("standalone-elsewhere", undefined, {
-      kind: "deploy",
-      variables: { [stageVariables.runtimeJurisdiction]: "mars" },
-    }).then(
-      () => undefined,
-      (failure: Readonly<{ stderr: string }>) => failure.stderr,
-    ),
-    describeStack("standalone-local", { realtimeStandIn: true, geminiLiveStandIn: true }),
-    describeStack("standalone-local-without-page", { realtimeStandIn: true, labWithoutPage: true }),
+  const planned = await describeStacks([
+    { stage: "standalone", mode: { kind: "deploy" } },
+    {
+      stage: "standalone-eu",
+      mode: {
+        kind: "deploy",
+        variables: { [stageVariables.runtimeJurisdiction]: "eu", GEMINI_API_KEY: placeholderKey },
+      },
+    },
+    {
+      stage: "standalone-elsewhere",
+      mode: { kind: "deploy", variables: { [stageVariables.runtimeJurisdiction]: "mars" } },
+    },
+    { stage: "standalone-local", options: { realtimeStandIn: true, geminiLiveStandIn: true } },
+    {
+      stage: "standalone-local-without-page",
+      options: { realtimeStandIn: true, labWithoutPage: true },
+    },
   ]);
+  const refusal = planned[2];
+
+  standalone = described(planned[0]);
+  inEurope = described(planned[1]);
+  elsewhere = refusal !== undefined && "refused" in refusal ? refusal.refused : undefined;
+  local = described(planned[3]);
+  withoutPage = described(planned[4]);
 });
 
 it("plans a deploy's stage as the standalone Runtime alone: no Lab, no Lab database or assets, and no stand-in", () => {
