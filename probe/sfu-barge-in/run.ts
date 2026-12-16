@@ -18,6 +18,8 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { Resolver } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -180,7 +182,36 @@ async function sfu(credentials: Credentials, request: SfuRequest): Promise<SfuRe
 
 // --- Local processes -----------------------------------------------------------------------------
 
-async function openTunnel(children: ChildProcess[], tunnelLog: string[]): Promise<string> {
+/** A GET over HTTPS to `host` at `address`, past the runner's own resolver. */
+function healthAt(host: string, address: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const request = httpsRequest(
+      {
+        host,
+        path: "/health",
+        timeout: 5_000,
+        lookup: (_hostname, _options, callback) => callback(null, [{ address, family: 4 }]),
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode === 200);
+      },
+    );
+    request.on("error", () => resolve(false));
+    request.on("timeout", () => request.destroy());
+    request.end();
+  });
+}
+
+/**
+ * The quick tunnel's hostname and the address it resolves to. The runner's resolver caches a
+ * negative answer for a name looked up before it exists, so the probe asks public resolvers
+ * directly, and Chromium is pinned to the address they give.
+ */
+async function openTunnel(
+  children: ChildProcess[],
+  tunnelLog: string[],
+): Promise<Readonly<{ host: string; address: string }>> {
   children.push(
     startProcess(
       process.env.CLOUDFLARED ?? "cloudflared",
@@ -188,21 +219,33 @@ async function openTunnel(children: ChildProcess[], tunnelLog: string[]): Promis
       tunnelLog,
     ),
   );
-  const tunnelHost = secret(
+  const host = secret(
     await waitFor("cloudflared printed no quick tunnel address", 60_000, () => {
       const found = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)/i.exec(tunnelLog.join("\n"));
 
       return Promise.resolve(found?.[1] ?? null);
     }),
   );
-  await waitFor("the quick tunnel never answered", 90_000, async () => {
-    const response = await fetch(`https://${tunnelHost}/health`);
+  await waitFor("the quick tunnel registered no connection", 60_000, () =>
+    Promise.resolve(
+      tunnelLog.some((line) => line.includes("Registered tunnel connection")) || null,
+    ),
+  );
+  const resolver = new Resolver();
+  resolver.setServers(["1.1.1.1", "8.8.8.8"]);
+  const address = secret(
+    await waitFor("the quick tunnel's name never resolved", 120_000, async () => {
+      const [first] = await resolver.resolve4(host);
 
-    return response.ok ? true : null;
-  });
+      return first ?? null;
+    }),
+  );
+  await waitFor("the quick tunnel never answered", 120_000, async () =>
+    (await healthAt(host, address)) ? true : null,
+  );
   log("quick tunnel: reachable");
 
-  return tunnelHost;
+  return { host, address };
 }
 
 async function openPage(browser: Browser): Promise<Page> {
@@ -335,7 +378,8 @@ async function main(): Promise<void> {
       return response.ok ? true : null;
     });
     log("probe Worker: up on loopback");
-    const host = localOnly ? `127.0.0.1:${port}` : await openTunnel(children, tunnelLog);
+    const tunnel = localOnly ? null : await openTunnel(children, tunnelLog);
+    const host = tunnel?.host ?? `127.0.0.1:${port}`;
     const base = `${localOnly ? "ws" : "wss"}://${host}/run/${runId}`;
     const url = (route: string) => `${base}/${route}?k=${probeToken}`;
 
@@ -347,6 +391,7 @@ async function main(): Promise<void> {
         "--disable-features=LocalNetworkAccessChecks",
         // The rehearsal's container proxies HTTPS; loopback must stay direct.
         ...(localOnly ? ["--no-proxy-server"] : []),
+        ...(tunnel === null ? [] : [`--host-resolver-rules=MAP ${tunnel.host} ${tunnel.address}`]),
       ],
     });
     results.chromium = browser.version();
