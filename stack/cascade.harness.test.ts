@@ -45,8 +45,8 @@ const Reply = Schema.Struct({
   acceptance: Schema.Literal("accepted"),
   reply: Schema.Struct({
     formats: Schema.Struct({
-      input: Schema.Struct({ sampleRateHz: Schema.Number }),
-      output: Schema.Struct({ sampleRateHz: Schema.Number }),
+      input: Schema.Struct({ sampleRateHz: Schema.Finite }),
+      output: Schema.Struct({ sampleRateHz: Schema.Finite }),
     }),
   }),
 });
@@ -148,8 +148,12 @@ test(
     // The input gate opened a cushion after the opening played, with a fresh recognition stream,
     // which heard the page's audio.
     const kinds = kept.map(({ kind, payload }) =>
-      kind === "run.pass" && typeof payload === "object" && payload !== null && "event" in payload
-        ? `pass:${String(payload.event)}`
+      kind === "run.pass" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      "event" in payload &&
+      typeof payload.event === "string"
+        ? `pass:${payload.event}`
         : kind,
     );
     const gateOpened = kinds.indexOf("pass:input_gate_opened");
