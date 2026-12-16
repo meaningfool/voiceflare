@@ -138,7 +138,12 @@ suite runs.
 - `worker/labWorker.ts` and `worker/lab/`: the Lab's Worker, an ordinary application of Runtime,
   which starts Runs on Runtime and stores what they deliver. Its database schema is in
   `worker/migrations/`.
-- `src/apps/lab/`: the Lab page.
+- `src/browser/`: the public browser client, which an application's page builds on, named in
+  `src/browser/clientContract.ts`: the media sessions, `BrowserConversationSession` for Realtime
+  (`realtime-v1`) and `WsMediaSession` for Gemini Live and Cascade (`ws-media-v1`), whose timers
+  run on a clock the page can give it.
+- `src/apps/lab/`: the Lab page, whose Realtime and `ws-media-v1` clients share one loop
+  (`src/apps/lab/labParticipation.ts`) for the Run's start, events, presence, Ending and outcome.
 
 ## Documentation
 
