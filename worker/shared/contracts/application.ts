@@ -51,6 +51,13 @@ export class ApplicationRefused extends Data.TaggedError("ApplicationRefused")<{
   readonly receipt?: ApplicationReceipt;
 }> {}
 
+/**
+ * Whether a refusal's status is temporary, so the delivery may be tried again: 408, 429 and 5xx.
+ * Any other status is permanent. Runtime's deliveries read every refusal by this one rule.
+ */
+export const isTemporaryRefusal = (status: number): boolean =>
+  status === 408 || status === 429 || status >= 500;
+
 /** Runtime's readiness callback: the Run went live at `liveAt`. */
 export type RuntimeReadinessCallback = Readonly<{ runId: string; liveAt: number }>;
 

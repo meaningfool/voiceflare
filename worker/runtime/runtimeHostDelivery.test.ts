@@ -272,8 +272,9 @@ describe("host-owned Runtime delivery targets", () => {
 
   /**
    * An admission the application did not answer, an RPC error such as a local binding's gap while
-   * the application restarts its worker, is tried once more within the same bound (#1243). Answered by
-   * neither, or not within the bound, the application is unavailable; an answer is never retried.
+   * the application restarts its worker, is tried once more within the same bound (#1243), as is a
+   * refusal with a temporary status (408, 429, 5xx). Admitted by neither, or not within the bound,
+   * the application is unavailable; any other answer is never retried.
    */
   describe("an unanswered admission", () => {
     const lost = () =>
@@ -355,15 +356,85 @@ describe("host-owned Runtime delivery targets", () => {
         }),
     );
 
-    it.effect("is told apart from a refusal the application answered, which is never retried", () =>
-      Effect.gen(function* () {
-        const f = fixture();
-        f.app.answerAll(() => Effect.fail(new ApplicationRefused({ status: 403 })));
-        expect(yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt))).toMatchObject({
-          code: "runtime_delivery_unauthorized",
-        });
-        expect(f.app.admissions()).toEqual(["run_a"]);
-      }),
+    it.effect(
+      "is told apart from a permanent refusal the application answered, which is never retried",
+      () =>
+        Effect.gen(function* () {
+          const f = fixture();
+          f.app.answerAll(() => Effect.fail(new ApplicationRefused({ status: 403 })));
+          expect(yield* refusalOf(f.delivery.authorize(target, "run_a", expiresAt))).toMatchObject({
+            code: "runtime_delivery_unauthorized",
+          });
+          expect(f.app.admissions()).toEqual(["run_a"]);
+        }),
+    );
+
+    it.effect.each([408, 429, 503])(
+      "refused with temporary status %i, is retried once, and an admission of the retry admits the Run",
+      (status) =>
+        Effect.gen(function* () {
+          const f = fixture();
+          f.app.answerNext(() => Effect.fail(new ApplicationRefused({ status })));
+          expect(yield* after(f.delivery.authorize(target, "run_a", expiresAt), 4_000)).toBeNull();
+          expect(f.app.admissions()).toEqual(["run_a", "run_a"]);
+        }),
+    );
+
+    it.effect(
+      "refused with a temporary status twice, is unavailable with the refusal as its cause",
+      () =>
+        Effect.gen(function* () {
+          const f = fixture();
+          f.app.answerNext(() => Effect.fail(new ApplicationRefused({ status: 503 })));
+          f.app.answerNext(() =>
+            Effect.fail(new ApplicationRefused({ status: 503, error: "storage_unavailable" })),
+          );
+
+          const fiber = yield* Effect.forkChild(
+            Effect.flip(f.delivery.authorize(target, "run_a", expiresAt)),
+            { startImmediately: true },
+          );
+
+          yield* TestClock.adjust(4_000);
+          const failure = yield* Fiber.join(fiber);
+          // The record's reason names the status; the refusal itself is kept as its cause.
+          expect(failure.message).toBe("runtime_delivery_unavailable");
+          const cause = failure.cause instanceof Error ? failure.cause : null;
+          expect(cause?.message).toBe("application_refused_503");
+          expect(cause?.cause).toBeInstanceOf(ApplicationRefused);
+          expect(cause?.cause).toMatchObject({ status: 503, error: "storage_unavailable" });
+          expect(f.app.admissions()).toEqual(["run_a", "run_a"]);
+        }),
+    );
+
+    it.effect(
+      "refused with a temporary status when its pause would leave no time, starts no retry",
+      () =>
+        Effect.gen(function* () {
+          const f = fixture();
+          f.app.answerAll(() => Effect.fail(new ApplicationRefused({ status: 503 })));
+
+          // The clock does not move: the refusal stands without waiting.
+          expect(yield* after(f.delivery.authorize(target, "run_a", 100), 0)).toMatchObject({
+            code: "runtime_delivery_unavailable",
+          });
+          expect(f.app.admissions()).toEqual(["run_a"]);
+        }),
+    );
+
+    it.effect.each([400, 401, 404, 409])(
+      "refused with permanent status %i, is unauthorized after one call",
+      (status) =>
+        Effect.gen(function* () {
+          const f = fixture();
+          f.app.answerAll(() => Effect.fail(new ApplicationRefused({ status })));
+          expect(
+            yield* after(f.delivery.authorize(target, "run_a", expiresAt), 4_000),
+          ).toMatchObject({
+            code: "runtime_delivery_unauthorized",
+          });
+          expect(f.app.admissions()).toEqual(["run_a"]);
+        }),
     );
 
     it.effect(

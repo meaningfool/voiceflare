@@ -9,9 +9,18 @@ import {
   type ApplicationCallbacks,
   type ApplicationDelivery,
 } from "./runtime/applicationCallbacks.ts";
-import type { ApplicationRefused } from "./shared/contracts/application.ts";
+import { isTemporaryRefusal, type ApplicationRefused } from "./shared/contracts/application.ts";
 
 class AdmissionTimedOut extends Data.TaggedError("AdmissionTimedOut") {}
+
+/**
+ * The application's refusal of the admission with a temporary status (408, 429, 5xx), such as a
+ * 503 while its storage is unavailable: retried as an unanswered call is. Its cause names the
+ * status (`application_refused_503`), for the Run's record, and keeps the refusal as its own cause.
+ */
+class AdmissionRefusedForNow extends Data.TaggedError("AdmissionRefusedForNow")<{
+  readonly cause: Error;
+}> {}
 
 /** The admission's bound: the Run's startup expiry, and at most this long. */
 const admissionBoundMs = 4_000;
@@ -82,9 +91,10 @@ export function createRuntimeHostDelivery(env: ApplicationBinding): RuntimeDeliv
      * Asks the application whether it holds the Run, read-only, bounded by the Run's startup
      * expiry and by 4 s. A refusal names its code; an answer that breaks the receipt's contract
      * fails with its decode error, which the host treats as a defect. A call the application did
-     * not answer is tried once more after a short pause within the same bound; answered by
-     * neither, or not within the bound, the application is unavailable
-     * (`runtime_delivery_unavailable`, #1243), with the last failure as the error's cause.
+     * not answer, or refused with a temporary status (408, 429, 5xx), is tried once more after a
+     * short pause within the same bound; admitted by neither, or not within the bound, the
+     * application is unavailable (`runtime_delivery_unavailable`, #1243), with the last failure as
+     * the error's cause. Any other refusal is final (`runtime_delivery_unauthorized`).
      */
     authorize: (target, runId, expiresAt) =>
       Effect.gen(function* () {
@@ -99,7 +109,19 @@ export function createRuntimeHostDelivery(env: ApplicationBinding): RuntimeDeliv
 
         // Each attempt is a call of its own: a retry calls the application again.
         const attempt = Effect.suspend(() => selected.callbacks.confirmRun(runId)).pipe(
-          Effect.catchTag("ApplicationRefused", () => refused("runtime_delivery_unauthorized")),
+          Effect.catchTag(
+            "ApplicationRefused",
+            (refusal): Effect.Effect<never, AdmissionRefusedForNow | AuthorizationFailure> =>
+              isTemporaryRefusal(refusal.status)
+                ? Effect.fail(
+                    new AdmissionRefusedForNow({
+                      cause: new Error(`application_refused_${String(refusal.status)}`, {
+                        cause: refusal,
+                      }),
+                    }),
+                  )
+                : refused("runtime_delivery_unauthorized"),
+          ),
           Effect.flatMap((admission) => Effect.mapError(decodeAdmissionReceipt(admission), broken)),
           Effect.flatMap((receipt) =>
             receipt.runId === runId ? Effect.void : refused("runtime_delivery_run_mismatch"),
@@ -107,11 +129,11 @@ export function createRuntimeHostDelivery(env: ApplicationBinding): RuntimeDeliv
           untilDeadline(deadlineAt, () => Effect.fail(new AdmissionTimedOut())),
         );
 
-        // One retry of the unanswered call, after its pause, within the same deadline. A pause
-        // that reaches the deadline starts no retry, and the first call's failure stands at
-        // once. The choice is made before the pause: a timer can wake before the Clock reaches
-        // its time, so a reading taken after waking cannot decide it.
-        const retry = (first: ApplicationUnanswered) =>
+        // One retry of the unanswered or temporarily refused call, after its pause, within the
+        // same deadline. A pause that reaches the deadline starts no retry, and the first call's
+        // failure stands at once. The choice is made before the pause: a timer can wake before the
+        // Clock reaches its time, so a reading taken after waking cannot decide it.
+        const retry = (first: ApplicationUnanswered | AdmissionRefusedForNow) =>
           Effect.gen(function* () {
             const retryAt = (yield* Clock.currentTimeMillis) + admissionRetryPauseMs;
 
@@ -121,17 +143,20 @@ export function createRuntimeHostDelivery(env: ApplicationBinding): RuntimeDeliv
             return yield* attempt;
           });
 
+        // The application is unavailable, with the last failure as the error's cause.
+        const unavailable = (last: ApplicationUnanswered | AdmissionRefusedForNow) =>
+          Effect.fail(
+            new AuthorizationFailure({
+              message: "runtime_delivery_unavailable",
+              cause: last.cause,
+            }),
+          );
+
         yield* attempt.pipe(
-          Effect.catchTag("ApplicationUnanswered", retry),
+          Effect.catchTags({ ApplicationUnanswered: retry, AdmissionRefusedForNow: retry }),
           Effect.catchTags({
-            // The application is unavailable, with the last failure as the error's cause.
-            ApplicationUnanswered: (unanswered) =>
-              Effect.fail(
-                new AuthorizationFailure({
-                  message: "runtime_delivery_unavailable",
-                  cause: unanswered.cause,
-                }),
-              ),
+            ApplicationUnanswered: unavailable,
+            AdmissionRefusedForNow: unavailable,
             AdmissionTimedOut: () =>
               Effect.fail(
                 new AuthorizationFailure({
