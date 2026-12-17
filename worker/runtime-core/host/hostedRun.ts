@@ -95,7 +95,13 @@ import {
   isDeliveryRefusal,
   type RequestFailure,
 } from "./errors.ts";
-import type { Degradation, ExecutionHosting, HostedContext, StartFailure } from "./execution.ts";
+import type {
+  Degradation,
+  ExecutionHosting,
+  HostedContext,
+  SpokenWords,
+  StartFailure,
+} from "./execution.ts";
 import {
   completion,
   controllerState,
@@ -139,8 +145,9 @@ type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
 
 /**
  * A browser event's data as the stream carries it: every string in it, however deep, has its
- * secrets redacted (`redactSecrets`), such as a transcript, an id or a Stop's source; the
- * envelope's own fields are not.
+ * secrets redacted (`redactSecrets`), such as a provider's error, an id or a Stop's source. The
+ * envelope's own fields are not, and neither is what was said, which its publisher names apart
+ * (`SpokenWords`).
  */
 function streamedData<Data extends object>(data: Data): Readonly<Record<string, RedactableData>> {
   const redacted = redactSecrets(data);
@@ -515,7 +522,12 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       payload: DiagnosticPayload<Kind>,
     ) => recordAny(kind, observedAt, payload);
 
-    const publish = <Data extends object>(name: LiveEventName, at: number, data: Data) => {
+    const publish = <Data extends object>(
+      name: LiveEventName,
+      at: number,
+      data: Data,
+      words: SpokenWords = {},
+    ) => {
       const envelope: BrowserEventEnvelope = {
         event: name,
         // oxlint-disable-next-line effecttsgo/global-date -- Formats a time already read from the Clock; it reads no time.
@@ -526,7 +538,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       const sessionId = execution.sessionId();
 
       if (sessionId !== null) envelope.sessionId = sessionId;
-      const event: BrowserEvent = { name, payload: { ...envelope, ...streamedData(data) } };
+      const event: BrowserEvent = {
+        name,
+        payload: { ...envelope, ...streamedData(data), ...words },
+      };
       events.push(event);
 
       for (const listener of listeners) listener.write(event);

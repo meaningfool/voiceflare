@@ -4,8 +4,9 @@
 import * as Effect from "effect/Effect";
 
 import { promptLibrarySeed } from "../../../src/apps/lab/content/promptLibrary.ts";
-import { safeString } from "../../shared/http.ts";
+import { redactSecrets, safeString } from "../../shared/http.ts";
 import {
+  labContent,
   labJson,
   labStatements,
   refused,
@@ -48,10 +49,10 @@ export const listPrompts = (env: LabEnvironmentCapabilities) =>
     const unavailable = refusingFailure(refused(500, { error: "lab_prompts_unavailable" }));
     const prompts = yield* unavailable(statements(listLabPrompts()));
 
-    if (prompts.length > 0) return yield* labJson(env, prompts);
+    if (prompts.length > 0) return yield* labContent(env, prompts);
     yield* unavailable(statements(fillEmptyLabPromptLibrary(promptLibrarySeed)));
 
-    return yield* labJson(env, yield* unavailable(statements(listLabPrompts())));
+    return yield* labContent(env, yield* unavailable(statements(listLabPrompts())));
   });
 
 /** A new prompt, named by a trimmed name of at most 120 characters that names no folder. */
@@ -72,7 +73,7 @@ export const createPrompt = (
 
     return prompt === null
       ? yield* refused(409, { error: "lab_prompt_name_taken" })
-      : yield* labJson(env, prompt, 201);
+      : yield* labContent(env, prompt, 201);
   });
 
 /** A prompt's new content. A path without the prompt's ID names no route. */
@@ -88,7 +89,7 @@ export const updatePrompt = (env: LabEnvironmentCapabilities, promptId: string, 
 
     return prompt === null
       ? yield* refused(404, { error: "lab_prompt_not_found" })
-      : yield* labJson(env, prompt);
+      : yield* labContent(env, prompt);
   });
 
 const runs = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner) =>
@@ -105,7 +106,11 @@ const run = (env: LabEnvironmentCapabilities, statements: LabStatementsRunner, p
 
     return stored === null
       ? yield* refused(404, { error: "lab_run_not_found" })
-      : yield* labJson(env, stored);
+      : yield* labContent(
+          env,
+          // The transcript is what was said; the rest of the Run's record is redacted.
+          Object.assign({}, redactSecrets(stored), { transcript: stored.transcript }),
+        );
   });
 
 /** A stored Run. `/_api/runs/`, whose Run is empty, lists Lab's Runs. */
@@ -128,7 +133,7 @@ export const getStartRequest = (env: LabEnvironmentCapabilities, param: string) 
 
     return startRequest === null
       ? yield* refused(404, { error: "lab_start_request_not_found" })
-      : yield* labJson(env, startRequest);
+      : yield* labContent(env, startRequest);
   });
 
 /** A Run that ended before it started, at `endedAt`. A path without the Run names no route. */

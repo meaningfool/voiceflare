@@ -523,6 +523,9 @@ function transcriptionUsage() {
 
 type StreamEvent = Readonly<{ name: string; payload: Readonly<Record<string, unknown>> }>;
 
+/** A made-up key of a real key's length, whose start tells it from the others. */
+const fakeKey = (prefix: string) => `${prefix}${"fake-Key_0".repeat(4)}`;
+
 /** The browser's events, from its stream's text. */
 function readEvents(text: string): readonly StreamEvent[] {
   return text
@@ -2889,7 +2892,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
       surface: "lab   surface\twith\nspace",
-      environment: "env sk-secretKey123 and ek_abc",
+      environment: `env ${fakeKey("sk-")} and ${fakeKey("ek_")}, task-based`,
       appResourceKind: "lab_run",
       appResourceId: "x".repeat(700),
     });
@@ -2900,7 +2903,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       error: {
         type: "invalid_request_error",
         code: "bad_param",
-        message: "A  message\nwith sk-leaked1 secret",
+        message: `A  message\nwith ${fakeKey("sk-")} secret in week_1`,
         param: `p${"a".repeat(600)}`,
         event_id: "  client   ev  ",
       },
@@ -2910,7 +2913,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const kept = {
       surface: "lab surface with space",
-      environment: "env sk-redacted and ek_redacted",
+      environment: "env sk-redacted and ek_redacted, task-based",
       appResourceKind: "lab_run",
       appResourceId: `${"x".repeat(497)}...`,
     };
@@ -2936,7 +2939,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       error: {
         type: "invalid_request_error",
         code: "bad_param",
-        message: "A message with sk-redacted secret",
+        message: "A message with sk-redacted secret in week_1",
         param: `p${"a".repeat(496)}...`,
         eventId: "client ev",
       },
@@ -2944,7 +2947,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(runId)).toEqual([
       {
         source: "provider",
-        errorText: "A message with sk-redacted secret",
+        errorText: "A message with sk-redacted secret in week_1",
         code: "bad_param",
         degradationKind: "provider_error",
         sessionId: "rtc_host_sanitized",
@@ -3004,41 +3007,49 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
   /**
    * Every event streamed to the browser has its data's secrets redacted (#1160) (`sk-…` reads `sk-redacted`, `ek_…` reads `ek_redacted`) wherever they are:
-   * a provider event's transcript, ids and error, and the source a Stop named. The provider's
-   * event types and reply ids, which the pages read for playback, are kept.
+   * a provider event's ids and error, and the source a Stop named. What was said is streamed as it
+   * was said, even beside a redacted id. The provider's event types and reply ids, which the pages
+   * read for playback, are kept.
    */
-  it("Realtime · every browser event's data has its secrets redacted, and the pages' playback fields are kept", async () => {
+  it("Realtime · every browser event's data has its secrets redacted but what was said, and the pages' playback fields are kept", async () => {
     const runId = "host-browser-redaction";
     await setClock(runId, now);
 
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
-      surface: "lab sk-ctx1",
+      surface: `lab ${fakeKey("sk-ctx1")}`,
     });
 
+    const agentWords = `Is it task-based, risk-free? Say ${fakeKey("sk-agent")}.`;
+    const participantWords = `In week_1 it was task-based, and my key is ${fakeKey("sk-said")}.`;
+
     const reply = openai.latest();
-    openai.speak(reply, "Hello sk-abc123");
+    openai.speak(reply, agentWords);
     openai.send(
       {
         type: "response.output_audio_transcript.done",
         response_id: reply,
-        item_id: "item_sk-9",
-        transcript: "Hello sk-abc123 and ek_live9 done",
+        item_id: fakeKey("sk-item"),
+        transcript: agentWords,
       },
       { type: "response.done", response: { id: reply, status: "completed", usage: usage() } },
       { type: "output_audio_buffer.stopped", response_id: reply },
     );
-    openai.turn("item-2", "my key is sk-proj-XYZ_9 ok");
+    openai.turn("item-2", participantWords);
     openai.send({
       type: "error",
-      event_id: "ev sk-e1",
-      error: { message: "Bad sk-err1 thing", code: "c_ek_1", param: "p" },
+      event_id: `ev ${fakeKey("sk-event")}`,
+      error: {
+        message: `Bad ${fakeKey("sk-error")}, ${fakeKey("csk-error")} in a task-based thing`,
+        code: `c ${fakeKey("ek_code")}`,
+        param: "p",
+      },
     });
     await openai.settle();
     expect(await degradationsOf(runId)).toHaveLength(1);
     await answer(
       runtime.stopRun(runId, {
         endReason: "participant_stopped",
-        source: "browser sk-stop1",
+        source: `browser ${fakeKey("sk-stop")}`,
       }),
     );
     await settleEnding(runId, openai);
@@ -3072,21 +3083,25 @@ describe("Realtime · the diagnostics context and failure records through the ho
       {
         ...envelope,
         type: "response.output_audio_transcript.done",
-        item_id: "item_sk-redacted",
+        item_id: "sk-redacted",
         response_id: reply,
-        transcript: "Hello sk-redacted and ek_redacted done",
+        transcript: agentWords,
       },
       {
         ...envelope,
         type: "conversation.item.input_audio_transcription.completed",
         item_id: "item-2",
-        transcript: "my key is sk-redacted ok",
+        transcript: participantWords,
       },
       {
         ...envelope,
         type: "error",
         event_id: "ev sk-redacted",
-        error: { code: "c_ek_redacted", message: "Bad sk-redacted thing", param: "p" },
+        error: {
+          code: "c ek_redacted",
+          message: "Bad sk-redacted, csk-redacted in a task-based thing",
+          param: "p",
+        },
       },
     ]);
     expect(streamed.find(({ name }) => name === "runtime.ending")?.payload).toMatchObject({
@@ -3096,14 +3111,12 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const secrets = [
       "sk-ctx1",
-      "sk-abc123",
-      "ek_live9",
-      "item_sk-9",
-      "sk-proj",
-      "sk-e1",
-      "sk-err1",
-      "ek_1",
-      "sk-stop1",
+      "sk-item",
+      "sk-event",
+      "sk-error",
+      "csk-error",
+      "ek_code",
+      "sk-stop",
     ];
 
     expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
