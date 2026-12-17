@@ -57,7 +57,10 @@ function resolved(segments: readonly string[]): string[] {
  * it. An import that climbs out and back in, such as `../../runtime-core/…`, counts as leaving it.
  */
 function outsideTarget(file: string, specifier: string): string | null {
-  const importer = file.replaceAll("\\", "/");
+  // A path relative to the folder linted, such as `worker/runtime-core/host/store.ts`, names the
+  // core at its start: a leading `/` lets `coreFolder` find it there too.
+  const separated = file.replaceAll("\\", "/");
+  const importer = separated.startsWith("/") ? separated : `/${separated}`;
   const core = importer.lastIndexOf(coreFolder);
   if (core === -1) return null;
 

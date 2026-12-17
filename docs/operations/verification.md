@@ -249,7 +249,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
   imports pass and which fail, and what the fence refuses in the core and allows outside it, then
   lints each module an application vendors again, mirrored under `vendor/voiceflare/`, where it
-  must report exactly the same. `scripts/vendoring-lock.test.ts` checks the
+  must report exactly the same. `scripts/runtime-core-edge-imports.test.ts` runs
+  `runtime-core/edge-imports` in oxlint's own rule tester, in process, on files named by a path
+  relative to the folder linted, as a runner may name them, where the rule holds as it does on an
+  absolute path. `scripts/vendoring-lock.test.ts` checks the
   [vendoring lock](vendoring.md): what it selects, and its verifier on a mirrored folder;
 
 - `no-unused-vars` as an error;
