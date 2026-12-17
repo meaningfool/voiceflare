@@ -1,6 +1,7 @@
 // How Lab's routes answer its page (#1376). Lab writes its own answers and refusals as the page has
-// always read them: JSON indented two spaces, with secrets redacted, never stored, and with Lab's
-// CORS headers. Runtime's answers are relayed as Runtime gave them (routes/labRuntime.ts).
+// always read them: JSON indented two spaces, never stored, and with Lab's CORS headers. Secrets are
+// redacted from them, except from what a person wrote or said, which Lab answers as it stores it
+// (`labContent`). Runtime's answers are relayed as Runtime gave them (routes/labRuntime.ts).
 import * as Effect from "effect/Effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -20,17 +21,29 @@ export const webRequest = Effect.flatMap(HttpServerRequest.HttpServerRequest, (r
 export const labCorsHeaders = (env: LabEnvironmentCapabilities, exposed: readonly string[] = []) =>
   Effect.map(webRequest, (request) => corsHeaders(request, env, exposed));
 
-/** Lab's own answer: `data` as JSON with `status`, as the page has always read it. */
+/** Lab's own answer: `data` as JSON with `status`, its secrets redacted. */
 export const labJson = <Data>(
   env: LabEnvironmentCapabilities,
   data: Data,
+  status = 200,
+  exposed: readonly string[] = [],
+) => labContent(env, redactSecrets(data), status, exposed);
+
+/**
+ * Lab's own answer of what a person wrote or said, such as a prompt, a saved Start or a transcript:
+ * `content` as JSON with `status`, exactly as Lab stores it. The page saves back what it reads, so a
+ * change made here would end up stored.
+ */
+export const labContent = <Content>(
+  env: LabEnvironmentCapabilities,
+  content: Content,
   status = 200,
   exposed: readonly string[] = [],
 ) =>
   Effect.map(labCorsHeaders(env, exposed), (headers) => {
     headers.set("Cache-Control", "no-store");
 
-    return HttpServerResponse.text(JSON.stringify(redactSecrets(data), null, 2), {
+    return HttpServerResponse.text(JSON.stringify(content, null, 2), {
       status,
       contentType: "application/json; charset=utf-8",
       headers: Headers.fromInput(headers),

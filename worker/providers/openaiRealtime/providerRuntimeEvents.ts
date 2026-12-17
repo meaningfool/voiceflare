@@ -1,3 +1,4 @@
+import { redactSecrets } from "../../shared/http.ts";
 import type { ProviderEventFields } from "./diagnostics.ts";
 import { summarizeProviderRealtimeSessionEvent } from "./preparedModelSession.ts";
 import type { ParsedProviderEvent, ProviderEventRecord } from "./providerEvents.ts";
@@ -103,7 +104,8 @@ function compactProviderError(
   return {
     type: redactedString(record.type),
     code: redactedString(record.code),
-    message: redactSecrets(boundedString(record.message)),
+    // Redacted before it is cut: a key cut short no longer has a key's length.
+    message: boundedString(redactedString(record.message)),
     param: redactedString(record.param),
     eventId: redactedString(record.event_id),
   };
@@ -149,13 +151,9 @@ function asRecord(value: ParsedProviderEvent | undefined): ProviderEventRecord |
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 
-/** A non-empty string, with anything that looks like an OpenAI key redacted. */
+/** A non-empty string, with every provider key in it redacted. */
 function redactedString<Value>(value: Value): string | undefined {
-  return redactSecrets(asOptionalString(value));
-}
+  const text = asOptionalString(value);
 
-function redactSecrets(value: string | undefined): string | undefined {
-  return value
-    ?.replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
-    .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
+  return text === undefined ? undefined : redactSecrets(text);
 }

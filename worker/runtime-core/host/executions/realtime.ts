@@ -377,7 +377,13 @@ function realtimeHost(
               context.degrade(error.code === null ? named : { ...named, code: error.code }, at);
             }
 
-            context.publish("session.provider_event", at, observation.summary);
+            const { transcript } = observation.summary;
+            context.publish(
+              "session.provider_event",
+              at,
+              observation.summary,
+              transcript === undefined ? {} : { transcript },
+            );
             const event = { ...observation.payload, providerEventType: observation.type };
             const closed = fragments(event, at);
 

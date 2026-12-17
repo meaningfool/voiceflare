@@ -86,6 +86,11 @@ export function withoutUndefined<Value>(object: UndefinedEntries<Value>): Define
   return definedEntries;
 }
 
+/**
+ * `value` with every provider key in its strings redacted, however deep. It is for provider errors
+ * and diagnostics. What a person wrote or said, such as a prompt or a transcript, is answered as it
+ * is, never as this returns it.
+ */
 export function redactSecrets(value: string): string;
 export function redactSecrets<Value>(value: Value): RedactableData;
 export function redactSecrets<Value>(value: Value): RedactableData {
@@ -116,8 +121,13 @@ export function redactSecrets<Value>(value: Value): RedactableData {
   return value === null ? null : undefined;
 }
 
+/**
+ * OpenAI's API keys and ephemeral client secrets, and Cerebras's API keys: the prefix where a word
+ * starts, then at least 20 key characters, so that words such as `task-based` or `week_1` are kept.
+ */
 function redactSecretString(value: string): string {
   return value
-    .replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
-    .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
+    .replace(/(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, "sk-redacted")
+    .replace(/(?<![A-Za-z0-9_-])ek_[A-Za-z0-9_-]{20,}/g, "ek_redacted")
+    .replace(/(?<![A-Za-z0-9_-])csk-[A-Za-z0-9_-]{20,}/g, "csk-redacted");
 }

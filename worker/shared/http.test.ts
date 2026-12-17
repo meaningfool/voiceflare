@@ -4,6 +4,9 @@ import { corsHeaders, jsonResponse, redactSecrets, safeString, withoutUndefined 
 import type { HttpEnvironment } from "./http.ts";
 import { handleHealth } from "./routes/health.ts";
 
+/** A made-up key of a real key's length. */
+const fakeKey = (prefix: string) => `${prefix}${"fake-Key_0".repeat(4)}`;
+
 describe("Shared HTTP helpers", () => {
   it("uses wildcard CORS for Worker environments without an origin binding", () => {
     const environment = {
@@ -53,8 +56,8 @@ describe("Shared HTTP helpers", () => {
       request,
       { ALLOWED_ORIGIN: origin },
       {
-        apiKey: "sk-test-secret",
-        ephemeralKey: "ek_test_secret",
+        apiKey: fakeKey("sk-"),
+        ephemeralKey: fakeKey("ek_"),
       },
       201,
     );
@@ -85,16 +88,63 @@ describe("Shared HTTP helpers", () => {
     expect(safeString("  value  ", "fallback")).toBe("value");
     expect(safeString(null, "fallback")).toBe("fallback");
     expect(withoutUndefined({ kept: true, dropped: undefined })).toEqual({ kept: true });
-    expect(redactSecrets(["sk-one", { token: "ek_two" }])).toEqual([
+    expect(redactSecrets([fakeKey("sk-"), { token: fakeKey("ek_") }])).toEqual([
       "sk-redacted",
       { token: "ek_redacted" },
     ]);
     expect(redactSecrets(undefined)).toBeUndefined();
   });
 
+  it("redacts a provider key of a real length wherever a word can start", () => {
+    for (const [prefix, redacted] of [
+      ["sk-", "sk-redacted"],
+      ["sk-proj-", "sk-redacted"],
+      ["sk-svcacct-", "sk-redacted"],
+      ["ek_", "ek_redacted"],
+      ["csk-", "csk-redacted"],
+    ] as const) {
+      const secret = fakeKey(prefix);
+
+      for (const around of [
+        ["", ""],
+        ["Authorization: Bearer ", ""],
+        ["Incorrect API key provided: ", ". Check it."],
+        ['{"key":"', '"}'],
+        ["?key=", "&model=fake"],
+        ["(", ")"],
+        ["refused\n", "\n"],
+      ])
+        expect(redactSecrets(around.join(secret))).toBe(around.join(redacted));
+
+      expect(redactSecrets(`${secret} then ${secret}`)).toBe(`${redacted} then ${redacted}`);
+    }
+
+    // The shortest key redacted has 20 characters after its prefix.
+    expect(redactSecrets(`sk-${"a".repeat(20)}`)).toBe("sk-redacted");
+    expect(redactSecrets(`sk-${"a".repeat(19)}`)).toBe(`sk-${"a".repeat(19)}`);
+  });
+
+  it("keeps ordinary words that hold a key's prefix", () => {
+    for (const words of [
+      "task-based",
+      "risk-free",
+      "Ask-me-anything",
+      "week_1",
+      "help-desk-style",
+      "a desk-side, disk-backed, task-oriented and risk-adjusted plan",
+      "a risk-adjusted-return-on-capital-weighted average",
+      "task-management-and-prioritisation-workshop",
+      "week_1_introduction_and_objectives_review",
+      "sk-learn, ek_1 and csk-team",
+    ])
+      expect(redactSecrets(words)).toBe(words);
+  });
+
   it("preserves own dictionary keys without changing object prototypes", () => {
+    const secret = fakeKey("sk-");
+
     const input: unknown = JSON.parse(
-      '{"__proto__":{"token":"sk-secret"},"kept":true,"dropped":null}',
+      `{"__proto__":{"token":"${secret}"},"kept":true,"dropped":null}`,
     );
 
     const defined = withoutUndefined({
@@ -108,6 +158,6 @@ describe("Shared HTTP helpers", () => {
       JSON.parse('{"__proto__":{"token":"sk-redacted"},"kept":true}'),
     );
     expect(Object.getPrototypeOf(redactSecrets(defined))).toBe(Object.prototype);
-    expect(JSON.stringify(defined)).toBe('{"__proto__":{"token":"sk-secret"},"kept":true}');
+    expect(JSON.stringify(defined)).toBe(`{"__proto__":{"token":"${secret}"},"kept":true}`);
   });
 });
