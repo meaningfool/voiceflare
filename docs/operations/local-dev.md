@@ -14,8 +14,8 @@ pnpm 10, a browser with a microphone and a provider key. Two more points:
   `pnpm exec playwright install chromium`, once.
 
 `pnpm install` installs the dependencies and sets up the git pre-commit hook. It runs the build
-scripts of esbuild, sharp and workerd, the only ones `pnpm-workspace.yaml` allows (`allowBuilds`),
-so there is nothing to approve. It checks every download against the lockfile's `integrity`.
+scripts of the packages `pnpm-workspace.yaml` allows (`allowBuilds`) and of no other, so there is
+nothing to approve. It checks every download against the lockfile's `integrity`.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 

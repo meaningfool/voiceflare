@@ -206,15 +206,18 @@ describe("GitHub workflows", () => {
       stepOf(workflow("checks.yml"), "check", "Reject tracked personal agent config"),
     );
 
+    /** A new repository that tracks `path` and a README, or an error if git cannot make it. */
     async function repositoryTracking(path: string): Promise<string> {
       const directory = await scratch("voiceflare-agent-config-");
-      const init = await runStep("git init -q .", directory, {});
-      expect(init.code).toBe(0);
       await mkdir(dirname(join(directory, path)), { recursive: true });
       await writeFile(join(directory, path), "{}\n");
       await writeFile(join(directory, "README.md"), "kept\n");
-      const add = await runStep(`git add -f -- README.md '${path}'`, directory, {});
-      expect(add.code).toBe(0);
+      const setup = await runStep(
+        `git init -q . && git add -f -- README.md '${path}'`,
+        directory,
+        {},
+      );
+      if (setup.code !== 0) throw new Error(`git could not track ${path}: ${setup.stderr}`);
       return directory;
     }
 
