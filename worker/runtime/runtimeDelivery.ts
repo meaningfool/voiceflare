@@ -11,7 +11,7 @@ import type { ApplicationRefused } from "../shared/contracts/application.ts";
 /**
  * The host refused a Start's delivery target, or a value broke its contract while it checked:
  * `message` is the host's code (`DeliveryRefused`) or the broken value's own message, and `cause`
- * says why when the application gave no answer.
+ * says why when the application was unavailable: it gave no answer, or refused for now.
  */
 export class AuthorizationFailure extends Data.TaggedError("AuthorizationFailure")<{
   readonly message: string;

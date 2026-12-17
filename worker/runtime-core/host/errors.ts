@@ -21,8 +21,9 @@ export class RequestConflict extends Data.TaggedError("RequestConflict")<{
 }> {}
 
 /**
- * The delivery target was refused, with the status for its code, or the application did
- * not answer its authorization (`runtime_delivery_unavailable`, 503, #1243), with the reason.
+ * The delivery target was refused, with the status for its code, or the application was
+ * unavailable for its authorization (`runtime_delivery_unavailable`, 503, #1243): it did not
+ * answer, or refused for now, with the reason.
  */
 export class DeliveryRefused extends Data.TaggedError("DeliveryRefused")<{
   readonly code:
@@ -31,7 +32,7 @@ export class DeliveryRefused extends Data.TaggedError("DeliveryRefused")<{
     | "runtime_delivery_unauthorized"
     | "runtime_delivery_admission_expired"
     | "runtime_delivery_unavailable";
-  /** Why the application gave no answer, for the record; a refusal it answered has none. */
+  /** Why the application was unavailable, for the record; any other refusal has none. */
   readonly reason?: string;
 }> {}
 
@@ -70,7 +71,7 @@ export function failureStatus(failure: RequestFailure): number {
   });
 }
 
-/** Why a failure was answered, beyond its code: the reason an application gave no answer. */
+/** Why a failure was answered, beyond its code: the reason an application was unavailable. */
 export function failureReason(failure: RequestFailure): string | null {
   return failure instanceof DeliveryRefused ? (failure.reason ?? null) : null;
 }

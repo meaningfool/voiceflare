@@ -1270,7 +1270,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             const error = reason?.error.cause;
             const refusal = error instanceof Error ? error.message : undefined;
 
-            // An application that gave no answer is unavailable, and its record names why.
+            // An application that gave no answer, or refused for now, is unavailable, and its
+            // record names why.
             if (refusal === "runtime_delivery_unavailable") {
               const why = error instanceof Error ? error.cause : undefined;
 
@@ -1280,7 +1281,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
               });
 
               yield* Effect.logWarning(
-                "The application gave the Start's authorization no answer",
+                "The application was unavailable for the Start's authorization",
                 failure.reason,
               );
 
