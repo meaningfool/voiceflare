@@ -25,6 +25,7 @@ import {
   type PreparedModelSession,
   type ProviderRealtimeSession,
 } from "./preparedModelSession.ts";
+import { runSafetyIdentifier } from "./safetyIdentifier.ts";
 import {
   providerFailure,
   providerSuccess,
@@ -51,11 +52,6 @@ class ProviderRequestDeadline extends Data.TaggedError("ProviderRequestDeadline"
 
 class ProviderHeaderObservationDefect extends Data.TaggedError("ProviderHeaderObservationDefect")<{
   cause: unknown;
-}> {}
-
-/** The platform's digest of a Run's safety identifier failed: a defect, never expected. */
-class SafetyIdentifierDefect extends Data.TaggedError("SafetyIdentifierDefect")<{
-  readonly cause: unknown;
 }> {}
 
 /** Only rejected persistence at the identity facade is an expected handoff failure. */
@@ -239,27 +235,6 @@ export function openAiRealtimeDriver(
   ).pipe(Layer.provide(httpClient));
 }
 
-/**
- * The `OpenAI-Safety-Identifier` of one Run: a digest of its id, the same for each of its
- * requests and different for each Run. The Run's id is the application's, so only its digest
- * reaches OpenAI.
- */
-function runSafetyIdentifier(runId: string): Effect.Effect<string> {
-  // The platform's digest never fails for SHA-256: a failure is a defect.
-  return callUntilDeadline({
-    deadlineAt: noDeadline,
-    operation: () =>
-      crypto.subtle.digest("SHA-256", new TextEncoder().encode(`voiceflare-run:${runId}`)),
-    onTransportFailure: (cause) => new SafetyIdentifierDefect({ cause }),
-    onTimeout: () => new SafetyIdentifierDefect({ cause: "safety_identifier_unbounded" }),
-  }).pipe(
-    Effect.orDie,
-    Effect.map((digest) =>
-      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-    ),
-  );
-}
-
 /** A response header's value; none when the response does not send it. */
 function header(response: HttpClientResponse.HttpClientResponse, name: string): string | null {
   return response.headers[name] ?? null;
@@ -344,12 +319,10 @@ function createCall(
         settleIdentity = (defect) => (Option.isSome(defect) ? reject(defect.value) : resolve());
       });
 
-      const safetyIdentifier = yield* runSafetyIdentifier(input.session.runId);
-
       // The headers are observed apart from the call's creation, so the identity is reported
       // even once the creation stops waiting for them at its deadline. No SDP is read there.
       const headers = yield* HttpClient.withScope(client)
-        .execute(buildProviderCallRequest(input, sessionConfig, safetyIdentifier))
+        .execute(buildProviderCallRequest(input, sessionConfig))
         .pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.mapError(
@@ -483,9 +456,8 @@ function providerRequestUntil<A, E, R>(
 }
 
 function buildProviderCallRequest(
-  input: Readonly<{ apiKey: string; sdp: string }>,
+  input: Readonly<{ apiKey: string; sdp: string; session: PreparedModelSession }>,
   sessionConfig: ProviderRealtimeSession,
-  safetyIdentifier: string,
 ): HttpClientRequest.HttpClientRequest {
   const formData = new FormData();
   formData.set("sdp", input.sdp);
@@ -494,7 +466,7 @@ function buildProviderCallRequest(
   return HttpClientRequest.post(`${OPENAI_BASE}/realtime/calls`).pipe(
     HttpClientRequest.setHeaders({
       Authorization: `Bearer ${input.apiKey}`,
-      "OpenAI-Safety-Identifier": safetyIdentifier,
+      "OpenAI-Safety-Identifier": runSafetyIdentifier(input.session.runId),
     }),
     HttpClientRequest.bodyFormData(formData),
   );
@@ -518,8 +490,6 @@ function hangUp(
   return Effect.gen(function* () {
     const deadlineAt = (yield* Clock.currentTimeMillis) + timeoutMs;
 
-    const safetyIdentifier = input.runId === null ? null : yield* runSafetyIdentifier(input.runId);
-
     // The request ends with its outcome: its scope closes, aborting the unread body.
     const response = yield* Effect.scoped(
       HttpClient.withScope(client).execute(
@@ -527,11 +497,11 @@ function hangUp(
           `${OPENAI_BASE}/realtime/calls/${encodeURIComponent(input.callId)}/hangup`,
         ).pipe(
           HttpClientRequest.setHeaders(
-            safetyIdentifier === null
+            input.runId === null
               ? { Authorization: `Bearer ${input.apiKey}` }
               : {
                   Authorization: `Bearer ${input.apiKey}`,
-                  "OpenAI-Safety-Identifier": safetyIdentifier,
+                  "OpenAI-Safety-Identifier": runSafetyIdentifier(input.runId),
                 },
           ),
         ),

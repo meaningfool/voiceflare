@@ -1334,8 +1334,6 @@ describe("OpenAI Realtime provider driver", () => {
         ),
       );
 
-      // The hang-up is on its way when its cutoff passes.
-      yield* waitFor(() => expect(requests).toHaveLength(1));
       clock.set(1_020);
       headers.resolve(new Response(null, { status: 200 }));
       expect(yield* Fiber.join(result)).toMatchObject({
