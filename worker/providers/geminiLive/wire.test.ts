@@ -81,6 +81,25 @@ describe("Gemini Live's server frames", () => {
     expect(readServerFrame(new TextEncoder().encode("not json").buffer)).toEqual({ ok: false });
     expect(readServerFrame(42)).toEqual({ ok: false });
   });
+
+  it.each(["!!!", "AAAAA", "AA=A", "\u00e9AAA"])(
+    "refuse a frame whole when its audio is not base64: %s",
+    (data) => {
+      const frame = {
+        setupComplete: {},
+        serverContent: {
+          outputTranscription: { text: "Hello" },
+          modelTurn: { parts: [{ inlineData: { data: "AAAA" } }, { inlineData: { data } }] },
+          interrupted: true,
+          turnComplete: true,
+        },
+        toolCall: { functionCalls: [{ id: "fc_1", name: "finish" }] },
+        goAway: {},
+      };
+
+      expect(readServerFrame(binary(JSON.stringify(frame)))).toEqual({ ok: false });
+    },
+  );
 });
 
 describe("Gemini Live's client messages", () => {

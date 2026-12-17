@@ -8,13 +8,14 @@
  *
  * Each frame is read once (`wire.ts`) and handed to the listener as its events; a frame that does
  * not read is the session's failure. A close the owner did not ask for is reported once, with
- * Google's code and reason.
+ * Google's code and reason. An upgrade that arrives once its opening timed out or was interrupted
+ * is accepted and closed.
  *
  * Piece: providers/geminiLive
  * Implements: none
  * I/O: Google's Gemini Live WebSocket and its model metadata.
  */
-import { Context, Data, Effect, Layer, Option, Schema } from "effect";
+import { Context, Data, Effect, Exit, Layer, Option, Schema } from "effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { callUntilDeadline } from "../../shared/deadline.ts";
 import { providerHttpClient, providerHttpClientOver } from "../providerHttpClient.ts";
@@ -163,6 +164,91 @@ function linkOver(socket: UpgradedSocket, listener: GeminiListener): GeminiLink 
   };
 }
 
+/**
+ * One opening of a session. Its upgrade reply belongs to the opening until the owner gets its
+ * link: a reply that arrives once the opening has ended is released as it arrives, and one that
+ * arrived in an opening that timed out or was interrupted is released when the opening ends.
+ * Either way its socket is closed, never leaked, and a socket handed over is the owner's to close.
+ */
+function openSession(
+  transport: typeof fetch,
+  { apiKey, deadlineAt, listener }: Parameters<GeminiLiveConnection["open"]>[0],
+): Effect.Effect<GeminiOpening> {
+  return Effect.suspend(() => {
+    let arrived: Response | null = null;
+    let ended = false;
+
+    return callUntilDeadline({
+      deadlineAt,
+      operation: (signal) =>
+        transport(geminiLiveEndpoint, {
+          headers: { Upgrade: "websocket", "x-goog-api-key": apiKey },
+          signal,
+        }).then((reply) => {
+          // The signal is aborted by now, but a transport can ignore it and still upgrade.
+          if (ended) releaseUpgrade(reply);
+          else arrived = reply;
+
+          return reply;
+        }),
+      onTransportFailure: (cause) => new UpgradeFailed({ cause }),
+      onTimeout: () => new UpgradeTimedOut(),
+    }).pipe(
+      Effect.map((response): GeminiOpening => {
+        const socket = Option.getOrNull(readUpgraded(response.webSocket));
+
+        if (socket === null)
+          return { ok: false, code: "gemini_upgrade_rejected", status: response.status };
+        // Before `accept()`: workerd hands binary frames over as `Blob` otherwise.
+        socket.binaryType = "arraybuffer";
+        socket.accept();
+
+        return { ok: true, link: linkOver(socket, listener) };
+      }),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          ended = true;
+
+          if (Exit.isFailure(exit) && arrived !== null) releaseUpgrade(arrived);
+        }),
+      ),
+      Effect.catchTags({
+        UpgradeFailed: () =>
+          Effect.succeed<GeminiOpening>({
+            ok: false,
+            code: "gemini_upgrade_failed",
+            status: null,
+          }),
+        UpgradeTimedOut: () =>
+          Effect.succeed<GeminiOpening>({
+            ok: false,
+            code: "gemini_upgrade_timed_out",
+            status: null,
+          }),
+      }),
+    );
+  });
+}
+
+/** Accepts and closes the socket of an upgrade reply no session took; other replies hold none. */
+function releaseUpgrade(reply: Response): void {
+  const socket = Option.getOrNull(readUpgraded(reply.webSocket));
+
+  if (socket === null) return;
+
+  try {
+    socket.accept();
+  } catch {
+    // A socket that cannot be accepted is still closed.
+  }
+
+  try {
+    socket.close(1000, "opening_ended");
+  } catch {
+    // A socket that cannot close has nothing more to deliver.
+  }
+}
+
 const ModelMetadata = Schema.Struct({ version: Schema.optional(Schema.String) });
 
 /**
@@ -174,43 +260,7 @@ export function geminiLiveConnector(transport: typeof fetch = fetch): GeminiLive
     GeminiLiveConnector,
     Effect.map(providerHttpClient, (client) =>
       GeminiLiveConnector.of({
-        open: ({ apiKey, deadlineAt, listener }) =>
-          callUntilDeadline({
-            deadlineAt,
-            operation: (signal) =>
-              transport(geminiLiveEndpoint, {
-                headers: { Upgrade: "websocket", "x-goog-api-key": apiKey },
-                signal,
-              }),
-            onTransportFailure: (cause) => new UpgradeFailed({ cause }),
-            onTimeout: () => new UpgradeTimedOut(),
-          }).pipe(
-            Effect.map((response): GeminiOpening => {
-              const socket = Option.getOrNull(readUpgraded(response.webSocket));
-
-              if (socket === null)
-                return { ok: false, code: "gemini_upgrade_rejected", status: response.status };
-              // Before `accept()`: workerd hands binary frames over as `Blob` otherwise.
-              socket.binaryType = "arraybuffer";
-              socket.accept();
-
-              return { ok: true, link: linkOver(socket, listener) };
-            }),
-            Effect.catchTags({
-              UpgradeFailed: () =>
-                Effect.succeed<GeminiOpening>({
-                  ok: false,
-                  code: "gemini_upgrade_failed",
-                  status: null,
-                }),
-              UpgradeTimedOut: () =>
-                Effect.succeed<GeminiOpening>({
-                  ok: false,
-                  code: "gemini_upgrade_timed_out",
-                  status: null,
-                }),
-            }),
-          ),
+        open: (input) => openSession(transport, input),
         modelVersion: (apiKey) =>
           client
             .execute(

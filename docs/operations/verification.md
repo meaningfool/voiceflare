@@ -191,9 +191,10 @@ stops at the first failure:
    fake Google Worker in its place: the upgrade with `Upgrade: websocket` and the key in
    `x-goog-api-key`, never in the URL; Gemini's binary frames read as its JSON, which the socket's
    `ArrayBuffer` frames allow; an upgrade refused (`gemini_upgrade_rejected`), a request that fails
-   (`gemini_upgrade_failed`) and one past its deadline (`gemini_upgrade_timed_out`); a frame that
-   does not read and a close the owner did not ask for, each reported once; the owner's own close;
-   and the model's resolved version, or none.
+   (`gemini_upgrade_failed`) and one past its deadline (`gemini_upgrade_timed_out`); an upgrade that
+   arrives once its opening has ended, closed; a frame that does not read, its audio included, and a
+   close the owner did not ask for, each reported once; the owner's own close; and the model's
+   resolved version, or none.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the

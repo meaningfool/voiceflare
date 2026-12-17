@@ -5,7 +5,8 @@
 //
 // - `BidiGenerateContent`, the Live session's WebSocket. It upgrades, keeps the top-level kinds of
 //   each client message, and answers the setup with `setupComplete` as Gemini does, in a binary frame; `unreadable`
-//   answers it with a frame that is not Gemini's JSON, and `closed` closes the session with 1011
+//   answers it with a frame that is not Gemini's JSON, `unreadable_audio` with a reply's frame
+//   whose audio is not base64, then `setupComplete`, and `closed` closes the session with 1011
 //   after `setupComplete`. It keeps the close the client sends. `rejected` refuses the upgrade
 //   with 403, `broken` fails the request itself, and `slow` answers it only after 2 s.
 // - `models/gemini-4-live`, the model's metadata: its resolved `version`; `unversioned` answers
@@ -51,6 +52,22 @@ function kindsOf(text: string): readonly string[] {
 /** Gemini's answer to the setup, as it sends every server message: JSON, in a binary frame. */
 const setupComplete = new TextEncoder().encode(JSON.stringify({ setupComplete: {} }));
 
+/** A reply's frame, whole but for its audio: the second part is not base64. */
+const unreadableAudio = new TextEncoder().encode(
+  JSON.stringify({
+    serverContent: {
+      outputTranscription: { text: "Hello" },
+      modelTurn: {
+        parts: [
+          { inlineData: { mimeType: "audio/pcm;rate=24000", data: "AAAA" } },
+          { inlineData: { mimeType: "audio/pcm;rate=24000", data: "!!!" } },
+        ],
+      },
+      turnComplete: true,
+    },
+  }),
+);
+
 function session(scenario: string): Response {
   const [client, server] = Object.values(new WebSocketPair());
 
@@ -75,6 +92,8 @@ function session(scenario: string): Response {
 
       return;
     }
+
+    if (scenario === "unreadable_audio") server.send(unreadableAudio);
 
     server.send(setupComplete);
 

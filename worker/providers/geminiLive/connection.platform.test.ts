@@ -2,8 +2,9 @@
 // WebSocket upgrade with the key in `x-goog-api-key` and never in the URL, Gemini's binary frames
 // read as its JSON, which only `ArrayBuffer` frames set before `accept()` allow; the three ways an
 // opening fails (`gemini_upgrade_rejected`, `gemini_upgrade_failed`, `gemini_upgrade_timed_out`);
-// a frame that does not read, and a close the owner did not ask for, each reported once; the
-// owner's own close; and the model's resolved version.
+// an upgrade that arrives once its opening has ended, closed; a frame that does not read, its audio
+// included, and a close the owner did not ask for, each reported once; the owner's own close; and
+// the model's resolved version.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { geminiPlatform, type GeminiPlatform } from "./testing/geminiPlatform.ts";
 
@@ -47,8 +48,11 @@ describe("Gemini Live's connection on workerd", () => {
     );
   });
 
-  it("reports a frame that does not read as the session's loss, once, and closes it", async () => {
-    expect(await platform.probe({ probe: "session", scenario: "unreadable" })).toEqual({
+  it.each([
+    { frame: "that is not Gemini's JSON", scenario: "unreadable" },
+    { frame: "whose audio is not base64", scenario: "unreadable_audio" },
+  ])("reports a frame $frame as the session's loss, once, and closes it", async ({ scenario }) => {
+    expect(await platform.probe({ probe: "session", scenario })).toEqual({
       sent: true,
       frames: [],
       lost: [{ code: 0, reason: "unreadable_frame" }],
@@ -56,10 +60,29 @@ describe("Gemini Live's connection on workerd", () => {
     });
 
     await vi.waitFor(async () =>
-      expect(await platform.received("unreadable")).toEqual([
-        upgrade("unreadable"),
+      expect(await platform.received(scenario)).toEqual([
+        upgrade(scenario),
         setupReceived,
         { closed: { code: 1003, reason: "unreadable_frame" } },
+      ]),
+    );
+  });
+
+  it.each([
+    {
+      end: "timed out",
+      ending: "timed_out",
+      report: { opening: { ok: false, code: "gemini_upgrade_timed_out", status: null } },
+    },
+    { end: "was interrupted", ending: "interrupted", report: { interrupted: true } },
+  ])("closes an upgrade that arrives once its opening $end", async ({ ending, report }) => {
+    const scenario = `late_${ending}`;
+    expect(await platform.probe({ probe: "late", scenario, ending })).toEqual(report);
+
+    await vi.waitFor(async () =>
+      expect(await platform.received(scenario)).toEqual([
+        upgrade(scenario),
+        { closed: { code: 1000, reason: "opening_ended" } },
       ]),
     );
   });
