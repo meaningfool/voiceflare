@@ -133,6 +133,45 @@ it.effect(
   () => holdsOnRealtime(realtimeInvariants.provider_cut_recorded),
 );
 
+/**
+ * The deep oracle's counterexample on seed 1190683688 (#189). Speech over the reply playing, with
+ * interruption allowed, has the Runtime clear the audio while live; OpenAI has already cut that
+ * reply on its own, and the clear reaches it once the next reply plays and calls `finish`, so it
+ * cuts that reply after the closing began. The closing sent nothing that cut it, and the clear was
+ * sent for the reply that played then.
+ */
+const liveClearReachedOnceClosing: Parameters<(typeof realtimePairings)[number]["run"]>[0] = {
+  opening: "live",
+  actions: [
+    { kind: "turn_end", transcript: "none" },
+    { kind: "produce" },
+    { kind: "speech", cut: "cleared_and_truncated" },
+    { kind: "abandon", status: "incomplete" },
+    { kind: "produce" },
+    { kind: "call", tool: "finish" },
+  ],
+  ending: { act: "none", at: "closing" },
+  settle: [],
+  answers: { hangUp: "ok", inputClosing: "acknowledged" },
+};
+
+it("closing_rules_and_cap · Invariant 6 · Realtime · a clear the Runtime sent while live that reaches OpenAI once the closing began cuts the reply then playing, and the closing is not the one that cut it", () => {
+  const allowed = realtimePairings.find(
+    ({ design }) => design === "Provider-led with farewell, interruption allowed",
+  );
+  const trace = allowed?.run(liveClearReachedOnceClosing);
+
+  expect(
+    trace?.commandedCuts.map(({ replyId, playingWhenSent }) => ({ replyId, playingWhenSent })),
+  ).toEqual([{ replyId: "resp-2", playingWhenSent: "resp-1" }]);
+  expect(
+    trace?.final.record.transcript.find(
+      (entry) => entry.role === "agent" && entry.outputId === "resp-2",
+    ),
+  ).toMatchObject({ cut: true });
+  expect(trace && coreInvariants.closing_rules_and_cap.check(trace)).toBeNull();
+});
+
 it.effect(
   "the histories feed every variant of every message type the Realtime drivers deliver at least once, over the seeded runs on every pairing",
   () =>

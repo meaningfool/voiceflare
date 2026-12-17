@@ -13,9 +13,9 @@
  * transcription, and cut the reply playing when it hears speech, as its WebRTC call does even with
  * `interrupt_response` off (#10), refuse a commit, a session update or every update that closes its
  * input, and answer hang-ups as refused, unknown or timed out. It keeps, as a witness, which
- * commands it answered and when, the items it committed and when their transcripts came, and when
- * its side connection went. Inputs are the Runtime's own samples, whose wording no model receives,
- * or placeholders.
+ * commands it answered and when, with the reply each output clear cut, the items it committed and
+ * when their transcripts came, and when its side connection went. Inputs are the Runtime's own
+ * samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -205,6 +205,8 @@ type AnsweredCommand = Readonly<{
   afterPasses: number;
   /** The types of the messages its answer fed the Run: none for a command acted on silently. */
   answer: readonly RealtimeRaw["type"][];
+  /** The reply whose audio it cleared: an output clear that found one playing, or null. */
+  cleared: string | null;
 }>;
 
 /** A participant item the fake committed, and when its transcript came, in the Run's passes. */
@@ -318,6 +320,8 @@ export interface OpenAiFake {
 export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
   /** What the fake has fed the Run as its answer to the command at hand, while it answers one. */
   let given: RealtimeRaw["type"][] | null = null;
+  /** The reply whose audio the command at hand cleared, while it answers one. */
+  let clearedNow: string | null = null;
 
   const sim: RealtimeSimulation = {
     ...host,
@@ -503,7 +507,11 @@ export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
       case "output_audio_buffer.clear": {
         const playing = replies.find((reply) => reply.audio === "playing");
 
-        if (playing !== undefined) playing.audio = "cleared";
+        if (playing !== undefined) {
+          playing.audio = "cleared";
+          clearedNow = playing.responseId;
+        }
+
         feed(sim, recorded.cleared(playing?.responseId ?? null));
 
         return;
@@ -521,9 +529,10 @@ export function fakeOpenAi(host: RealtimeSimulation): OpenAiFake {
       const afterPasses = sim.passes().length;
       const answer: RealtimeRaw["type"][] = [];
       given = answer;
+      clearedNow = null;
       answerOne(command);
       given = null;
-      answered.push({ command: from + offset, afterPasses, answer });
+      answered.push({ command: from + offset, afterPasses, answer, cleared: clearedNow });
     }
   };
 

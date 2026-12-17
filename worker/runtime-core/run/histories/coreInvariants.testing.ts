@@ -267,11 +267,27 @@ export const coreInvariants = {
 
       if (start === undefined) return null;
 
-      /** Whether the fake provider cut the output's reply on its own, before the Runtime cut it. */
-      const cutByProvider = (stored: Stored, outputId: string) =>
+      /** Whether the reply is the output's, as the Record names it. */
+      const repliesFor = (stored: Stored, replyId: string, outputId: string) =>
+        (replyEntry(stored, replyId)?.outputId ?? replyId) === outputId;
+
+      /**
+       * Whether the fake provider cut the output's reply on its own, before the Runtime cut it, or
+       * on a command the Runtime sent before the closing began for another reply, which played
+       * then: a clear sent while live for the reply playing clears whatever plays when it reaches
+       * the provider, which may be the next reply, once the closing began. A clear sent while
+       * nothing played, or one that cut the very reply playing when it was sent, excuses nothing.
+       */
+      const cutOutsideClosing = (stored: Stored, outputId: string) =>
         trace.providerCuts.some(
-          ({ replyId, runtimeFirst }) =>
-            !runtimeFirst && (replyEntry(stored, replyId)?.outputId ?? replyId) === outputId,
+          ({ replyId, runtimeFirst }) => !runtimeFirst && repliesFor(stored, replyId, outputId),
+        ) ||
+        trace.commandedCuts.some(
+          ({ replyId, sentInPass, playingWhenSent }) =>
+            sentInPass < entered &&
+            playingWhenSent !== null &&
+            playingWhenSent !== replyId &&
+            repliesFor(stored, replyId, outputId),
         );
 
       let asked = 0;
@@ -284,21 +300,21 @@ export const coreInvariants = {
 
         if (record.spoke) asked += 1;
 
-        // No closing cuts the agent; only the provider may, on its own. The witnesses are the
-        // fake provider's log of its own cuts and the pass's commands, not how the core classed
-        // the pass.
+        // No closing cuts the agent; only the provider may, on its own or on a command sent before
+        // the closing began for another reply, which played then. The witnesses are the fake
+        // provider's log of its cuts and the pass's commands, not how the core classed the pass.
         const cut = record.pass.stored.record.transcript.find(
           (entry) =>
             entry.role === "agent" &&
             entry.cut &&
             agentEntry(record.before, entry.outputId)?.cut !== true &&
-            (record.stopped || !cutByProvider(record.pass.stored, entry.outputId)),
+            (record.stopped || !cutOutsideClosing(record.pass.stored, entry.outputId)),
         );
 
         if (cut?.role === "agent")
           return record.stopped
             ? `${passName(record, index)}: the closing cut ${cut.outputId}`
-            : `${passName(record, index)}: ${cut.outputId} was filed cut while closing, yet the provider did not cut it on its own`;
+            : `${passName(record, index)}: ${cut.outputId} was filed cut while closing, yet the provider cut it neither on its own nor on a command sent before the closing for another reply that played then`;
       }
 
       if (trace.closing.farewell ? asked > 1 : asked > 0)
