@@ -188,8 +188,11 @@ type ExecutionHost<Raw, Command> = Readonly<{
     call: StoredCall | null,
     lifecycle: LifecycleState,
   ): Effect.Effect<void>;
-  /** Releases a call created before its handle was stored, which only the stored call names. */
-  releaseLate(call: StoredCall): Effect.Effect<void>;
+  /**
+   * Releases a call created before its handle was stored, which only the stored call names, of
+   * the Run `runId`: null when the Run's Start can no longer be read.
+   */
+  releaseLate(call: StoredCall, runId: string | null): Effect.Effect<void>;
 }>;
 
 /** An execution's part, made for one Run from what the Run gives it. */

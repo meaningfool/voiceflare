@@ -105,7 +105,12 @@ async function onDefaultTransport(
     if (operation === "hangup")
       return Response.json({
         result: await run(
-          driver.hangUp({ apiKey: "probe", callId: "rtc_default", timeoutMs: 1000 }),
+          driver.hangUp({
+            apiKey: "probe",
+            callId: "rtc_default",
+            runId: "probe",
+            timeoutMs: 1000,
+          }),
         ),
         identities,
       });
@@ -159,7 +164,12 @@ export default {
 
     const result = await run(
       params.get("hangup") === "yes"
-        ? driver.hangUp({ apiKey: "probe", callId: "rtc_native", timeoutMs: budget })
+        ? driver.hangUp({
+            apiKey: "probe",
+            callId: "rtc_native",
+            runId: "probe",
+            timeoutMs: budget,
+          })
         : createCall(driver, budget, identities, ctx),
     );
 

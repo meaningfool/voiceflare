@@ -238,6 +238,8 @@ const evidenceSchema = Schema.Struct({
     }),
   ),
   hangups: Schema.Array(Schema.String),
+  /** The Run each hang-up was made for, whose safety identifier it carries: null for none. */
+  hangupRuns: Schema.Array(Schema.NullOr(Schema.String)),
   writes: Schema.Array(Schema.Number),
   readiness: Schema.Array(Schema.Unknown),
   deliveries: Schema.Array(
@@ -1278,6 +1280,8 @@ describe("Realtime · restarts and storage", () => {
       completion: { endReason: "runtime_failed" },
     });
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_e6"]);
+    // The restored Run hangs its call up as its own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   }, 15_000);
 
   it("Realtime · a restart while the execution is still connecting hangs up the call created before it", async () => {
@@ -1297,6 +1301,8 @@ describe("Realtime · restarts and storage", () => {
       completion: { endReason: "runtime_failed" },
     });
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_connecting"]);
+    // The call created before the restart is hung up as the Run's own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   }, 15_000);
 
   it("Realtime · a side connection lost while live ends the Run as runtime_failed, with no reconnection, and the call is hung up", async () => {
@@ -1485,6 +1491,8 @@ describe("Realtime · restarts and storage", () => {
     expect(undecodable?.payload).toMatchObject({ kind: "lifecycle", version: "99" });
     expect(undecodable?.payload.reason).toEqual(expect.stringContaining("version"));
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_version"]);
+    // Its Start still reads, so its call is hung up as the Run's own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
 
     // Its Lifecycle does not decode, so the result vouches for neither its going live nor a
     // transcript. Its call is stored, so it may have gone live: Runtime lost it.
@@ -1509,6 +1517,8 @@ describe("Realtime · restarts and storage", () => {
     await expect
       .poll(async () => (await evidence(runId)).hangups)
       .toEqual(["rtc_host_older_start"]);
+    // Its Start no longer reads, so its hang-up names no Run.
+    expect((await evidence(runId)).hangupRuns).toEqual([null]);
 
     const [undecodable] = (await diagnostics(runId)).filter(
       ({ type }) => type === "run.stored_state_undecodable",
@@ -1957,6 +1967,8 @@ describe("Realtime · a Stop's cause and the application's required stop through
       completion: { outcome: "failed", endReason: "runtime_failed" },
     });
     expect((await evidence(runId)).hangups).toEqual(["rtc_host_required_stop"]);
+    // The Run hangs its call up as its own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   });
 
   it("Realtime · a required stop for a Run never accepted stores the fence, so a later Start for that run id is refused as not accepted", async () => {
