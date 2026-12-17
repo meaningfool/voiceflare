@@ -30,8 +30,9 @@ import type { HostCredentialValues } from "./selections.ts";
 
 /**
  * What the host reads of its Worker's environment: its one application's callbacks, and the
- * providers' keys, each `Redacted`, once Runtime's Run controller read them (`worker/runtimeHost.ts`), of
- * which the host reads those its executions declare (`HostCredentials`).
+ * providers' keys, each `Redacted`, once Runtime's Run controller read them
+ * (`worker/runtimeHost.ts`), of which the host reads those its executions declare
+ * (`HostCredentials`).
  */
 export type HostEnvironment = ApplicationBinding &
   ProviderKeys &
