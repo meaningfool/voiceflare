@@ -714,6 +714,16 @@ function realtimeWorld<State, Input, Timer>(
     speaks: asksForReply,
     stops: stopsTheAgent,
     providerCuts: () => cuts,
+    // A clear names no reply: it cuts whatever plays when it reaches OpenAI.
+    commandedCuts: () => {
+      const sent = sentBy(sim);
+
+      return openai
+        .answered()
+        .flatMap(({ command, cleared }) =>
+          cleared === null ? [] : [{ replyId: cleared, sentInPass: sent[command] ?? -1 }],
+        );
+    },
     debts,
     playback,
     fed: () => [...fed],

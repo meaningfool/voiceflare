@@ -105,8 +105,10 @@ when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
   has (audio ready, Stop, presence, a clock advance, a restart, a delivery outcome), runs a
   history in an execution's world, keeps its trace and falsifies an invariant over it. Besides
   the commands that ask for speech or cut the agent and what the provider cut on its own, each
-  world reports two witnesses of its fake provider: what it still owed the Run, from when to when
-  (`debts`), and when each output's audio ended on the page's playhead (`playback`);
+  world reports three witnesses of its fake provider: what it cut on a command the Runtime sent,
+  and from which pass (`commandedCuts`), since a Realtime clear cuts whatever plays when it
+  arrives; what it still owed the Run, from when to when (`debts`); and when each output's audio
+  ended on the page's playhead (`playback`);
 - `coreInvariants.testing.ts`, the invariants every execution keeps, which import nothing of
   any execution. Among them, from those witnesses: an Ending that runs to its 10 s cutoff waited
   only for work its provider still owed (`ending_waits_only_for_provider`), and the final output
