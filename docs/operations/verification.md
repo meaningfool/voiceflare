@@ -89,8 +89,9 @@ stops at the first failure:
    have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
    selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
    Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
-   which only the local entry serves, and that a jurisdiction restricts every lookup of a Run's
-   controller, its methods' and its media upgrade's alike.
+   which only the local entry serves, whatever run id they name, a blank or undecodable one
+   included, and that a jurisdiction restricts every lookup of a Run's controller, its methods' and
+   its media upgrade's alike.
 
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's

@@ -103,6 +103,41 @@ it("answers a deployed Runtime's HTTP only for a Run's media upgrade, which it f
   expect(forwarded).toEqual(["run_a"]);
 });
 
+it("answers a deployed Runtime's HTTP 404 for a Run's state and diagnostics whose run id is blank or does not decode, and refuses only such an upgrade", async () => {
+  const http = runtimeMediaHttp(() => Effect.die(new Error("no Run controller is reached")));
+
+  const answers = [];
+
+  for (const path of [
+    "/_runtime/controllers/%20",
+    "/_runtime/controllers/%20/diagnostics",
+    "/_runtime/controllers/%E0%A4%A",
+    "/_runtime/controllers/%E0%A4%A/diagnostics",
+    "/_runtime/controllers/%E0%A4%A/attachment",
+  ]) {
+    // `runSync` throws for an Effect that awaits anything: the route answers with no I/O.
+    const response = Effect.runSync(http(new Request(`https://runtime.test${path}`)));
+
+    answers.push({ path, status: response.status, body: await response.json() });
+  }
+
+  expect(answers).toEqual([
+    { path: "/_runtime/controllers/%20", status: 404, body: { error: "not_found" } },
+    { path: "/_runtime/controllers/%20/diagnostics", status: 404, body: { error: "not_found" } },
+    { path: "/_runtime/controllers/%E0%A4%A", status: 404, body: { error: "not_found" } },
+    {
+      path: "/_runtime/controllers/%E0%A4%A/diagnostics",
+      status: 404,
+      body: { error: "not_found" },
+    },
+    {
+      path: "/_runtime/controllers/%E0%A4%A/attachment",
+      status: 400,
+      body: { error: "invalid_runtime_controller_request" },
+    },
+  ]);
+});
+
 it("returns 404 on unknown local Runtime routes at once, with no I/O and no Run controller reached", async () => {
   const localReads = localRuntimeHttp(
     () => {
