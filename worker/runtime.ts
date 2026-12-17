@@ -4,7 +4,8 @@
  * its providers, and binds each provider key the deploy's environment sets. It answers over HTTP
  * only a Run's media upgrade (`runtimeMediaHttp`, worker/runtimeWorker.ts), never a Run's state or
  * diagnostics; the Run accepts the upgrade only with its attachment token, and, with no
- * application to name its pages' origins, this Runtime refuses every upgrade that carries one. Its Run controllers are restricted to the jurisdiction the deploy's environment
+ * application to name its pages' origins, this Runtime refuses every upgrade that carries an
+ * `Origin`. Its Run controllers are restricted to the jurisdiction the deploy's environment
  * names in `VOICEFLARE_RUNTIME_JURISDICTION`, such as `eu`, and unrestricted without it. VoiceFlare
  * has no application of its own to deploy, so this Runtime binds none, and its host refuses every
  * Start (`runtime_delivery_unconfigured`): an application deploys its Runtime from its own stack,

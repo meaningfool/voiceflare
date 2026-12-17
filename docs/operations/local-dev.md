@@ -52,10 +52,10 @@ Ctrl-C stops both Workers. `pnpm dev --port <port>` gives the Lab another port.
 
 The Lab answers only its own page, on this machine (`worker/lab/labAccess.ts`):
 
-- It refuses with 403 a request whose `Host` is not loopback (`localhost`, `127.0.0.1` or
-  `[::1]`) on the Lab's port, and one whose `Origin` is present and is not the Lab's own, the
-  origin its `Host` names. Open the Lab at the address `pnpm dev` prints: its page calls that
-  origin.
+- It refuses with 403 a request, for its page's built files as for its API, whose `Host` is not
+  loopback (`localhost`, `127.0.0.1` or `[::1]`) on the Lab's port, and one whose `Origin` is
+  present and is not the Lab's own, the origin its `Host` names. Open the Lab at the address
+  `pnpm dev` prints: its page calls that origin.
 - `pnpm dev --allow-origin <origin>` allows one more local origin, such as another local server's
   page at `http://localhost:5173`; it takes a loopback origin only. Its answers to that origin
   carry `Access-Control-Allow-Origin` for it; no answer ever carries `*`, and without that option

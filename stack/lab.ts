@@ -42,11 +42,15 @@ const observability = {
 const checkoutPath = (path: string): string | undefined =>
   inPlan ? fileURLToPath(new URL(`../${path}`, import.meta.url).href) : undefined;
 
-/** The page's built files (`pnpm build`), which Lab serves at `/` and under `/assets/`. */
+/**
+ * The page's built files (`pnpm build`), which Lab serves at `/` and under `/assets/`. Every
+ * request reaches Lab's Worker first, so that its check of who it answers covers the page's files
+ * too (worker/lab/labAccess.ts).
+ */
 const pageAssets = {
   directory: checkoutPath("dist/lab/client") ?? "dist/lab/client",
   notFoundHandling: "single-page-application" as const,
-  runWorkerFirst: ["/*", "!/assets/*"],
+  runWorkerFirst: true,
 };
 
 /** Lab's props on the stage, from its entry module `main`. */
