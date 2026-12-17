@@ -25,7 +25,7 @@
 import { Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
-import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
+import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { RunAlarm } from "./alarm.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
 import { RequestConflict, RunNotStarted, type RequestFailure } from "./errors.ts";
@@ -49,7 +49,7 @@ export type HostRunService = Readonly<{
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(
     runId: string,
-    endReason: RuntimeEndReason,
+    endReason: RuntimeStopEndReason,
     source: string | null,
   ): Effect.Effect<StopAnswer, RequestFailure>;
   presence(

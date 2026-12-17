@@ -70,7 +70,7 @@ test("each event visits the stages its route table row names", () => {
   sim.raw({ type: "turn_ended" });
   expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S2", "S3", "S4", "S5"]);
   sim.raw({ type: "speech_started" });
-  expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S4", "S5"]);
+  expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S3", "S4", "S5"]);
   sim.raw({ type: "ack", procedureId: "procedure-1" });
   expect(lastPass(sim).report.stages).toStrictEqual(["S1", "S4", "S5"]);
   sim.send({

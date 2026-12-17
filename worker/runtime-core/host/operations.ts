@@ -13,7 +13,7 @@
  * I/O: the Durable Object's RPC methods and its media upgrade.
  */
 import { Cause, Effect, Option, Schema } from "effect";
-import { runtimeEndReasons } from "../../shared/runtimeControllerCallback.ts";
+import { runtimeStopEndReasons } from "../../shared/runtimeControllerCallback.ts";
 import {
   RuntimeRefused,
   type RequiredStopAcknowledgement,
@@ -68,13 +68,14 @@ export type RunControllerMethods = {
 };
 
 /**
- * A Stop as `/complete` reads it: its end reason, and its source when it names one
+ * A Stop as `/complete` reads it: its end reason, one a Stop may name (never `participant_silent`,
+ * which only the silence limit ends a Run with), and its source when it names one
  * (`browser_request` unless it does); the host maps the reason to the Stop's cause and reports the
  * source in `runtime.ending` (`hostRun.ts`).
  */
 const decodeStop = Schema.decodeUnknownEffect(
   Schema.Struct({
-    endReason: Schema.Literals(runtimeEndReasons),
+    endReason: Schema.Literals(runtimeStopEndReasons),
     // A source counts only when it is nonempty text; any other value is ignored.
     source: Schema.optionalKey(
       Schema.NonEmptyString.pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),

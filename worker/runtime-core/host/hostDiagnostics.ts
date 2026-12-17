@@ -105,6 +105,8 @@ export const hostDiagnostics = {
     limits: Schema.Struct({
       timeLimitMs: count,
       closingAllowanceMs: count,
+      /** The silence limit the Start set, or null when it set none. */
+      silenceLimitMs: Schema.NullOr(count),
       startupExpiresAt: time,
     }),
     /** The Worker's version, from Cloudflare's version metadata; null where none is bound. */

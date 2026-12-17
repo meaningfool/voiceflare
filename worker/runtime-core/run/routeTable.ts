@@ -107,7 +107,7 @@ const routeTable = [
     keys: ["participant_started_speaking"],
     translate: "yes",
     design: "–",
-    lifecycle: "–",
+    lifecycle: "yes",
     carryOut: "cuts the output if interruption is allowed",
     record: "yes",
   },
@@ -221,10 +221,11 @@ const routeTable = [
   },
   {
     event:
-      "Timer fired, the Lifecycle's `Starting`, `PresenceGrace`, `ClosingCutoff`, `MarginEnd`, `EndingCutoff` (clock)",
+      "Timer fired, the Lifecycle's `Starting`, `PresenceGrace`, `SilenceLimit`, `ClosingCutoff`, `MarginEnd`, `EndingCutoff` (clock)",
     keys: [
       "timer_fired:lifecycle:Starting",
       "timer_fired:lifecycle:PresenceGrace",
+      "timer_fired:lifecycle:SilenceLimit",
       "timer_fired:lifecycle:ClosingCutoff",
       "timer_fired:lifecycle:MarginEnd",
       "timer_fired:lifecycle:EndingCutoff",

@@ -132,7 +132,7 @@ export function failedEndingPayload(now: number): EndingPayload {
  * request's, `/complete`'s `browser_request` unless it names another; the time limit's is the
  * timebox alarm; the agent's finish is its completion; a failure is the session's, lost or
  * failed; a design's fault is the conversation's; a restart loses the session; browser audio
- * that never came and a presence deadline are their timeouts.
+ * that never came, a presence deadline and a silence limit are their timeouts.
  */
 const sources = {
   stop: "browser_request",
@@ -143,6 +143,7 @@ const sources = {
   restart: "session_disconnected",
   starting_deadline: "browser_media_ready_timeout",
   presence_grace: "presence_timeout",
+  silence_limit: "silence_timeout",
 } as const satisfies Readonly<Record<EndCause["kind"], string>>;
 
 function sourceOf(cause: string, stopSource: string | null): string {

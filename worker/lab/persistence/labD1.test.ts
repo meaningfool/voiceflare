@@ -346,11 +346,13 @@ describe("Lab D1 persistence", () => {
     });
   });
 
-  // A participant who left ends the Run as a disconnect. A failure fails it, and so does a
-  // provider failure that ended a closing, which keeps its reason; a result from a Runtime that
-  // names no reason reads as a failure.
+  // A participant who left ends the Run as a disconnect, and one who never spoke within the
+  // Start's silence limit as silent. A failure fails it, and so does a provider failure that ended
+  // a closing, which keeps its reason; a result from a Runtime that names no reason reads as a
+  // failure.
   it.each([
     { reason: "participant_disconnected", outcome: "ended", endReason: "participant_disconnected" },
+    { reason: "participant_silent", outcome: "ended", endReason: "participant_silent" },
     { reason: "runtime_failed", outcome: "failed", endReason: "runtime_failed" },
     { reason: "agent_requested_end", outcome: "failed", endReason: "agent_requested_end" },
     { reason: undefined, outcome: "failed", endReason: "runtime_failed" },

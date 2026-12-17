@@ -20,8 +20,9 @@
  *
  * Every kind starts at version 2: the log of #1271 wrote each record at version 1, whatever its
  * kind, so a reader tells the two apart while both are kept. A kind whose payload changes takes
- * the next version: `run.started` is at version 3 since its Start's reasoning effort moved into
- * the execution's settings and its language and settings became required (#108).
+ * the next version: `run.started` was at version 3 once its Start's reasoning effort moved into
+ * the execution's settings and its language and settings became required (#108), and is at
+ * version 4 since its limits name the silence limit the Start set (#174).
  *
  * Piece: host
  * Implements: none
@@ -49,8 +50,8 @@ type DiagnosticSchemas = typeof hostDiagnostics & typeof gateTestOptionsDiagnost
 /** Every kind a Run's diagnostic log holds. */
 const diagnosticCatalog = {
   "run.started": declared(
-    "The Run was created: what it runs, the interruption, language and execution settings its Start asked for, its time limits, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
-    3,
+    "The Run was created: what it runs, the interruption, language and execution settings its Start asked for, its time limits, the silence limit its Start set, the Runtime's version and a fingerprint of the opening instructions. It opens the Run's log.",
+    4,
   ),
   "run.restarted": declared(
     "The Durable Object woke with the Run in storage and its memory gone: the phase it found, and the Runtime's version now.",

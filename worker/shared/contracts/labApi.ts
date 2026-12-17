@@ -39,6 +39,7 @@ export const LabRunEndReason = Schema.Literals([
   "agent_requested_end",
   "participant_disconnected",
   "runtime_failed",
+  "participant_silent",
 ]);
 
 const labRunListItemFields = {

@@ -32,7 +32,7 @@ import {
 import { readDiagnosticsEnvironment } from "../../shared/persistence/runDiagnosticsD1.ts";
 import {
   isRuntimeEndReason,
-  type RuntimeEndReason,
+  type RuntimeStopEndReason,
 } from "../../shared/runtimeControllerCallback.ts";
 import {
   parseRuntimeStartRequest,
@@ -697,10 +697,11 @@ function isRecord<Value>(value: Value): value is Value & JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function readCompletionEndReason<Value>(value: Value): RuntimeEndReason | null {
+function readCompletionEndReason<Value>(value: Value): RuntimeStopEndReason | null {
   if (value === undefined) return "participant_stopped";
 
-  return isRuntimeEndReason(value) ? value : null;
+  // Only a silence limit ends a Run as silent: no Stop names it.
+  return isRuntimeEndReason(value) && value !== "participant_silent" ? value : null;
 }
 
 /** A Start Lab could not build for Runtime, named by the reason it failed. */

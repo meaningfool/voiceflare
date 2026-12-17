@@ -34,6 +34,19 @@ const runtimeDiagnosticsContextSchema = Schema.Struct({
 
 const interruptionSchema = Schema.Literals(runtimeInterruptionValues);
 
+/** The longest silence limit a Start may set: one day, in milliseconds. */
+const maxSilenceLimitMs = 86_400_000;
+
+/**
+ * The silence limit, in whole milliseconds from 1 to one day: how long a live Run waits for the
+ * participant's first speech before it ends with `participant_silent`. It stops applying once the
+ * participant first speaks, and the time limit still applies.
+ */
+const silenceLimitSchema = safeIntegerSchema.check(
+  Schema.isGreaterThanOrEqualTo(1),
+  Schema.isLessThanOrEqualTo(maxSilenceLimitMs),
+);
+
 /**
  * The selected execution's settings, carried as opaque JSON: only that execution interprets
  * them, and it refuses settings it cannot prepare before any provider work. Every Start names
@@ -52,6 +65,12 @@ const runtimeStartRequestSchema = Schema.Struct({
   startupExpiresAt: safeIntegerSchema.check(Schema.isGreaterThanOrEqualTo(0)),
   executionSettings: executionSettingsSchema,
   interruption: Schema.optional(interruptionSchema),
+  /**
+   * Optional: when set, a live Run in which the participant has not started speaking within this
+   * many milliseconds ends with `participant_silent`. A Start without it behaves as before, and
+   * never receives that end reason.
+   */
+  silenceLimitMs: Schema.optional(silenceLimitSchema),
   /**
    * The participant's language for the whole Run, as a language tag: Runtime checks its syntax,
    * and the selected execution whether its providers support it, before any provider work.
@@ -83,6 +102,7 @@ type RuntimeStartError =
   | "invalid_execution"
   | "invalid_execution_settings"
   | "invalid_interruption"
+  | "invalid_silence_limit"
   | typeof invalidLanguageRefusal
   | "invalid_runtime_timestamp"
   | "invalid_startup_expiry"
@@ -197,6 +217,8 @@ function mapRuntimeStartSchemaError(
   if (hasIssueAt(issues, "executionSettings")) return "invalid_execution_settings";
 
   if (hasIssueAt(issues, "interruption")) return "invalid_interruption";
+
+  if (hasIssueAt(issues, "silenceLimitMs")) return "invalid_silence_limit";
 
   // A missing language, or one that is no language tag, such as `english`.
   if (hasIssueAt(issues, "language")) return invalidLanguageRefusal;

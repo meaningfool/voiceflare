@@ -25,6 +25,7 @@ type CatalogEntry = Readonly<{
   start<Raw, Command>(
     execution: Execution<Raw, Command>,
     input: DesignInput,
+    silenceLimitMs: number | null,
     now: number,
   ): Started<Raw, Command>;
 }>;
@@ -36,7 +37,8 @@ function entry<State, Input, Timer>(
   return {
     contract: design.input.version,
     executions,
-    start: (execution, input, now) => startRun({ design, execution, input, now }),
+    start: (execution, input, silenceLimitMs, now) =>
+      startRun({ design, execution, input, silenceLimitMs, now }),
   };
 }
 
@@ -99,6 +101,7 @@ export function startFromCatalog<Raw, Command>(
   execution: Execution<Raw, Command>,
   contract: string,
   input: DesignInput,
+  silenceLimitMs: number | null,
   now: number,
 ): CatalogStart<Raw, Command> {
   const found = catalog.find(
@@ -109,5 +112,5 @@ export function startFromCatalog<Raw, Command>(
 
   return found === undefined
     ? { kind: "refused", cause: "catalog", contract }
-    : found.start(execution, input, now);
+    : found.start(execution, input, silenceLimitMs, now);
 }
