@@ -14,7 +14,7 @@
  * Implements: none
  * I/O: OpenAI's Responses API.
  */
-import { Effect, Predicate, Stream } from "effect";
+import { Effect, Predicate, Redacted, Stream } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -95,11 +95,15 @@ function responseEvents(
 /** Streams one reply from OpenAI with `client`: its text, tool calls and usage, in order. */
 export function openaiReply(
   client: HttpClient.HttpClient,
-  input: Readonly<{ apiKey: string; settings: OpenaiSettings; request: LanguageModelRequest }>,
+  input: Readonly<{
+    apiKey: Redacted.Redacted<string>;
+    settings: OpenaiSettings;
+    request: LanguageModelRequest;
+  }>,
 ): Stream.Stream<LanguageModelEvent, LanguageModelFailed> {
   const request = HttpClientRequest.post(openaiResponsesUrl).pipe(
     HttpClientRequest.setHeaders({
-      Authorization: `Bearer ${input.apiKey}`,
+      Authorization: `Bearer ${Redacted.value(input.apiKey)}`,
       Accept: "text/event-stream",
     }),
     HttpClientRequest.bodyText(

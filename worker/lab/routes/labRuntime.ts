@@ -20,7 +20,7 @@ import type {
   RuntimeConnectionExchange,
   RuntimeConnectionResult,
 } from "../../shared/contracts/runtimeConnection.ts";
-import { redactSecrets, safeString } from "../../shared/http.ts";
+import { safeString } from "../../shared/http.ts";
 import { consoleLog } from "../../shared/structuredLog.ts";
 import {
   createLabRun,
@@ -668,7 +668,7 @@ const logLabSetupFailure = (
       runId: failure.runId,
       failureKind: failure.failureKind,
       code: failure.code,
-      reason: redactSecrets(failure.errorText),
+      reason: failure.errorText,
       service: "voiceflare-lab",
     }),
   );

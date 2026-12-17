@@ -19,7 +19,7 @@
  * Implements: none
  * I/O: Soniox's text-to-speech WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { SonioxSpeechOutputSettings } from "./settings.ts";
 import {
   closeOf,
@@ -165,7 +165,7 @@ function synthesisOver(
 export function openSonioxSynthesis(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: SonioxSpeechOutputSettings;
     language: string;
     deadlineAt: number;

@@ -83,7 +83,7 @@ describe("Lab's answers of what a person wrote or said", () => {
     expect(await call("/prompts")).toEqual({ status: 200, body: [saved] });
   });
 
-  it("gives a Run's transcript back as it was said, and redacts a key from the rest of the same answer", async () => {
+  it("gives a Run's transcript back as it was said, and the rest of the Run's record as Lab stored it", async () => {
     const { runId, startedAt } = await runLab(database.d1, createLabRun());
 
     const transcript = {
@@ -102,7 +102,7 @@ describe("Lab's answers of what a person wrote or said", () => {
     );
     await runLab(
       database.d1,
-      recordLabRunSettings({ runId, settingsSummary: { model: `model ${fakeKey("sk-")}` } }),
+      recordLabRunSettings({ runId, settingsSummary: { model: "model-task-based week_1" } }),
     );
 
     expect(await call(`/runs/${runId}`)).toEqual({
@@ -112,12 +112,12 @@ describe("Lab's answers of what a person wrote or said", () => {
         startedAt,
         transcriptTurnCount: 2,
         transcript,
-        executionModel: "model sk-redacted",
+        executionModel: "model-task-based week_1",
       },
     });
   });
 
-  it("gives a saved Start back as it was sent, and redacts a key from the log of Runtime's refusal of it", async () => {
+  it("gives a saved Start back as it was sent, and logs Runtime's refusal of it as Runtime gave it", async () => {
     const attemptId = "5d0c9a52-6a0c-4a57-9f0e-2f6f7f1f3c11";
     const logged: Parameters<StructuredLogSink["error"]>[0][] = [];
 
@@ -145,7 +145,7 @@ describe("Lab's answers of what a person wrote or said", () => {
               new RuntimeRefused({
                 status: 502,
                 error: "provider_call_failed",
-                detail: `Incorrect API key: ${fakeKey("sk-")}, ${fakeKey("csk-")}`,
+                detail: "call_creation:provider_call_http_401 status=401",
               }),
             ),
         }).binding,
@@ -157,7 +157,7 @@ describe("Lab's answers of what a person wrote or said", () => {
     expect(logged).toEqual([
       expect.objectContaining({
         event: "lab_setup_failed",
-        reason: "provider_call_failed: Incorrect API key: sk-redacted, csk-redacted",
+        reason: "provider_call_failed: call_creation:provider_call_http_401 status=401",
       }),
     ]);
     expect(await call(`/runs/lab_${attemptId}/start-request`)).toEqual({

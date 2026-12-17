@@ -7,7 +7,7 @@
  * delivery.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import type { ProviderWebSocket } from "../../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
@@ -112,7 +112,7 @@ describe("Realtime's side connection, under the host's clock", () => {
 
         const layer = hostLayer(
           memoryHostState(),
-          { OPENAI_API_KEY: "test-key" },
+          { OPENAI_API_KEY: Redacted.make("test-key") },
           declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           { delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
@@ -184,7 +184,7 @@ describe("Realtime's Start, with an offer longer than Runtime reads", () => {
 
         const layer = hostLayer(
           memoryHostState(),
-          { OPENAI_API_KEY: "test-key" },
+          { OPENAI_API_KEY: Redacted.make("test-key") },
           declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           {
             delivery: Layer.succeed(HostDelivery, storingDelivery()),

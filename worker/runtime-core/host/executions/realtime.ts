@@ -31,7 +31,7 @@
  * Implements: none
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
-import { Context, Effect, Fiber, Layer, Result, Schema } from "effect";
+import { Context, Effect, Fiber, Layer, Redacted, Result, Schema } from "effect";
 import {
   decodeConversationOffer,
   realtimeConnectionSetup,
@@ -363,27 +363,22 @@ function realtimeHost(
                   responseId: call.responseId,
                   bytes: call.argumentsBytes,
                 });
-            // An OpenAI error is recorded as the Run's degradation, with OpenAI's message and
-            // code, before the event's own record (#1156).
+            // An OpenAI error is recorded as the Run's degradation, named by OpenAI's code, or its
+            // type without one, before the event's own record (#1156). Its message is free text,
+            // which Runtime does not carry.
             const error = observation.error;
 
             if (error?.degradation === true) {
               const named: Degradation = {
                 kind: "provider_error",
                 source: "provider",
-                errorText: error.message,
+                errorText: error.code ?? error.type ?? "openai_error",
               };
 
               context.degrade(error.code === null ? named : { ...named, code: error.code }, at);
             }
 
-            const { transcript } = observation.summary;
-            context.publish(
-              "session.provider_event",
-              at,
-              observation.summary,
-              transcript === undefined ? {} : { transcript },
-            );
+            context.publish("session.provider_event", at, observation.summary);
             const event = { ...observation.payload, providerEventType: observation.type };
             const closed = fragments(event, at);
 
@@ -450,7 +445,12 @@ function realtimeHost(
         );
 
         const answer = yield* withDriver(
-          hangUpCall({ apiKey: openAiKey() ?? "", callId: target, runId: of, timeoutMs }),
+          hangUpCall({
+            apiKey: openAiKey() ?? Redacted.make(""),
+            callId: target,
+            runId: of,
+            timeoutMs,
+          }),
         );
 
         if (answer.type === "call.hung_up")
@@ -522,7 +522,7 @@ function realtimeHost(
               acceptance: "accepted",
             });
           const settings = decodeRealtimeSessionSettings(kept.settings);
-          const apiKey = openAiKey() ?? "";
+          const apiKey = openAiKey() ?? Redacted.make("");
           const gated = services.gate();
 
           if (gated !== null) {

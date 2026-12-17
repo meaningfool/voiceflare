@@ -1,6 +1,7 @@
+import { inspect } from "node:util";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "@effect/vitest";
-import { Cause, Clock, Effect, Exit, Fiber } from "effect";
+import { Cause, Clock, Effect, Exit, Fiber, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 
 import {
@@ -265,7 +266,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       expect(
         yield* createCall({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           sdp: "v=0",
           session,
           fetchImpl,
@@ -282,6 +283,45 @@ describe("OpenAI Realtime provider driver", () => {
         },
       });
     }),
+  );
+
+  it.effect(
+    "a call's key prints, logs and serializes as <redacted>, and its request carries the key",
+    () =>
+      Effect.gen(function* () {
+        const key = "sk-test-printed";
+        const authorizations: (string | null)[] = [];
+
+        const { fetchImpl } = openAiEdge(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          authorizations.push(new Headers(init?.headers).get("authorization"));
+
+          return new Response("answer-sdp", {
+            status: 201,
+            headers: { Location: "https://api.openai.com/v1/realtime/calls/rtc_printed" },
+          });
+        });
+
+        const input = {
+          apiKey: Redacted.make(key),
+          sdp: "v=0",
+          session: preparedSession({ runId: "run_printed", instructions: "Printed instructions" }),
+          fetchImpl,
+        };
+
+        // What a log line, a printed value or a serialized payload would show of it.
+        for (const shown of [
+          inspect(input, { depth: 4 }),
+          JSON.stringify({ apiKey: input.apiKey }),
+          String(input.apiKey),
+          `${input.apiKey}`,
+        ]) {
+          expect(shown).toContain("<redacted>");
+          expect(shown).not.toContain(key);
+        }
+
+        expect((yield* createCall(input)).ok).toBe(true);
+        expect(authorizations).toEqual([`Bearer ${key}`]);
+      }),
   );
 
   it.effect("reports a valid provider call identity before the answer body settles", () =>
@@ -302,7 +342,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const result = yield* begin(
         createCall({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           sdp: "v=0",
           session: preparedSession({
             runId: "run_123",
@@ -350,7 +390,7 @@ describe("OpenAI Realtime provider driver", () => {
 
         const result = yield* begin(
           createCall({
-            apiKey: "sk-test-secret",
+            apiKey: Redacted.make("sk-test-secret"),
             sdp: "v=0",
             session: preparedSession({
               runId: "run_123",
@@ -391,7 +431,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       expect(
         yield* createCall({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           sdp: "v=0",
           session: preparedSession({
             runId: "run_123",
@@ -418,7 +458,7 @@ describe("OpenAI Realtime provider driver", () => {
       });
 
       const result = yield* createCall({
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         sdp: "v=0",
         session: preparedSession({
           runId: "run_123",
@@ -451,7 +491,7 @@ describe("OpenAI Realtime provider driver", () => {
       const distinctivePrompt = "Ask the participant about confidential launch plans";
 
       const result = yield* createCall({
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         sdp: "v=0",
         session: preparedSession({
           runId: "run_123",
@@ -504,7 +544,7 @@ describe("OpenAI Realtime provider driver", () => {
       const pending = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: (event, data) => events.push({ event, data }),
           fetchImpl,
         }),
@@ -569,7 +609,7 @@ describe("OpenAI Realtime provider driver", () => {
       const pending = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: () => undefined,
           observeAttempt: ({ kind }) => observed.push(kind),
           retryDeadlineAt: 1_000_000,
@@ -614,7 +654,7 @@ describe("OpenAI Realtime provider driver", () => {
       const pending = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: () => undefined,
           observeAttempt: ({ kind }) => observed.push(kind),
           retryDeadlineAt: 30_000,
@@ -667,7 +707,7 @@ describe("OpenAI Realtime provider driver", () => {
       const pending = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: () => undefined,
           retryDeadlineAt: 30_000,
           fetchImpl,
@@ -723,7 +763,7 @@ describe("OpenAI Realtime provider driver", () => {
         const pending = yield* begin(
           connectSideband({
             callId: "rtc_provider_call",
-            apiKey: "sk-test-secret",
+            apiKey: Redacted.make("sk-test-secret"),
             emit: () => undefined,
             retryDeadlineAt: 30_000,
             fetchImpl,
@@ -754,7 +794,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const result = yield* connectSideband({
         callId: "rtc_provider_call",
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         emit: () => undefined,
         retryDeadlineAt: 10_000,
         fetchImpl,
@@ -785,7 +825,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: () => undefined,
           fetchImpl,
           retryDeadlineAt: 5_000,
@@ -821,7 +861,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* begin(
         connectSideband({
           callId: "rtc_provider_call",
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           emit: () => undefined,
           fetchImpl,
           retryDeadlineAt: 1_500,
@@ -860,7 +900,7 @@ describe("OpenAI Realtime provider driver", () => {
         const operation = yield* begin(
           connectSideband({
             callId: "rtc_cancelled",
-            apiKey: "test-key",
+            apiKey: Redacted.make("test-key"),
             emit: () => {},
             fetchImpl: async (_url, init) => {
               requestSignal = init?.signal;
@@ -893,7 +933,7 @@ describe("OpenAI Realtime provider driver", () => {
       const operation = yield* begin(
         connectSideband({
           callId: "rtc_retry_cancelled",
-          apiKey: "test-key",
+          apiKey: Redacted.make("test-key"),
           emit: () => {},
           fetchImpl,
         }),
@@ -921,7 +961,7 @@ describe("OpenAI Realtime provider driver", () => {
           clock.provide(
             connectSideband({
               callId: "rtc_upgrade_at_deadline",
-              apiKey: "test-key",
+              apiKey: Redacted.make("test-key"),
               emit: () => {},
               fetchImpl,
               retryDeadlineAt: 1_500,
@@ -967,7 +1007,7 @@ describe("OpenAI Realtime provider driver", () => {
         expect(
           yield* connectSideband({
             callId: "rtc_invalid_socket",
-            apiKey: "test-key",
+            apiKey: Redacted.make("test-key"),
             emit: () => {},
             fetchImpl: async () => response,
           }),
@@ -995,7 +1035,7 @@ describe("OpenAI Realtime provider driver", () => {
       const exit = yield* Effect.exit(
         connectSideband({
           callId: "rtc_admission_failed",
-          apiKey: "test-key",
+          apiKey: Redacted.make("test-key"),
           emit: (event) => {
             if (event === "sideband.connect_attempt_accepted")
               throw new Error("admission_diagnostic_failed");
@@ -1026,7 +1066,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const result = yield* connectSideband({
         callId: "rtc_provider_call",
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         emit: (event, data) => events.push({ event, data }),
         fetchImpl: openAiEdge(async () => response).fetchImpl,
       });
@@ -1065,7 +1105,7 @@ describe("OpenAI Realtime provider driver", () => {
 
         const result = yield* begin(
           createCall({
-            apiKey: "test",
+            apiKey: Redacted.make("test"),
             sdp: "offer",
             session: preparedSession({
               runId: "late",
@@ -1110,7 +1150,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const result = yield* begin(
         createCall({
-          apiKey: "test",
+          apiKey: Redacted.make("test"),
           sdp: "offer",
           session: preparedSession({
             runId: "pending",
@@ -1146,7 +1186,7 @@ describe("OpenAI Realtime provider driver", () => {
 
         expect(
           yield* createCall({
-            apiKey: "test",
+            apiKey: Redacted.make("test"),
             sdp: "offer",
             session: preparedSession({
               runId: "expired",
@@ -1159,7 +1199,12 @@ describe("OpenAI Realtime provider driver", () => {
         ).toMatchObject({ ok: false, failure: { code: "provider_call_request_failed" } });
         expect(requests).toHaveLength(0);
         expect(
-          yield* hangUp({ apiKey: "test", callId: "rtc_once", runId: "run_hangup", fetchImpl }),
+          yield* hangUp({
+            apiKey: Redacted.make("test"),
+            callId: "rtc_once",
+            runId: "run_hangup",
+            fetchImpl,
+          }),
         ).toMatchObject({
           ok: false,
           failure: { code: "session_release_uncertain" },
@@ -1181,14 +1226,14 @@ describe("OpenAI Realtime provider driver", () => {
 
       const call = (runId: string) =>
         createCall({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           sdp: "v=0",
           session: preparedSession({ runId, instructions: "Prepared instructions" }),
           fetchImpl,
         });
 
       const hangUpOf = (runId: string | null) =>
-        hangUp({ apiKey: "sk-test-secret", callId: "rtc_safety", runId, fetchImpl });
+        hangUp({ apiKey: Redacted.make("sk-test-secret"), callId: "rtc_safety", runId, fetchImpl });
 
       expect(yield* call("participant@example.com")).toMatchObject({ ok: true });
       expect(yield* hangUpOf("participant@example.com")).toMatchObject({ ok: true });
@@ -1222,7 +1267,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       expect(
         yield* hangUp({
-          apiKey: "test",
+          apiKey: Redacted.make("test"),
           callId: "rtc_headers",
           runId: "run_hangup",
           fetchImpl: openAiEdge(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1265,7 +1310,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const pending = yield* begin(
         hangUp({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           callId: "rtc_provider_call",
           runId: "run_hangup",
           fetchImpl,
@@ -1297,7 +1342,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const result = yield* begin(
         hangUp({
-          apiKey: "test",
+          apiKey: Redacted.make("test"),
           callId: "rtc_late_hangup",
           runId: "run_hangup",
           timeoutMs: 10,
@@ -1325,7 +1370,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* begin(
         clock.provide(
           hangUp({
-            apiKey: "test",
+            apiKey: Redacted.make("test"),
             callId: "rtc_original_cutoff",
             runId: "run_hangup",
             timeoutMs: 10,
@@ -1355,7 +1400,7 @@ describe("OpenAI Realtime provider driver", () => {
 
       const resultPromise = yield* begin(
         hangUp({
-          apiKey: "sk-test-secret",
+          apiKey: Redacted.make("sk-test-secret"),
           callId: "rtc_provider_call",
           runId: "run_hangup",
           timeoutMs: 5,
@@ -1389,7 +1434,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("classifies a hangup request without a response as uncertain", () =>
     Effect.gen(function* () {
       const result = yield* hangUp({
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         callId: "rtc_provider_call",
         runId: "run_hangup",
         fetchImpl: openAiEdge(async () => {
@@ -1412,7 +1457,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("does not carry provider-controlled hangup bodies into typed outcomes", () =>
     Effect.gen(function* () {
       const result = yield* hangUp({
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         callId: "rtc_provider_call",
         runId: "run_hangup",
         fetchImpl: openAiEdge(
@@ -1450,7 +1495,7 @@ describe("OpenAI Realtime provider driver", () => {
   it.effect("keeps a generic hangup 404 as an unconfirmed provider failure", () =>
     Effect.gen(function* () {
       const result = yield* hangUp({
-        apiKey: "sk-test-secret",
+        apiKey: Redacted.make("sk-test-secret"),
         callId: "rtc_provider_call",
         runId: "run_hangup",
         fetchImpl: openAiEdge(

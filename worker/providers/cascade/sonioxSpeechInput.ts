@@ -18,7 +18,7 @@
  * Implements: none
  * I/O: Soniox's speech-to-text WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { SonioxSpeechInputSettings } from "./settings.ts";
 import {
   closeOf,
@@ -81,7 +81,7 @@ function recognitionOver(socket: ProviderSocket, listener: RecognitionListener):
 export function openSonioxRecognition(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: SonioxSpeechInputSettings;
     language: string;
     deadlineAt: number;

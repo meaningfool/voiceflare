@@ -26,6 +26,7 @@ import { ApplicationRefused } from "../../shared/contracts/application.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
+  heldKeys,
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
 } from "../../runtime/testing/runtimeEntrypoint.ts";
@@ -393,7 +394,9 @@ const observedLog = (runEvidence: Evidence) =>
   );
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  protected layer(ctx: DurableObjectState, env: HostTestEnvironment) {
+  protected layer(ctx: DurableObjectState, bound: HostTestEnvironment) {
+    // The keys held as Runtime's Worker holds them, `Redacted`.
+    const env = { ...bound, ...heldKeys(bound) };
     const name = ctx.id.name ?? "";
     const runEvidence = evidenceOf(name);
     const driver = driverFor(name, runEvidence);

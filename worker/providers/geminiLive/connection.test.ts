@@ -4,7 +4,7 @@
  * that an interruption can fall at each step of the arrival, which workerd's own timing hides; the
  * same connection runs on workerd in `connection.platform.test.ts`.
  */
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Exit, Fiber, Redacted } from "effect";
 import { describe, expect, it } from "vitest";
 import { geminiLiveConnector, GeminiLiveConnector } from "./connection.ts";
 
@@ -38,7 +38,7 @@ const open = (transport: typeof fetch) =>
   Effect.runFork(
     Effect.flatMap(Effect.service(GeminiLiveConnector), (gemini) =>
       gemini.open({
-        apiKey: "test-key",
+        apiKey: Redacted.make("test-key"),
         deadlineAt: Date.now() + 5_000,
         listener: { frame: () => undefined, lost: () => undefined },
       }),

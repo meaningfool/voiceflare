@@ -30,7 +30,7 @@
  * I/O: the providers' streams, Soniox's or Gradium's speech and Cerebras's or OpenAI's model, and
  * the page's media attachment through the media session.
  */
-import { Effect, Stream } from "effect";
+import { Effect, Redacted, Stream } from "effect";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
 import type { CascadeExecutionSettings } from "../../../providers/cascade/settings.ts";
@@ -84,7 +84,11 @@ export type DriverPort = Readonly<{
  * which name each part's provider, and its language.
  */
 type CascadeSession = Readonly<{
-  keys: Readonly<{ speechInput: string; languageModel: string; speechOutput: string }>;
+  keys: Readonly<{
+    speechInput: Redacted.Redacted<string>;
+    languageModel: Redacted.Redacted<string>;
+    speechOutput: Redacted.Redacted<string>;
+  }>;
   settings: CascadeExecutionSettings;
   language: string;
 }>;

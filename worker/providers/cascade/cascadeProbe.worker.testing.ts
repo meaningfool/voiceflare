@@ -13,7 +13,7 @@
 //
 // Each runs on the part's first provider, Soniox's or Cerebras's, or on the one `provider`
 // names, at the settings it recommends, by a deadline 5 s away unless `deadlineMs` says otherwise.
-import { Effect, Stream } from "effect";
+import { Effect, Redacted, Stream } from "effect";
 import { cascadeConnector, CascadeConnector } from "./connection.ts";
 import {
   cerebrasRecommended,
@@ -28,7 +28,7 @@ import {
 import type { RecognitionPiece } from "./speech.ts";
 
 /** The key a scenario's requests carry, which names the scenario to the fake providers. */
-const keyOf = (scenario: string) => `probe-key-${scenario}`;
+const keyOf = (scenario: string) => Redacted.make(`probe-key-${scenario}`);
 
 const connection = () =>
   Effect.runPromise(Effect.provide(Effect.service(CascadeConnector), cascadeConnector()));

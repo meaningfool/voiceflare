@@ -97,9 +97,45 @@ describe("provider event ingress", () => {
 
   it("omits absent optional provider error fields", () => {
     expect(observed(JSON.stringify({ type: "error" })).error).toEqual({
-      message: "OpenAI sideband provider error observed.",
       reportAsDegradation: true,
     });
+  });
+
+  it("keeps an error's codes and never its message, whatever the message holds", () => {
+    const secret = `sk-${"fake-Key_0".repeat(4)}`;
+
+    const data = JSON.stringify({
+      type: "error",
+      event_id: "envelope",
+      error: {
+        type: "invalid_request_error",
+        code: "invalid_api_key",
+        message: `Incorrect API key provided: ${secret}.`,
+        param: "session.model",
+        event_id: "command",
+      },
+    });
+
+    const normalized = observed(data);
+
+    expect(normalized.error).toEqual({
+      type: "invalid_request_error",
+      code: "invalid_api_key",
+      reportAsDegradation: true,
+    });
+    expect(normalized.diagnosticSummary.error).toEqual({
+      type: "invalid_request_error",
+      code: "invalid_api_key",
+      param: "session.model",
+      event_id: "command",
+    });
+    expect(normalized.runtimeEventPayload.error).toEqual({
+      type: "invalid_request_error",
+      code: "invalid_api_key",
+      param: "session.model",
+      eventId: "command",
+    });
+    expect(JSON.stringify(normalized)).not.toContain("Incorrect API key");
   });
 
   it("preserves serialized provider event field order", () => {
@@ -149,16 +185,8 @@ describe("provider tool calls and errors", () => {
         error: { code, event_id: "command", message: "Nothing to do", unrelated: "private" },
       });
 
-      expect(observed(data).error).toEqual({
-        code,
-        message: "Nothing to do",
-        reportAsDegradation: false,
-      });
-      expect(observed(data).diagnosticSummary.error).toEqual({
-        code,
-        message: "Nothing to do",
-        event_id: "command",
-      });
+      expect(observed(data).error).toEqual({ code, reportAsDegradation: false });
+      expect(observed(data).diagnosticSummary.error).toEqual({ code, event_id: "command" });
     },
   );
 

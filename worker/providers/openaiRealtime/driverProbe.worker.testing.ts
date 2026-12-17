@@ -8,7 +8,7 @@
 // - otherwise, a call created, or hung up when `hangup` is `yes`, at `target` within `budget`
 //   milliseconds, through a transport that counts its dispatches and keeps the signal it was
 //   given.
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { prepareRealtimeSettings } from "./preparedModelSession.ts";
 import { realtimeRecommendedSettings } from "./settings.ts";
 import type { RealtimeProviderDriver } from "./openaiRealtimeDriver.ts";
@@ -32,7 +32,7 @@ const createCall = (
   ctx: ExecutionContext,
 ) =>
   driver.createCall({
-    apiKey: "probe",
+    apiKey: Redacted.make("probe"),
     sdp: "offer",
     session,
     deadlineAt: Date.now() + budget,
@@ -59,7 +59,7 @@ async function upgrade(url: string): Promise<Response> {
 
       return fetch(url, init);
     }).connectSideband({
-      apiKey: "probe",
+      apiKey: Redacted.make("probe"),
       callId: "rtc_upgrade",
       emit: () => undefined,
       retryDeadlineAt: Date.now() + 1000,
@@ -106,7 +106,7 @@ async function onDefaultTransport(
       return Response.json({
         result: await run(
           driver.hangUp({
-            apiKey: "probe",
+            apiKey: Redacted.make("probe"),
             callId: "rtc_default",
             runId: "probe",
             timeoutMs: 1000,
@@ -119,7 +119,7 @@ async function onDefaultTransport(
       return Response.json({
         result: await run(
           driver.connectSideband({
-            apiKey: "probe",
+            apiKey: Redacted.make("probe"),
             callId: `rtc_${String(transport)}`,
             emit: () => undefined,
             retryDeadlineAt: Date.now() + 1000,
@@ -165,7 +165,7 @@ export default {
     const result = await run(
       params.get("hangup") === "yes"
         ? driver.hangUp({
-            apiKey: "probe",
+            apiKey: Redacted.make("probe"),
             callId: "rtc_native",
             runId: "probe",
             timeoutMs: budget,

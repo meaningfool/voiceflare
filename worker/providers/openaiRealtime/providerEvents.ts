@@ -79,17 +79,21 @@ export interface ProviderEventSummary {
   error?: ProviderErrorSummary;
 }
 
+/**
+ * An OpenAI error as Runtime keeps it: its codes, never its `message`, whose free text Runtime
+ * does not carry.
+ */
 interface ProviderErrorSummary {
   [key: string]: string | undefined;
   type?: string;
   code?: string;
-  message?: string;
   param?: string;
   event_id?: string;
 }
 
+/** An OpenAI error event's type and code, without its message. */
 type ProviderEventError = Readonly<{
-  message: string;
+  type?: string;
   code?: string;
   reportAsDegradation: boolean;
 }>;
@@ -129,24 +133,21 @@ export function normalizeProviderRealtimeEvent(
   const value = asRecord(event);
   const type = asOptionalString(value?.type) ?? "unknown";
   const error = asRecord(value?.error);
+  const errorType = asOptionalString(error?.type);
   const errorCode = asOptionalString(error?.code);
 
   let normalizedError: ProviderEventError | null = null;
 
   if (type === "error") {
-    const message =
-      asOptionalString(error?.message) ??
-      asOptionalString(value?.message) ??
-      "OpenAI sideband provider error observed.";
-
     // Nothing to settle and nothing to cancel are answers to Ending's steps, not faults.
     const reportAsDegradation =
       errorCode !== "input_audio_buffer_commit_empty" && errorCode !== "response_cancel_not_active";
 
-    normalizedError =
-      errorCode === undefined
-        ? { message, reportAsDegradation }
-        : { message, code: errorCode, reportAsDegradation };
+    normalizedError = {
+      ...(errorType === undefined ? {} : { type: errorType }),
+      ...(errorCode === undefined ? {} : { code: errorCode }),
+      reportAsDegradation,
+    };
   }
 
   return {
@@ -282,15 +283,12 @@ function compactProviderError(value: ProviderEventRecord): ProviderErrorSummary 
   const summary: ProviderErrorSummary = {};
   const type = asOptionalString(value.type);
   const code = asOptionalString(value.code);
-  const message = asOptionalString(value.message);
   const param = asOptionalString(value.param);
   const eventId = asOptionalString(value.event_id);
 
   if (type !== undefined) summary.type = type;
 
   if (code !== undefined) summary.code = code;
-
-  if (message !== undefined) summary.message = message;
 
   if (param !== undefined) summary.param = param;
 

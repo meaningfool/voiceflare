@@ -1,7 +1,9 @@
-import { Effect } from "effect";
+import { inspect } from "node:util";
+import { Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
 import { fullRuntime } from "./runtime.local.ts";
 import { runtimeOperations, type RuntimeOperations } from "./runtimeWorker.ts";
+import { readRuntimeCredentials } from "./runtime/types.ts";
 import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
 import { answer, runtimeStub, type Answer } from "./runtime/testing/runtimeStub.ts";
 import {
@@ -37,6 +39,12 @@ type RuntimeCredentials = Readonly<{
   GRADIUM_API_KEY?: string;
 }>;
 
+/** The credentials as Runtime holds them, each `Redacted`. */
+const held = (credentials: RuntimeCredentials) =>
+  Object.fromEntries(
+    Object.entries(credentials).map(([name, key]) => [name, Redacted.make(key)] as const),
+  );
+
 /**
  * One of Runtime's own operations, answered at once: `runSync` throws for an Effect that awaits
  * anything, so an operation answered this way reached no provider and no other I/O.
@@ -55,7 +63,7 @@ function atOnce<Value>(call: Effect.Effect<Value, RuntimeRefused>): Answer<Value
  * full Runtime's, unless a test declares another.
  */
 function runtimeWith(env: RuntimeCredentials, declaration = fullRuntime) {
-  const operations = runtimeOperations(declaration, Effect.succeed(env));
+  const operations = runtimeOperations(declaration, Effect.succeed(held(env)));
 
   return runtimeStub<RuntimeOperations>({
     listConversationSelections: () => overTheBridge(operations.listConversationSelections()),
@@ -79,7 +87,7 @@ async function discover(env: RuntimeCredentials = allCredentials) {
   const catalog = await Effect.runPromise(runtimeWith(env).listConversationSelections());
 
   expect({ value: catalog }).toEqual(
-    atOnce(runtimeOperations(fullRuntime, Effect.succeed(env)).listConversationSelections()),
+    atOnce(runtimeOperations(fullRuntime, Effect.succeed(held(env))).listConversationSelections()),
   );
 
   return catalog;
@@ -157,8 +165,8 @@ it("reports and checks every combination on the stand-ins by the credentials Run
     geminiLiveEntry({ held: false }),
     cascadeEntry({ soniox: false, cerebras: false }),
   ]);
-  expect(selectionCatalog(onStandIns, allCredentials).selections).toEqual(
-    selectionCatalog(fullRuntime, allCredentials).selections,
+  expect(selectionCatalog(onStandIns, held(allCredentials)).selections).toEqual(
+    selectionCatalog(fullRuntime, held(allCredentials)).selections,
   );
 
   const checkWith = (credentials: RuntimeCredentials) =>
@@ -257,7 +265,9 @@ it("checks a selection's input at once, accepted or refused, with no I/O", () =>
 
   expect([
     atOnce(
-      runtimeOperations(fullRuntime, Effect.succeed(allCredentials)).checkConversationInput(check),
+      runtimeOperations(fullRuntime, Effect.succeed(held(allCredentials))).checkConversationInput(
+        check,
+      ),
     ),
     atOnce(runtimeOperations(fullRuntime, Effect.succeed({})).checkConversationInput(check)),
   ]).toEqual([
@@ -673,4 +683,30 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     expect(await checkInput(body)).toEqual({
       refused: { status: 400, error: "invalid_conversation_input_check" },
     });
+});
+
+it("Runtime's credentials print, log and serialize as <redacted>, each key's value kept for its driver", () => {
+  const credentials = readRuntimeCredentials(held(allCredentials), [
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "SONIOX_API_KEY",
+    "CEREBRAS_API_KEY",
+    "GRADIUM_API_KEY",
+  ]);
+  const keys = Object.values(allCredentials);
+
+  for (const shown of [
+    inspect(credentials),
+    JSON.stringify(credentials),
+    String(credentials.OPENAI_API_KEY),
+  ]) {
+    expect(shown).toContain("<redacted>");
+    expect(keys.filter((key) => shown.includes(key))).toEqual([]);
+  }
+
+  expect(
+    Object.fromEntries(
+      Object.entries(credentials).map(([name, key]) => [name, Redacted.value(key)]),
+    ),
+  ).toEqual(allCredentials);
 });

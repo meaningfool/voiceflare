@@ -28,7 +28,7 @@
  * Implements: none
  * I/O: Gradium's speech-to-text WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import {
   gradiumAudio,
   gradiumRecognitionSetup,
@@ -172,7 +172,7 @@ function recognitionOver(
 export function openGradiumRecognition(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: GradiumSpeechInputSettings;
     language: string;
     deadlineAt: number;

@@ -1,4 +1,17 @@
-import { redactSecrets, withoutUndefined, type RedactableData } from "./http.ts";
+import { withoutUndefined } from "./http.ts";
+
+/** A diagnostic payload's value once sanitized, however deep. */
+type DiagnosticData =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | CallableFunction
+  | null
+  | undefined
+  | DiagnosticData[]
+  | { readonly [key: string]: DiagnosticData };
 
 const maxDiagnosticStringLength = 500;
 
@@ -25,21 +38,19 @@ const sensitiveDiagnosticKeys = new Set([
   "turns",
 ]);
 
-export function sanitizeDiagnosticPayload<Value>(value: Value): RedactableData {
-  const redacted = redactSecrets(value);
-
-  if (typeof redacted === "string") {
-    return normalizeDiagnosticString(redacted);
+export function sanitizeDiagnosticPayload<Value>(value: Value): DiagnosticData {
+  if (typeof value === "string") {
+    return normalizeDiagnosticString(value);
   }
 
-  if (Array.isArray(redacted)) {
-    return redacted.slice(0, 8).map((item) => sanitizeDiagnosticPayload(item));
+  if (Array.isArray(value)) {
+    return value.slice(0, 8).map((item) => sanitizeDiagnosticPayload(item));
   }
 
-  if (redacted !== null && typeof redacted === "object") {
+  if (value !== null && typeof value === "object") {
     return withoutUndefined(
       Object.fromEntries(
-        Object.entries(redacted).map(([key, item]) => [
+        Object.entries(value).map(([key, item]) => [
           key,
           shouldDropDiagnosticKey(key) ? undefined : sanitizeDiagnosticPayload(item),
         ]),
@@ -47,7 +58,17 @@ export function sanitizeDiagnosticPayload<Value>(value: Value): RedactableData {
     );
   }
 
-  return redacted;
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint" ||
+    typeof value === "symbol" ||
+    typeof value === "function"
+  ) {
+    return value;
+  }
+
+  return value === null ? null : undefined;
 }
 
 function shouldDropDiagnosticKey(key: string): boolean {
@@ -59,7 +80,7 @@ function normalizeDiagnosticString<Value>(value: Value, fallback = ""): string {
     return fallback;
   }
 
-  const normalized = redactSecrets(value).trim().replace(/\s+/g, " ");
+  const normalized = value.trim().replace(/\s+/g, " ");
 
   if (normalized.length === 0) {
     return fallback;

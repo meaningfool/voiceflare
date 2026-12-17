@@ -8,14 +8,15 @@
  *
  * Each frame is read once (`wire.ts`) and handed to the listener as its events; a frame that does
  * not read is the session's failure. A close the owner did not ask for is reported once, with
- * Google's code and reason. An upgrade that arrives once its opening timed out or was interrupted
+ * Google's code and `closed`: Google's close reason is free text, which Runtime does not carry.
+ * An upgrade that arrives once its opening timed out or was interrupted
  * is accepted and closed.
  *
  * Piece: providers/geminiLive
  * Implements: none
  * I/O: Google's Gemini Live WebSocket and its model metadata.
  */
-import { Context, Data, Effect, Exit, Layer, Option, Schema } from "effect";
+import { Context, Data, Effect, Exit, Layer, Option, Redacted, Schema } from "effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { callUntilDeadline } from "../../shared/deadline.ts";
 import { providerHttpClient, providerHttpClientOver } from "../providerHttpClient.ts";
@@ -27,12 +28,18 @@ import {
   type GeminiEvent,
 } from "./wire.ts";
 
+/**
+ * Why a session ended without its owner asking: Google closed it, one of its frames did not read,
+ * or its socket failed. Never Google's own words.
+ */
+type GeminiLoss = "closed" | "unreadable_frame" | "socket_error";
+
 /** What a session tells its owner. */
 type GeminiListener = Readonly<{
   /** One server frame's events, in order, with the frame's top-level kinds. */
   frame: (events: readonly GeminiEvent[], kinds: readonly string[]) => void;
   /** The session ended without its owner asking: Google's close, or a frame that did not read. */
-  lost: (code: number, reason: string) => void;
+  lost: (code: number, reason: GeminiLoss) => void;
 }>;
 
 /** An open session: it sends client messages, and closes when its owner releases it. */
@@ -50,10 +57,14 @@ export type GeminiOpening =
 
 export type GeminiLiveConnection = Readonly<{
   open(
-    input: Readonly<{ apiKey: string; deadlineAt: number; listener: GeminiListener }>,
+    input: Readonly<{
+      apiKey: Redacted.Redacted<string>;
+      deadlineAt: number;
+      listener: GeminiListener;
+    }>,
   ): Effect.Effect<GeminiOpening>;
   /** The model's resolved version, as Google names it; null when it cannot be read. */
-  modelVersion(apiKey: string): Effect.Effect<string | null>;
+  modelVersion(apiKey: Redacted.Redacted<string>): Effect.Effect<string | null>;
 }>;
 
 /** Gemini Live's connection as a service: Google's, or the stand-in's. */
@@ -98,8 +109,8 @@ const Upgraded = Schema.declare(
 
 const readUpgraded = Schema.decodeUnknownOption(Upgraded);
 
-/** A close Google sent, read from its event. */
-const CloseFields = Schema.Struct({ code: Schema.Finite, reason: Schema.String });
+/** A close Google sent, read from its event: its code, never its free-text reason. */
+const CloseFields = Schema.Struct({ code: Schema.Finite });
 
 const readClose = Schema.decodeUnknownOption(CloseFields);
 
@@ -108,7 +119,7 @@ function linkOver(socket: UpgradedSocket, listener: GeminiListener): GeminiLink 
   let released = false;
   let lost = false;
 
-  const lose = (code: number, reason: string) => {
+  const lose = (code: number, reason: GeminiLoss) => {
     if (released || lost) return;
     lost = true;
     listener.lost(code, reason);
@@ -135,7 +146,7 @@ function linkOver(socket: UpgradedSocket, listener: GeminiListener): GeminiLink 
   socket.addEventListener("close", (event) => {
     const close = Option.getOrNull(readClose(event));
 
-    lose(close?.code ?? 1006, close?.reason ?? "");
+    lose(close?.code ?? 1006, "closed");
   });
   socket.addEventListener("error", () => lose(1006, "socket_error"));
 
@@ -182,7 +193,7 @@ function openSession(
       deadlineAt,
       operation: (signal) =>
         transport(geminiLiveEndpoint, {
-          headers: { Upgrade: "websocket", "x-goog-api-key": apiKey },
+          headers: { Upgrade: "websocket", "x-goog-api-key": Redacted.value(apiKey) },
           signal,
         }).then((reply) => {
           // The signal is aborted by now, but a transport can ignore it and still upgrade.
@@ -265,7 +276,7 @@ export function geminiLiveConnector(transport: typeof fetch = fetch): GeminiLive
           client
             .execute(
               HttpClientRequest.get(geminiLiveModelUrl).pipe(
-                HttpClientRequest.setHeaders({ "x-goog-api-key": apiKey }),
+                HttpClientRequest.setHeaders({ "x-goog-api-key": Redacted.value(apiKey) }),
               ),
             )
             .pipe(

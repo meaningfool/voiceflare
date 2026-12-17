@@ -24,7 +24,17 @@
  * Implements: none
  * I/O: Cerebras's Chat Completions API.
  */
-import { Data, Duration, Effect, Option, Predicate, Schema, type Scope, Stream } from "effect";
+import {
+  Data,
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -142,11 +152,15 @@ class QueueRefused extends Data.TaggedError("QueueRefused")<{
  */
 export function cerebrasReply(
   client: HttpClient.HttpClient,
-  input: Readonly<{ apiKey: string; settings: CerebrasSettings; request: LanguageModelRequest }>,
+  input: Readonly<{
+    apiKey: Redacted.Redacted<string>;
+    settings: CerebrasSettings;
+    request: LanguageModelRequest;
+  }>,
 ): Stream.Stream<LanguageModelEvent, LanguageModelFailed> {
   const request = HttpClientRequest.post(cerebrasChatCompletionsUrl).pipe(
     HttpClientRequest.setHeaders({
-      Authorization: `Bearer ${input.apiKey}`,
+      Authorization: `Bearer ${Redacted.value(input.apiKey)}`,
       Accept: "text/event-stream",
     }),
     HttpClientRequest.bodyText(

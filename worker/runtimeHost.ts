@@ -25,6 +25,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import type { Mutable } from "effect/Types";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -51,11 +52,7 @@ import {
 import type { ApplicationMethods } from "./shared/contracts/application.ts";
 import type { ProviderKeyName } from "./shared/contracts/conversationSelection.ts";
 import type { RpcClient } from "./shared/contracts/runtime.ts";
-import {
-  readStoredSecret,
-  type SecretsStoreBinding,
-  storedSecretText,
-} from "./shared/secretsStore.ts";
+import { readStoredSecret, type SecretsStoreBinding } from "./shared/secretsStore.ts";
 
 /**
  * Runtime's environment as its props bind it: each provider key a Secrets Store binding or secret
@@ -154,23 +151,24 @@ export const runtimeWorkerProps = <Env>({ name, main, env }: RuntimeWorkerPropsO
 type VersionAccessor = Cloudflare.Workers.VersionMetadataAccessor;
 
 /**
- * A provider key as text, as the host and Runtime's operations read it, from its binding: secret
- * text as it is, a Secrets Store secret read with `get()`; missing when the stage binds none. A
- * key that cannot be read is missing, which makes the combinations that need it unavailable.
+ * A provider key as the host and Runtime's operations read it, from its binding, `Redacted` so
+ * that nothing prints it: secret text as it is, a Secrets Store secret read with `get()`; missing
+ * when the stage binds none. A key that cannot be read is missing, which makes the combinations
+ * that need it unavailable.
  */
 const readProviderKey = (name: ProviderKeyName, bound: SecretsStoreBinding | string | undefined) =>
   typeof bound === "string"
-    ? Effect.succeed(bound)
+    ? Effect.succeed(Redacted.make(bound))
     : Effect.map(
         readStoredSecret(bound, {
           event: "provider_key_unavailable",
           service: "runtime",
           key: name,
         }),
-        storedSecretText,
+        Option.getOrUndefined,
       );
 
-/** The keys the declared executions name, each as text; a missing one is absent. */
+/** The keys the declared executions name, each `Redacted`; a missing one is absent. */
 const keysOf = (
   env: RuntimeBindings,
   names: readonly ProviderKeyName[],

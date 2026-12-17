@@ -11,7 +11,7 @@
  * Implements: none
  * I/O: a provider's WebSocket upgrade.
  */
-import { Data, Effect, Option, Schema } from "effect";
+import { Data, Effect, Option, Redacted, Schema } from "effect";
 import { callUntilDeadline, untilDeadline } from "../../shared/deadline.ts";
 
 /** The socket a Workers upgrade reply carries, as far as a provider's link uses it. */
@@ -67,8 +67,13 @@ class UpgradeTimedOut extends Data.TaggedError("UpgradeTimedOut") {}
 /** The header that carries a provider's key: a bearer token, or Gradium's `x-api-key`. */
 type KeyHeader = "bearer" | "x-api-key";
 
-const keyHeaders = (apiKey: string, header: KeyHeader): Readonly<Record<string, string>> =>
-  header === "bearer" ? { Authorization: `Bearer ${apiKey}` } : { "x-api-key": apiKey };
+const keyHeaders = (
+  apiKey: Redacted.Redacted<string>,
+  header: KeyHeader,
+): Readonly<Record<string, string>> =>
+  header === "bearer"
+    ? { Authorization: `Bearer ${Redacted.value(apiKey)}` }
+    : { "x-api-key": Redacted.value(apiKey) };
 
 /**
  * Opens the provider's WebSocket at `url` with `apiKey` in its `keyHeader`, accepted, by
@@ -79,7 +84,7 @@ export function upgradeSocket(
   input: Readonly<{
     transport: typeof fetch;
     url: string;
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     keyHeader: KeyHeader;
     deadlineAt: number;
     prefix: string;

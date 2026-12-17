@@ -22,7 +22,7 @@
  * Implements: none
  * I/O: Gradium's text-to-speech WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import {
   gradiumSynthesisSetup,
   readGradiumSynthesisMessage,
@@ -185,7 +185,7 @@ function synthesisOver(socket: ProviderSocket, listener: SynthesisListener) {
 export function openGradiumSynthesis(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: GradiumSpeechOutputSettings;
     deadlineAt: number;
     listener: SynthesisListener;

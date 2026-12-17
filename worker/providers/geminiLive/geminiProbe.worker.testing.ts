@@ -9,7 +9,7 @@
 // - `late`: opens a session whose upgrade reply arrives only once the opening has ended, by its
 //   deadline or, with `ending=interrupted`, by an interruption.
 // - `model`: reads the model's resolved version.
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Exit, Fiber, Redacted } from "effect";
 import { geminiLiveConnector, GeminiLiveConnector } from "./connection.ts";
 import { setupMessage, type GeminiEvent } from "./wire.ts";
 
@@ -26,7 +26,7 @@ const setup = setupMessage({
 });
 
 /** The key a scenario's requests carry, which names the scenario to the fake Google. */
-const keyOf = (scenario: string) => `probe-key-${scenario}`;
+const keyOf = (scenario: string) => Redacted.make(`probe-key-${scenario}`);
 
 const connection = () =>
   Effect.runPromise(Effect.provide(Effect.service(GeminiLiveConnector), geminiLiveConnector()));
