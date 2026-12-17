@@ -266,6 +266,8 @@ type CommandedCutSeen = Readonly<{
   replyId: string;
   /** The index of the pass that sent the command: -1 for one sent as the Run was created. */
   sentInPass: number;
+  /** The reply whose audio played when the Runtime sent the command, as the provider says, if any. */
+  playingWhenSent: string | null;
 }>;
 
 /**

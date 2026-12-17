@@ -137,7 +137,8 @@ it.effect(
  * The deep oracle's counterexample on seed 1190683688 (#189). Speech over the reply playing, with
  * interruption allowed, has the Runtime clear the audio while live; OpenAI has already cut that
  * reply on its own, and the clear reaches it once the next reply plays and calls `finish`, so it
- * cuts that reply after the closing began. The closing sent nothing that cut it.
+ * cuts that reply after the closing began. The closing sent nothing that cut it, and the clear was
+ * sent for the reply that played then.
  */
 const liveClearReachedOnceClosing: Parameters<(typeof realtimePairings)[number]["run"]>[0] = {
   opening: "live",
@@ -160,7 +161,9 @@ it("closing_rules_and_cap · Invariant 6 · Realtime · a clear the Runtime sent
   );
   const trace = allowed?.run(liveClearReachedOnceClosing);
 
-  expect(trace?.commandedCuts.map(({ replyId }) => replyId)).toEqual(["resp-2"]);
+  expect(
+    trace?.commandedCuts.map(({ replyId, playingWhenSent }) => ({ replyId, playingWhenSent })),
+  ).toEqual([{ replyId: "resp-2", playingWhenSent: "resp-1" }]);
   expect(
     trace?.final.record.transcript.find(
       (entry) => entry.role === "agent" && entry.outputId === "resp-2",
