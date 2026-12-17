@@ -72,6 +72,11 @@ export type LocalStageOptions = Readonly<{
   /** The port Lab must listen on, when its origin is fixed before starting. */
   labPort?: number;
   /**
+   * One extra local origin whose pages Lab answers besides its own (`pnpm dev --allow-origin`),
+   * such as another local server's page; Lab ignores one that is not a loopback origin.
+   */
+  labAllowedOrigin?: string;
+  /**
    * Start Lab without its page's built files (`dist/lab/client`): its HTTP API and its binding to
    * Runtime alone, so that the stage starts with no `pnpm build` first. Only the stack's harness
    * tests set it (stack/harness.setup.ts); `pnpm dev` and the Lab smoke test serve the page, which
@@ -149,6 +154,9 @@ export function localStageEnvironment(
   if (options.gate?.noTools === true) local[stageVariables.gateNoTools] = "true";
 
   if (options.labPort !== undefined) local[stageVariables.labPort] = String(options.labPort);
+
+  if (options.labAllowedOrigin !== undefined)
+    local[stageVariables.labAllowedOrigin] = options.labAllowedOrigin;
 
   if (options.labWithoutPage === true) local[stageVariables.labWithoutPage] = "true";
 

@@ -21,11 +21,24 @@ import type { RuntimeBinding } from "./shared/contracts/runtime.ts";
 
 export { LabStartupDeadline } from "./labWorker.ts";
 
-/** What Lab reads of its environment: Runtime's binding and its page's files, where bound. */
+/**
+ * What Lab reads of its environment: Runtime's binding and its page's files, where bound, its
+ * port, when its stage fixes one, and the extra local origin its developer allows, when one is
+ * configured (stack/lab.ts).
+ */
 type LabBindings = Readonly<{
   RUNTIME_WORKER?: RuntimeBinding;
   ASSETS?: LabFetchBinding;
+  LAB_PORT?: string;
+  ALLOWED_ORIGIN?: string;
 }>;
+
+/** Lab's port, as its stage binds it; none when the stage binds none, or no port. */
+const portOf = (bound: string | undefined) => {
+  const port = Number(bound);
+
+  return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : undefined;
+};
 
 export default Lab.make(
   labProps(import.meta.url),
@@ -48,6 +61,8 @@ export default Lab.make(
         ),
       );
 
+    const port = portOf(env.LAB_PORT);
+
     return {
       ...labDeliveries({
         sql,
@@ -57,6 +72,8 @@ export default Lab.make(
         LAB_DB: sql,
         RUNTIME_WORKER: env.RUNTIME_WORKER,
         ASSETS: env.ASSETS,
+        ...(port === undefined ? {} : { LAB_PORT: port }),
+        ...(env.ALLOWED_ORIGIN === undefined ? {} : { ALLOWED_ORIGIN: env.ALLOWED_ORIGIN }),
         LAB_STARTUP_DEADLINE: {
           arm: (runId, expiresAt) => withServices(deadline(runId).arm(runId, expiresAt)),
           wake: (runId) => withServices(deadline(runId).wake(runId)),

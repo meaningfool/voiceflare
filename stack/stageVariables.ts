@@ -7,6 +7,7 @@ export const stageVariables = {
   cascadeStandIn: "VOICEFLARE_CASCADE_STAND_IN",
   gateNoTools: "VOICEFLARE_GATE_NO_TOOLS",
   labPort: "VOICEFLARE_LAB_PORT",
+  labAllowedOrigin: "VOICEFLARE_LAB_ALLOWED_ORIGIN",
   startupBudgetMs: "VOICEFLARE_STARTUP_BUDGET_MS",
   labWithoutPage: "VOICEFLARE_LAB_WITHOUT_PAGE",
   /**

@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { fileURLToPath } from "node:url";
 import { Runtime } from "../worker/runtimeController.ts";
-import { labDevPort } from "./devPorts.ts";
+import { labAccessBindings, labDevPort } from "./devPorts.ts";
 import { inPlan } from "./inPlan.ts";
 import { physicalName } from "./stages.ts";
 
@@ -73,7 +73,9 @@ export const labProps = (main: string) =>
       // Lab calls Runtime's RPC methods for its application and forwards a Run's media upgrade
       // over this binding; Runtime's local entry binds Lab back as its one application
       // (worker/runtime.dev.ts).
-      env: { RUNTIME_WORKER: Runtime },
+      // Lab answers only its own page, on its port when the stage fixes one, and the one extra
+      // local origin the developer allows (worker/lab/labAccess.ts).
+      env: { RUNTIME_WORKER: Runtime, ...(yield* labAccessBindings) },
       // Wrangler's rule adds `fallthrough: true`; Alchemy's rules have no such option.
       rules: [{ type: "Text" as const, globs: ["**/*.md"] }],
       // The page's built files, unless the stage starts Lab without them.

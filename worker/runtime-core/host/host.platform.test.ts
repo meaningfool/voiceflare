@@ -33,6 +33,7 @@ import { diagnosticPageSchema } from "./diagnosticPage.testing.ts";
 import type { RuntimeDiagnosticsContext } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 import { RuntimeRefused, type ApplicationRuntimeMethods } from "../../shared/contracts/runtime.ts";
+import { attachmentProtocols } from "../../shared/contracts/runtimeConnection.ts";
 import { runtimeTerminalResultSchema } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { hostDiagnostics } from "./hostDiagnostics.ts";
@@ -164,8 +165,9 @@ type Selection = typeof providerLedSelection;
 const withoutFarewellInput = (durationMs = 300_000) =>
   createProviderLedInput("<agent instructions>", "<finish description>", durationMs);
 
+/** A Run's path on the local Runtime's own URL, which answers its reads on loopback alone. */
 const controller = (runId: string, operation = "") =>
-  `https://runtime.test/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
+  `http://localhost/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
 
 /** The responses whose bodies are Runtime's event streams, held while their tests read them. */
 const streamResponses: Response[] = [];
@@ -634,17 +636,40 @@ function wsMediaStartBody(runId: string, execution: WsMediaExecution) {
   };
 }
 
-/**
- * Start over `ws-media-v1`, the page's media attached and ready, as the page attaches it: the Run
- * is live on its execution's stand-in.
- */
-async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+/** The attachment token a `ws-media-v1` Start's answer gives. */
+const attachmentTokenOf = (started: unknown) =>
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      value: Schema.Struct({ reply: Schema.Struct({ attachmentToken: Schema.String }) }),
+    }),
+  )(started).value.reply.attachmentToken;
+
+/** A Run's media attachment upgrade, offering `protocols` as the page's WebSocket offers them. */
+const attach = (runId: string, protocols: readonly string[] | null, origin?: string) =>
+  platform.dispatchFetch(controller(runId, "attachment"), {
+    headers: {
+      Upgrade: "websocket",
+      ...(protocols === null ? {} : { "Sec-WebSocket-Protocol": protocols.join(", ") }),
+      ...(origin === undefined ? {} : { Origin: origin }),
+    },
+  });
+
+/** Starts a Run over `ws-media-v1`: its attachment token, from the Start's answer. */
+async function startOverWsMedia(runId: string, execution: WsMediaExecution) {
   const started = await answer(runtime.startRun(wsMediaStartBody(runId, execution)));
 
   expect(started).toMatchObject({ value: { acceptance: "accepted" } });
-  const attached = await platform.dispatchFetch(controller(runId, "attachment"), {
-    headers: { Upgrade: "websocket" },
-  });
+
+  return attachmentTokenOf(started);
+}
+
+/**
+ * Start over `ws-media-v1`, the page's media attached with the Run's token and ready, as the page
+ * attaches it: the Run is live on its execution's stand-in.
+ */
+async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+  const token = await startOverWsMedia(runId, execution);
+  const attached = await attach(runId, attachmentProtocols(token));
   const media = attached.webSocket;
 
   if (media === null) throw new Error(`no media attachment: ${String(attached.status)}`);
@@ -1791,6 +1816,73 @@ describe("Restarts on every execution through the host", () => {
     },
     15_000,
   );
+});
+
+describe("The media attachment's token through the host", () => {
+  const wsMediaExecutions = [
+    ["Gemini Live", "gemini-live"],
+    ["Cascade", "cascade"],
+  ] as const;
+
+  it.each(wsMediaExecutions)(
+    "%s · the Run accepts its media only with its own token, refuses a missing, wrong or other Run's token with 403, and stays free for the right page",
+    async (_name, execution) => {
+      const runId = `host-token-${execution}`;
+      const otherId = `host-token-other-${execution}`;
+      await setClock(runId, now);
+      await setClock(otherId, now);
+      const token = await startOverWsMedia(runId, execution);
+      const otherToken = await startOverWsMedia(otherId, execution);
+
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+      expect(otherToken).not.toBe(token);
+
+      const refusals = [
+        await attach(runId, null),
+        await attach(runId, ["ws-media-v1"]),
+        await attach(
+          runId,
+          attachmentProtocols(`${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`),
+        ),
+        await attach(runId, attachmentProtocols(otherToken)),
+      ];
+
+      expect(refusals.map(({ status }) => status)).toEqual([403, 403, 403, 403]);
+      expect(refusals.every(({ webSocket }) => webSocket === null)).toBe(true);
+
+      const attached = await attach(runId, attachmentProtocols(token));
+
+      expect(attached.status).toBe(101);
+      expect(attached.headers.get("Sec-WebSocket-Protocol")).toBe("ws-media-v1");
+      attached.webSocket?.accept();
+
+      if (attached.webSocket !== null) openSockets.push(attached.webSocket);
+
+      // The token is in no stored row and no diagnostic record of the Run.
+      expect(JSON.stringify(await stateTables(runId))).not.toContain(token);
+      expect(JSON.stringify(await diagnostics(runId))).not.toContain(token);
+    },
+    15_000,
+  );
+
+  it("the local Runtime's reads refuse a Host that is not loopback and any request with an Origin", async () => {
+    const runId = "host-token-reads";
+    await setClock(runId, now);
+    await startOverWsMedia(runId, "gemini-live");
+
+    const read = (url: string, origin?: string) =>
+      platform.dispatchFetch(url, origin === undefined ? {} : { headers: { Origin: origin } });
+
+    const foreignHost = controller(runId).replace("localhost", "runtime.test");
+
+    expect([
+      (await read(foreignHost)).status,
+      (await read(`${foreignHost}/diagnostics`)).status,
+      (await read(controller(runId), "http://localhost:8795")).status,
+      (await read(controller(runId, "diagnostics"), "https://page.test")).status,
+      (await read(controller(runId))).status,
+    ]).toEqual([403, 403, 403, 403, 200]);
+  });
 });
 
 describe("#76 · Realtime · the Run's tables under their former names through the host", () => {

@@ -12,7 +12,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { inject } from "vitest";
+import { WebSocket as NodeWebSocket } from "ws";
 import { createProviderLedInput } from "../worker/runtime/testing/providerLedSamples.ts";
+import { attachmentProtocols } from "../worker/shared/contracts/runtimeConnection.ts";
 
 /** Local mode, local state, and a sidecar that inherits no credential (stack/harness.setup.ts). */
 export const harnessOptions = (stage: string): MakeOptions => ({
@@ -265,18 +267,34 @@ export type Heard = {
   closed: boolean;
 };
 
+const StartedOverWsMedia = Schema.Struct({
+  reply: Schema.Struct({ attachmentToken: Schema.String }),
+});
+
+/** The attachment token a `ws-media-v1` Start's answer gives the page. */
+export const attachmentTokenOf = (started: Answer) =>
+  jsonBody(StartedOverWsMedia)(started.body).pipe(
+    Effect.map(({ reply }) => reply.attachmentToken),
+    Effect.orDie,
+  );
+
+/** A Run's media WebSocket through Lab, as the page opens it. */
+export const labMediaUrl = (lab: string, runId: string) =>
+  `${lab.replace(/^http/u, "ws")}/_api/runtime/runs/${runId}/media`;
+
 /**
- * Opens the page's media WebSocket through Lab, as the page does, and sends a 20 ms frame of
- * silent 16 kHz PCM every 20 ms while it is open, as the page's microphone does.
+ * Opens the page's media WebSocket through Lab with the Run's attachment token, as the page does,
+ * and sends a 20 ms frame of silent 16 kHz PCM every 20 ms while it is open, as the page's
+ * microphone does.
  */
-export const attachMedia = (lab: string, runId: string) =>
+export const attachMedia = (lab: string, runId: string, attachmentToken: string) =>
   Effect.promise(
     () =>
       new Promise<Heard>((resolve, reject) => {
         const heard: Heard = { messages: [], closed: false };
-        const socket = new WebSocket(
-          `${lab.replace(/^http/u, "ws")}/_api/runtime/runs/${runId}/media`,
-        );
+        const socket = new WebSocket(labMediaUrl(lab, runId), [
+          ...attachmentProtocols(attachmentToken),
+        ]);
         let microphone: ReturnType<typeof setInterval> | null = null;
         socket.binaryType = "arraybuffer";
         socket.addEventListener("open", () => {
@@ -310,10 +328,33 @@ export const attachMedia = (lab: string, runId: string) =>
 export const goLiveOnCascade = (urls: Urls) =>
   Effect.gen(function* () {
     const { started, runId } = yield* startCascadeRun(urls.lab);
-    const heard = yield* attachMedia(urls.lab, runId);
+    const heard = yield* attachMedia(urls.lab, runId, yield* attachmentTokenOf(started));
 
     yield* postJson(`${urls.lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
     const state = yield* until(runState(urls.runtime, runId), (run) => run?.phase === "live");
 
     return { started, runId, heard, phase: state?.phase };
   });
+
+/**
+ * An upgrade of `url` offering `protocols`, from `origin` when given: 101 and the subprotocol it
+ * selected, its socket closed at once, or the status that refused it.
+ */
+export const upgradeAnswer = (url: string, protocols: readonly string[], origin?: string) =>
+  Effect.promise(
+    () =>
+      new Promise<Readonly<{ status: number; protocol: string | null }>>((resolve, reject) => {
+        const socket = new NodeWebSocket(url, [...protocols], {
+          headers: origin === undefined ? {} : { Origin: origin },
+        });
+        socket.once("open", () => {
+          resolve({ status: 101, protocol: socket.protocol });
+          socket.close();
+        });
+        socket.once("unexpected-response", (_request, refused) => {
+          resolve({ status: refused.statusCode ?? 0, protocol: null });
+          refused.resume();
+        });
+        socket.once("error", reject);
+      }),
+  );

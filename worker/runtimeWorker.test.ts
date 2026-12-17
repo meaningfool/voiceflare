@@ -154,3 +154,70 @@ it("returns 404 on unknown local Runtime routes at once, with no I/O and no Run 
   expect(response.status).toBe(404);
   expect(await response.json()).toEqual({ error: "not_found" });
 });
+
+it("refuses with 403, before any Run, a media upgrade whose Origin its application does not allow, on a deployed and a local Runtime alike", async () => {
+  const forwarded: string[] = [];
+
+  const forward = (runId: string) => {
+    forwarded.push(runId);
+
+    return Effect.succeed(new Response(null, { status: 204 }));
+  };
+
+  const neverRead = () => {
+    throw new Error("no Run controller is read");
+  };
+
+  const upgrade = (origin?: string) =>
+    new Request(
+      "http://localhost/_runtime/controllers/run_a/attachment",
+      origin === undefined ? {} : { headers: { Origin: origin } },
+    );
+
+  for (const http of [
+    runtimeMediaHttp(forward, ["https://app.example"]),
+    localRuntimeHttp(neverRead, forward, ["https://app.example"]),
+  ]) {
+    const refused = Effect.runSync(http(upgrade("https://page.example")));
+
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "media_attachment_forbidden" });
+    expect(Effect.runSync(http(upgrade("https://app.example"))).status).toBe(204);
+    // An upgrade from no page, such as the application's own forward, still needs its token.
+    expect(Effect.runSync(http(upgrade())).status).toBe(204);
+  }
+
+  // Without any allowed origin, every page's upgrade is refused.
+  expect(Effect.runSync(runtimeMediaHttp(forward)(upgrade("http://localhost:8795"))).status).toBe(
+    403,
+  );
+  expect(forwarded).toEqual(["run_a", "run_a", "run_a", "run_a"]);
+});
+
+it("refuses with 403 a local read whose Host is not loopback, or which carries an Origin, before any Run controller", async () => {
+  const localReads = localRuntimeHttp(
+    () => {
+      throw new Error("no Run controller is reached");
+    },
+    () => Effect.die(new Error("no Run controller is reached")),
+  );
+
+  const answers = [];
+
+  for (const [url, origin] of [
+    ["http://runtime.example/_runtime/controllers/run_a", null],
+    ["http://runtime.example:1337/_runtime/controllers/run_a/diagnostics", null],
+    ["http://localhost:1337/_runtime/controllers/run_a", "http://localhost:8795"],
+    ["http://127.0.0.1:1337/_runtime/controllers/run_a/diagnostics", "https://page.example"],
+  ] as const) {
+    const response = Effect.runSync(
+      localReads(new Request(url, origin === null ? {} : { headers: { Origin: origin } })),
+    );
+
+    answers.push({ status: response.status, body: await response.json() });
+  }
+
+  expect(answers).toEqual(
+    Array.from({ length: 4 }, () => ({ status: 403, body: { error: "runtime_read_forbidden" } })),
+  );
+});

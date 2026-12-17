@@ -10,23 +10,38 @@ export interface DefinedEntries<Value> {
   [key: string]: Value;
 }
 
-/** `exposedHeaders` are the caller's own response headers its browser reads besides Location. */
+/** The loopback host names: `localhost`, `127.0.0.1` and `[::1]`, as a URL's `hostname` reads. */
+const loopbackHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether a URL's `hostname` names this machine's loopback interface. */
+export const isLoopbackHostname = (hostname: string): boolean =>
+  loopbackHostnames.has(hostname.toLowerCase());
+
+/** The origin `env` configures for cross-origin pages, if any: a string, as `ALLOWED_ORIGIN`. */
+export const configuredOrigin = <Environment extends object>(
+  env: Environment & HttpEnvironment,
+): string | null =>
+  "ALLOWED_ORIGIN" in env && typeof env.ALLOWED_ORIGIN === "string" && env.ALLOWED_ORIGIN !== ""
+    ? env.ALLOWED_ORIGIN
+    : null;
+
+/**
+ * CORS headers for `request`. `Access-Control-Allow-Origin` names the configured origin, and only
+ * for a request from it; without a configured origin, or for a request from another origin, no
+ * page is allowed, and no wildcard is ever sent. `exposedHeaders` are the caller's own response
+ * headers its browser reads besides Location.
+ */
 export function corsHeaders<Environment extends object>(
   request: Request,
   env: Environment & HttpEnvironment,
   exposedHeaders: readonly string[] = [],
 ): Headers {
   const headers = new Headers();
+  const allowedOrigin = configuredOrigin(env);
 
-  const allowedOrigin =
-    "ALLOWED_ORIGIN" in env && typeof env.ALLOWED_ORIGIN === "string" ? env.ALLOWED_ORIGIN : "*";
-
-  const requestOrigin = request.headers.get("Origin");
-
-  headers.set(
-    "Access-Control-Allow-Origin",
-    allowedOrigin === "*" ? "*" : requestOrigin === allowedOrigin ? requestOrigin : allowedOrigin,
-  );
+  if (allowedOrigin !== null && request.headers.get("Origin") === allowedOrigin)
+    headers.set("Access-Control-Allow-Origin", allowedOrigin);
+  headers.set("Vary", "Origin");
   headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
   headers.set("Access-Control-Expose-Headers", ["Location", ...exposedHeaders].join(","));

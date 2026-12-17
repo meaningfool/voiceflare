@@ -18,7 +18,7 @@ import { Cause, Exit, Schema } from "effect";
 import {
   realtimeConnectionProfile,
   wsMediaConnectionProfile,
-  wsMediaReplySchema,
+  wsMediaFormatsSchema,
 } from "../../shared/contracts/runtimeConnection.ts";
 import { runtimeUsageUnits } from "../../shared/contracts/runtimeTerminalResult.ts";
 import {
@@ -240,7 +240,8 @@ const DiagnosticsContext = Schema.Struct({
 /**
  * The Start's reply, once its execution answered it, by connection profile, with the Start
  * reply's diagnostics: OpenAI's answer to the offer for `realtime-v1`, the audio formats for
- * `ws-media-v1`.
+ * `ws-media-v1`. A `ws-media-v1` Run's attachment token is never stored: the Run holds it in memory
+ * alone, and a restart ends the Run (Invariant 4).
  */
 const Reply = Schema.Union([
   Schema.Struct({
@@ -250,7 +251,7 @@ const Reply = Schema.Union([
   }),
   Schema.Struct({
     profile: Schema.Literal(wsMediaConnectionProfile),
-    ...wsMediaReplySchema.fields,
+    formats: wsMediaFormatsSchema,
     diagnostics: Schema.Json,
   }),
 ]);

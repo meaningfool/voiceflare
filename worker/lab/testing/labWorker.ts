@@ -42,6 +42,7 @@ export type TestLabEnvironment = Readonly<{
   RUNTIME_WORKER?: RuntimeBinding;
   LAB_STARTUP_DEADLINE?: TestStartupDeadlines;
   ASSETS?: LabFetchBinding;
+  LAB_PORT?: number;
   ALLOWED_ORIGIN?: string;
   /** Where Lab's structured log lines go: the console's error stream unless a test gives one. */
   log?: StructuredLogSink;
@@ -74,6 +75,8 @@ const labEnvironment = (env: TestLabEnvironment): LabEnvironmentCapabilities => 
       env.LAB_STARTUP_DEADLINE === undefined ? undefined : deadlinesOf(env.LAB_STARTUP_DEADLINE),
     ASSETS: env.ASSETS,
   };
+
+  if (env.LAB_PORT !== undefined) capabilities.LAB_PORT = env.LAB_PORT;
 
   if (env.ALLOWED_ORIGIN !== undefined) capabilities.ALLOWED_ORIGIN = env.ALLOWED_ORIGIN;
 

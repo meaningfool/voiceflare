@@ -88,6 +88,8 @@ export class FakeWsMedia {
   readonly attachment = new FakeAttachment();
   readonly audio = new FakeAudio();
   readonly socketUrls: string[] = [];
+  /** The subprotocols each socket the page opened offered. */
+  readonly socketProtocols: (readonly string[])[] = [];
   microphoneRequests = 0;
   /** Whether the attachment opens on its own once the page opens it. */
   opensAttachment = true;
@@ -103,8 +105,9 @@ export class FakeWsMedia {
 
       return Promise.resolve(this.audio.audio);
     },
-    openSocket: (url) => {
+    openSocket: (url, protocols) => {
       this.socketUrls.push(url);
+      this.socketProtocols.push(protocols);
 
       if (this.opensAttachment) queueMicrotask(() => this.attachment.open());
 

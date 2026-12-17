@@ -371,7 +371,7 @@ describe("Lab authoritative startup and canonical result receipts", () => {
     };
 
     const start = await labWorkerTestHarness.fetch(
-      new Request("https://lab.test/_api/runtime/runs", {
+      new Request("http://localhost:8795/_api/runtime/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

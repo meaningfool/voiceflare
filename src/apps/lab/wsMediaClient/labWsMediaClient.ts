@@ -79,10 +79,16 @@ export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsM
                       }),
                   );
 
+                  // The token stays with the attachment: nothing else of the page holds it.
+                  const { attachmentToken, ...run } = started;
+
                   return {
-                    ...started,
+                    ...run,
                     connect: () =>
-                      session.attach(wsMediaUrl(options.labWorkerUrl, started.runIdentity.runId)),
+                      session.attach(
+                        wsMediaUrl(options.labWorkerUrl, run.runIdentity.runId),
+                        attachmentToken,
+                      ),
                   };
                 };
               },
