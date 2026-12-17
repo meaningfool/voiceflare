@@ -39,7 +39,10 @@ const storedFactRow = Schema.decodeUnknownSync(
   ),
 );
 
-const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
+const lifecycle = createLifecycle(
+  { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
+  1_000,
+);
 
 const change: RecordInput = {
   fact: {
@@ -74,12 +77,12 @@ describe("the host's stored shapes", () => {
   it("the Lifecycle is stored as its versioned shape, its timers in their codec's encoded form", () => {
     expect(JSON.parse(encodeLifecycle(lifecycle))).toEqual({
       kind: "lifecycle",
-      version: 11,
+      version: 12,
       value: {
         phase: "starting",
         readiness: { browserAudio: false, execution: false },
         executionRequested: true,
-        limits: { timeLimitMs: 60_000, closingAllowanceMs: 10_000 },
+        limits: { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
         timers: [{ id: "Starting", at: 31_000, body: LifecycleTimer.cases.Starting.make({}) }],
         inputClosed: false,
         finalOutput: null,
@@ -122,9 +125,9 @@ describe("the host's stored shapes", () => {
     expect(refusalOf("lifecycle", extra)).toContain("resumed");
   });
 
-  it("a stored row of another version, the version before #108 included, is refused at decode, naming the version", () => {
-    for (const version of ["10", "12"]) {
-      const other = encodeRecordChange(change).replace('"version":11', `"version":${version}`);
+  it("a stored row of another version, the version before #174 included, is refused at decode, naming the version", () => {
+    for (const version of ["11", "13"]) {
+      const other = encodeRecordChange(change).replace('"version":12', `"version":${version}`);
       expect(() => decodeStoredRecordChange(other)).toThrow();
       expect(refusalOf("record_change", other)).toContain("version");
     }

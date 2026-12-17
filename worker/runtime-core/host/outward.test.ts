@@ -133,3 +133,22 @@ describe("runtime.ending's strategy: how the page's media ends", () => {
     });
   });
 });
+
+describe("runtime.ending for a Run its silence limit ends", () => {
+  it("names participant_silent, from the silence timeout, with a hard stop", () => {
+    const sim = onRealtime(providerLedDesign, withoutFarewell, "not_allowed", 20_000);
+    const openai = fakeOpenAi(sim);
+    goLive(sim);
+    openai.settle();
+    sim.advance(20_000);
+
+    expect(endingOf(sim)).toMatchObject({
+      begun: true,
+      payload: {
+        endReason: "participant_silent",
+        source: "silence_timeout",
+        strategy: "hard_stop",
+      },
+    });
+  });
+});

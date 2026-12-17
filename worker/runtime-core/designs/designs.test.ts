@@ -138,9 +138,16 @@ test("the catalog starts provider-led by its input's contract, only on an execut
     realtimeExecution(defaultRealtimeSettings),
     "provider-led-input/v1",
     withFarewell,
+    null,
     0,
   );
-  const onUnlisted = startFromCatalog(fakeExecution, "provider-led-input/v1", withFarewell, 0);
+  const onUnlisted = startFromCatalog(
+    fakeExecution,
+    "provider-led-input/v1",
+    withFarewell,
+    null,
+    0,
+  );
 
   expect(onListed.kind).toBe("started");
   expect(onUnlisted).toStrictEqual({
@@ -158,6 +165,7 @@ test("the catalog refuses an input contract it does not hold", () => {
       realtimeExecution(defaultRealtimeSettings),
       contract,
       edited(withoutFarewell, "contract", contract),
+      null,
       0,
     ),
   ).toStrictEqual({ kind: "refused", cause: "catalog", contract });

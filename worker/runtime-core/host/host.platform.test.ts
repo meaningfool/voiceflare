@@ -1476,7 +1476,7 @@ describe("Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":11', '"version":99'));
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":12', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1507,7 +1507,7 @@ describe("Realtime · restarts and storage", () => {
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
     for (const table of ["run_start", "run_lifecycle"])
-      await rewriteRows(runId, table, (row) => row.replace('"version":11', '"version":10'));
+      await rewriteRows(runId, table, (row) => row.replace('"version":12', '"version":11'));
 
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({
@@ -1524,7 +1524,7 @@ describe("Realtime · restarts and storage", () => {
       ({ type }) => type === "run.stored_state_undecodable",
     );
 
-    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "10" });
+    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "11" });
     // Without its Start, the Run's receiver is unknown: nothing is delivered.
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);
@@ -3537,9 +3537,9 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    // `run.started` is at version 3 since its Start's reasoning effort moved into its settings.
+    // `run.started` is at version 4 since its limits name the Start's silence limit.
     expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 3 : 2) === version)),
+      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 4 : 2) === version)),
     ).toEqual(new Set([true]));
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
@@ -3846,9 +3846,9 @@ describe("Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    // `run.started` is at version 3 since its Start's reasoning effort moved into its settings.
+    // `run.started` is at version 4 since its limits name the Start's silence limit.
     expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 3 : 2) === version)),
+      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 4 : 2) === version)),
     ).toEqual(new Set([true]));
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);
     expect(

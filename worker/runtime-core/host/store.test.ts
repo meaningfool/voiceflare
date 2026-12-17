@@ -56,7 +56,10 @@ const start: StoredStart = {
 /** A Run as the store keeps it once its call exists: its Start, its Lifecycle and its call. */
 function storedRun() {
   const opened = openStore();
-  const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
+  const lifecycle = createLifecycle(
+    { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
+    1_000,
+  );
   opened.store.create(start, { lifecycle, record: createRecord() }, null);
   opened.store.keepCall({ callId: "rtc_run_1" });
 
@@ -80,13 +83,13 @@ describe("the Run's store", () => {
     const { store, sql } = storedRun();
 
     for (const table of ["run_start", "run_lifecycle"])
-      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":11', '"version":10')`);
+      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":12', '"version":11')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "start", version: "10" },
+      undecodable: { kind: "start", version: "11" },
       start: null,
       call: { callId: "rtc_run_1" },
       callStored: true,
@@ -115,13 +118,13 @@ describe("the Run's store", () => {
 
     expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: true });
 
-    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":11', '"version":10')`);
+    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":12', '"version":11')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "failure", version: "10" },
+      undecodable: { kind: "failure", version: "11" },
       start,
       call: { callId: "rtc_run_1" },
       callStored: true,
@@ -131,7 +134,10 @@ describe("the Run's store", () => {
 
   it("a Run that never got its call has none stored, undecodable or failed", () => {
     const { store, sql } = openStore();
-    const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
+    const lifecycle = createLifecycle(
+      { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
+      1_000,
+    );
     store.create(start, { lifecycle, record: createRecord() }, null);
     sql.exec(`UPDATE run_lifecycle SET row = '{'`);
 
@@ -198,7 +204,10 @@ const filing = (fact: RecordFact): RecordInput => ({
 /** A Run in progress, as the store keeps it: its Start, its Lifecycle, its Record and its call. */
 function runInProgress() {
   const opened = openStore();
-  const lifecycle = createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 1_000);
+  const lifecycle = createLifecycle(
+    { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
+    1_000,
+  );
   opened.store.create(
     start,
     { lifecycle, record: createRecord() },

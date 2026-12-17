@@ -29,6 +29,7 @@ export const RuntimeEnding = Schema.Struct({
     "agent_requested_end",
     "participant_disconnected",
     "runtime_failed",
+    "participant_silent",
   ]),
   source: Schema.String,
   strategy: RuntimeEndingStrategy,

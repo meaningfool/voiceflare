@@ -21,11 +21,26 @@ export const runtimeEndReasons = Object.freeze([
   "agent_requested_end",
   "participant_disconnected",
   "runtime_failed",
+  "participant_silent",
 ] as const);
+
+/**
+ * The end reasons an outside Stop may name. `participant_silent` is not one: only Runtime ends a
+ * Run that way, when the silence limit its Start set ran out before the participant spoke.
+ */
+export const runtimeStopEndReasons = Object.freeze([
+  "participant_stopped",
+  "timebox_reached",
+  "agent_requested_end",
+  "participant_disconnected",
+  "runtime_failed",
+] as const satisfies readonly (typeof runtimeEndReasons)[number][]);
 
 export type RuntimeTerminalOutcome = (typeof runtimeTerminalOutcomes)[number];
 
 export type RuntimeEndReason = (typeof runtimeEndReasons)[number];
+
+export type RuntimeStopEndReason = (typeof runtimeStopEndReasons)[number];
 
 export { type ResultWarning, type RuntimeWarning } from "./contracts/resultWarnings.ts";
 

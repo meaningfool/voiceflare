@@ -487,6 +487,8 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "delivery_outcome":
     case "restart":
       return event;
+    case "participant_started_speaking":
+      return { kind: "participant_started_speaking" };
     case "acknowledgement":
     case "input_gate_opened":
     case "output_audio_complete":
@@ -494,7 +496,6 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "output_started":
     case "output_text_final":
     case "output_words_produced":
-    case "participant_started_speaking":
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":

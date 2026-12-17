@@ -481,6 +481,8 @@ function getLabRunEndReasonLabel(reason: LabRunEndReason | undefined): string {
       return "Agent requested end";
     case "participant_disconnected":
       return "Participant disconnected";
+    case "participant_silent":
+      return "Participant never spoke";
     case "runtime_failed":
       return "Runtime failed";
     case undefined:

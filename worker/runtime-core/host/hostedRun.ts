@@ -61,7 +61,7 @@ import type {
   ConversationTransitionEnd,
 } from "../../shared/contracts/conversationRecords.ts";
 import { untilDeadline } from "../../shared/deadline.ts";
-import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
+import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { sanitizeDiagnosticPayload } from "../../shared/diagnosticPayload.ts";
 import {
@@ -222,7 +222,7 @@ export type HostedRun = Readonly<{
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(
     runId: string,
-    endReason: RuntimeEndReason,
+    endReason: RuntimeStopEndReason,
     source: string | null,
   ): Effect.Effect<StopAnswer, RequestFailure>;
   presence(
@@ -1279,6 +1279,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           prepared.execution,
           contract,
           request.execution.agentInput,
+          request.silenceLimitMs ?? null,
           at,
         );
 
@@ -1340,6 +1341,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           limits: {
             timeLimitMs: started.run.stored.lifecycle.limits.timeLimitMs,
             closingAllowanceMs: started.run.stored.lifecycle.limits.closingAllowanceMs,
+            silenceLimitMs: started.run.stored.lifecycle.limits.silenceLimitMs,
             startupExpiresAt: request.startupExpiresAt,
           },
           runtimeVersion: credentials.workerVersion,

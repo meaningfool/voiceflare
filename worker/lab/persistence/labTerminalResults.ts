@@ -59,8 +59,8 @@ export const getLabTerminalResult = (runId: string): LabStatements<RuntimeTermin
 
 /**
  * How Lab's Run list shows a Run's end, from its terminal result, with the end reason Runtime
- * names: a completed Run ended. An interrupted one ended when its participant left, and failed
- * otherwise: it failed, or a provider failure ended its closing, whose reason it keeps. A Run that
+ * names: a completed Run ended. An interrupted one ended when its participant left or never spoke
+ * within the silence limit, and failed otherwise: it failed, or a provider failure ended its closing, whose reason it keeps. A Run that
  * failed to start, a Run whose stored state Runtime lost, or an interrupted one whose result names
  * no reason, as a Runtime released before interrupted results named theirs sends, failed as
  * `runtime_failed`.
@@ -78,7 +78,10 @@ function labRunEnd(
     return { outcome: "failed", reason: "runtime_failed" };
 
   return {
-    outcome: result.reason === "participant_disconnected" ? "ended" : "failed",
+    outcome:
+      result.reason === "participant_disconnected" || result.reason === "participant_silent"
+        ? "ended"
+        : "failed",
     reason: result.reason,
   };
 }

@@ -76,6 +76,7 @@ export class HostCatalog extends Context.Service<
       execution: Execution<Raw, Command>,
       contract: string,
       input: DesignInput,
+      silenceLimitMs: number | null,
       now: number,
     ): CatalogStart<Raw, Command>;
   }>
@@ -83,9 +84,9 @@ export class HostCatalog extends Context.Service<
   /** The catalog narrowed to the combinations a Runtime offers: any other is refused. */
   static offering(offers: readonly Offer[]): Layer.Layer<HostCatalog> {
     return Layer.succeed(HostCatalog, {
-      start: (execution, contract, input, now) =>
+      start: (execution, contract, input, silenceLimitMs, now) =>
         catalogOffers(offers, execution.name, contract)
-          ? startFromCatalog(execution, contract, input, now)
+          ? startFromCatalog(execution, contract, input, silenceLimitMs, now)
           : { kind: "refused", cause: "catalog", contract },
     });
   }

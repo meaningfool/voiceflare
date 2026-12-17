@@ -30,7 +30,8 @@ Its comments, lint messages and tests cite these rules by number, such as `Invar
    rather than resetting or guessing. _Why:_ prevents silent state corruption across deploys.
 6. **Lifecycle owns phases, deadlines, and termination.** Conversation logic can only propose
    `close` or `fail`. Only Lifecycle changes phase, enforces every hard timeout (connect,
-   audio-ready, presence grace, time limit, closing cap, Ending cutoff, provider command wait), and
+   audio-ready, presence grace, silence limit, time limit, closing cap, Ending cutoff, provider
+   command wait), and
    fails the Run cleanly if custom code throws. _Why:_ guarantees every Run terminates with one
    truthful outcome even if a browser vanishes, a provider hangs, or custom code faults.
 7. **One durable clock.** All Run deadlines live in one durable timer table backed by a single
@@ -68,8 +69,9 @@ needed:
   current deadline values (30 s connect, 15 s audio ready, 15 s presence grace, 10 s Ending cutoff,
   5 s Realtime ack wait, 10 s Gemini Live reply-start wait, 30 s delivery retry window), and Gemini
   Live's single-session limit of under 10 minutes for a conversation and its closing together.
-- The five end reasons (`agent_requested_end`, `timebox_reached`, `participant_stopped`,
-  `participant_disconnected`, `runtime_failed`).
+- The six end reasons (`agent_requested_end`, `timebox_reached`, `participant_stopped`,
+  `participant_disconnected`, `runtime_failed`, and `participant_silent`, which only a Run whose
+  Start set a silence limit can end with).
 - Keeping internal runtime warnings in diagnostics rather than the delivered application result.
 - Exact-sentence closing mechanics and fixed tool-call outputs (until data-returning tools are
   shaped).

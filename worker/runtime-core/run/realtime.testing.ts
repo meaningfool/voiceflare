@@ -51,18 +51,22 @@ export function onRealtime<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption = "not_allowed",
+  silenceLimitMs: number | null = null,
 ): RealtimeSimulation {
   const execution = realtimeExecution({ ...defaultRealtimeSettings, interruption });
 
-  return simulate({ design, execution, input, now: 0 });
+  return simulate({ design, execution, input, silenceLimitMs, now: 0 });
 }
 
 /**
  * A Run on Realtime of the fake design (fakeDesign.testing.ts): steps that `next_question` moves
  * through, each move asking for a reply; the last one closes with the farewell `<farewell>`.
  */
-export function onSteps(interruption: Interruption = "not_allowed"): RealtimeSimulation {
-  return onRealtime(fakeDesign(), fakeInput(), interruption);
+export function onSteps(
+  interruption: Interruption = "not_allowed",
+  silenceLimitMs: number | null = null,
+): RealtimeSimulation {
+  return onRealtime(fakeDesign(), fakeInput(), interruption, silenceLimitMs);
 }
 
 export function feed(sim: RealtimeSimulation, ...sequences: readonly (readonly RealtimeRaw[])[]) {

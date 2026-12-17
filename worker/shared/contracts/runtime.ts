@@ -15,7 +15,7 @@ import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
-import type { RuntimeEndReason } from "../runtimeControllerCallback.ts";
+import type { RuntimeStopEndReason } from "../runtimeControllerCallback.ts";
 import type { ConversationCatalog, ConversationInputCheck } from "./conversationSelection.ts";
 import type { RunStopAnswer } from "./runStop.ts";
 import type { RuntimeConnectionExchange, RuntimeConnectionResult } from "./runtimeConnection.ts";
@@ -42,7 +42,7 @@ export class RuntimeRefused extends Data.TaggedError("RuntimeRefused")<{
 
 /** A Stop the participant's page asks for: its end reason, and where it came from. */
 export type RunStopRequest = Readonly<{
-  endReason: RuntimeEndReason;
+  endReason: RuntimeStopEndReason;
   source: "browser_request" | "browser_close";
 }>;
 
