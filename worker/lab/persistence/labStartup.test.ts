@@ -4,8 +4,14 @@ import { runLab } from "../testing/labDatabase.ts";
 import { providerLedInputBuilder } from "../../../src/apps/lab/data/conversationPresets.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "../../shared/testing/d1.ts";
-import { createLabRun, getLabRun, persistLabRunTranscriptSnapshot } from "./labD1.ts";
 import {
+  createLabRun,
+  getLabRun,
+  persistLabRunTranscriptSnapshot,
+  recordLabRunSetupFailureEnd,
+} from "./labD1.ts";
+import {
+  decideLabStartup,
   getLabStartupState,
   recordLabRuntimeDispatchIntent,
   resolveOverdueLabStartup,
@@ -51,6 +57,71 @@ beforeEach(() => {
 afterEach(() => database.close());
 
 describe("Lab authoritative startup and canonical result receipts", () => {
+  it("sends no Start once the page's setup failure ends the Run, and the Run cannot go live", async () => {
+    const run = await runLab(database.d1, createLabRun());
+
+    await expect(
+      runLab(
+        database.d1,
+        recordLabRunSetupFailureEnd({ runId: run.runId, endedAt: run.startedAt + 1 }),
+      ),
+    ).resolves.toBe(true);
+
+    // The Start that was on its way reaches its dispatch after the failure: Lab may not send it.
+    const dispatch = await runLab(
+      database.d1,
+      recordLabRuntimeDispatchIntent(run.runId, run.startedAt + 2),
+    );
+
+    expect(dispatch).toMatchObject({
+      status: "failed",
+      dispatchIntentAt: null,
+      stopRequired: false,
+    });
+
+    await expect(
+      runLab(
+        database.d1,
+        decideLabStartup({
+          runId: run.runId,
+          decision: "succeeded",
+          reason: "readiness_confirmed",
+          now: run.startedAt + 3,
+        }),
+      ),
+    ).resolves.toMatchObject({ status: "failed", decidedAt: run.startedAt + 1 });
+    await expect(runLab(database.d1, getLabRun(run.runId))).resolves.toMatchObject({
+      endedAt: run.startedAt + 1,
+      outcome: "failed",
+      endReason: "runtime_failed",
+    });
+  });
+
+  it("refuses the page's setup failure once the Start is on its way, which then goes live", async () => {
+    const run = await runLab(database.d1, createLabRun());
+    await runLab(database.d1, recordLabRuntimeDispatchIntent(run.runId, run.startedAt));
+
+    await expect(
+      runLab(
+        database.d1,
+        recordLabRunSetupFailureEnd({ runId: run.runId, endedAt: run.startedAt + 1 }),
+      ),
+    ).resolves.toBe(false);
+
+    await expect(
+      runLab(
+        database.d1,
+        decideLabStartup({
+          runId: run.runId,
+          decision: "succeeded",
+          reason: "readiness_confirmed",
+          now: run.startedAt + 2,
+        }),
+      ),
+    ).resolves.toMatchObject({ status: "succeeded", stopRequired: false });
+    expect(await runLab(database.d1, getLabRun(run.runId))).not.toHaveProperty("endedAt");
+  });
+
   it("retains committed success across a lost readiness reply and the original expiry", async () => {
     const run = await runLab(database.d1, createLabRun());
     await runLab(database.d1, recordLabRuntimeDispatchIntent(run.runId, run.startedAt));

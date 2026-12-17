@@ -280,6 +280,7 @@ describe("Lab D1 persistence", () => {
     ).resolves.toEqual({
       runId: "lab_00000000-0000-4000-8000-000000000001",
       startedAt: 1_700_000_000_000,
+      created: true,
     });
 
     const snapshot = await createRuntimeTranscriptSnapshot(1, {
