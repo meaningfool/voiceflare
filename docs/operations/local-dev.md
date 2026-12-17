@@ -13,9 +13,9 @@ pnpm 10, a browser with a microphone and a provider key. Two more points:
 - **Chromium for Playwright**, for the Lab smoke test and the live voice suite:
   `pnpm exec playwright install chromium`, once.
 
-`pnpm install` installs the dependencies and sets up the git pre-commit hook. pnpm says that it
-ignored the build scripts of esbuild and workerd; voiceflare runs without them, so there is nothing
-to approve.
+`pnpm install` installs the dependencies and sets up the git pre-commit hook. It runs the build
+scripts of esbuild, sharp and workerd, the only ones `pnpm-workspace.yaml` allows (`allowBuilds`),
+so there is nothing to approve. It checks every download against the lockfile's `integrity`.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 

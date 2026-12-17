@@ -75,5 +75,5 @@
     "wrangler": "4.116.0",
     "ws": "8.23.0"
   },
-  "packageManager": "pnpm@10.13.1"
+  "packageManager": "pnpm@10.34.10"
 }

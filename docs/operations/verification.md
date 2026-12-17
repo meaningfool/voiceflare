@@ -434,10 +434,18 @@ its seed and result, or why it was skipped.
 The Checks workflow (`.github/workflows/checks.yml`) runs on every pull request into `main`, drafts
 included, with two jobs in parallel on Node 24. Neither gets a secret.
 
-- **pnpm check.** It first rejects tracked personal agent config: the job fails if git tracks any
-  file under `.agents/`, `.claude/` or `.codex/`, or any `*.local.md` file. Then it runs
-  `pnpm check`.
+- **pnpm check.** It first rejects tracked personal agent config: the job fails if git tracks a
+  `.agents`, `.claude` or `.codex` folder or file in any folder, the top level included, or any
+  `*.local.md` file. Then it runs `pnpm check`.
 - **Lab smoke test.** It installs Chromium and runs `pnpm test:lab-smoke`.
+
+Every workflow names each action by a full 40-character commit, with its release in a comment
+(`# v5.1.0`), so that a moved tag cannot change what runs; a newer release is a change of its own.
+`pnpm install --frozen-lockfile` checks every download against the lockfile's `integrity`, the
+browser audio testkit's release archive included. The Voice workflow's paid job restores and saves
+no pnpm cache, and both its jobs refuse a `sha` that is not a full 40-character commit, the job
+that posts included. `scripts/github-workflows.test.ts`, in `pnpm check`, holds the workflows to
+these rules, and runs the agent config step and the input checks on their own.
 
 The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep` only
 when started, on the branch it is started on. Its `seed` input repeats a seed. It gets no secret,
