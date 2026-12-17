@@ -594,27 +594,150 @@ describe("OpenAI Realtime provider driver", () => {
     }),
   );
 
-  it.effect("attempts a non-retryable sideband refusal once", () =>
+  it.effect.each([
+    { refusal: "a 401", status: 401, body: () => "no" },
+    { refusal: "a 403 whose body is lost", status: 403, body: () => bodyLost(new Error("reset")) },
+    { refusal: "a 404 about something else", status: 404, body: () => "no such route" },
+    { refusal: "a 422", status: 422, body: () => "no" },
+  ])("attempts a sideband refused for good once: $refusal", ({ status, body }) =>
     Effect.gen(function* () {
       const observed: ProviderSidebandAttemptObservation["kind"][] = [];
-      const { fetchImpl, requests } = openAiEdge(async () => new Response("no", { status: 401 }));
+      const { fetchImpl, requests } = openAiEdge(async () => new Response(body(), { status }));
 
-      const result = yield* connectSideband({
-        callId: "rtc_provider_call",
-        apiKey: "sk-test-secret",
-        emit: () => undefined,
-        observeAttempt: ({ kind }) => observed.push(kind),
-        retryDeadlineAt: 1_000_000,
-        fetchImpl,
+      const pending = yield* begin(
+        connectSideband({
+          callId: "rtc_provider_call",
+          apiKey: "sk-test-secret",
+          emit: () => undefined,
+          observeAttempt: ({ kind }) => observed.push(kind),
+          retryDeadlineAt: 30_000,
+          fetchImpl,
+        }),
+      );
+
+      yield* advance(30_000, 1_000);
+
+      expect(yield* Fiber.join(pending)).toEqual({
+        ok: false,
+        failure: {
+          kind: "provider_failure",
+          stage: "session_setup",
+          code: "sideband_connect_rejected",
+          providerStatus: status,
+          retryable: false,
+        },
       });
-
       expect(requests).toHaveLength(1);
       expect(observed).toEqual(["started", "failed"]);
-      expect(result).toMatchObject({
-        ok: false,
-        failure: { code: "sideband_connect_rejected", providerStatus: 401, retryable: false },
-      });
     }),
+  );
+
+  it.effect.each([
+    { trouble: "a connection error", fail: () => Promise.reject(new TypeError("reset")) },
+    { trouble: "a 429", fail: () => new Response("slow down", { status: 429 }) },
+    {
+      trouble: "a 429 whose body stalls",
+      fail: () => new Response(bodyNeverArriving(), { status: 429 }),
+    },
+    { trouble: "a 503", fail: () => new Response("unavailable", { status: 503 }) },
+    {
+      trouble: "a 404 whose body is lost",
+      fail: () => new Response(bodyLost(new Error("reset")), { status: 404 }),
+    },
+  ])("opens the sideband on its next attempt, 2 s after $trouble", ({ fail }) =>
+    Effect.gen(function* () {
+      const { socket, used } = providerSocket();
+      const upgrade = new Response(null);
+      Object.defineProperty(upgrade, "webSocket", { value: socket });
+      let answers = 0;
+
+      const { fetchImpl, requests } = openAiEdge(() => {
+        answers += 1;
+
+        return answers === 1 ? fail() : upgrade;
+      });
+
+      const pending = yield* begin(
+        connectSideband({
+          callId: "rtc_provider_call",
+          apiKey: "sk-test-secret",
+          emit: () => undefined,
+          retryDeadlineAt: 30_000,
+          fetchImpl,
+        }),
+      );
+
+      yield* advance(1_999);
+      const beforeThePauseEnds = requests.length;
+      yield* advance(1);
+      const opened = pending.pollUnsafe();
+
+      expect({ beforeThePauseEnds, attempts: requests.length }).toEqual({
+        beforeThePauseEnds: 1,
+        attempts: 2,
+      });
+      expect(opened).toEqual(Exit.succeed({ ok: true, value: socket }));
+      // The failed attempt's request is released; the open connection's is left alone.
+      expect(requests.map(({ init }) => init?.signal?.aborted)).toEqual([true, false]);
+      expect(used).toEqual({ accepts: 1, closes: [] });
+    }),
+  );
+
+  it.effect.each([
+    {
+      trouble: "connection errors",
+      fail: () => Promise.reject(new TypeError("reset")),
+      failure: { code: "sideband_connect_failed", retryable: true },
+    },
+    {
+      trouble: "503 answers",
+      fail: () =>
+        new Response("unavailable", { status: 503, headers: { "x-request-id": "req_sideband" } }),
+      failure: {
+        code: "sideband_connect_rejected",
+        providerStatus: 503,
+        requestId: "req_sideband",
+        retryable: true,
+      },
+    },
+  ])(
+    "retries the sideband every 2 s through $trouble and fails at the deadline with their cause",
+    ({ fail, failure }) =>
+      Effect.gen(function* () {
+        const attempts: number[] = [];
+        let currentTime = 0;
+
+        const { fetchImpl } = openAiEdge(() => {
+          attempts.push(currentTime);
+
+          return fail();
+        });
+
+        const pending = yield* begin(
+          connectSideband({
+            callId: "rtc_provider_call",
+            apiKey: "sk-test-secret",
+            emit: () => undefined,
+            retryDeadlineAt: 30_000,
+            fetchImpl,
+          }),
+        );
+
+        while (pending.pollUnsafe() === undefined) {
+          yield* settleNative;
+          currentTime += 500;
+          yield* TestClock.adjust(500);
+        }
+
+        expect({ attempts, endedAt: currentTime, result: yield* Fiber.join(pending) }).toEqual({
+          attempts: Array.from({ length: 15 }, (_, n) => n * 2_000),
+          endedAt: 30_000,
+          result: {
+            ok: false,
+            failure: { kind: "provider_failure", stage: "session_setup", ...failure },
+          },
+        });
+      }),
   );
 
   it.effect("starts no sideband attempt once the deadline has passed", () =>
