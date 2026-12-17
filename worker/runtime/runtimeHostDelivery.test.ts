@@ -276,7 +276,7 @@ describe("host-owned Runtime delivery targets", () => {
    * refusal with a temporary status (408, 429, 5xx). Admitted by neither, or not within the bound,
    * the application is unavailable; any other answer is never retried.
    */
-  describe("an unanswered admission", () => {
+  describe("an unanswered or temporarily refused admission", () => {
     const lost = () =>
       Effect.fail(
         new ApplicationUnanswered({ cause: new Error('Worker "voiceflare-lab" not found.') }),

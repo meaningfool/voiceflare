@@ -8,11 +8,10 @@
 // Each method's argument is the delivery itself, typed, as Runtime's delivery makes it
 // (`worker/runtime-core/host/delivery.ts`); the application decodes it with the callback's contract
 // where it stores it. A receipt is the method's value. A refusal crosses as `ApplicationRefused`,
-// by its `_tag`, with the status Runtime's delivery reads it by
-// (`worker/runtime-core/host/delivery.ts`): a retryable status (408, 429, 5xx) is temporary, any
-// other permanent; it carries the receipt the application stored when it has one. A call the
-// application did not answer fails Runtime's stub with `RpcCallError`, which its delivery treats as
-// a transport failure.
+// by its `_tag`, with the status Runtime's deliveries read it by (`isTemporaryRefusal`): a
+// retryable status (408, 429, 5xx) is temporary, any other permanent; it carries the receipt the
+// application stored when it has one. A call the application did not answer fails Runtime's stub
+// with `RpcCallError`, which its delivery treats as a transport failure.
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 

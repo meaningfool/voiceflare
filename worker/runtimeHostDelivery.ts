@@ -26,9 +26,9 @@ class AdmissionRefusedForNow extends Data.TaggedError("AdmissionRefusedForNow")<
 const admissionBoundMs = 4_000;
 
 /**
- * The pause before the one retry of an unanswered admission, within the same bound (#1243): long
- * enough to outlast the application binding's brief gap while a local application restarts its
- * worker.
+ * The pause before the one retry of an unanswered or temporarily refused admission, within the
+ * same bound (#1243): long enough to outlast the application binding's brief gap while a local
+ * application restarts its worker.
  */
 const admissionRetryPauseMs = 250;
 
