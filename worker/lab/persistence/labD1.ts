@@ -135,14 +135,14 @@ const StartAttemptRow = Schema.Struct({ started_at: Count, start_request_json: S
 
 /**
  * Allocates a Run, started at the Clock's time, or finds the one its Start's attempt allocated
- * before.
+ * before. `created` says which: only the Start that allocated the Run may record its setup failure.
  */
 export const createLabRun = ({
   promptProvenance,
   mintRunId = () => crypto.randomUUID(),
   startAttempt,
 }: CreateLabRunOptions = {}): Effect.Effect<
-  Readonly<{ runId: string; startedAt: number }>,
+  Readonly<{ runId: string; startedAt: number; created: boolean }>,
   LabDatabaseUnavailable | LabStartAttemptConflict,
   SqlClient.SqlClient
 > =>
@@ -151,7 +151,7 @@ export const createLabRun = ({
     const startedAt = yield* Clock.currentTimeMillis;
     const emptyTranscriptDigest = yield* labTranscriptDigest({ turns: [] });
 
-    yield* write(
+    const inserted = yield* write(
       `INSERT INTO lab_runs (
         run_id,
         started_at,
@@ -174,7 +174,9 @@ export const createLabRun = ({
       ],
     );
 
-    if (startAttempt === undefined) return { runId, startedAt };
+    const created = inserted > 0;
+
+    if (startAttempt === undefined) return { runId, startedAt, created };
 
     const retained = yield* selectFirst(
       StartAttemptRow,
@@ -188,7 +190,7 @@ export const createLabRun = ({
     if (retained.start_request_json !== startAttempt.requestJson)
       return yield* new LabStartAttemptConflict();
 
-    return { runId, startedAt: retained.started_at };
+    return { runId, startedAt: retained.started_at, created };
   });
 
 /**
@@ -292,15 +294,24 @@ export const persistLabRunTranscriptSnapshot = ({
     return stored === null ? null : labSnapshotReceipt("conflict", stored.storedSnapshot, false);
   });
 
-/** Ends a Run whose Start Lab never dispatched and which has no transcript, as its page asks. */
+/**
+ * Ends a Run whose Start Lab never dispatched and which has no transcript, as its page asks. The
+ * same write fails its pending start, decided at the Clock's time rather than the page's, so a Start
+ * not yet sent can no longer be sent or succeed.
+ */
 export const recordLabRunSetupFailureEnd = ({
   runId,
   endedAt,
 }: Readonly<{ runId: string; endedAt: number }>): LabStatements<boolean> =>
-  Effect.map(
-    write(
+  Effect.gen(function* () {
+    const decidedAt = yield* Clock.currentTimeMillis;
+
+    const changed = yield* write(
       `UPDATE lab_runs
-       SET ended_at = ?, outcome = 'failed', end_reason = 'runtime_failed'
+       SET ended_at = ?, outcome = 'failed', end_reason = 'runtime_failed',
+           startup_decided_at = CASE WHEN startup_status = 'pending' THEN ? ELSE startup_decided_at END,
+           startup_reason = CASE WHEN startup_status = 'pending' THEN 'definitive_setup_failure' ELSE startup_reason END,
+           startup_status = CASE WHEN startup_status = 'pending' THEN 'failed' ELSE startup_status END
        WHERE run_id = ?
          AND ended_at IS NULL
          AND terminal_result_json IS NULL
@@ -308,10 +319,11 @@ export const recordLabRunSetupFailureEnd = ({
          AND transcript_revision = 0
          AND transcript_turn_count = 0
        RETURNING run_id`,
-      [endedAt, runId],
-    ),
-    (changed) => changed > 0,
-  );
+      [endedAt, decidedAt, runId],
+    );
+
+    return changed > 0;
+  });
 
 /** The most recent Runs, newest first. */
 export const listLabRuns = (): LabStatements<LabRunSummary[]> =>

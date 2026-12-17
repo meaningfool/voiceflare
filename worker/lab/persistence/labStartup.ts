@@ -76,7 +76,7 @@ export const decideLabStartup = (
     ? Effect.gen(function* () {
         yield* write(
           `UPDATE lab_runs SET startup_status = 'succeeded', startup_decided_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), startup_reason = ?
-      WHERE run_id = ? AND startup_status = 'pending' AND CAST(unixepoch('subsec') * 1000 AS INTEGER) < startup_expires_at RETURNING run_id`,
+      WHERE run_id = ? AND startup_status = 'pending' AND ended_at IS NULL AND CAST(unixepoch('subsec') * 1000 AS INTEGER) < startup_expires_at RETURNING run_id`,
           [input.reason, input.runId],
         );
         const state = yield* getLabStartupState(input.runId);
@@ -98,12 +98,15 @@ export const decideLabStartup = (
         getLabStartupState(input.runId),
       );
 
-/** Records that Lab is about to send the Run's Start, while its start is pending and in time. */
+/**
+ * Records that Lab is about to send the Run's Start, while its start is pending and in time and the
+ * Run has not ended. Lab sends the Start only once this is recorded.
+ */
 export const recordLabRuntimeDispatchIntent = (runId: string, now: number) =>
   Effect.andThen(
     write(
       `UPDATE lab_runs SET runtime_dispatch_intent_at = COALESCE(runtime_dispatch_intent_at, ?)
-    WHERE run_id = ? AND startup_status = 'pending' AND ? < startup_expires_at RETURNING run_id`,
+    WHERE run_id = ? AND startup_status = 'pending' AND ended_at IS NULL AND ? < startup_expires_at RETURNING run_id`,
       [now, runId, now],
     ),
     resolveOverdueLabStartup(runId, now),

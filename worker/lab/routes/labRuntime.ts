@@ -217,6 +217,16 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     const ranRefused = (status: number, body: LabRouteRefused["body"]) =>
       refused(status, body, labRunHeaders(labRun));
 
+    // Only the Start that allocated the Run records its setup failure. The page's repeat of that
+    // Start finds the Run already allocated, and the first Start may still be starting it.
+    const recordSetupFailure = labRun.created
+      ? recordRuntimeFailedEnd(statements, runId)
+      : Effect.void;
+
+    const settleFailedDispatch = labRun.created
+      ? Effect.andThen(recordSetupFailure, requestLabStartupWake(env, runId))
+      : Effect.void;
+
     const armed = yield* Effect.exit(armLabStartupDeadline(env, runId, expiresAt));
 
     // An object that refuses, or a call that does not reach it, fails or dies: either way the Run
@@ -235,7 +245,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
               : "startup_deadline_unavailable",
         code: "startup_deadline_unavailable",
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       return yield* ranRefused(503, { error: "startup_deadline_unavailable" });
     }
@@ -247,7 +257,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
         errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
         code: "missing_binding",
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       return yield* runtimeWorkerUnavailable("missing_binding", labRun);
     }
@@ -288,7 +298,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
           errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
           code: error.reason,
         });
-        yield* recordRuntimeFailedEnd(statements, runId);
+        yield* recordSetupFailure;
 
         return yield* runtimeWorkerUnavailable(error.reason, labRun);
       }
@@ -301,7 +311,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
         errorText: code,
         code,
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       // A combination Runtime cannot start is unavailable, as Runtime's Start answers it.
       if (isMissingCredentialsRefusal(code)) return yield* ranRefused(503, { error: code });
@@ -318,6 +328,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     if (
       dispatch === null ||
       dispatch.status === "failed" ||
+      dispatch.dispatchIntentAt === null ||
       (yield* Clock.currentTimeMillis) >= dispatch.expiresAt
     )
       return yield* ranRefused(409, { error: "lab_startup_expired" });
@@ -337,8 +348,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       });
       // The browser receives a failure either way. The required stop resolves whether Runtime
       // received this Start: it ends an accepted Run, or fences one it never accepted.
-      yield* recordRuntimeFailedEnd(statements, runId);
-      yield* requestLabStartupWake(env, runId);
+      yield* settleFailedDispatch;
 
       return yield* runtimeWorkerUnavailable(answer.reason, labRun);
     }
@@ -349,15 +359,14 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       // The run page's settings must not change provider call success.
       if (summary !== null)
         yield* Effect.exit(statements(recordLabRunSettings({ runId, settingsSummary: summary })));
-    } else {
+    } else if (!isStartInProgress(answer.refusal)) {
       yield* logLabSetupFailure(env, {
         runId,
         failureKind: "provider_signaling",
         errorText: describeRuntimeRefusal(answer.refusal),
         code: `runtime_http_${answer.refusal.status}`,
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
-      yield* requestLabStartupWake(env, runId);
+      yield* settleFailedDispatch;
     }
 
     return yield* Effect.map(relayRuntimeAnswer(env, answer), withLabRun(labRun));
@@ -544,6 +553,13 @@ const recordRuntimeFailedEnd = (statements: LabStatementsRunner, runId: string) 
       recordLabRunSetupFailureEnd({ runId, endedAt: yield* Clock.currentTimeMillis }),
     );
   }).pipe(Effect.orDie);
+
+/**
+ * Runtime's refusal of a repeated Start while the Run's first Start is still starting it: the Run
+ * has not failed, and the first Start settles it.
+ */
+const isStartInProgress = (refusal: LabRuntimeRefusal) =>
+  refusal.status === 409 && refusal.error === "runtime_controller_start_in_progress";
 
 /** Lab's refusal when Runtime cannot be reached, naming the Run a start allocated, if any. */
 function runtimeWorkerUnavailable(
