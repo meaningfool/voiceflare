@@ -11,7 +11,9 @@
  * itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query
- * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
+ * stores a fence, so no later Start is accepted. Starts of one Run may overlap while the
+ * application confirms them: they share one Run, which the object forgets only once the last of
+ * them ends without creating it. The alarm also wakes for the expiry of
  * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
  * The alarm returns only once the hang-ups, deliveries and alarm requests in flight have settled,
  * and those they led to (`alarm.ts`).
@@ -109,6 +111,11 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     };
 
     let hosted: HostedRun | null = null;
+    /**
+     * The Run a Start opened here before any Run existed, and how many of its Starts are still in
+     * progress: null once that Run was created, or once the last of those Starts ended without it.
+     */
+    let opening: { run: HostedRun; starts: number } | null = null;
     /** The last Run whose Start failed before creating it, which keeps that failure's record. */
     let refused: HostedRun | null = null;
 
@@ -143,20 +150,36 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       }),
       start: (request) =>
         Effect.gen(function* () {
-          if (hosted !== null) return yield* hosted.start(request);
+          if (hosted === null) {
+            const run = yield* hostedOn(
+              ({ selection }) => selection.id === request.selection.execution.id,
+            );
 
-          const run = yield* hostedOn(
-            ({ selection }) => selection.id === request.selection.execution.id,
-          );
+            // Another Start may have opened a Run meanwhile: this one joins it.
+            if (hosted === null) {
+              hosted = run;
+              opening = { run, starts: 0 };
+            }
+          }
+          const run = hosted;
 
-          hosted = run;
+          if (opening?.run !== run) return yield* run.start(request);
+          const starts = opening;
+          starts.starts += 1;
 
-          // A Start refused before its Run was created leaves room for another, and keeps the
-          // record of why it failed.
+          // Starts of one Run may overlap while the application confirms them: only the last of
+          // them to end, with no Run created, leaves room for another Start, and keeps the record
+          // of why it failed. One that created the Run ends the opening for every other.
           return yield* run.start(request).pipe(
             Effect.ensuring(
               Effect.sync(() => {
-                if (hosted === run && !run.started()) {
+                starts.starts -= 1;
+
+                if (opening !== starts) return;
+
+                if (run.started()) opening = null;
+                else if (starts.starts === 0) {
+                  opening = null;
                   hosted = null;
                   refused = run;
                 }
