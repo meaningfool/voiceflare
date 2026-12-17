@@ -21,7 +21,7 @@
  * Implements: none
  * I/O: the OpenAI Realtime call, its side connection and its hang-up.
  */
-import { Effect, Option } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import {
   normalizeProviderRealtimeEvent,
   parseRealtimeEvent,
@@ -114,7 +114,7 @@ export function callSession(
  */
 export function createCall(
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     sdp: string;
     session: PreparedModelSession;
     deadlineAt: number;
@@ -166,7 +166,12 @@ export function createCall(
  * driver's message. `runId` is null for a Run whose Start can no longer be read.
  */
 export function hangUpCall(
-  input: Readonly<{ apiKey: string; callId: string; runId: string | null; timeoutMs: number }>,
+  input: Readonly<{
+    apiKey: Redacted.Redacted<string>;
+    callId: string;
+    runId: string | null;
+    timeoutMs: number;
+  }>,
 ): Effect.Effect<RealtimeRaw, never, RealtimeDriver> {
   return Effect.gen(function* () {
     const driver = yield* RealtimeDriver;
@@ -190,15 +195,15 @@ function hungUp(status: HangupStatus, timedOut: boolean): RealtimeRaw {
 /**
  * One server event's receipt, as the host observes it: its summary for the browser's event
  * stream, its type and compact payload for `realtime.provider_event_observed`, the tool calls it
- * carries, for `runtime.tool_call_handled`, and an OpenAI error's message and code, with whether
- * the host records it as the Run's `provider_error` degradation: every error but OpenAI's answers
- * to Ending's steps (`normalizeProviderRealtimeEvent`).
+ * carries, for `runtime.tool_call_handled`, and an OpenAI error's type and code, never its
+ * free-text message, with whether the host records it as the Run's `provider_error` degradation:
+ * every error but OpenAI's answers to Ending's steps (`normalizeProviderRealtimeEvent`).
  */
 export type ProviderObservation = Readonly<{
   summary: ProviderEventSummary;
   type: string;
   payload: Readonly<Record<string, unknown>>;
-  error: Readonly<{ message: string; code: string | null; degradation: boolean }> | null;
+  error: Readonly<{ type: string | null; code: string | null; degradation: boolean }> | null;
   toolCalls: readonly Readonly<{
     callId: string;
     responseId: string | null;
@@ -241,7 +246,7 @@ export type SideConnection = Readonly<{
  */
 export function openSide(
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     callId: string;
     retryDeadlineAt: number;
     models: RealtimeUsageModels;
@@ -280,7 +285,7 @@ function observationOf(
       normalized.error === null
         ? null
         : {
-            message: normalized.error.message,
+            type: normalized.error.type ?? null,
             code: normalized.error.code ?? null,
             degradation: normalized.error.reportAsDegradation,
           },

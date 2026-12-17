@@ -8,7 +8,7 @@
  * Time is a `TestClock` the test never moves unless it says so.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
@@ -140,7 +140,7 @@ const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: Runt
   openHost(
     hostLayer(
       state,
-      { OPENAI_API_KEY: "test-key" },
+      { OPENAI_API_KEY: Redacted.make("test-key") },
       declareRuntime({
         "provider-led": [hostedRealtimeOn({ driver: realtimeTestDriver(script) })],
       }),

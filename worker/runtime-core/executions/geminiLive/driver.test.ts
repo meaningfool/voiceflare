@@ -3,7 +3,7 @@
  * memory that the driver's media session holds, and Gemini's session, through a connection in memory that hands the driver Gemini's
  * events and keeps what the driver sends. The clock is the test's.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { describe, expect, it } from "vitest";
 import type { GeminiLiveConnection } from "../../../providers/geminiLive/connection.ts";
 
@@ -121,7 +121,9 @@ function driven() {
     () => "session-1",
   );
 
-  Effect.runSync(driver.open({ instructions: "<i>" }, settings, "key", Number.MAX_SAFE_INTEGER));
+  Effect.runSync(
+    driver.open({ instructions: "<i>" }, settings, Redacted.make("key"), Number.MAX_SAFE_INTEGER),
+  );
 
   return {
     driver,

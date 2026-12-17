@@ -1,5 +1,3 @@
-import { redactSecrets } from "../http.ts";
-
 /**
  * The diagnostics environment name Lab gives the Runtime's Start. Applications record no
  * diagnostics since #1274: each Run's log is the Runtime's
@@ -22,7 +20,7 @@ function normalizeDiagnosticString<Value>(value: Value, fallback = ""): string {
     return fallback;
   }
 
-  const normalized = redactSecrets(value).trim().replace(/\s+/g, " ");
+  const normalized = value.trim().replace(/\s+/g, " ");
 
   if (normalized.length === 0) {
     return fallback;

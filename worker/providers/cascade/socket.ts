@@ -11,7 +11,7 @@
  * Implements: none
  * I/O: a provider's WebSocket upgrade.
  */
-import { Data, Effect, Option, Schema } from "effect";
+import { Data, Effect, Option, Redacted, Schema } from "effect";
 import { callUntilDeadline, untilDeadline } from "../../shared/deadline.ts";
 
 /** The socket a Workers upgrade reply carries, as far as a provider's link uses it. */
@@ -44,15 +44,18 @@ const Upgraded = Schema.declare(
 
 const readUpgraded = Schema.decodeUnknownOption(Upgraded);
 
-/** A close the provider sent, read from its event. */
-const CloseFields = Schema.Struct({ code: Schema.Finite, reason: Schema.String });
+/** A close the provider sent, read from its event: its code, never its free-text reason. */
+const CloseFields = Schema.Struct({ code: Schema.Finite });
 
-/** The code and reason of a socket's close event; an abnormal close when it names none. */
-export function closeOf(event: unknown): Readonly<{ code: number; reason: string }> {
-  return Option.getOrElse(Schema.decodeUnknownOption(CloseFields)(event), () => ({
-    code: 1006,
-    reason: "",
-  }));
+/**
+ * The code of a socket's close event; an abnormal close (1006) when it names none. Its reason is
+ * the provider's free text, which Runtime does not carry.
+ */
+export function closeCode(event: unknown): number {
+  return Option.match(Schema.decodeUnknownOption(CloseFields)(event), {
+    onNone: () => 1006,
+    onSome: (close) => close.code,
+  });
 }
 
 /** A provider's link opened, or why not, under the provider's code. */
@@ -67,8 +70,13 @@ class UpgradeTimedOut extends Data.TaggedError("UpgradeTimedOut") {}
 /** The header that carries a provider's key: a bearer token, or Gradium's `x-api-key`. */
 type KeyHeader = "bearer" | "x-api-key";
 
-const keyHeaders = (apiKey: string, header: KeyHeader): Readonly<Record<string, string>> =>
-  header === "bearer" ? { Authorization: `Bearer ${apiKey}` } : { "x-api-key": apiKey };
+const keyHeaders = (
+  apiKey: Redacted.Redacted<string>,
+  header: KeyHeader,
+): Readonly<Record<string, string>> =>
+  header === "bearer"
+    ? { Authorization: `Bearer ${Redacted.value(apiKey)}` }
+    : { "x-api-key": Redacted.value(apiKey) };
 
 /**
  * Opens the provider's WebSocket at `url` with `apiKey` in its `keyHeader`, accepted, by
@@ -79,7 +87,7 @@ export function upgradeSocket(
   input: Readonly<{
     transport: typeof fetch;
     url: string;
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     keyHeader: KeyHeader;
     deadlineAt: number;
     prefix: string;

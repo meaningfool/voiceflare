@@ -25,7 +25,10 @@ export const cascadeDiagnostics = Object.freeze({
   "cascade.recognition_opened": Schema.Struct({ stream: count, bufferedMs: Schema.Finite }),
   /** A recognition stream closed, with the audio it was sent. */
   "cascade.recognition_closed": Schema.Struct({ stream: count, audioMs: Schema.Finite }),
-  /** A provider's operation could not start, or ended without the Run asking. */
+  /**
+   * A provider's operation could not start, or ended without the Run asking: its reason is
+   * Runtime's own, never the provider's words.
+   */
   "cascade.provider_lost": Schema.Struct({
     part,
     outputId: Schema.NullOr(Schema.String),

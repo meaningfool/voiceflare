@@ -6,7 +6,7 @@
  * each Start waits until the test lets it answer. Time is a `TestClock` the test moves itself.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
@@ -154,7 +154,7 @@ const hostWith = (confirmations: ReturnType<typeof confirmation>[]) =>
     const host = yield* openHost(
       hostLayer(
         state,
-        { OPENAI_API_KEY: "test-key" },
+        { OPENAI_API_KEY: Redacted.make("test-key") },
         declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
         { delivery: Layer.succeed(HostDelivery, application(confirmations)) },
       ),

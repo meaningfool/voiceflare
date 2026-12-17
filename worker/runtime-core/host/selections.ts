@@ -14,7 +14,7 @@
  * Piece: host
  * Implements: none
  */
-import { Result } from "effect";
+import { Redacted, Result } from "effect";
 import type {
   ProviderKeyName,
   ConversationCatalog,
@@ -26,12 +26,14 @@ import type { LanguageRefusal } from "../../shared/contracts/languages.ts";
 import { checkCatalogInput } from "../catalog.ts";
 import type { Combination, RuntimeDeclaration } from "./declaration.ts";
 
-/** The Runtime's credentials, by name; an unset one is absent. */
-export type HostCredentialValues = Readonly<Record<string, string>>;
+/** The Runtime's credentials, by name, each `Redacted`; an unset one is absent. */
+export type HostCredentialValues = Readonly<Record<string, Redacted.Redacted<string>>>;
 
 /** Whether the Runtime holds a credential: it is set and not empty. */
 function holds(name: string, credentials: HostCredentialValues): boolean {
-  return (credentials[name] ?? "").length > 0;
+  const credential = credentials[name];
+
+  return credential !== undefined && Redacted.value(credential).length > 0;
 }
 
 /** The credentials among these the Runtime does not hold, in order. */

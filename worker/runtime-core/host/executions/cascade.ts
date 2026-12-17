@@ -30,7 +30,7 @@
  * Implements: none
  * I/O: Cascade's providers' streams and the page's media attachment.
  */
-import { Context, Effect, Fiber, Layer, Result, Schema } from "effect";
+import { Context, Effect, Fiber, Layer, Redacted, Result, Schema } from "effect";
 import {
   cascadeConnector,
   CascadeConnector,
@@ -222,7 +222,7 @@ const ownDiagnostics = {
     cascadeDiagnostics["cascade.recognition_closed"],
   ),
   "cascade.provider_lost": executionDiagnostic(
-    "A provider's operation could not start, or ended without the Run asking: its part, output, code and reason.",
+    "A provider's operation could not start, or ended without the Run asking: its part, output, code, and why in Runtime's own words, never the provider's.",
     cascadeDiagnostics["cascade.provider_lost"],
   ),
   "cascade.model_retry": executionDiagnostic(
@@ -356,7 +356,7 @@ function cascadeHost(
           // wait for before the page attaches.
           yield* context.startup({ stage: "providerRequested", at: yield* now });
           const key = (provider: Parameters<typeof credentialOf>[0]) =>
-            credentials.credential(credentialOf(provider)) ?? "";
+            credentials.credential(credentialOf(provider)) ?? Redacted.make("");
 
           driver.configure({
             keys: {

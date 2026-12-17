@@ -87,11 +87,11 @@ describe("Gemini Live's connection on workerd", () => {
     );
   });
 
-  it("reports Google's close the owner did not ask for once, with its code and reason", async () => {
+  it("reports Google's close the owner did not ask for once, with its code and never its words", async () => {
     expect(await platform.probe({ probe: "session", scenario: "closed" })).toEqual({
       sent: true,
       frames: [{ events: [{ kind: "setup_complete" }], kinds: ["setupComplete"] }],
-      lost: [{ code: 1011, reason: "Internal error encountered." }],
+      lost: [{ code: 1011, reason: "closed" }],
       sentAfterClose: false,
     });
   });

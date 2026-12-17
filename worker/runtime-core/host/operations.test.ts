@@ -6,7 +6,7 @@
  * its answers, its state and its diagnostic log.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Redacted, Result, Schema } from "effect";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
@@ -95,7 +95,7 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: Hos
     const host = yield* openHost(
       hostLayer(
         memoryHostState(),
-        options.keys ?? { OPENAI_API_KEY: "test-key" },
+        options.keys ?? { OPENAI_API_KEY: Redacted.make("test-key") },
         declareRuntime({
           "provider-led": [hostedRealtimeOn({ driver })],
         }),
@@ -319,11 +319,15 @@ describe("the host's operations decode their requests", () => {
         };
 
         expect(yield* refusalWith({ keys: {} })).toMatchObject(missing);
-        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "" } })).toMatchObject(missing);
-        expect(yield* refusalWith({ keys: { SONIOX_API_KEY: "<other key>" } })).toMatchObject(
+        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: Redacted.make("") } })).toMatchObject(
           missing,
         );
-        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "test-key" } })).toBeNull();
+        expect(
+          yield* refusalWith({ keys: { SONIOX_API_KEY: Redacted.make("<other key>") } }),
+        ).toMatchObject(missing);
+        expect(
+          yield* refusalWith({ keys: { OPENAI_API_KEY: Redacted.make("test-key") } }),
+        ).toBeNull();
       }),
   );
 });

@@ -41,9 +41,6 @@ export type StartFailure = Readonly<{
 /** An execution that declares no diagnostic kind of its own. */
 type NoOwnDiagnostics = Readonly<Record<never, never>>;
 
-/** The fields of a browser event's data that hold what the participant or the agent said. */
-export type SpokenWords = Readonly<{ transcript?: string }>;
-
 /**
  * What the Run gives its execution's part, which records the host's diagnostic kinds and those it
  * declares itself (`Own`).
@@ -63,15 +60,11 @@ export type HostedContext<Raw, Own extends ExecutionDiagnostics = NoOwnDiagnosti
     payload: RecordedPayload<Own, Kind>,
   ): void;
   /**
-   * A browser event in its envelope: one of the live stream's declared events. Its data's secrets
-   * are redacted, except in `words`, what was said, which the page gets as it is.
+   * A browser event in its envelope: one of the live stream's declared events, its data as it is
+   * given. What was said reaches the page unchanged; a provider's key is never in it, since
+   * Runtime holds keys `Redacted` and keeps only providers' error codes.
    */
-  publish<Data extends object>(
-    name: LiveEventName,
-    at: number,
-    data: Data,
-    words?: SpokenWords,
-  ): void;
+  publish<Data extends object>(name: LiveEventName, at: number, data: Data): void;
   /**
    * A browser event of a command the pass's commands carried out, sent once that pass's own events
    * are, so that the opening's events follow the announcement of the Run's move to live (#1170);

@@ -2721,11 +2721,10 @@ describe("Realtime · the diagnostics context and failure records through the ho
   /**
    * An OpenAI error while the Run is live is recorded as the Run's degradation, once per Run,
    * before the error's own record, and the Run stays live: `{ source: "provider", errorText,
-   * code, degradationKind: "provider_error", sessionId }`, after the context. OpenAI's message is
-   * kept as a diagnostic's text is kept: `"Bad  value.\n  here"` reads `"Bad value.
-   * here"`.
+   * code, degradationKind: "provider_error", sessionId }`, after the context. Its text is
+   * OpenAI's code, never OpenAI's message (#172).
    */
-  it("Realtime · an OpenAI error while live records provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
+  it("Realtime · an OpenAI error while live records provider_error once, named by OpenAI's code, before the error's own record, and the Run stays live", async () => {
     const runId = "host-provider-error";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
@@ -2747,7 +2746,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(runId)).toEqual([
       {
         source: "provider",
-        errorText: "Bad value. here",
+        errorText: "invalid_value",
         code: "invalid_value",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error",
@@ -2766,7 +2765,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
    * Once the side connection opens, before the browser's audio is ready (#1160), an OpenAI
    * error and an error event on the side connection record `provider_error` and
    * `sideband_websocket`. An error with
-   * neither message nor code reads `"OpenAI sideband provider error observed."`, with no code.
+   * neither type nor code reads `"openai_error"`, with no code.
    * Each kind is recorded once per Run, so the same failures once live record nothing more.
    */
   it("Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record provider_error and sideband_websocket, and neither again once live", async () => {
@@ -2793,7 +2792,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     const failures = [
       {
         source: "provider",
-        errorText: "OpenAI sideband provider error observed.",
+        errorText: "openai_error",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error_early",
       },
@@ -2867,7 +2866,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       .toEqual([
         {
           source: "provider",
-          errorText: "In closing.",
+          errorText: "closing_code",
           code: "closing_code",
           degradationKind: "provider_error",
           sessionId: "rtc_host_provider_error_closing",
@@ -2887,7 +2886,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(ending)).toEqual([
       {
         source: "provider",
-        errorText: "In ending.",
+        errorText: "ending_code",
         code: "ending_code",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error_ending",
@@ -3016,9 +3015,9 @@ describe("Realtime · the diagnostics context and failure records through the ho
   });
 
   /**
-   * Every payload is kept as the sanitizer leaves it (#1158): the context's strings and OpenAI's have their whitespace collapsed and secrets redacted, and are
+   * Every payload is kept as the sanitizer leaves it (#1158): the context's strings and OpenAI's have their whitespace collapsed, and are
    * cut at 500 characters; a payload whose JSON still exceeds 4,000 bytes is replaced by its
-   * omission.
+   * omission. OpenAI's error is kept by its codes, never its message (#172).
    */
   it("Realtime · every record's payload is sanitized, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
     const runId = "host-sanitized";
@@ -3026,7 +3025,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
       surface: "lab   surface\twith\nspace",
-      environment: `env ${fakeKey("sk-")} and ${fakeKey("ek_")}, task-based`,
+      environment: "env  task-based,\tweek_1",
       appResourceKind: "lab_run",
       appResourceId: "x".repeat(700),
     });
@@ -3047,7 +3046,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const kept = {
       surface: "lab surface with space",
-      environment: "env sk-redacted and ek_redacted, task-based",
+      environment: "env task-based, week_1",
       appResourceKind: "lab_run",
       appResourceId: `${"x".repeat(497)}...`,
     };
@@ -3073,7 +3072,6 @@ describe("Realtime · the diagnostics context and failure records through the ho
       error: {
         type: "invalid_request_error",
         code: "bad_param",
-        message: "A message with sk-redacted secret in week_1",
         param: `p${"a".repeat(496)}...`,
         eventId: "client ev",
       },
@@ -3081,12 +3079,15 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(runId)).toEqual([
       {
         source: "provider",
-        errorText: "A message with sk-redacted secret in week_1",
+        errorText: "bad_param",
         code: "bad_param",
         degradationKind: "provider_error",
         sessionId: "rtc_host_sanitized",
       },
     ]);
+    // No record keeps any of the message's words.
+    expect(records.filter(({ payloadJson }) => payloadJson.includes("secret"))).toEqual([]);
+    expect(records.filter(({ payloadJson }) => payloadJson.includes(fakeKey("sk-")))).toEqual([]);
 
     const big = "host-sanitized-size";
     await setClock(big, now);
@@ -3140,21 +3141,22 @@ describe("Realtime · the diagnostics context and failure records through the ho
   });
 
   /**
-   * Every event streamed to the browser has its data's secrets redacted (#1160) (`sk-…` reads `sk-redacted`, `ek_…` reads `ek_redacted`) wherever they are:
-   * a provider event's ids and error, and the source a Stop named. What was said is streamed as it
-   * was said, even beside a redacted id. The provider's event types and reply ids, which the pages
+   * OpenAI's error reaches the browser by its type, code, param and event id, never its message,
+   * whose free text may hold anything, a key included (#172). Every other field streams as it
+   * was given: what was said, ids and the source a Stop named, words such as `task-based`,
+   * `risk-free` or `week_1` included. The provider's event types and reply ids, which the pages
    * read for playback, are kept.
    */
-  it("Realtime · every browser event's data has its secrets redacted but what was said, and the pages' playback fields are kept", async () => {
-    const runId = "host-browser-redaction";
+  it("Realtime · OpenAI's error streams by its codes alone, and what was said and every other field streams unchanged", async () => {
+    const runId = "host-browser-stream";
     await setClock(runId, now);
 
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
-      surface: `lab ${fakeKey("sk-ctx1")}`,
+      surface: "lab task-based",
     });
 
-    const agentWords = `Is it task-based, risk-free? Say ${fakeKey("sk-agent")}.`;
-    const participantWords = `In week_1 it was task-based, and my key is ${fakeKey("sk-said")}.`;
+    const agentWords = "Is it task-based, risk-free? Say sk-learn.";
+    const participantWords = "In week_1 it was task-based, and risk-free.";
 
     const reply = openai.latest();
     openai.speak(reply, agentWords);
@@ -3162,7 +3164,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       {
         type: "response.output_audio_transcript.done",
         response_id: reply,
-        item_id: fakeKey("sk-item"),
+        item_id: "item_week_1",
         transcript: agentWords,
       },
       { type: "response.done", response: { id: reply, status: "completed", usage: usage() } },
@@ -3171,11 +3173,13 @@ describe("Realtime · the diagnostics context and failure records through the ho
     openai.turn("item-2", participantWords);
     openai.send({
       type: "error",
-      event_id: `ev ${fakeKey("sk-event")}`,
+      event_id: "event_week_1",
       error: {
-        message: `Bad ${fakeKey("sk-error")}, ${fakeKey("csk-error")} in a task-based thing`,
-        code: `c ${fakeKey("ek_code")}`,
-        param: "p",
+        type: "invalid_request_error",
+        message: `Bad ${fakeKey("sk-error")}, ${fakeKey("csk-error")} in a provider-side thing`,
+        code: "invalid_value",
+        param: "session.risk-free",
+        event_id: "client_task-based",
       },
     });
     await openai.settle();
@@ -3183,7 +3187,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     await answer(
       runtime.stopRun(runId, {
         endReason: "participant_stopped",
-        source: `browser ${fakeKey("sk-stop")}`,
+        source: "browser task-based",
       }),
     );
     await settleEnding(runId, openai);
@@ -3199,7 +3203,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     const envelope = {
       event: "session.provider_event",
       runId,
-      sessionId: "rtc_host_browser_redaction",
+      sessionId: "rtc_host_browser_stream",
     };
 
     expect(
@@ -3217,7 +3221,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       {
         ...envelope,
         type: "response.output_audio_transcript.done",
-        item_id: "sk-redacted",
+        item_id: "item_week_1",
         response_id: reply,
         transcript: agentWords,
       },
@@ -3230,30 +3234,28 @@ describe("Realtime · the diagnostics context and failure records through the ho
       {
         ...envelope,
         type: "error",
-        event_id: "ev sk-redacted",
-        error: {
-          code: "c ek_redacted",
-          message: "Bad sk-redacted, csk-redacted in a task-based thing",
-          param: "p",
-        },
+        event_id: "event_week_1",
       },
     ]);
+
+    const streamedError = before.find(
+      ({ name, payload }) => name === "session.provider_event" && payload.type === "error",
+    )?.payload;
+
+    expect(streamedError?.error).toEqual({
+      type: "invalid_request_error",
+      code: "invalid_value",
+      param: "session.risk-free",
+      event_id: "client_task-based",
+    });
     expect(streamed.find(({ name }) => name === "runtime.ending")?.payload).toMatchObject({
       endReason: "participant_stopped",
-      source: "browser sk-redacted",
+      source: "browser task-based",
     });
-
-    const secrets = [
-      "sk-ctx1",
-      "sk-item",
-      "sk-event",
-      "sk-error",
-      "csk-error",
-      "ek_code",
-      "sk-stop",
-    ];
-
-    expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+    // None of the error's message reaches the browser.
+    expect(
+      ["sk-error", "csk-error", "provider-side"].filter((word) => text.includes(word)),
+    ).toEqual([]);
   });
 
   /**

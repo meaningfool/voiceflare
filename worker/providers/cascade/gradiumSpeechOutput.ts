@@ -22,7 +22,7 @@
  * Implements: none
  * I/O: Gradium's text-to-speech WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import {
   gradiumSynthesisSetup,
   readGradiumSynthesisMessage,
@@ -31,7 +31,7 @@ import {
 } from "./gradiumWire.ts";
 import type { GradiumSpeechOutputSettings } from "./settings.ts";
 import {
-  closeOf,
+  closeCode,
   closeSocket,
   readiness,
   sendOn,
@@ -138,8 +138,7 @@ function synthesisOver(socket: ProviderSocket, listener: SynthesisListener) {
     }
   });
   socket.addEventListener("close", (event) => {
-    const { code, reason } = closeOf(event);
-    lose(`gradium_tts_closed_${String(code)}`, reason);
+    lose(`gradium_tts_closed_${String(closeCode(event))}`, "");
   });
   socket.addEventListener("error", () => lose("gradium_tts_socket_error", ""));
 
@@ -185,7 +184,7 @@ function synthesisOver(socket: ProviderSocket, listener: SynthesisListener) {
 export function openGradiumSynthesis(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: GradiumSpeechOutputSettings;
     deadlineAt: number;
     listener: SynthesisListener;

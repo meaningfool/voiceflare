@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { ProviderWebSocket } from "../../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
   realtimeTestDriver,
@@ -56,7 +56,7 @@ it.effect(
       };
 
       yield* openSide({
-        apiKey: "<key>",
+        apiKey: Redacted.make("<key>"),
         callId: "call-1",
         retryDeadlineAt: 30_000,
         models: { speechToSpeech: "<speech model>", speechToText: "<transcription model>" },

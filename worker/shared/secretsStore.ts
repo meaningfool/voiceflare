@@ -36,7 +36,3 @@ export const readStoredSecret = (
           }),
         ),
       );
-
-/** A secret's value as text, as the Worker's operations read it; missing when it has none. */
-export const storedSecretText = (secret: Option.Option<Redacted.Redacted<string>>) =>
-  Option.getOrUndefined(Option.map(secret, Redacted.value));

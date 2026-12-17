@@ -64,7 +64,6 @@ import { untilDeadline } from "../../shared/deadline.ts";
 import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { sanitizeDiagnosticPayload } from "../../shared/diagnosticPayload.ts";
-import { redactSecrets, type RedactableData } from "../../shared/http.ts";
 import {
   closingOutputId,
   deliveryAttemptMs,
@@ -98,13 +97,7 @@ import {
   isDeliveryRefusal,
   type RequestFailure,
 } from "./errors.ts";
-import type {
-  Degradation,
-  ExecutionHosting,
-  HostedContext,
-  SpokenWords,
-  StartFailure,
-} from "./execution.ts";
+import type { Degradation, ExecutionHosting, HostedContext, StartFailure } from "./execution.ts";
 import {
   completion,
   controllerState,
@@ -145,20 +138,6 @@ type BrowserEventEnvelope = {
 
 /** One browser event, in its envelope. */
 type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
-
-/**
- * A browser event's data as the stream carries it: every string in it, however deep, has its
- * secrets redacted (`redactSecrets`), such as a provider's error, an id or a Stop's source. The
- * envelope's own fields are not, and neither is what was said, which its publisher names apart
- * (`SpokenWords`).
- */
-function streamedData<Data extends object>(data: Data): Readonly<Record<string, RedactableData>> {
-  const redacted = redactSecrets(data);
-
-  return typeof redacted === "object" && redacted !== null && !Array.isArray(redacted)
-    ? redacted
-    : {};
-}
 
 /**
  * Whether the Run counts as live for a degradation: while live, closing or ending.
@@ -299,7 +278,7 @@ const payloadBytes = 4_000;
 
 /**
  * A record's payload JSON as the log keeps it: the whole payload, context included, goes through
- * the sanitizer (`sanitizeDiagnosticPayload`: secrets redacted, every string's whitespace collapsed
+ * the sanitizer (`sanitizeDiagnosticPayload`: every string's whitespace collapsed
  * and cut at 500 characters, arrays cut at 8 items, sensitive fields such as `text`, `transcript`
  * or `instructions` dropped), and a payload whose JSON still exceeds 4,000 bytes is replaced by
  * `{ diagnosticOmitted: true, reason: "payload_size" }`.
@@ -525,12 +504,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       payload: DiagnosticPayload<Kind>,
     ) => recordAny(kind, observedAt, payload);
 
-    const publish = <Data extends object>(
-      name: LiveEventName,
-      at: number,
-      data: Data,
-      words: SpokenWords = {},
-    ) => {
+    const publish = <Data extends object>(name: LiveEventName, at: number, data: Data) => {
       const envelope: BrowserEventEnvelope = {
         event: name,
         // oxlint-disable-next-line effecttsgo/global-date -- Formats a time already read from the Clock; it reads no time.
@@ -543,7 +517,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       if (sessionId !== null) envelope.sessionId = sessionId;
       const event: BrowserEvent = {
         name,
-        payload: { ...envelope, ...streamedData(data), ...words },
+        payload: { ...envelope, ...data },
       };
       events.push(event);
 

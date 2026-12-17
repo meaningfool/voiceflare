@@ -10,6 +10,7 @@ import {
   Layer,
   Option,
   Predicate,
+  Redacted,
   Schedule,
   Schema,
   Scope,
@@ -132,7 +133,7 @@ type ProviderHangupHttpFailure = {
 type ProviderSidebandAttempt = {
   url: string;
   attemptNumber: number;
-  apiKey: string;
+  apiKey: Redacted.Redacted<string>;
   emit: (event: string, data?: Record<string, unknown>) => void;
   deadlineAt: number;
   retainAcquisition?: (task: Promise<void>) => void;
@@ -146,7 +147,7 @@ type ProviderSidebandAttempt = {
  * safety identifier of the session's Run (`runSafetyIdentifier`).
  */
 type RealtimeCallRequest = Readonly<{
-  apiKey: string;
+  apiKey: Redacted.Redacted<string>;
   sdp: string;
   session: PreparedModelSession;
   deadlineAt?: number;
@@ -166,7 +167,7 @@ type ProviderSidebandAttemptObservation =
  */
 export type RealtimeSidebandRequest = Readonly<{
   callId: string;
-  apiKey: string;
+  apiKey: Redacted.Redacted<string>;
   emit: (event: string, data?: Record<string, unknown>) => void;
   retryDeadlineAt?: number;
   observeAttempt?: (observation: ProviderSidebandAttemptObservation) => void;
@@ -179,7 +180,7 @@ export type RealtimeSidebandRequest = Readonly<{
  * can no longer be read, whose hang-up then carries none.
  */
 type RealtimeHangupRequest = Readonly<{
-  apiKey: string;
+  apiKey: Redacted.Redacted<string>;
   callId: string;
   runId: string | null;
   timeoutMs?: number;
@@ -456,7 +457,11 @@ function providerRequestUntil<A, E, R>(
 }
 
 function buildProviderCallRequest(
-  input: Readonly<{ apiKey: string; sdp: string; session: PreparedModelSession }>,
+  input: Readonly<{
+    apiKey: Redacted.Redacted<string>;
+    sdp: string;
+    session: PreparedModelSession;
+  }>,
   sessionConfig: ProviderRealtimeSession,
 ): HttpClientRequest.HttpClientRequest {
   const formData = new FormData();
@@ -465,7 +470,7 @@ function buildProviderCallRequest(
 
   return HttpClientRequest.post(`${OPENAI_BASE}/realtime/calls`).pipe(
     HttpClientRequest.setHeaders({
-      Authorization: `Bearer ${input.apiKey}`,
+      Authorization: `Bearer ${Redacted.value(input.apiKey)}`,
       "OpenAI-Safety-Identifier": runSafetyIdentifier(input.session.runId),
     }),
     HttpClientRequest.bodyFormData(formData),
@@ -498,9 +503,9 @@ function hangUp(
         ).pipe(
           HttpClientRequest.setHeaders(
             input.runId === null
-              ? { Authorization: `Bearer ${input.apiKey}` }
+              ? { Authorization: `Bearer ${Redacted.value(input.apiKey)}` }
               : {
-                  Authorization: `Bearer ${input.apiKey}`,
+                  Authorization: `Bearer ${Redacted.value(input.apiKey)}`,
                   "OpenAI-Safety-Identifier": runSafetyIdentifier(input.runId),
                 },
           ),
@@ -739,7 +744,10 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
           deadlineAt: input.deadlineAt,
           operation: () => {
             const nativeHeaders = transport(input.url, {
-              headers: { Authorization: `Bearer ${input.apiKey}`, Upgrade: "websocket" },
+              headers: {
+                Authorization: `Bearer ${Redacted.value(input.apiKey)}`,
+                Upgrade: "websocket",
+              },
               signal: controller.signal,
             }).then((reply) => {
               // Fetch implementations can ignore abort. Their late upgraded socket still needs release.

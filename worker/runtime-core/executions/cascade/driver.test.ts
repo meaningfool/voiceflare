@@ -3,7 +3,7 @@
  * edge: streams in memory that record what they were sent and answer as each provider would. The
  * clock is the test's, and the driver's fibers run on Effect's own runtime.
  */
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { Deferred, Effect, Fiber, Redacted, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
@@ -194,7 +194,11 @@ function drivenFor(
   );
 
   driver.configure({
-    keys: { speechInput: "soniox-key", languageModel: "cerebras-key", speechOutput: "soniox-key" },
+    keys: {
+      speechInput: Redacted.make("soniox-key"),
+      languageModel: Redacted.make("cerebras-key"),
+      speechOutput: Redacted.make("soniox-key"),
+    },
     settings: cascadeRecommendedSettings,
     language: "fr",
   });

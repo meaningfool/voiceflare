@@ -34,7 +34,7 @@
  * Implements: none
  * I/O: Gemini Live's session, its model metadata and the page's media attachment.
  */
-import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect";
 import {
   geminiLiveConnector,
   GeminiLiveConnector,
@@ -230,7 +230,7 @@ const ownDiagnostics = {
     geminiLiveDiagnostics["gemini_live.session_opened"],
   ),
   "gemini_live.session_lost": executionDiagnostic(
-    "Gemini's session could not open, or ended without the Run asking: its code and reason.",
+    "Gemini's session could not open, or ended without the Run asking: its code, and why in Runtime's own words, never Google's.",
     geminiLiveDiagnostics["gemini_live.session_lost"],
   ),
   "gemini_live.provider_message": executionDiagnostic(
@@ -361,7 +361,7 @@ function geminiLiveHost(
               acceptance: "accepted",
             });
           const settings = decodeSettings(kept.settings);
-          const apiKey = geminiKey() ?? "";
+          const apiKey = geminiKey() ?? Redacted.make("");
           const gated = services.gate();
 
           if (gated !== null) {
