@@ -3,8 +3,9 @@
  * storage that keeps the tasks the object was given to retain (`memoryState.testing.ts`). OpenAI
  * is the Realtime test driver at its edge, and the application a stand-in at the delivery
  * transport; each holds its answer until the test lets it go, so the test reads what the object
- * retains, and what the alarm waits for, while that work is still in flight. Time is a
- * `TestClock` the test never moves unless it says so.
+ * retains, and what the alarm waits for, while that work is still in flight. The object's alarm
+ * (`alarm.ts`) is the platform's at its edge: gone once it fires, unless the host sets it again.
+ * Time is a `TestClock` the test never moves unless it says so.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Layer } from "effect";
@@ -22,11 +23,14 @@ import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/sett
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { storedAnswer } from "../../runtime/testing/storingDelivery.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import { RunAlarm } from "./alarm.ts";
+import { HostBackground } from "./background.ts";
 import { declareRuntime } from "./declaration.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
-import { HostDelivery, type HostState } from "./services.ts";
+import { HostDelivery, HostPlatform, type HostState } from "./services.ts";
 
 /** The host's clock at the Start. */
 const startedAt = Date.UTC(2040, 0, 1);
@@ -411,6 +415,125 @@ describe("Realtime · the alarm after a restart", () => {
           order: ["hang-up rtc_background", "hung up", "result stored", "alarm returned"],
         });
       }),
+  );
+});
+
+describe("Realtime · an alarm that fires before the time it was set for", () => {
+  it.effect(
+    "Realtime · an alarm 1 ms early is set again for the same deadline, and an abandoned Run ends at it",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const side = sideConnection();
+        yield* TestClock.setTime(startedAt);
+
+        const host = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            connectSideband: async () => providerSuccess(side.socket),
+            hangUp: async () => hungUp,
+          },
+          application([]),
+        );
+
+        yield* host.methods.startRun(startBody);
+        yield* Effect.promise(() => side.listening);
+
+        // The participant's page went away before its audio was ready: only the alarm reaches the
+        // object from here on.
+        const deadline = startedAt + 15_000;
+        const set = state.alarm.at();
+
+        yield* TestClock.setTime(deadline - 1);
+        yield* state.alarm.fire(host.wake);
+        const early = { alarm: state.alarm.at(), run: yield* host.methods.readState(runId) };
+
+        yield* TestClock.setTime(deadline);
+        yield* state.alarm.fire(host.wake);
+        const onTime = yield* host.methods.readState(runId);
+
+        // OpenAI never closes the session, so Ending runs to its own deadline, 10 s on.
+        yield* TestClock.setTime(deadline + 10_000);
+        yield* state.alarm.fire(host.wake);
+        const ended = yield* host.methods.readState(runId);
+
+        expect({
+          set,
+          early: { alarm: early.alarm, phase: early.run?.phase },
+          onTime: onTime?.phase,
+          ended: { phase: ended?.phase, endReason: ended?.completion?.endReason },
+        }).toEqual({
+          set: deadline,
+          early: { alarm: deadline, phase: "starting" },
+          onTime: "ending",
+          ended: { phase: "ended", endReason: "runtime_failed" },
+        });
+      }),
+  );
+
+  it.effect(
+    "Realtime · a failed Run, which has no pass left to run, sets an early alarm again for its log's expiry",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const side = sideConnection();
+        const order: string[] = [];
+        yield* TestClock.setTime(startedAt);
+
+        const first = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            connectSideband: async () => providerSuccess(side.socket),
+          },
+          application([]),
+        );
+
+        yield* first.methods.startRun(startBody);
+        yield* Effect.promise(() => side.listening);
+
+        // The object restarts on a Lifecycle that no longer decodes: the Run fails, and its
+        // result is delivered.
+        state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
+        const failed = yield* hostOver(state, { hangUp: async () => hungUp }, application(order));
+        yield* settledTo(state, 0);
+
+        const expiry = startedAt + 30 * 24 * 60 * 60 * 1_000;
+        const set = state.alarm.at();
+
+        yield* TestClock.setTime(expiry - 1);
+        yield* state.alarm.fire(failed.wake);
+        const early = state.alarm.at();
+
+        yield* TestClock.setTime(expiry);
+        yield* state.alarm.fire(failed.wake);
+
+        expect({ order, set, early, after: state.alarm.at() }).toEqual({
+          order: ["result stored"],
+          set: expiry,
+          early: expiry,
+          after: null,
+        });
+      }),
+  );
+
+  it.effect("a deadline between two milliseconds sets the alarm at the later one", () =>
+    Effect.gen(function* () {
+      const state = memoryHostState();
+      const alarm = yield* RunAlarm.pipe(
+        Effect.provide(
+          RunAlarm.layer.pipe(
+            Layer.provide(Layer.mergeAll(HostBackground.layer, RunDiagnosticLog.layer)),
+            Layer.provide(Layer.succeed(HostPlatform, { ctx: state, env: {} })),
+          ),
+        ),
+      );
+
+      yield* alarm.arm(startedAt + 0.25);
+
+      expect(state.alarm.at()).toBe(startedAt + 1);
+    }),
   );
 });
 

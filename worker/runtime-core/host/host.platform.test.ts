@@ -3431,6 +3431,8 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     await setClock(runId, frozenAt + 30 * day - 1);
     await probe(runId, "alarm");
     expect((await logRows(runId))?.length).toBeGreaterThan(0);
+    // An alarm that fires before its time is set again.
+    expect((await evidence(runId)).alarmAt).toBe(frozenAt + 30 * day);
 
     // The object has long left memory: the alarm wakes a fresh one.
     await evict(runId);

@@ -1,14 +1,15 @@
 /**
  * Test support: a Durable Object's state as the host reads it (`HostState`), in memory, for the
  * host's tests in Node: its SQLite storage over Node's, synchronous as workerd's is, with its
- * transactions, an alarm no test fires, and the tasks the object was given to retain
- * (`waitUntil`), which a test reads and waits on. The host never aborts the object in these tests:
- * an abort throws.
+ * transactions, its one alarm, which a test reads and fires, and the tasks the object was given to
+ * retain (`waitUntil`), which a test reads and waits on. The host never aborts the object in these
+ * tests: an abort throws.
  *
  * Piece: host (test support)
  * Implements: none
  */
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import { Effect } from "effect";
 import type { HostState } from "./services.ts";
 
 /** A value of Node's SQLite as workerd's SQL storage gives it, a blob as an `ArrayBuffer`. */
@@ -34,13 +35,24 @@ type RetainedTasks = Readonly<{
   settledTo(count: number): Promise<void>;
 }>;
 
+/** The object's one alarm, as the platform holds it. */
+type PlatformAlarm = Readonly<{
+  /** When it is set to fire, or null when none is set. */
+  at(): number | null;
+  /** Fires it, as the platform does: it is no longer set once `handler` starts. */
+  fire<A, E>(handler: Effect.Effect<A, E>): Effect.Effect<A, E>;
+}>;
+
 /**
- * A Durable Object's state in memory, empty, as a new object finds it, with the tasks it retains.
+ * A Durable Object's state in memory, empty, as a new object finds it, with the tasks it retains
+ * and its alarm.
  */
-export function memoryHostState(): HostState & Readonly<{ retained: RetainedTasks }> {
+export function memoryHostState(): HostState &
+  Readonly<{ retained: RetainedTasks; alarm: PlatformAlarm }> {
   const database = new DatabaseSync(":memory:");
   const running = new Set<Promise<unknown>>();
   const waiting = new Set<() => void>();
+  let alarmAt: number | null = null;
 
   const retain = (task: Promise<unknown>) => {
     running.add(task);
@@ -95,11 +107,25 @@ export function memoryHostState(): HostState & Readonly<{ retained: RetainedTask
           throw error;
         }
       },
-      setAlarm: async () => undefined,
-      deleteAlarm: async () => undefined,
+      // workerd keeps whole milliseconds, and drops the rest.
+      setAlarm: async (scheduledTime) => {
+        alarmAt = Math.trunc(scheduledTime);
+      },
+      deleteAlarm: async () => {
+        alarmAt = null;
+      },
     },
     waitUntil: retain,
     retained,
+    alarm: {
+      at: () => alarmAt,
+      fire: (handler) =>
+        Effect.suspend(() => {
+          alarmAt = null;
+
+          return handler;
+        }),
+    },
     abort: (reason) => {
       throw new Error(`The host aborted its object: ${String(reason)}`);
     },

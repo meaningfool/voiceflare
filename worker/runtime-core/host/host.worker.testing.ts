@@ -444,6 +444,8 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
         return Response.json({ ok: true });
       case "/probe/alarm":
+        // As the platform fires it: the alarm is no longer set once its handler starts.
+        await this.ctx.storage.deleteAlarm();
         await this.alarm();
 
         return Response.json({ ok: true });
