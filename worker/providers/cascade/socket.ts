@@ -44,15 +44,18 @@ const Upgraded = Schema.declare(
 
 const readUpgraded = Schema.decodeUnknownOption(Upgraded);
 
-/** A close the provider sent, read from its event. */
-const CloseFields = Schema.Struct({ code: Schema.Finite, reason: Schema.String });
+/** A close the provider sent, read from its event: its code, never its free-text reason. */
+const CloseFields = Schema.Struct({ code: Schema.Finite });
 
-/** The code and reason of a socket's close event; an abnormal close when it names none. */
-export function closeOf(event: unknown): Readonly<{ code: number; reason: string }> {
-  return Option.getOrElse(Schema.decodeUnknownOption(CloseFields)(event), () => ({
-    code: 1006,
-    reason: "",
-  }));
+/**
+ * The code of a socket's close event; an abnormal close (1006) when it names none. Its reason is
+ * the provider's free text, which Runtime does not carry.
+ */
+export function closeCode(event: unknown): number {
+  return Option.match(Schema.decodeUnknownOption(CloseFields)(event), {
+    onNone: () => 1006,
+    onSome: (close) => close.code,
+  });
 }
 
 /** A provider's link opened, or why not, under the provider's code. */

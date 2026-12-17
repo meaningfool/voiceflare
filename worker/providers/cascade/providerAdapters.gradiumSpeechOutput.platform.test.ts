@@ -98,7 +98,7 @@ describe("Gradium text-to-speech on workerd", () => {
     expect(report).toEqual({
       audio: [],
       words: [],
-      lost: ["gradium_tts_error_1011"],
+      lost: [{ code: "gradium_tts_error_1011", reason: "" }],
       ended: false,
     });
   });

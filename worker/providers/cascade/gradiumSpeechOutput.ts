@@ -31,7 +31,7 @@ import {
 } from "./gradiumWire.ts";
 import type { GradiumSpeechOutputSettings } from "./settings.ts";
 import {
-  closeOf,
+  closeCode,
   closeSocket,
   readiness,
   sendOn,
@@ -138,8 +138,7 @@ function synthesisOver(socket: ProviderSocket, listener: SynthesisListener) {
     }
   });
   socket.addEventListener("close", (event) => {
-    const { code, reason } = closeOf(event);
-    lose(`gradium_tts_closed_${String(code)}`, reason);
+    lose(`gradium_tts_closed_${String(closeCode(event))}`, "");
   });
   socket.addEventListener("error", () => lose("gradium_tts_socket_error", ""));
 

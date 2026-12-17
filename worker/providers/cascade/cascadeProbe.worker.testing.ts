@@ -33,6 +33,9 @@ const keyOf = (scenario: string) => Redacted.make(`probe-key-${scenario}`);
 const connection = () =>
   Effect.runPromise(Effect.provide(Effect.service(CascadeConnector), cascadeConnector()));
 
+/** A stream's loss, as its listener was told it: its code and reason. */
+type Loss = Readonly<{ code: string; reason: string }>;
+
 /** What a probe was asked: its scenario, the part's provider and the opening's deadline. */
 type ProbeParams = Readonly<{ scenario: string; provider: string; deadlineMs: number }>;
 
@@ -56,7 +59,7 @@ async function recognize(params: ProbeParams): Promise<Response> {
   const { scenario } = params;
   const cascade = await connection();
   const heard: RecognitionPiece[] = [];
-  const lost: string[] = [];
+  const lost: Loss[] = [];
   let ended: () => void = () => undefined;
   let finalized: () => void = () => undefined;
   const turnEnded = new Promise<void>((resolve) => (ended = resolve));
@@ -76,7 +79,7 @@ async function recognize(params: ProbeParams): Promise<Response> {
 
           if (pieces.some((piece) => piece.kind === "finalized")) finalized();
         },
-        lost: (code) => lost.push(code),
+        lost: (code, reason) => lost.push({ code, reason }),
       },
     }),
   );
@@ -96,7 +99,7 @@ async function speak(params: ProbeParams, cancel: boolean): Promise<Response> {
   const cascade = await connection();
   const audio: number[] = [];
   const words: unknown[] = [];
-  const lost: string[] = [];
+  const lost: Loss[] = [];
   let end: () => void = () => undefined;
   const ended = new Promise<void>((resolve) => (end = resolve));
 
@@ -110,8 +113,8 @@ async function speak(params: ProbeParams, cancel: boolean): Promise<Response> {
         audio: (pcm) => audio.push(pcm.byteLength),
         words: (spoken) => words.push(...spoken),
         ended: end,
-        lost: (code) => {
-          lost.push(code);
+        lost: (code, reason) => {
+          lost.push({ code, reason });
           end();
         },
       },

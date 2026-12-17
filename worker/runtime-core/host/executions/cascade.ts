@@ -222,7 +222,7 @@ const ownDiagnostics = {
     cascadeDiagnostics["cascade.recognition_closed"],
   ),
   "cascade.provider_lost": executionDiagnostic(
-    "A provider's operation could not start, or ended without the Run asking: its part, output, code and reason.",
+    "A provider's operation could not start, or ended without the Run asking: its part, output, code, and why in Runtime's own words, never the provider's.",
     cascadeDiagnostics["cascade.provider_lost"],
   ),
   "cascade.model_retry": executionDiagnostic(
