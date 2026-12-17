@@ -24,8 +24,8 @@
  * The part brings its own driver, OpenAI's unless the Runtime's entry gives another, and declares
  * its own diagnostic kinds (`realtimeDiagnostics`); it applies the voice Gate's options at OpenAI's
  * edge (`realtimeGate.ts`). A local build may host Realtime on the stand-in at OpenAI's edge
- * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which needs no key: the Start is
- * then not refused for OpenAI's missing key, and the driver it reaches is the stand-in.
+ * (`worker/providers/openaiRealtime/testing/standInDriver.ts`), which reads no key: the Start is
+ * still refused without OpenAI's key, as on OpenAI, and the driver it reaches is the stand-in.
  *
  * Piece: host
  * Implements: none
@@ -115,8 +115,6 @@ type RealtimeHostServices = Readonly<{
   driver: RealtimeDriver["Service"];
   /** The voice Gate's test options this Runtime applies, or none (`gate.ts`). */
   gate: HostGate["Service"];
-  /** Whether the driver is the stand-in at OpenAI's edge, which needs no key. */
-  standIn: boolean;
   /**
    * The host's own services, its clock among them, which the side connection's callbacks run
    * with: the platform calls them outside any Effect.
@@ -497,7 +495,7 @@ function realtimeHost(
             }),
           });
 
-          if (openAiKey() === null && !services.standIn)
+          if (openAiKey() === null)
             return yield* refuse(
               new Unavailable({ code: missingCredentialsRefusal(realtimeCredentials) }),
             );
@@ -704,9 +702,7 @@ function realtimeHost(
           callId = readHandle(handle)?.callId ?? call?.callId ?? null;
         }),
       releaseLate: (call) =>
-        openAiKey() === null && !services.standIn
-          ? Effect.void
-          : Effect.asVoid(background.awaited(hangUp(call.callId))),
+        openAiKey() === null ? Effect.void : Effect.asVoid(background.awaited(hangUp(call.callId))),
     };
   };
 }
@@ -747,16 +743,15 @@ const realtimeSelection: ExecutionSelection = {
 
 /**
  * Realtime, as a Runtime's entry plugs it into the host: on OpenAI, or on the stand-in at OpenAI's
- * edge, which needs no key and which only a local build's entry gives as its driver
- * (`worker/runtime.local.ts`). A test gives the driver it scripts. The driver is built once, in the
- * Durable Object's scope.
+ * edge, which only a local build's entry gives as its driver (`worker/runtime.local.ts`) and which
+ * needs OpenAI's key held all the same. A test gives the driver it scripts. The driver is built
+ * once, in the Durable Object's scope.
  */
 export function hostedRealtimeOn(
-  options: Readonly<{ standIn: boolean; driver?: RealtimeDriverLayer }>,
+  options: Readonly<{ driver?: RealtimeDriverLayer }> = {},
 ): HostedExecution {
   return {
     selection: realtimeSelection,
-    standIns: options.standIn,
     // OpenAI's call is created, and stored, before its Start is answered and kept.
     storesCalls: true,
     hosting: Effect.gen(function* () {
@@ -771,7 +766,6 @@ export function hostedRealtimeOn(
         credentials: yield* HostCredentials,
         driver,
         gate: yield* HostGate,
-        standIn: options.standIn,
         runtime: yield* Effect.context<never>(),
       });
 

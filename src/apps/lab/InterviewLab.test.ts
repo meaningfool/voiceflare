@@ -1248,16 +1248,6 @@ describe("Interview Lab editors and execution panels", () => {
     expect(page.startButton().disabled).toBe(true);
   });
 
-  it("starts an entry on stand-ins whatever keys Runtime holds, and names none missing", async () => {
-    const page = await mountCombinations([
-      { ...catalogEntry("provider-led", "provider-led-input/v1", false), standIns: true },
-    ]);
-
-    expect(page.startButton().disabled).toBe(false);
-    expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
-    expect((await page.offered()).map(({ label }) => label)).toEqual(["provider-led · realtime"]);
-  });
-
   it("edits the provider-led setup: its instructions, finish description and maximum closing duration, checked by its builder", async () => {
     const page = await mountCombinations();
     const client = page.realtime;

@@ -1,17 +1,18 @@
-// The stack's local stage, run by Alchemy's harness as `alchemy dev` runs it: Lab reaches Runtime
-// over its binding, Lab's prompts load, a Run started through Lab goes live, stops and leaves its
-// result in Lab, and Lab's startup deadline fails a Start that never goes live.
-import * as Test from "@alchemy.run/test/Vitest";
+// The harness's shared stage, which runs the stack as `alchemy dev` runs it
+// (stack/harness.globalSetup.ts): Lab reaches Runtime
+// over its binding, Lab reads Runtime's catalog with every key held on the stand-ins' placeholders,
+// Lab's prompts load, a Run started through Lab goes live, stops and leaves its result in Lab, and
+// Lab's startup deadline fails a Start that never goes live.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { readdirSync, readFileSync } from "node:fs";
 import { expect } from "vitest";
-import Stack from "../alchemy.run.ts";
+import { conversationCatalogSchema } from "../worker/shared/contracts/conversationSelection.ts";
 import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 import {
-  decodeUrls,
   goLive,
-  harnessOptions,
+  sharedStageUrls,
+  test,
   jsonBody,
   labRun,
   postJson,
@@ -22,13 +23,7 @@ import {
   until,
 } from "./harness.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make(harnessOptions("harness-system"));
-
-const deployed = beforeAll(deploy(Stack), { timeout: 180_000 });
-
-afterAll(destroy(Stack), { timeout: 60_000 });
-
-const urls = Effect.flatMap(deployed, decodeUrls);
+const urls = sharedStageUrls;
 
 const Health = Schema.Struct({ service: Schema.String });
 const Refusal = Schema.Struct({ error: Schema.String });
@@ -46,6 +41,38 @@ test(
     expect([fromLab.status, yield* jsonBody(Health)(fromLab.body)]).toEqual([
       200,
       { service: "runtime" },
+    ]);
+  }),
+);
+
+test(
+  "Lab reads Runtime's catalog with every provider's key held, on the placeholders the stand-ins' stage binds",
+  Effect.gen(function* () {
+    const { lab } = yield* urls;
+    const listed = yield* request(`${lab}/_api/conversation-selections`);
+    const { selections } = yield* jsonBody(conversationCatalogSchema)(listed.body);
+
+    // No combination runs on any exception: each is listed by the keys Runtime holds, as on its
+    // providers, and the harness's stage binds a placeholder for each (stack/environment.ts).
+    expect(
+      selections.map(({ selection, parts }) => [
+        selection.execution.id,
+        parts.flatMap(({ providers }) => providers.map(({ provider, held }) => [provider, held])),
+      ]),
+    ).toEqual([
+      ["realtime", [["openai", true]]],
+      ["gemini-live", [["google", true]]],
+      [
+        "cascade",
+        [
+          ["soniox", true],
+          ["gradium", true],
+          ["cerebras", true],
+          ["openai", true],
+          ["soniox", true],
+          ["gradium", true],
+        ],
+      ],
     ]);
   }),
 );

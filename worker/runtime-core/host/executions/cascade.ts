@@ -23,8 +23,8 @@
  *
  * The part brings its own connection, its providers' unless the Runtime's entry gives another, and declares its own diagnostic kinds. It applies the voice Gate's `noTools` at its
  * edge: the model is never offered the tools (`cascadeGate.ts`). A local build may host Cascade on
- * the stand-in at its providers' edge (`worker/providers/cascade/testing/standIn.ts`), which needs
- * no key.
+ * the stand-in at its providers' edge (`worker/providers/cascade/testing/standIn.ts`), which reads
+ * no key: the Start is still refused without the chosen providers' keys, as on the providers.
  *
  * Piece: host
  * Implements: none
@@ -244,7 +244,6 @@ type HostServices = Readonly<{
   credentials: HostCredentials["Service"];
   connection: CascadeConnector["Service"];
   gate: HostGate["Service"];
-  standIn: boolean;
   /** The host's own services, its clock among them, which the providers' callbacks run with. */
   runtime: Context.Context<never>;
 }>;
@@ -333,7 +332,7 @@ function cascadeHost(
             (name) => credentials.credential(name) === null,
           );
 
-          if (missing.length > 0 && !services.standIn)
+          if (missing.length > 0)
             return yield* refuse(new Unavailable({ code: missingCredentialsRefusal(missing) }));
 
           return {
@@ -534,15 +533,15 @@ const cascadeSelection: ExecutionSelection = {
 
 /**
  * Cascade, as a Runtime's entry plugs it into the host: on its providers, or on the stand-in at
- * their edge, which needs no key and which only a local build's entry gives as its connection
- * (`worker/runtime.local.ts`). The connection is built once, in the Durable Object's scope.
+ * their edge, which only a local build's entry gives as its connection (`worker/runtime.local.ts`)
+ * and which needs the chosen providers' keys held all the same. The connection is built once, in
+ * the Durable Object's scope.
  */
 export function hostedCascadeOn(
-  options: Readonly<{ standIn: boolean; connection?: CascadeConnectorLayer }>,
+  options: Readonly<{ connection?: CascadeConnectorLayer }> = {},
 ): HostedExecution {
   return {
     selection: cascadeSelection,
-    standIns: options.standIn,
     // Cascade's streams die with the object: no call is stored.
     storesCalls: false,
     hosting: Effect.gen(function* () {
@@ -557,7 +556,6 @@ export function hostedCascadeOn(
           credentials: yield* HostCredentials,
           connection,
           gate: yield* HostGate,
-          standIn: options.standIn,
           runtime: yield* Effect.context<never>(),
         },
         platformPair,

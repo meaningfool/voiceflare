@@ -1,7 +1,8 @@
 /**
  * The Realtime stand-in: OpenAI's edge replaced for the stack's harness tests, which run Runtime
- * with no provider key (`LOCAL_REALTIME_STAND_IN`, `worker/runtimeLocalConfiguration.ts`). Only a
- * harness stage's build selects it: `pnpm dev` and a deployed Runtime never can.
+ * with no real provider key, only the placeholder their stage binds (`stack/environment.ts`), which
+ * this stand-in never reads (`LOCAL_REALTIME_STAND_IN`, `worker/runtimeLocalConfiguration.ts`).
+ * Only a harness stage's build selects it: `pnpm dev` and a deployed Runtime never can.
  *
  * It stands in for OpenAI's three operations alone, as the Realtime kit's test driver replaces
  * them (`testDriver.ts`); the rest of the driver, OpenAI's event readers and command senders, is

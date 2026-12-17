@@ -67,7 +67,8 @@ import {
 } from "./executionPanels";
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
 import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
-import { LabStartRefused, type LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
+import type { LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
+import { LabStartRefused } from "./wsMediaClient/wsMediaSignaling";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
 

@@ -1,11 +1,16 @@
-// Lab's RPC methods for Runtime (#1328; worker/shared/contracts/lab.ts): Runtime's deliveries for a
-// Lab Run, which Lab decodes with the callbacks' contracts where it stores them. Each refusal names
-// the status Runtime's delivery classifies it by, as Lab's callback entrypoint answered before; a
-// database Lab cannot reach refuses with 503, which Runtime retries.
+// Lab's RPC methods for Runtime (#1328): the methods any application Runtime binds serves
+// (worker/shared/contracts/application.ts), here Runtime's deliveries for a Lab Run, which Lab
+// decodes with the callbacks' contracts where it stores them. Each refusal names the status
+// Runtime's delivery classifies it by, as Lab's callback entrypoint answered before; a database Lab
+// cannot reach refuses with 503, which Runtime retries.
 import { Clock, Effect, Match } from "effect";
 import { SqlClient } from "effect/sql";
 import { decodeRuntimeReadinessCallback } from "../shared/contracts/applicationStartup.ts";
-import { LabRefused, type LabMethods, type LabReceipt } from "../shared/contracts/lab.ts";
+import {
+  ApplicationRefused,
+  type ApplicationMethods,
+  type ApplicationReceipt,
+} from "../shared/contracts/application.ts";
 import { parseRuntimeTerminalResult } from "../shared/contracts/runtimeTerminalResult.ts";
 import { decodeRuntimeTranscriptUpdatedCallback } from "../shared/runtimeControllerCallback.ts";
 import {
@@ -27,7 +32,8 @@ export type LabDeliveryServices = Readonly<{
   wake: (runId: string) => Effect.Effect<void>;
 }>;
 
-const refused = (status: number, error: string) => Effect.fail(new LabRefused({ status, error }));
+const refused = (status: number, error: string) =>
+  Effect.fail(new ApplicationRefused({ status, error }));
 
 const notHeld = () => refused(404, "lab_run_not_found");
 
@@ -41,11 +47,11 @@ const databaseUnavailable = () => refused(503, "lab_database_unavailable");
 const decoded = <A>(delivered: unknown, decode: (body: unknown) => A, error: string) =>
   Effect.try({
     try: () => decode(delivered),
-    catch: () => new LabRefused({ status: 400, error }),
+    catch: () => new ApplicationRefused({ status: 400, error }),
   });
 
 /** Lab's deliveries over its database. */
-export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
+export function labDeliveries({ sql, wake }: LabDeliveryServices): ApplicationMethods {
   const statements = <A, E>(program: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     Effect.provideService(program, SqlClient.SqlClient, sql);
 
@@ -113,7 +119,7 @@ export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
 
         // A conflicting or sealed snapshot is refused with the receipt Lab holds.
         return receipt.status === "conflict" || receipt.status === "sealed"
-          ? yield* new LabRefused({ status: 409, receipt })
+          ? yield* new ApplicationRefused({ status: 409, receipt })
           : receipt;
       }).pipe(Effect.catchTag("LabDatabaseUnavailable", databaseUnavailable)),
     completeRun: (body) =>
@@ -137,7 +143,7 @@ export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
 
         const snapshot = yield* statements(getLabTranscriptSnapshotRow(terminal.runId));
 
-        const receipt: LabReceipt = {
+        const receipt: ApplicationReceipt = {
           version: 2,
           status,
           storedSnapshot: snapshot?.storedSnapshot ?? null,
@@ -146,10 +152,10 @@ export function labDeliveries({ sql, wake }: LabDeliveryServices): LabMethods {
 
         return yield* Match.value(status).pipe(
           Match.when("snapshot_mismatch", () =>
-            Effect.fail(new LabRefused({ status: 503, receipt })),
+            Effect.fail(new ApplicationRefused({ status: 503, receipt })),
           ),
           Match.when("completion_conflict", () =>
-            Effect.fail(new LabRefused({ status: 409, receipt })),
+            Effect.fail(new ApplicationRefused({ status: 409, receipt })),
           ),
           Match.orElse(() => Effect.succeed(receipt)),
         );

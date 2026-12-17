@@ -1,26 +1,24 @@
-// A Cascade Run over `ws-media-v1` on the stack's local stage, run by Alchemy's harness as
-// `alchemy dev` runs it, on the stand-in at its providers' edge (stack/harness.setup.ts),
-// which hears one built-in turn: Lab starts the Run with Cascade's settings, the page's media
-// WebSocket reaches the Run through Lab, the opening's speech arrives as binary frames paced at
-// real time between its control messages, the input gate opens a cushion after the opening
-// played, the page's audio reaches a fresh recognition stream which hears the turn, the model,
-// offered no tools for its opening, answers the turn and finishes, the farewell plays, the
-// attachment is told how the media ends before it closes, and Lab records the result and the three
-// parts' models. A Run on each part's second provider, Gradium's speech and OpenAI's model, goes
+// A Cascade Run over `ws-media-v1` on the harness's shared stage, which runs the stack as
+// `alchemy dev` runs it (stack/harness.globalSetup.ts), on the stand-in at its providers' edge
+// (stack/harness.setup.ts), which hears one built-in turn: Lab starts the Run with Cascade's
+// settings, the page's media WebSocket reaches the Run through Lab, the opening's speech arrives as
+// binary frames paced at real time between its control messages, the page's audio reaches the
+// recognition, which hears the turn, the model, offered no tools for its opening, answers the turn
+// and finishes, the farewell plays, the attachment is told how the media ends before it closes,
+// and Lab records the result and the three parts' models. Each test judges what the page and Lab
+// see and how Runtime opened the providers, never the order of Runtime's internal passes. A Run on each part's second provider, Gradium's speech and OpenAI's model, goes
 // the same way. A Stop ends a live Run; settings Cascade does not take, and a voice that does not
 // speak the Start's language, are refused before any Run; and a Run whose page never attaches
 // fails at Lab's startup deadline.
-import * as Test from "@alchemy.run/test/Vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
-import Stack from "../alchemy.run.ts";
 import {
   attachMedia,
   cascadeSettings,
-  decodeUrls,
   goLiveOnCascade,
-  harnessOptions,
+  sharedStageUrls,
+  test,
   jsonBody,
   labRun,
   postJson,
@@ -32,13 +30,7 @@ import {
 } from "./harness.ts";
 import { harnessStartupBudgetMs } from "./harnessStartupBudget.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make(harnessOptions("harness-cascade"));
-
-const deployed = beforeAll(deploy(Stack), { timeout: 180_000 });
-
-afterAll(destroy(Stack), { timeout: 60_000 });
-
-const urls = Effect.flatMap(deployed, decodeUrls);
+const urls = sharedStageUrls;
 
 /**
  * The stand-in's marker: its model calls `finish` with any reply offered it, so only its answer to
@@ -93,7 +85,7 @@ const firstOutputFrames = (heard: Heard) => {
 };
 
 test(
-  "a Cascade Run on the stand-in goes live over ws-media-v1, paces its speech at real time, hears one turn once its gate opened, finishes with its farewell and leaves its result and models in Lab",
+  "a Cascade Run on the stand-in goes live over ws-media-v1, paces its speech at real time, hears one turn, finishes with its farewell and leaves its result and models in Lab",
   Effect.gen(function* () {
     const { lab, runtime } = yield* urls;
     const { started, runId } = yield* startCascadeRun(lab, `<agent instructions> ${finishMarker}`);
@@ -149,22 +141,6 @@ test(
       voice: "Manon",
       language: "fr",
     });
-
-    // The input gate opened a cushion after the opening played, with a fresh recognition stream,
-    // which heard the page's audio.
-    const kinds = kept.map(({ kind, payload }) =>
-      kind === "run.pass" &&
-      typeof payload === "object" &&
-      payload !== null &&
-      "event" in payload &&
-      typeof payload.event === "string"
-        ? `pass:${payload.event}`
-        : kind,
-    );
-    const gateOpened = kinds.indexOf("pass:input_gate_opened");
-    expect(gateOpened).toBeGreaterThan(kinds.indexOf("pass:output_played"));
-    expect(kinds.indexOf("cascade.recognition_opened")).toBeGreaterThan(gateOpened);
-    expect(kinds).toContain("pass:participant_turn_ended");
 
     expect(stored?.executionModel).toBe(
       "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2",

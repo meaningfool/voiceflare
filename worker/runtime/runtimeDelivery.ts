@@ -5,8 +5,8 @@ import {
   type ApplicationAnswer,
   type ApplicationCallback,
   type ApplicationDelivery,
-  type ApplicationRefused,
 } from "./applicationCallbacks.ts";
+import type { ApplicationRefused } from "../shared/contracts/application.ts";
 
 /**
  * The host refused a Start's delivery target, or a value broke its contract while it checked:

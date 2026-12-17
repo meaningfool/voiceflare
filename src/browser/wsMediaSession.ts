@@ -19,12 +19,14 @@
  * - Ending follows the strategy: `graceful_agent_completion` lets what the page already received
  *   finish playing, then settles; `hard_stop`, the participant's Stop and an attachment that
  *   closes with no strategy known clear the playback and stop capture at once.
+ * - Every timer, from an output's drain to the readiness retries and the cleanup after an Ending,
+ *   runs on the session's clock (`BrowserClock`), the page's own unless the application gives
+ *   another, and is cancelled when its output is cancelled, its readiness settles or the session
+ *   is disposed.
  */
-import {
-  outputPlayedText,
-  readObjectControl,
-} from "../../../../worker/shared/contracts/wsMedia.ts";
-import type { RuntimeEndingStrategy } from "../../../../worker/shared/contracts/runtimeEnding.ts";
+import { outputPlayedText, readObjectControl } from "../../worker/shared/contracts/wsMedia.ts";
+import type { RuntimeEndingStrategy } from "../../worker/shared/contracts/runtimeEnding.ts";
+import { browserClock, withClockTimeout, type BrowserClock } from "./browserClock.ts";
 import captureWorkletUrl from "./captureWorklet.ts?worker&url";
 import { samplesOf } from "./pcm.ts";
 
@@ -166,6 +168,8 @@ const pagePorts: WsMediaPorts = {
 type SessionOptions = Readonly<{
   interruption?: Interruption;
   ports?: WsMediaPorts | undefined;
+  /** The clock every timer of the session runs on: the page's own when none is given. */
+  clock?: BrowserClock | undefined;
   onReady?: () => void;
   /** A graceful ending's playback settled: called once, never for a hard stop. */
   onPlaybackSettled?: () => void;
@@ -179,13 +183,15 @@ type Output = {
   /** When its last scheduled frame ends, on the context's clock. */
   endsAt: number;
   ended: boolean;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** Cancels the tick that reports it drained, once it is set. */
+  cancelDrain: (() => void) | null;
 };
 
 /** Owns one Run's capture, playback and attachment. */
 export class WsMediaSession {
   private readonly options: SessionOptions;
   private readonly ports: WsMediaPorts;
+  private readonly clock: BrowserClock;
   private readonly lifetime = new AbortController();
   private readonly readiness = new AbortController();
   private stream: MicrophoneStream | null = null;
@@ -199,9 +205,9 @@ export class WsMediaSession {
   private readonly draining = new Set<Output>();
   private readyTransport: ((signal: AbortSignal) => Promise<boolean>) | null = null;
   private readinessStarted = false;
-  private readinessTimer: ReturnType<typeof setTimeout> | null = null;
-  private readinessDeadline: ReturnType<typeof setTimeout> | null = null;
-  private cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+  private cancelReadinessRetry: (() => void) | null = null;
+  private cancelReadinessDeadline: (() => void) | null = null;
+  private cancelCleanup: (() => void) | null = null;
   private startupPermitted = false;
   private liveNotified = false;
   private ending: RuntimeEndingStrategy | null = null;
@@ -212,6 +218,7 @@ export class WsMediaSession {
   constructor(options: SessionOptions = {}) {
     this.options = options;
     this.ports = options.ports ?? pagePorts;
+    this.clock = options.clock ?? browserClock;
   }
 
   get disposed(): boolean {
@@ -344,16 +351,17 @@ export class WsMediaSession {
     if (this.readyTransport === null || this.readinessStarted || this.readiness.signal.aborted)
       return;
     this.readinessStarted = true;
-    this.readinessDeadline = setTimeout(() => this.cancelReadiness(), 15_000);
+    this.cancelReadinessDeadline = this.clock.after(15_000, () => this.cancelReadiness());
 
     const send = async (): Promise<void> => {
       if (!this.nativeReady || this.readiness.signal.aborted) return;
 
       try {
+        const transport = this.readyTransport;
+
         if (
-          await this.readyTransport?.(
-            AbortSignal.any([this.readiness.signal, AbortSignal.timeout(2_000)]),
-          )
+          transport !== null &&
+          (await withClockTimeout(this.clock, 2_000, this.readiness.signal, transport))
         ) {
           this.cancelReadiness();
 
@@ -363,7 +371,8 @@ export class WsMediaSession {
         // Retry only inside this attachment's readiness bound.
       }
 
-      if (!this.readiness.signal.aborted) this.readinessTimer = setTimeout(() => void send(), 500);
+      if (!this.readiness.signal.aborted)
+        this.cancelReadinessRetry = this.clock.after(500, () => void send());
     };
 
     void send();
@@ -371,10 +380,8 @@ export class WsMediaSession {
 
   private cancelReadiness(): void {
     this.readiness.abort();
-
-    if (this.readinessTimer !== null) clearTimeout(this.readinessTimer);
-
-    if (this.readinessDeadline !== null) clearTimeout(this.readinessDeadline);
+    this.cancelReadinessRetry?.();
+    this.cancelReadinessDeadline?.();
   }
 
   private sendFrame(frame: ArrayBuffer): void {
@@ -427,7 +434,7 @@ export class WsMediaSession {
       scheduled: [],
       endsAt: startsAt,
       ended: false,
-      timer: null,
+      cancelDrain: null,
     };
     this.settled = false;
 
@@ -462,8 +469,8 @@ export class WsMediaSession {
     const now = this.audio?.now() ?? 0;
     const leftMs = Math.max(0, (output.endsAt - now) * 1000);
 
-    if (output.timer !== null) clearTimeout(output.timer);
-    output.timer = setTimeout(() => {
+    output.cancelDrain?.();
+    output.cancelDrain = this.clock.after(leftMs, () => {
       if (this.draining.delete(output)) {
         this.sendControl(outputPlayedText(output.outputId));
 
@@ -477,7 +484,7 @@ export class WsMediaSession {
       this.output = null;
       this.sendControl(outputPlayedText(output.outputId));
       this.settle();
-    }, leftMs);
+    });
   }
 
   private cancelOutput(outputId: string): void {
@@ -499,7 +506,7 @@ export class WsMediaSession {
   }
 
   private silence(output: Output): void {
-    if (output.timer !== null) clearTimeout(output.timer);
+    output.cancelDrain?.();
 
     for (const scheduled of output.scheduled) scheduled.stop();
   }
@@ -578,16 +585,15 @@ export class WsMediaSession {
   }
 
   private scheduleCleanup(): void {
-    if (this.disposed || this.cleanupTimer !== null) return;
-    this.cleanupTimer = setTimeout(() => this.dispose(), 25_000);
+    if (this.disposed || this.cancelCleanup !== null) return;
+    this.cancelCleanup = this.clock.after(25_000, () => this.dispose());
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.lifetime.abort();
     this.cancelReadiness();
-
-    if (this.cleanupTimer !== null) clearTimeout(this.cleanupTimer);
+    this.cancelCleanup?.();
     this.stopMicrophone();
 
     for (const track of this.stream?.getTracks() ?? [])

@@ -5,21 +5,21 @@
 // deadline has already passed.
 import { Effect } from "effect";
 import { deliverSnapshot } from "../runtime-core/host/delivery.ts";
-import { labCallbacks } from "../runtimeLabDelivery.ts";
+import { deliveryCallbacks } from "../runtimeApplicationDelivery.ts";
 import { createRuntimeHostDelivery } from "../runtimeHostDelivery.ts";
-import type { LabMethods } from "../shared/contracts/lab.ts";
+import type { ApplicationMethods } from "../shared/contracts/application.ts";
 import type { RpcBinding } from "../shared/contracts/rpcBinding.ts";
-import type { RuntimeDeliveryTarget } from "../shared/contracts/runtimeDelivery.ts";
+import { applicationDeliveryTarget } from "../shared/contracts/runtimeDelivery.ts";
 import { createRuntimeTranscriptSnapshot } from "../shared/runtimeTranscriptSnapshot.ts";
-import { labStub } from "./testing/applicationCallbacks.ts";
+import { applicationStub } from "./testing/applicationCallbacks.ts";
 
 /** The stalling application, as its service binding carries it. */
-type StalledApplication = RpcBinding<LabMethods> &
+type StalledApplication = RpcBinding<ApplicationMethods> &
   Readonly<{ calls(): Promise<number>; release(): Promise<number> }>;
 
 type CallerEnvironment = Readonly<{ APPLICATION: StalledApplication }>;
 
-const target: RuntimeDeliveryTarget = { integration: "lab", context: { runId: "run_stalled" } };
+const target = applicationDeliveryTarget("run_stalled");
 
 /**
  * The deadline given to the admission and to the delivery attempt: long enough for Runtime to
@@ -32,7 +32,7 @@ const deadlineMs = 250;
 /** One bounded call: what the caller answered. */
 async function boundedCall(call: string, env: CallerEnvironment): Promise<unknown> {
   const delivery = createRuntimeHostDelivery({
-    LAB_CALLBACK_WORKER: labCallbacks(labStub(env.APPLICATION)),
+    APPLICATION_CALLBACKS: deliveryCallbacks(applicationStub(env.APPLICATION)),
   });
 
   if (call === "admission")

@@ -140,7 +140,7 @@ describe("Lab's answers of what a person wrote or said", () => {
       {
         LAB_STARTUP_DEADLINE: { arm: () => Effect.void, wake: () => Effect.void },
         RUNTIME_WORKER: fakeRuntime({
-          startLabRun: () =>
+          startRun: () =>
             Effect.fail(
               new RuntimeRefused({
                 status: 502,

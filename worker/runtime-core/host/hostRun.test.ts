@@ -21,11 +21,11 @@ import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery } from "./services.ts";
 
-/** Realtime declared first, then Gemini Live, each on its stand-in, which needs no key. */
+/** Realtime declared first, then Gemini Live, each on its stand-in. */
 const bothExecutions = declareRuntime({
   "provider-led": [
-    hostedRealtimeOn({ standIn: true, driver: realtimeStandInDriver }),
-    hostedGeminiLiveOn({ standIn: true, connection: geminiLiveStandIn }),
+    hostedRealtimeOn({ driver: realtimeStandInDriver }),
+    hostedGeminiLiveOn({ connection: geminiLiveStandIn }),
   ],
 });
 

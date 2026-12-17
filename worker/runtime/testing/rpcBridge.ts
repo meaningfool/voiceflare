@@ -5,8 +5,8 @@ import { ErrorTag, encodeRpcError } from "alchemy/Rpc";
 import { Cause, Effect, Exit } from "effect";
 
 import type {
-  LabRuntimeBinding,
-  LabRuntimeMethods,
+  ApplicationRuntimeMethods,
+  RuntimeBinding,
   RuntimeRefused,
 } from "../../shared/contracts/runtime.ts";
 
@@ -29,15 +29,15 @@ export async function overTheBridge<Value, Refusal = RuntimeRefused>(
   return envelope as never;
 }
 
-/** Runtime's methods for Lab, each answering as Alchemy's Worker bridge does. */
-export type BridgedLabMethods = Omit<LabRuntimeBinding, "fetch">;
+/** Runtime's methods for its application, each answering as Alchemy's Worker bridge does. */
+export type BridgedRuntimeMethods = Omit<RuntimeBinding, "fetch">;
 
-/** Lab's methods over `methods`, each answering as the bridge does. */
-export function bridgedLabMethods(methods: LabRuntimeMethods): BridgedLabMethods {
+/** Runtime's methods over `methods`, each answering as the bridge does. */
+export function bridgedRuntimeMethods(methods: ApplicationRuntimeMethods): BridgedRuntimeMethods {
   return {
     listConversationSelections: () => overTheBridge(methods.listConversationSelections()),
     checkConversationInput: (check) => overTheBridge(methods.checkConversationInput(check)),
-    startLabRun: (start) => overTheBridge(methods.startLabRun(start)),
+    startRun: (start) => overTheBridge(methods.startRun(start)),
     continueConnection: (runId, connection) =>
       overTheBridge(methods.continueConnection(runId, connection)),
     stopRun: (runId, stop) => overTheBridge(methods.stopRun(runId, stop)),

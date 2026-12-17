@@ -12,6 +12,7 @@
   ],
   "references": [
     { "path": "../worker/tsconfig.lab.json" },
-    { "path": "../worker/tsconfig.runtime.json" }
+    { "path": "../worker/tsconfig.runtime.json" },
+    { "path": "../worker/tsconfig.runtime.local.json" }
   ]
 }

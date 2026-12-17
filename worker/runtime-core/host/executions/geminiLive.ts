@@ -27,7 +27,8 @@
  * The part brings its own connection, Google's unless the Runtime's entry gives another, and
  * declares its own diagnostic kinds. It applies the voice Gate's `noTools` at Gemini's edge: Gemini
  * is never given the tools (`geminiLiveGate.ts`). A local build may host Gemini Live on the stand-in at Google's edge
- * (`worker/providers/geminiLive/testing/standIn.ts`), which needs no key.
+ * (`worker/providers/geminiLive/testing/standIn.ts`), which reads no key: the Start is still
+ * refused without Google's key, as on Google.
  *
  * Piece: host
  * Implements: none
@@ -252,7 +253,6 @@ type HostServices = Readonly<{
   credentials: HostCredentials["Service"];
   connection: GeminiLiveConnector["Service"];
   gate: HostGate["Service"];
-  standIn: boolean;
   /** The host's own services, its clock among them, which the sockets' callbacks run with. */
   runtime: Context.Context<never>;
 }>;
@@ -335,7 +335,7 @@ function geminiLiveHost(
           if (!acceptsConnectionInput(request.connection.input))
             return yield* refuse(new RequestInvalid({ code: "invalid_connection_input" }));
 
-          if (geminiKey() === null && !services.standIn)
+          if (geminiKey() === null)
             return yield* refuse(
               new Unavailable({ code: missingCredentialsRefusal(geminiLiveCredentials) }),
             );
@@ -533,15 +533,15 @@ const geminiLiveSelection: ExecutionSelection = {
 
 /**
  * Gemini Live, as a Runtime's entry plugs it into the host: on Google, or on the stand-in at
- * Google's edge, which needs no key and which only a local build's entry gives as its connection
- * (`worker/runtime.local.ts`). The connection is built once, in the Durable Object's scope.
+ * Google's edge, which only a local build's entry gives as its connection
+ * (`worker/runtime.local.ts`) and which needs Google's key held all the same. The connection is
+ * built once, in the Durable Object's scope.
  */
 export function hostedGeminiLiveOn(
-  options: Readonly<{ standIn: boolean; connection?: GeminiLiveConnectorLayer }>,
+  options: Readonly<{ connection?: GeminiLiveConnectorLayer }> = {},
 ): HostedExecution {
   return {
     selection: geminiLiveSelection,
-    standIns: options.standIn,
     // Gemini's session dies with the object: no call is stored.
     storesCalls: false,
     hosting: Effect.gen(function* () {
@@ -557,7 +557,6 @@ export function hostedGeminiLiveOn(
           credentials: yield* HostCredentials,
           connection,
           gate: yield* HostGate,
-          standIn: options.standIn,
           runtime: yield* Effect.context<never>(),
         },
         platformPair,
