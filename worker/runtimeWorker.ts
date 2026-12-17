@@ -97,22 +97,27 @@ const readAnswer = <Value>(read: Effect.Effect<Value, RuntimeRefused | RpcCallEr
 /** A Run's media attachment upgrade: the application forwards it, RPC cannot carry a socket. */
 export type MediaForward = (runId: string, request: Request) => Effect.Effect<Response>;
 
+/** What a request for one of Runtime's paths asks of the Run it names. */
+type RunRead = "state" | "diagnostics" | "attachment";
+
 /** A request for one of Runtime's paths, by the Run it names and what it asks of it. */
 type RunRequest =
-  | Readonly<{ kind: "run"; runId: string; read: "state" | "diagnostics" | "attachment" }>
+  | Readonly<{ kind: "run"; runId: string; read: RunRead }>
   | Readonly<{ kind: "answered"; response: Response }>;
 
 /**
  * Which Run `request` names and what it asks of it, or Runtime's answer at once: `not_found` for a
- * request that is no `GET` of one of its paths, and a refusal for a run id that does not decode or
- * is blank.
+ * request that is no `GET` of one of the paths `served` names, before its run id is read, and a
+ * refusal for a served path whose run id does not decode or is blank.
  */
-const runRequest = (request: Request): RunRequest => {
+const runRequest = (request: Request, served: readonly RunRead[]): RunRequest => {
   const url = new URL(request.url);
   const match = request.method === "GET" ? runPath.exec(url.pathname) : null;
   const encoded = match?.[1];
+  const read = match?.[2] === "attachment" || match?.[2] === "diagnostics" ? match[2] : "state";
 
-  if (match === null || encoded === undefined) return { kind: "answered", response: notFound() };
+  if (match === null || encoded === undefined || !served.includes(read))
+    return { kind: "answered", response: notFound() };
   let runId: string;
 
   try {
@@ -130,8 +135,6 @@ const runRequest = (request: Request): RunRequest => {
       response: Response.json({ error: "missing_run_id" }, { status: 400 }),
     };
 
-  const read = match[2] === "attachment" || match[2] === "diagnostics" ? match[2] : "state";
-
   return { kind: "run", runId, read };
 };
 
@@ -139,17 +142,17 @@ const runRequest = (request: Request): RunRequest => {
  * Runtime's HTTP as it is deployed: a Run's media attachment, the only request it answers over
  * HTTP. The application forwards a Run's media WebSocket upgrade over its binding, since RPC cannot
  * carry a socket (`ws-media-v1`), and the upgrade reaches the Run's controller through its
- * `fetch`. Any other request answers `not_found`, a Run's state and its diagnostics included: this
- * handler holds no way to read them.
+ * `fetch`. Any other request answers `not_found`, a Run's state and its diagnostics included,
+ * whatever run id they name: this handler holds no way to read them.
  */
 export const runtimeMediaHttp =
   (forward: MediaForward) =>
   (request: Request): Effect.Effect<Response> => {
-    const named = runRequest(request);
+    const named = runRequest(request, ["attachment"]);
 
-    if (named.kind === "answered") return Effect.succeed(named.response);
-
-    return named.read === "attachment" ? forward(named.runId, request) : Effect.sync(notFound);
+    return named.kind === "answered"
+      ? Effect.succeed(named.response)
+      : forward(named.runId, request);
   };
 
 /**
@@ -161,7 +164,7 @@ export const runtimeMediaHttp =
 export const localRuntimeHttp =
   (controllers: RunControllers, forward: MediaForward) =>
   (request: Request): Effect.Effect<Response> => {
-    const named = runRequest(request);
+    const named = runRequest(request, ["state", "diagnostics", "attachment"]);
 
     if (named.kind === "answered") return Effect.succeed(named.response);
 

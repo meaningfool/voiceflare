@@ -89,8 +89,9 @@ stops at the first failure:
    have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
    selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
    Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
-   which only the local entry serves, and that a jurisdiction restricts every lookup of a Run's
-   controller, its methods' and its media upgrade's alike.
+   which only the local entry serves, whatever run id they name, a blank or undecodable one
+   included, and that a jurisdiction restricts every lookup of a Run's controller, its methods' and
+   its media upgrade's alike.
 
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
@@ -248,7 +249,10 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
   imports pass and which fail, and what the fence refuses in the core and allows outside it, then
   lints each module an application vendors again, mirrored under `vendor/voiceflare/`, where it
-  must report exactly the same. `scripts/vendoring-lock.test.ts` checks the
+  must report exactly the same. `scripts/runtime-core-edge-imports.test.ts` runs
+  `runtime-core/edge-imports` in oxlint's own rule tester, in process, on files named by a path
+  relative to the folder linted, as a runner may name them, where the rule holds as it does on an
+  absolute path. `scripts/vendoring-lock.test.ts` checks the
   [vendoring lock](vendoring.md): what it selects, and its verifier on a mirrored folder;
 
 - `no-unused-vars` as an error;
