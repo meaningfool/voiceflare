@@ -173,8 +173,16 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function bytesOf(base64: string): Uint8Array {
-  const binary = atob(base64);
+/** The bytes `base64` encodes; null when it is not valid base64. */
+function bytesOf(base64: string): Uint8Array | null {
+  let binary: string;
+
+  try {
+    binary = atob(base64);
+  } catch {
+    return null;
+  }
+
   const bytes = new Uint8Array(binary.length);
 
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -291,8 +299,12 @@ export function readServerFrame(data: unknown): ReadFrame {
   for (const part of content?.modelTurn?.parts ?? []) {
     const encoded = part.inlineData?.data;
 
-    if (encoded !== undefined && encoded !== "")
-      events.push({ kind: "audio", pcm: bytesOf(encoded) });
+    if (encoded === undefined || encoded === "") continue;
+    const pcm = bytesOf(encoded);
+
+    // Audio that does not decode refuses the whole frame: none of its other events acts either.
+    if (pcm === null) return { ok: false };
+    events.push({ kind: "audio", pcm });
   }
 
   for (const call of message.toolCall?.functionCalls ?? [])

@@ -6,8 +6,10 @@
 //
 // - `session`: opens a session by a deadline 5 s away, unless `deadlineMs` says otherwise, sends
 //   the setup, waits for Gemini's first frame or the session's loss, then closes it.
+// - `late`: opens a session whose upgrade reply arrives only once the opening has ended, by its
+//   deadline or, with `ending=interrupted`, by an interruption.
 // - `model`: reads the model's resolved version.
-import { Effect } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { geminiLiveConnector, GeminiLiveConnector } from "./connection.ts";
 import { setupMessage, type GeminiEvent } from "./wire.ts";
 
@@ -67,6 +69,50 @@ async function session(scenario: string, deadlineMs: number): Promise<Response> 
   return Response.json({ sent, frames, lost, sentAfterClose });
 }
 
+async function late(scenario: string, interrupted: boolean): Promise<Response> {
+  let upgraded: () => void = () => undefined;
+  const requestUpgraded = new Promise<void>((resolve) => (upgraded = resolve));
+  let end: () => void = () => undefined;
+  const openingEnded = new Promise<void>((resolve) => (end = resolve));
+  let reply: Promise<Response> | null = null;
+
+  // A transport that ignores the abort: it keeps the platform's upgrade reply, and hands it over
+  // once the opening has ended.
+  const transport: typeof fetch = (input, init) => {
+    const { signal: _ignored, ...request } = init ?? {};
+
+    reply = fetch(input, request).then(async (response) => {
+      upgraded();
+      await openingEnded;
+
+      return response;
+    });
+
+    return reply;
+  };
+
+  const gemini = await Effect.runPromise(
+    Effect.provide(Effect.service(GeminiLiveConnector), geminiLiveConnector(transport)),
+  );
+
+  const opening = Effect.runFork(
+    gemini.open({
+      apiKey: keyOf(scenario),
+      deadlineAt: Date.now() + (interrupted ? 5_000 : 300),
+      listener: { frame: () => undefined, lost: () => undefined },
+    }),
+  );
+
+  await requestUpgraded;
+
+  if (interrupted) await Effect.runPromise(Fiber.interrupt(opening));
+  const exit = await Effect.runPromise(Fiber.await(opening));
+  end();
+  await reply;
+
+  return Response.json(Exit.isSuccess(exit) ? { opening: exit.value } : { interrupted: true });
+}
+
 async function model(scenario: string): Promise<Response> {
   const gemini = await connection();
 
@@ -81,6 +127,8 @@ export default {
     switch (query.get("probe") ?? "") {
       case "session":
         return await session(scenario, Number(query.get("deadlineMs") ?? 5_000));
+      case "late":
+        return await late(scenario, query.get("ending") === "interrupted");
       case "model":
         return await model(scenario);
       default:
