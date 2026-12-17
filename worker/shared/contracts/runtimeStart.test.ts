@@ -73,25 +73,17 @@ describe("Runtime start contract", () => {
     expect(parseRuntimeStartRequest(inheritedProfile)).toMatchObject({ ok: false });
   });
 
-  it("carries a delivery target, and refuses one with a missing, mistyped, extra or inherited property", () => {
+  it("refuses a Start that names a delivery target: Runtime gives each Start its one application's", () => {
     const request = buildRuntimeStartRequest(applicationInput);
-    const deliveryTarget = { integration: "test", context: { form: "f_1" } };
-    expect(parseRuntimeStartRequest({ ...request, deliveryTarget })).toEqual({
-      ok: true,
-      value: { ...request, deliveryTarget },
-    });
 
-    const inherited = { context: {} };
-    Object.setPrototypeOf(inherited, { integration: "test" });
-
-    for (const refused of [
-      { context: {} },
-      { integration: 42, context: {} },
-      { integration: "test", context: {}, extra: true },
-      inherited,
+    for (const deliveryTarget of [
+      { integration: "lab", context: { runId: request.runId } },
+      { integration: "test", context: { form: "f_1" } },
+      null,
     ])
-      expect(parseRuntimeStartRequest({ ...request, deliveryTarget: refused })).toMatchObject({
+      expect(parseRuntimeStartRequest({ ...request, deliveryTarget })).toEqual({
         ok: false,
+        error: "invalid_runtime_start_request",
       });
   });
 

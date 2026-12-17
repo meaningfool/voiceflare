@@ -1,13 +1,19 @@
-// The operations on a Run that Runtime's methods for Lab serve (worker/shared/contracts/runtime.ts,
-// `worker/runtimeLabMethods.ts`). Each operation on a Run calls the Run's controller over its typed
-// RPC stub (`worker/runtime-core/host/operations.ts`), which refuses with `RuntimeRefused`; a call the
+// Runtime's RPC methods for its one bound application (1:1; worker/shared/contracts/runtime.ts).
+// Each operation on a Run calls the Run's controller over its typed RPC stub
+// (`worker/runtime-core/host/operations.ts`), which refuses with `RuntimeRefused`; a call the
 // controller did not answer is Runtime's own failure, `runtime_controller_failed`, with the
-// platform's message. A Start delivers to the application its methods serve. Runtime's other
-// operations answer from its declaration (`worker/runtimeWorker.ts`).
+// platform's message. A Start names no delivery target: Runtime gives it the one for its bound
+// application, from the Start's run id. Runtime's catalog, its check of a selection's input and its
+// health answer from its declaration (`worker/runtimeWorker.ts`).
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect, Stream } from "effect";
-import { RuntimeRefused, type RunMethods } from "./shared/contracts/runtime.ts";
+import {
+  RuntimeRefused,
+  type ApplicationRuntimeMethods,
+  type RunMethods,
+} from "./shared/contracts/runtime.ts";
 import type { RuntimeConnectionResult } from "./shared/contracts/runtimeConnection.ts";
+import { applicationDeliveryTarget } from "./shared/contracts/runtimeDelivery.ts";
 import {
   parseRuntimeStartRequest,
   type RuntimeStartRequest,
@@ -35,8 +41,8 @@ const controllerOf = (controllers: RunControllers, runId: string) =>
     ? Effect.fail(new RuntimeRefused({ status: 400, error: "missing_run_id" }))
     : Effect.succeed(controllers(runId));
 
-/** The operations on a Run that an application calls, and Runtime's health. */
-export function runMethods(
+/** The operations on a Run that the application calls, and Runtime's health. */
+function runMethods(
   controllers: RunControllers,
   operations: Pick<RuntimeOperations, "checkHealth">,
 ): RunMethods {
@@ -69,28 +75,39 @@ export function runMethods(
 }
 
 /**
- * A Start for the application `application`: decoded as Runtime's routes decoded it, its delivery
- * target naming that application, then started by its Run's controller. Each refusal before the
- * controller names the Start not accepted.
+ * A Start: decoded as Runtime's routes decoded it, refused when it names a field the contract does
+ * not, a delivery target among them, then started by its Run's controller with the delivery target
+ * of Runtime's bound application for its run id. Each refusal before the controller names the
+ * Start not accepted.
  */
-export const startFor =
-  (controllers: RunControllers, application: "lab") =>
+const startRun =
+  (controllers: RunControllers) =>
   (start: RuntimeStartRequest): Effect.Effect<RuntimeConnectionResult, RuntimeRefused> =>
     Effect.suspend(() => {
-      const notAccepted = (error: string) =>
-        Effect.fail(new RuntimeRefused({ status: 400, error, acceptance: "not_accepted" }));
-
       const parsed = parseRuntimeStartRequest(start);
 
-      if (!parsed.ok) return notAccepted(parsed.error);
-      const target = parsed.value.deliveryTarget;
+      if (!parsed.ok)
+        return Effect.fail(
+          new RuntimeRefused({ status: 400, error: parsed.error, acceptance: "not_accepted" }),
+        );
+      const { value } = parsed;
 
-      if (target === undefined) return notAccepted("runtime_delivery_unconfigured");
-
-      if (target.integration !== application)
-        return notAccepted("runtime_delivery_application_mismatch");
-
-      return Effect.flatMap(controllerOf(controllers, parsed.value.runId), (controller) =>
-        answered(controller.startRun(parsed.value)),
+      return Effect.flatMap(controllerOf(controllers, value.runId), (controller) =>
+        answered(
+          controller.startRun({ ...value, deliveryTarget: applicationDeliveryTarget(value.runId) }),
+        ),
       );
     });
+
+/** Runtime's methods for its application, over the Runs' controllers and its own operations. */
+export function applicationRuntimeMethods(
+  controllers: RunControllers,
+  operations: RuntimeOperations,
+): ApplicationRuntimeMethods {
+  return {
+    ...runMethods(controllers, operations),
+    listConversationSelections: operations.listConversationSelections,
+    checkConversationInput: operations.checkConversationInput,
+    startRun: startRun(controllers),
+  };
+}

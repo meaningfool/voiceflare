@@ -287,7 +287,7 @@ describe("Lab authoritative startup and canonical result receipts", () => {
         }),
       },
       RUNTIME_WORKER: fakeRuntime({
-        startLabRun: () =>
+        startRun: () =>
           Effect.fail(new RuntimeRefused({ status: 500, error: "connection_reply_failed" })),
       }).binding,
     };

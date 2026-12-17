@@ -1,5 +1,6 @@
 // Lab's props on a local stage (#1328). Lab's entry module (worker/lab.ts) declares the Worker with
-// these: Alchemy builds the Worker, and Lab serves its page's built files (`pnpm build`). Alchemy
+// these: Alchemy builds the Worker, and Lab serves its page's built files (`pnpm build`), unless
+// the stage starts it without its page, as the stack's harness tests do. Alchemy
 // evaluates a Worker's props when it plans and again when the Worker starts; a started Worker
 // reads none of them, and has no file to resolve a path against, so each path here is resolved
 // only where its module is a file.
@@ -15,11 +16,13 @@ import { physicalName } from "./stages.ts";
 
 /**
  * What the stack gives Lab on a local stage (alchemy.run.ts): its build constants, which only a
- * harness stage defines (worker/shared/contracts/runtimeLifecyclePolicy.ts).
+ * harness stage defines (worker/shared/contracts/runtimeLifecyclePolicy.ts), and whether it serves
+ * its page's built files, which only a harness stage leaves out (stack/environment.ts,
+ * `labWithoutPage`): Lab's API answers without them (worker/lab/labApi.ts).
  */
 export class LabStageBindings extends Context.Service<
   LabStageBindings,
-  Readonly<{ defines: Readonly<Record<string, string>> }>
+  Readonly<{ defines: Readonly<Record<string, string>>; servesPage: boolean }>
 >()("voiceflare/stack/LabStageBindings") {}
 
 /** Today's flags, on the new module registry (#1341). */
@@ -38,6 +41,13 @@ const observability = {
  */
 const checkoutPath = (path: string): string | undefined =>
   inPlan ? fileURLToPath(new URL(`../${path}`, import.meta.url).href) : undefined;
+
+/** The page's built files (`pnpm build`), which Lab serves at `/` and under `/assets/`. */
+const pageAssets = {
+  directory: checkoutPath("dist/lab/client") ?? "dist/lab/client",
+  notFoundHandling: "single-page-application" as const,
+  runWorkerFirst: ["/*", "!/assets/*"],
+};
 
 /** Lab's props on the stage, from its entry module `main`. */
 export const labProps = (main: string) =>
@@ -60,15 +70,15 @@ export const labProps = (main: string) =>
           },
         },
       },
-      // Lab calls Runtime's RPC methods for Lab and forwards a Run's media upgrade over this
-      // binding; Runtime binds Lab back (worker/runtimeHost.ts).
+      // Lab calls Runtime's RPC methods for its application and forwards a Run's media upgrade
+      // over this binding; Runtime's local entry binds Lab back as its one application
+      // (worker/runtime.dev.ts).
       env: { RUNTIME_WORKER: Runtime },
       // Wrangler's rule adds `fallthrough: true`; Alchemy's rules have no such option.
       rules: [{ type: "Text" as const, globs: ["**/*.md"] }],
-      assets: {
-        directory: checkoutPath("dist/lab/client") ?? "dist/lab/client",
-        notFoundHandling: "single-page-application" as const,
-        runWorkerFirst: ["/*", "!/assets/*"],
-      },
+      // The page's built files, unless the stage starts Lab without them.
+      ...(Option.match(given, { onNone: () => true, onSome: ({ servesPage }) => servesPage })
+        ? { assets: pageAssets }
+        : {}),
     };
   });

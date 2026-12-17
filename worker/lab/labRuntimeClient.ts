@@ -1,23 +1,24 @@
-// Lab's calls to Runtime (#1328): Runtime's RPC methods for Lab (worker/shared/contracts/runtime.ts),
-// which Lab calls through Alchemy's typed stub over its binding. No deadline crosses a call: a
-// caller that bounds its wait does so here, and Runtime may still finish the operation unobserved.
+// Lab's calls to Runtime (#1328): Runtime's RPC methods for its application
+// (worker/shared/contracts/runtime.ts), which Lab calls through Alchemy's typed stub over its
+// binding, as any application does. No deadline crosses a call: a caller that bounds its wait does
+// so here, and Runtime may still finish the operation unobserved.
 import type { Mutable } from "effect/Types";
 import { makeRpcStub, type RpcCallError } from "@alchemy.run/cloudflare/Bridge";
-import { Clock, Effect } from "effect";
+import { Cause, Clock, Effect } from "effect";
 import { untilDeadline } from "../shared/deadline.ts";
 import {
   RuntimeRefused,
-  type LabRuntimeBinding,
-  type LabRuntimeMethods,
+  type ApplicationRuntimeMethods,
   type RequiredStopAcknowledgement,
   type RpcClient,
+  type RuntimeBinding,
 } from "../shared/contracts/runtime.ts";
 
 /**
- * Runtime's methods for Lab, as Alchemy's stub answers them: Runtime's refusal revived as
+ * Runtime's methods, as Alchemy's stub answers them: Runtime's refusal revived as
  * `RuntimeRefused`, and a call Runtime did not answer failed with `RpcCallError`.
  */
-export type LabRuntimeRpc = RpcClient<LabRuntimeMethods>;
+export type LabRuntimeRpc = RpcClient<ApplicationRuntimeMethods>;
 
 /** Runtime's refusal of one call: the status and error code it answers, and what else it named. */
 export type LabRuntimeRefusal = Readonly<{
@@ -31,7 +32,7 @@ export type LabRuntimeRefusal = Readonly<{
 
 /**
  * Why Runtime gave no answer: its binding refused the call as a Worker it cannot reach, or the
- * call failed or outlasted Lab's bound.
+ * call failed, failed in a way Runtime's contract does not name, or outlasted Lab's bound.
  */
 export type LabRuntimeUnanswered = "service_binding_unavailable" | "service_binding_fetch_failed";
 
@@ -76,11 +77,27 @@ function unanswered({ cause }: RpcCallError): LabRuntimeAnswer<never> {
 }
 
 /**
+ * Anything else the call ended with but an interruption: a defect, or a failure Runtime's contract
+ * does not name, which Alchemy's stub passes on as the bridge sent it. Runtime gave no answer Lab
+ * can read, so the call counts as unanswered, logged with its full Cause, and its caller answers
+ * with its typed refusal.
+ */
+const unexpected = <E>(cause: Cause.Cause<E>) =>
+  Effect.as(
+    Effect.logError("A call to Runtime ended as its contract names no answer", Cause.pretty(cause)),
+    {
+      kind: "unanswered",
+      reason: "service_binding_fetch_failed",
+    } satisfies LabRuntimeAnswer<never>,
+  );
+
+/**
  * Calls one of Runtime's methods, waiting at most until `deadlineAt` when one is given. Nothing is
- * called once the deadline has passed; a call that outlasts it counts as unanswered.
+ * called once the deadline has passed; a call that outlasts it counts as unanswered, and so does a
+ * call that ends in a defect or a failure Runtime's contract does not name.
  */
 export function callLabRuntime<Value>(
-  binding: LabRuntimeBinding,
+  binding: RuntimeBinding,
   operation: (runtime: LabRuntimeRpc) => Effect.Effect<Value, RuntimeRefused | RpcCallError>,
   deadlineAt?: number,
 ): Effect.Effect<LabRuntimeAnswer<Value>> {
@@ -92,6 +109,7 @@ export function callLabRuntime<Value>(
       RuntimeRefused: (refusal) => Effect.succeed(refused(refusal)),
       RpcCallError: (failure) => Effect.succeed(unanswered(failure)),
     }),
+    Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), unexpected),
   );
 
   return deadlineAt === undefined
@@ -114,7 +132,7 @@ const requiredStopAnswerLimitMs = 4_000;
  * one attempt, bounded by its own limit, and answers null without an acknowledgement.
  */
 export const requestLabRequiredStop = (
-  runtime: LabRuntimeBinding,
+  runtime: RuntimeBinding,
   runId: string,
 ): Effect.Effect<RequiredStopAcknowledgement | null> =>
   Effect.gen(function* () {

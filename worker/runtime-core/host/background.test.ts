@@ -21,7 +21,10 @@ import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { storedAnswer } from "../../runtime/testing/storingDelivery.ts";
-import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import {
+  applicationDeliveryTarget,
+  type HostedStartRequest,
+} from "../../shared/contracts/runtimeDelivery.ts";
 import { declareRuntime } from "./declaration.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
@@ -33,7 +36,7 @@ const startedAt = Date.UTC(2040, 0, 1);
 
 const runId = "run-background";
 
-const startBody: RuntimeStartRequest = {
+const startBody: HostedStartRequest = {
   runId,
   profile: "realtime-v1",
   selection: {
@@ -44,7 +47,7 @@ const startBody: RuntimeStartRequest = {
   // Instructions no model receives: OpenAI's call is a stand-in.
   execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: startedAt + 30_000,
-  deliveryTarget: { integration: "lab", context: { runId } },
+  deliveryTarget: applicationDeliveryTarget(runId),
   executionSettings: realtimeRecommendedSettings,
   language: "en",
 };
@@ -135,7 +138,7 @@ const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: Runt
       state,
       { OPENAI_API_KEY: "test-key" },
       declareRuntime({
-        "provider-led": [hostedRealtimeOn({ standIn: false, driver: realtimeTestDriver(script) })],
+        "provider-led": [hostedRealtimeOn({ driver: realtimeTestDriver(script) })],
       }),
       { delivery: Layer.succeed(HostDelivery, delivery) },
     ),

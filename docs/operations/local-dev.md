@@ -52,13 +52,21 @@ Ctrl-C stops both Workers. `pnpm dev --port <port>` gives the Lab another port.
 
 Alchemy runs only locally here:
 
-- Every stage is local. The stack refuses to plan outside Alchemy's local mode, so nothing can be
-  deployed, and no Cloudflare account is needed.
+- Every stage these commands run is local, and no Cloudflare account is needed. Outside Alchemy's
+  local mode the stack declares the standalone Runtime alone (`worker/runtime.ts`), with no Lab and
+  no stand-in, its Run controllers restricted to the jurisdiction `VOICEFLARE_RUNTIME_JURISDICTION`
+  names, such as `eu`; no voiceflare command deploys it, and the stack's tests only plan it,
+  offline (`stack/standalone.test.ts`).
 - The stage's environment holds no Cloudflare credential and none of your shell's provider keys:
-  the stack strips them before starting Alchemy (`stack/environment.ts`).
+  the stack strips them before starting Alchemy (`stack/environment.ts`). Runtime's local entry
+  (`worker/runtime.dev.ts`) binds the Lab and the build-gated stand-ins. A test stage that builds
+  Runtime on a provider's stand-in binds a placeholder for that execution's keys instead, since
+  Runtime starts an execution only with its keys held; `pnpm dev` selects no stand-in.
 - Besides `local`, the Lab smoke test runs on the stage `lab-smoke`, the live voice suite on
-  `voice-tools` and `voice-gate`, and each harness test file of `pnpm test:stack` on a stage of its
-  own.
+  `voice-tools` and `voice-gate`, the steady harness tests of `pnpm test:stack` on the shared stage
+  `harness-shared`, and its restart test on `harness-restart`. The harness's stages start Lab
+  without its page's built files, so `pnpm test:stack` needs no `pnpm build` first; `pnpm dev` and
+  the Lab smoke test build the page and serve it.
 
 A Realtime interview sends audio directly between your browser and OpenAI over WebRTC, which needs
 outbound UDP. A cloud session without it, such as a Claude Code cloud container, cannot make a

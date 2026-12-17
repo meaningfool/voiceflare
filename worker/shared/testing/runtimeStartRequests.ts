@@ -1,6 +1,5 @@
 import type { ConversationSelection } from "../contracts/conversationSelection.ts";
 import type { RuntimeConnectionExchange } from "../contracts/runtimeConnection.ts";
-import type { RuntimeDeliveryTarget } from "../contracts/runtimeDelivery.ts";
 import {
   parseRuntimeStartRequest,
   type RuntimeStartExecution,
@@ -9,7 +8,7 @@ import {
 } from "../contracts/runtimeStart.ts";
 
 /**
- * What a Start names, Lab's or an application's alike: its execution settings and language
+ * What a Start names, whichever application sends it: its execution settings and language
  * always, its interruption setting when it chooses one.
  */
 export type RuntimeStartInput = Readonly<{
@@ -23,7 +22,6 @@ export type RuntimeStartInput = Readonly<{
   executionSettings: RuntimeStartRequest["executionSettings"];
   interruption?: RuntimeStartRequest["interruption"];
   language: string;
-  deliveryTarget?: RuntimeDeliveryTarget;
   diagnosticsContext?: RuntimeDiagnosticsContext;
 }>;
 

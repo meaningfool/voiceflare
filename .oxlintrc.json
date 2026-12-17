@@ -206,10 +206,10 @@
       }
     },
     {
-      "files": ["worker/runtime-core/**"],
+      "files": ["**/worker/runtime-core/**"],
       "excludeFiles": [
-        "worker/runtime-core/host/**",
-        "worker/runtime-core/executions/*/driver*.ts",
+        "**/worker/runtime-core/host/**",
+        "**/worker/runtime-core/executions/*/driver*.ts",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -390,7 +390,7 @@
       }
     },
     {
-      "files": ["worker/runtime-core/catalog.ts"],
+      "files": ["**/worker/runtime-core/catalog.ts"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -428,7 +428,7 @@
       }
     },
     {
-      "files": ["worker/runtime-core/lifecycle/**", "worker/runtime-core/record/**"],
+      "files": ["**/worker/runtime-core/lifecycle/**", "**/worker/runtime-core/record/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -470,7 +470,7 @@
       }
     },
     {
-      "files": ["worker/runtime-core/run/**"],
+      "files": ["**/worker/runtime-core/run/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -512,7 +512,7 @@
       }
     },
     {
-      "files": ["worker/runtime-core/designs/api/**"],
+      "files": ["**/worker/runtime-core/designs/api/**"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -557,9 +557,9 @@
       }
     },
     {
-      "files": ["worker/runtime-core/designs/**"],
+      "files": ["**/worker/runtime-core/designs/**"],
       "excludeFiles": [
-        "worker/runtime-core/designs/api/**",
+        "**/worker/runtime-core/designs/api/**",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -603,9 +603,9 @@
       }
     },
     {
-      "files": ["worker/runtime-core/executions/**"],
+      "files": ["**/worker/runtime-core/executions/**"],
       "excludeFiles": [
-        "worker/runtime-core/executions/*/driver*.ts",
+        "**/worker/runtime-core/executions/*/driver*.ts",
         "**/*.test.ts",
         "**/*.testing.ts",
         "**/*.typecheck.ts"
@@ -668,7 +668,7 @@
       }
     },
     {
-      "files": ["worker/runtime-core/executions/*/driver*.ts"],
+      "files": ["**/worker/runtime-core/executions/*/driver*.ts"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -691,28 +691,29 @@
                 "message": "An execution imports only its contract and, from its driver, the provider connections."
               },
               {
-                "group": [
-                  "../../../**",
-                  "!../../../shared/**",
-                  "!../../../providers/**",
-                  "!../../../media/**",
-                  "!../../../runtimeHostDelivery.ts",
-                  "!../../../runtime/runtimeDelivery.ts",
-                  "!../../../runtime/applicationCallbacks.ts",
-                  "../../../shared/**/*.test.*",
-                  "../../../shared/**/*.testing.*",
-                  "../../../shared/**/*.typecheck.ts",
-                  "../../../shared/**/testing/**",
-                  "../../../providers/**/*.test.*",
-                  "../../../providers/**/*.testing.*",
-                  "../../../providers/**/*.typecheck.ts",
-                  "../../../providers/**/testing/**",
-                  "../../../media/**/*.test.*",
-                  "../../../media/**/*.testing.*",
-                  "../../../media/**/*.typecheck.ts",
-                  "../../../media/**/testing/**"
-                ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
+                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
+                "message": "A module imports no test code."
+              },
+              {
+                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
+                "message": "A module imports no test code."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/worker/runtime-core/host/**"],
+      "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^\\.\\./(?:\\.\\./)?designs/(?:[^a]|a[^p]|ap[^i]|api[^/])",
+                "message": "Only catalog.ts imports individual designs."
               },
               {
                 "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
@@ -728,98 +729,19 @@
       }
     },
     {
-      "files": ["worker/runtime-core/host/**"],
+      "files": ["**/worker/runtime-core/host/**", "**/worker/runtime-core/executions/*/driver*.ts"],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
-        "no-restricted-imports": [
+        "runtime-core/edge-imports": [
           "error",
           {
-            "patterns": [
-              {
-                "regex": "^\\.\\./designs/(?:[^a]|a[^p]|ap[^i]|api[^/])",
-                "message": "Only catalog.ts imports individual designs."
-              },
-              {
-                "group": [
-                  "../../**",
-                  "!../../shared/**",
-                  "!../../providers/**",
-                  "!../../media/**",
-                  "!../../runtimeHostDelivery.ts",
-                  "!../../runtime/runtimeDelivery.ts",
-                  "!../../runtime/applicationCallbacks.ts",
-                  "../../shared/**/*.test.*",
-                  "../../shared/**/*.testing.*",
-                  "../../shared/**/*.typecheck.ts",
-                  "../../shared/**/testing/**",
-                  "../../providers/**/*.test.*",
-                  "../../providers/**/*.testing.*",
-                  "../../providers/**/*.typecheck.ts",
-                  "../../providers/**/testing/**",
-                  "../../media/**/*.test.*",
-                  "../../media/**/*.testing.*",
-                  "../../media/**/*.typecheck.ts",
-                  "../../media/**/testing/**"
-                ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
-              },
-              {
-                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
-                "message": "A module imports no test code."
-              },
-              {
-                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
-                "message": "A module imports no test code."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["worker/runtime-core/host/executions/**"],
-      "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "^\\.\\./\\.\\./designs/(?:[^a]|a[^p]|ap[^i]|api[^/])",
-                "message": "Only catalog.ts imports individual designs."
-              },
-              {
-                "group": [
-                  "../../../**",
-                  "!../../../shared/**",
-                  "!../../../providers/**",
-                  "!../../../media/**",
-                  "!../../../runtimeHostDelivery.ts",
-                  "!../../../runtime/runtimeDelivery.ts",
-                  "!../../../runtime/applicationCallbacks.ts",
-                  "../../../shared/**/*.test.*",
-                  "../../../shared/**/*.testing.*",
-                  "../../../shared/**/*.typecheck.ts",
-                  "../../../shared/**/testing/**",
-                  "../../../providers/**/*.test.*",
-                  "../../../providers/**/*.testing.*",
-                  "../../../providers/**/*.typecheck.ts",
-                  "../../../providers/**/testing/**",
-                  "../../../media/**/*.test.*",
-                  "../../../media/**/*.testing.*",
-                  "../../../media/**/*.typecheck.ts",
-                  "../../../media/**/testing/**"
-                ],
-                "message": "From outside, worker/runtime-core/ imports only worker/shared/; only host/ and the execution drivers also import the provider connections, the media session and delivery code, never their test code."
-              },
-              {
-                "group": ["**/*.test.*", "**/*.testing.*", "**/*.typecheck.ts", "**/testing/**"],
-                "message": "A module imports no test code."
-              },
-              {
-                "regex": "^(?:@/|\\.\\.?/)(?:[^/]+/)*tests?/",
-                "message": "A module imports no test code."
-              }
+            "allow": [
+              "shared/",
+              "providers/",
+              "media/",
+              "runtimeHostDelivery.ts",
+              "runtime/runtimeDelivery.ts",
+              "runtime/applicationCallbacks.ts"
             ]
           }
         ]
@@ -827,10 +749,10 @@
     },
     {
       "files": [
-        "worker/runtime.ts",
-        "worker/runtime.*.ts",
-        "worker/runtimeWorker.ts",
-        "worker/runtimeHost.ts"
+        "**/worker/runtime.ts",
+        "**/worker/runtime.*.ts",
+        "**/worker/runtimeWorker.ts",
+        "**/worker/runtimeHost.ts"
       ],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/*.typecheck.ts"],
       "rules": {
@@ -866,11 +788,11 @@
     {
       "files": ["**/*"],
       "excludeFiles": [
-        "worker/runtime-core/**",
-        "worker/runtime.ts",
-        "worker/runtime.*.ts",
-        "worker/runtimeWorker.ts",
-        "worker/runtimeHost.ts",
+        "**/worker/runtime-core/**",
+        "**/worker/runtime.ts",
+        "**/worker/runtime.*.ts",
+        "**/worker/runtimeWorker.ts",
+        "**/worker/runtimeHost.ts",
         "**/*.spec.ts",
         "**/*.pw.ts",
         "**/testing/**",
@@ -937,13 +859,13 @@
     },
     {
       "files": [
-        "worker/runtime-core/**",
+        "**/worker/runtime-core/**",
         "worker/lab*.ts",
         "worker/lab/**",
-        "worker/media/**",
-        "worker/providers/**",
-        "worker/runtime*.ts",
-        "worker/runtime/**"
+        "**/worker/media/**",
+        "**/worker/providers/**",
+        "**/worker/runtime*.ts",
+        "**/worker/runtime/**"
       ],
       "excludeFiles": ["**/*.test.ts", "**/*.testing.ts", "**/testing/**", "**/*.typecheck.ts"],
       "rules": {

@@ -1,7 +1,7 @@
 // Runtime's Worker and its Run controller as Alchemy's classes (#1326): what the stack declares
-// and what Lab binds. Runtime's entry makes them with the combinations it declares
-// (`worker/runtimeHost.ts`); this module holds no Runtime code, so the stack's own project and
-// Node's import of it read the classes alone.
+// and what Runtime's one bound application binds. Runtime's entry makes them with the combinations
+// it declares (`worker/runtimeHost.ts`); this module holds no Runtime code, so the stack's own
+// project and Node's import of it read the classes alone.
 //
 // The Run controller's logical id is `RUN_CONTROLLER` and its class name `RunController`. Its
 // namespace and stored objects follow the class name: renaming the logical id under the same
@@ -10,7 +10,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Effect from "effect/Effect";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { RuntimeRefused, type LabRuntimeMethods } from "./shared/contracts/runtime.ts";
+import { RuntimeRefused, type ApplicationRuntimeMethods } from "./shared/contracts/runtime.ts";
 
 /**
  * The names of the Run controller's typed RPC methods, one per operation on its Run. Their types
@@ -54,7 +54,7 @@ export class RunController extends Cloudflare.DurableObject<RunController, RunCo
 ) {}
 
 /**
- * Runtime, as the stack declares it and Lab binds it. Its RPC methods are Lab's
- * (worker/shared/contracts/runtime.ts, #1328).
+ * Runtime, as the stack declares it and its application binds it. Its RPC methods are its
+ * application's (worker/shared/contracts/runtime.ts, #1328).
  */
-export class Runtime extends Cloudflare.Worker<Runtime, LabRuntimeMethods>()("Runtime") {}
+export class Runtime extends Cloudflare.Worker<Runtime, ApplicationRuntimeMethods>()("Runtime") {}

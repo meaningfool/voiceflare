@@ -3,15 +3,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { createRuntimeHostDelivery } from "../../runtimeHostDelivery.ts";
-import { labCallbacks } from "../../runtimeLabDelivery.ts";
-import { LabRefused, type LabMethods } from "../../shared/contracts/lab.ts";
+import { deliveryCallbacks } from "../../runtimeApplicationDelivery.ts";
+import { ApplicationRefused, type ApplicationMethods } from "../../shared/contracts/application.ts";
 import type { RpcClient } from "../../shared/contracts/runtime.ts";
+import { applicationDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { deliverResult, type DeliveryPlan } from "./delivery.ts";
 
 const runId = "run-1";
-const target = { integration: "lab", context: { runId } };
+const target = applicationDeliveryTarget(runId);
 
 const snapshot = await createRuntimeTranscriptSnapshot(2, {
   turns: [
@@ -52,13 +53,19 @@ const lost: RuntimeTerminalResult = {
   runtimeUsage: { completeness: "incomplete", observations: [] },
 };
 
-/** Which of Lab's methods Runtime called, and with what. */
+/** Which of the application's methods Runtime called, and with what. */
 type Received = Readonly<{ method: string; body: unknown }>;
 
-/** What Lab's method answers, as Runtime's typed stub receives it: a value, or a typed failure. */
-type Answer = Effect.Effect<unknown, LabRefused | RpcCallError>;
+/**
+ * What the application's method answers, as Runtime's typed stub receives it: a value, or a typed
+ * failure.
+ */
+type Answer = Effect.Effect<unknown, ApplicationRefused | RpcCallError>;
 
-/** The real delivery transport over Lab's typed stub, each method answering as `answer` says. */
+/**
+ * The real delivery transport over the application's typed stub, each method answering as `answer`
+ * says.
+ */
 function transport(answer: (method: string) => Answer) {
   const received: Received[] = [];
 
@@ -71,20 +78,22 @@ function transport(answer: (method: string) => Answer) {
         return answer(method);
       });
 
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: Lab's methods answering what a test gives them, which may break the receipt's contract Runtime classifies.
-  const lab = {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the application's methods answering what a test gives them, which may break the receipt's contract Runtime classifies.
+  const application = {
     confirmRun: receive("confirmRun"),
     reportReadiness: receive("reportReadiness"),
     recordTranscript: receive("recordTranscript"),
     completeRun: receive("completeRun"),
-  } as RpcClient<LabMethods>;
+  } as RpcClient<ApplicationMethods>;
 
-  const delivery = createRuntimeHostDelivery({ LAB_CALLBACK_WORKER: labCallbacks(lab) });
+  const delivery = createRuntimeHostDelivery({
+    APPLICATION_CALLBACKS: deliveryCallbacks(application),
+  });
 
   return { delivery, received };
 }
 
-/** A call Lab never answered, as the platform raised it. */
+/** A call the application never answered, as the platform raised it. */
 const unanswered = (cause: Error) =>
   Effect.fail(new RpcCallError({ method: "completeRun", cause }));
 
@@ -177,17 +186,17 @@ describe("one delivery attempt over the host's transport", () => {
     },
     {
       answer: "a retryable status",
-      reply: () => Effect.fail(new LabRefused({ status: 503 })),
+      reply: () => Effect.fail(new ApplicationRefused({ status: 503 })),
       outcome: "temporary_failure",
     },
     {
       answer: "too many requests",
-      reply: () => Effect.fail(new LabRefused({ status: 429 })),
+      reply: () => Effect.fail(new ApplicationRefused({ status: 429 })),
       outcome: "temporary_failure",
     },
     {
       answer: "a refusal",
-      reply: () => Effect.fail(new LabRefused({ status: 409, error: "x" })),
+      reply: () => Effect.fail(new ApplicationRefused({ status: 409, error: "x" })),
       outcome: "permanent_refusal",
     },
     {

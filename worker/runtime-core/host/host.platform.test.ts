@@ -1,9 +1,10 @@
 /**
- * The host on workerd (Alchemy's local runtime), reached through Runtime's real methods for Lab,
+ * The host on workerd (Alchemy's local runtime), reached through Runtime's real methods for its application,
  * which the test calls over RPC as Lab's typed stub calls them, through the composition's caller
  * (./runtimeCaller.worker.testing.ts). Runtime's Worker (./host.worker.testing.ts) binds the host
  * as the Run's controller, with OpenAI replaced by the Realtime test driver and its fake side
- * connection. The test process plays OpenAI's side of the side connection: it answers each
+ * connection, and Google and Cascade's providers by their stand-ins, on which a restart is checked
+ * on every execution. The test process plays OpenAI's side of the side connection: it answers each
  * command Carry out sends as OpenAI does, and speaks the replies a scenario needs. Time is the
  * test's: the host's clock reads a value the test sets, and the test fires the alarm when it moves
  * the clock past a deadline. The application's receivers are a stand-in at the delivery
@@ -31,7 +32,7 @@ import type { DiagnosticRow } from "./diagnosticPage.ts";
 import { diagnosticPageSchema } from "./diagnosticPage.testing.ts";
 import type { RuntimeDiagnosticsContext } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
-import { RuntimeRefused, type LabRuntimeMethods } from "../../shared/contracts/runtime.ts";
+import { RuntimeRefused, type ApplicationRuntimeMethods } from "../../shared/contracts/runtime.ts";
 import { runtimeTerminalResultSchema } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { hostDiagnostics } from "./hostDiagnostics.ts";
@@ -42,6 +43,8 @@ import {
   realtimeRecommendedSettings,
   type RealtimeExecutionSettings,
 } from "../../providers/openaiRealtime/settings.ts";
+import { cascadeRecommendedSettings } from "../../providers/cascade/settings.ts";
+import { geminiLiveRecommendedSettings } from "../../providers/geminiLive/settings.ts";
 import {
   createProviderLedInput,
   sampleFarewell,
@@ -75,6 +78,11 @@ function createPlatform() {
         durableObjects: { RUN_CONTROLLER: "TestHost" },
         bindings: {
           OPENAI_API_KEY: "test-key",
+          // The keys Gemini Live's and Cascade's recommended providers need, which their stand-ins
+          // never read.
+          GEMINI_API_KEY: "test-key",
+          SONIOX_API_KEY: "test-key",
+          CEREBRAS_API_KEY: "test-key",
           TEST_CLOCK_START: clockStart,
           // Cloudflare's version metadata, as the Runtime's `version_metadata` binding gives it.
           VERSION_METADATA: {
@@ -180,8 +188,8 @@ async function rpc(method: string, args: readonly unknown[]): Promise<unknown> {
   return response.body;
 }
 
-/** Runtime's methods for Lab, through Alchemy's typed stub, as Lab calls them. */
-const runtime = makeRpcStub<AsSent<LabRuntimeMethods>>(
+/** Runtime's methods for its application, through Alchemy's typed stub, as Lab calls them. */
+const runtime = makeRpcStub<AsSent<ApplicationRuntimeMethods>>(
   new Proxy(
     {},
     {
@@ -239,6 +247,8 @@ const evidenceSchema = Schema.Struct({
       at: Schema.Number,
     }),
   ),
+  /** The delivery target each authorization and each delivery was given, in order. */
+  targets: Schema.Array(Schema.Unknown),
   /** Each record the Run recorded, as the log was given it, from every life of its object. */
   recorded: Schema.Array(
     Schema.Struct({ at: Schema.Number, kind: Schema.String, payload: Schema.String }),
@@ -298,7 +308,6 @@ function startBody<Input>(runId: string, selection: Selection, agentInput: Input
     connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
     execution: { agentInput },
     startupExpiresAt: now + 30_000,
-    deliveryTarget: { integration: "lab", context: { runId } },
     executionSettings: realtimeRecommendedSettings,
     language: "en",
   };
@@ -575,7 +584,7 @@ async function goLive<Input>(
   executionSettings: RealtimeExecutionSettings = realtimeRecommendedSettings,
 ) {
   const started = await answer(
-    runtime.startLabRun({
+    runtime.startRun({
       ...startBody(runId, selection, agentInput),
       diagnosticsContext,
       language,
@@ -593,6 +602,51 @@ async function goLive<Input>(
   await openai.settle();
 
   return { openai, events, accepted };
+}
+
+/** The settings each `ws-media-v1` execution recommends, which its Starts here name. */
+const wsMediaSettings = {
+  "gemini-live": geminiLiveRecommendedSettings,
+  cascade: cascadeRecommendedSettings,
+} as const;
+
+type WsMediaExecution = keyof typeof wsMediaSettings;
+
+/** A `ws-media-v1` Start of `execution`, on its stand-in, with the settings it recommends. */
+function wsMediaStartBody(runId: string, execution: WsMediaExecution) {
+  return {
+    runId,
+    profile: "ws-media-v1",
+    selection: {
+      conversation: { id: "provider-led", version: 1 },
+      execution: { id: execution, version: 1 },
+    },
+    connection: { exchangeId: `exchange-${runId}` },
+    execution: { agentInput: withoutFarewellInput() },
+    startupExpiresAt: now + 30_000,
+    executionSettings: wsMediaSettings[execution],
+    language: "en",
+  };
+}
+
+/**
+ * Start over `ws-media-v1`, the page's media attached and ready, as the page attaches it: the Run
+ * is live on its execution's stand-in.
+ */
+async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+  const started = await answer(runtime.startRun(wsMediaStartBody(runId, execution)));
+
+  expect(started).toMatchObject({ value: { acceptance: "accepted" } });
+  const attached = await platform.dispatchFetch(controller(runId, "attachment"), {
+    headers: { Upgrade: "websocket" },
+  });
+  const media = attached.webSocket;
+
+  if (media === null) throw new Error(`no media attachment: ${String(attached.status)}`);
+  media.accept();
+  openSockets.push(media);
+  await answer(runtime.reportMediaReady(runId));
+  await expect.poll(async () => (await state(runId)).phase).toBe("live");
 }
 
 /**
@@ -666,7 +720,7 @@ describe("Realtime · the host on workerd", () => {
     // A Start repeated for the same exchange, as after a lost reply, gets the same answer and
     // its diagnostics, which the Lab page reads, and creates no second call.
     const repeated = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(repeated).toEqual(accepted);
@@ -737,7 +791,7 @@ describe("Realtime · the host on workerd", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({ value: { acceptance: "accepted" } });
@@ -770,9 +824,7 @@ describe("Realtime · the host on workerd", () => {
   it("Realtime · a side connection that opens after the Run completed is closed and carries nothing", async () => {
     const runId = "host-late-side-completed";
     await setClock(runId, now);
-    await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
-    );
+    await answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
     await expect.poll(async () => (await evidence(runId)).sideAwaited).toBe(true);
     await answer(runtime.reportMediaReady(runId));
     await answer(runtime.stopFailedStart(runId));
@@ -1001,7 +1053,7 @@ describe("Realtime · the participant's language through the host", () => {
       await setClock(runId, now);
 
       const refused = await answer(
-        runtime.startLabRun({
+        runtime.startRun({
           ...startBody(runId, providerLedSelection, withoutFarewellInput()),
           language,
         }),
@@ -1078,7 +1130,7 @@ describe("Realtime · the Start's execution settings through the host", () => {
       await setClock(runId, now);
 
       const refused = await answer(
-        runtime.startLabRun({
+        runtime.startRun({
           ...startBody(runId, providerLedSelection, withoutFarewellInput()),
           ...fields,
         }),
@@ -1108,6 +1160,44 @@ describe("Realtime · the Start's execution settings through the host", () => {
       refusedAs("invalid_execution_settings", "host-settings-out-of-range"),
       refusedAs("invalid_runtime_start_request"),
     ]);
+  });
+
+  it("Realtime · a Start is authorized for, and delivers to, the one application Runtime binds, under the target Runtime gives it for its run id", async () => {
+    const runId = "host-application-target";
+    await setClock(runId, now);
+
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await settleEnding(runId, openai);
+
+    const { targets, readiness, deliveries } = await evidence(runId);
+    const given = { integration: "application", context: { runId } };
+
+    expect(deliveries.map(({ callback }) => callback)).toContain("completeRun");
+    expect(targets).toEqual([given, ...readiness.map(() => given), ...deliveries.map(() => given)]);
+  });
+
+  it("Realtime · a Start that names a delivery target is refused before any call: Runtime gives each Start its one application's", async () => {
+    const runId = "host-named-target";
+    await setClock(runId, now);
+
+    const refused = await answer(
+      runtime.startRun({
+        ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+        deliveryTarget: { integration: "lab", context: { runId } },
+      }),
+    );
+
+    expect({ answer: refused, calls: (await evidence(runId)).calls }).toEqual({
+      answer: {
+        refused: {
+          status: 400,
+          error: "invalid_runtime_start_request",
+          acceptance: "not_accepted",
+        },
+      },
+      calls: [],
+    });
   });
 });
 
@@ -1192,7 +1282,7 @@ describe("Realtime · restarts and storage", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({ value: { acceptance: "accepted" } });
@@ -1441,7 +1531,7 @@ describe("Realtime · restarts and storage", () => {
       expect(await (await probe(runId, "acceptance")).json()).toBe("accepted");
 
       const restarted = await answer(
-        runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+        runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
       );
 
       expect(restarted).toEqual({
@@ -1490,7 +1580,7 @@ describe("Realtime · restarts and storage", () => {
     await setClock(runId, now);
 
     const refused = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(refused).toMatchObject({ refused: { acceptance: "accepted" } });
@@ -1654,6 +1744,42 @@ function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"
     .at(-1);
 }
 
+describe("Restarts on every execution through the host", () => {
+  /** How a Run goes live on each execution, its opening asked for. */
+  const liveOn = [
+    [
+      "Realtime",
+      async (runId: string) => {
+        const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+        openai.reply(openai.latest(), "<opening>");
+        await openai.settle();
+      },
+    ],
+    ["Gemini Live", (runId: string) => goLiveOverWsMedia(runId, "gemini-live")],
+    ["Cascade", (runId: string) => goLiveOverWsMedia(runId, "cascade")],
+  ] as const;
+
+  it.each(liveOn)(
+    "%s · a restart while live ends the Run as runtime_failed, never resuming it, and delivers its interrupted result to the Start's receiver (Invariant 4)",
+    async (execution, live) => {
+      const runId = `host-restarted-${execution.toLowerCase().replace(" ", "-")}`;
+      await setClock(runId, now);
+      await live(runId);
+
+      await restartRuntime();
+      await setClock(runId, now + 1_000);
+      expect(await state(runId)).toMatchObject({
+        phase: "ended",
+        completion: { endReason: "runtime_failed" },
+      });
+      await expect
+        .poll(async () => completions(await evidence(runId)))
+        .toMatchObject([{ runId, outcome: "interrupted", reason: "runtime_failed" }]);
+    },
+    15_000,
+  );
+});
+
 describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
   it("#76 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
     const runId = "host-former-tables";
@@ -1737,10 +1863,10 @@ describe("#76 · Realtime · the Run's tables under their former names through t
 
     const restarted = {
       sealed: await answer(
-        runtime.startLabRun(startBody(sealed, providerLedSelection, withoutFarewellInput())),
+        runtime.startRun(startBody(sealed, providerLedSelection, withoutFarewellInput())),
       ),
       fenced: await answer(
-        runtime.startLabRun(startBody(fenced, providerLedSelection, withoutFarewellInput())),
+        runtime.startRun(startBody(fenced, providerLedSelection, withoutFarewellInput())),
       ),
     };
 
@@ -1839,7 +1965,7 @@ describe("Realtime · a Stop's cause and the application's required stop through
     expect(stopped).toEqual({ value: { runId, accepted: true, acceptance: "not_accepted" } });
 
     const refused = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(refused).toEqual({
@@ -1903,7 +2029,7 @@ describe("Realtime · Start refusals through the host", () => {
 
     for (const { runId, body, error } of refusals) {
       await setClock(runId, now);
-      const refused = await answer(runtime.startLabRun(body(runId)));
+      const refused = await answer(runtime.startRun(body(runId)));
 
       expect(refused).toEqual({
         refused: {
@@ -1924,9 +2050,7 @@ describe("Realtime · Start refusals through the host", () => {
     await setClock(runId, now);
 
     const refused = await answer(
-      runtime.startLabRun(
-        startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" }),
-      ),
+      runtime.startRun(startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" })),
     );
 
     expect(refused).toMatchObject({
@@ -1952,7 +2076,7 @@ describe("Realtime · a failed Start's record through the host", () => {
     const context = labContext(runId);
 
     const refused = await answer(
-      runtime.startLabRun({
+      runtime.startRun({
         ...startBody(runId, providerLedSelection, withoutFarewellInput()),
         diagnosticsContext: context,
       }),
@@ -1990,7 +2114,7 @@ describe("Realtime · a failed Start's record through the host", () => {
     await setClock(runId, now);
 
     const failed = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(failed).toEqual({
@@ -2018,7 +2142,7 @@ describe("Realtime · a failed Start's record through the host", () => {
     await setClock(runId, now);
 
     const refused = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(refused).toEqual({
@@ -2050,7 +2174,7 @@ describe("Realtime · a failed Start's record through the host", () => {
     await setClock(runId, now);
 
     const refused = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(refused).toEqual({
@@ -2274,7 +2398,7 @@ describe("Realtime · the frozen result delivered through the host", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({ value: { acceptance: "accepted" } });
@@ -2305,9 +2429,7 @@ describe("Realtime · Stop's answers and the ending's sources through the host",
   it("Realtime · /complete before the Run is live changes nothing, and the Run goes live once browser audio is ready", async () => {
     const runId = "host-stop-setup";
     await setClock(runId, now);
-    await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
-    );
+    await answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
     await OpenAi.connect(runId);
     await expect.poll(async () => (await state(runId)).phase).toBe("starting");
 
@@ -2637,7 +2759,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     await setClock(early, now);
 
     const started = await answer(
-      runtime.startLabRun({
+      runtime.startRun({
         ...startBody(early, providerLedSelection, withoutFarewellInput()),
         diagnosticsContext: { surface: "lab" },
       }),
@@ -3121,7 +3243,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     await setClock(opening, now);
 
     const started = await answer(
-      runtime.startLabRun({
+      runtime.startRun({
         ...startBody(opening, providerLedSelection, withoutFarewellInput()),
         diagnosticsContext: { surface: "lab" },
       }),
@@ -3178,7 +3300,7 @@ describe("Realtime · session.failed through the host", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({ value: { acceptance: "accepted" } });
@@ -3211,7 +3333,7 @@ describe("Realtime · session.failed through the host", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({ value: { acceptance: "accepted" } });
@@ -3239,7 +3361,7 @@ describe("Realtime · session.failed through the host", () => {
     await setClock(runId, now);
 
     const started = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(started).toMatchObject({
@@ -3273,7 +3395,7 @@ describe("Realtime · session.failed through the host", () => {
     const expired = "host-told-expired";
     await setClock(expired, now);
     await answer(
-      runtime.startLabRun(startBody(expired, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(expired, providerLedSelection, withoutFarewellInput())),
     );
     const unready = await OpenAi.connect(expired);
     const expiredEvents = openEvents(expired);
@@ -3448,7 +3570,7 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     const refusedAt = now;
 
     const refused = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(refused).toMatchObject({ refused: { status: 403 } });
@@ -3467,7 +3589,7 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     await evict(runId);
 
     const again = await answer(
-      runtime.startLabRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
     );
 
     expect(again).toMatchObject({ refused: { status: 403 } });
