@@ -56,7 +56,7 @@ const startupDeadline = {
   }),
 };
 
-const labUrl = "https://lab.example.test";
+const labUrl = "http://localhost:8795";
 
 const rawExecution = (instructions = "Lab prompt") => ({
   agentInput: labInput(instructions),
@@ -153,6 +153,9 @@ describe("Lab connection start boundary", () => {
   it.each([
     { body: "v=0", contentType: "application/sdp" },
     { body: "{", contentType: "application/json" },
+    // A real JSON body that names another content type is refused all the same.
+    { body: JSON.stringify(valid), contentType: "text/plain" },
+    { body: JSON.stringify(valid), contentType: "text/plain;charset=application/json" },
   ])(
     "refuses non-JSON or malformed JSON Start bodies at the real route: $contentType",
     async ({ body, contentType }) => {
@@ -815,21 +818,21 @@ describe("Lab Worker routes", () => {
     }
   });
 
-  it("answers CORS preflight before route handling", async () => {
+  it("answers the configured local origin's CORS preflight before route handling", async () => {
     const response = await labWorker.fetch(
       new Request(`${labUrl}/_api/runtime/runs`, {
         method: "OPTIONS",
         headers: {
-          Origin: "https://lab.example.test",
+          Origin: "http://localhost:5173",
         },
       }),
       {
-        ALLOWED_ORIGIN: "https://lab.example.test",
+        ALLOWED_ORIGIN: "http://localhost:5173",
       },
     );
 
     expect(response.status).toBe(204);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://lab.example.test");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
     expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Content-Type");
   });
 

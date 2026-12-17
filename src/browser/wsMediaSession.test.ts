@@ -28,6 +28,7 @@ function harness(interruption: "allowed" | "not_allowed") {
     microphone: media.microphone,
     attachment: media.attachment,
     audio: media.audio,
+    media,
   };
 }
 
@@ -35,13 +36,20 @@ function harness(interruption: "allowed" | "not_allowed") {
 async function live(interruption: "allowed" | "not_allowed") {
   const parts = harness(interruption);
   await parts.session.prepare();
-  await parts.session.attach("ws://lab.test/_api/runtime/runs/run-1/media");
+  await parts.session.attach("ws://lab.test/_api/runtime/runs/run-1/media", "A".repeat(43));
   parts.session.setStartupDisposition("succeeded");
 
   return parts;
 }
 
 describe("the page's ws-media-v1 session", () => {
+  it("offers the Run's attachment token as a subprotocol beside ws-media-v1, and keeps it out of the URL", async () => {
+    const { media } = await live("allowed");
+
+    expect(media.socketUrls).toEqual(["ws://lab.test/_api/runtime/runs/run-1/media"]);
+    expect(media.socketProtocols).toEqual([["ws-media-v1", `ws-media-token.${"A".repeat(43)}`]]);
+  });
+
   it("asks for arraybuffer frames, sends each captured frame once attached, and goes live with its microphone on", async () => {
     const { session, attachment, audio, microphone } = await live("not_allowed");
 

@@ -10,7 +10,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
+import { attachmentProtocols } from "../worker/shared/contracts/runtimeConnection.ts";
 import {
+  attachmentTokenOf,
+  labMediaUrl,
   sharedStageUrls,
   test,
   jsonBody,
@@ -114,15 +117,15 @@ const sessionOpened = (runtime: string, runId: string) =>
 /** What the page's attachment heard: control messages as text, audio frames by their size. */
 type Heard = { messages: (string | number)[]; closed: boolean };
 
-/** Opens the page's media WebSocket through Lab, as the page does. */
-const attach = (lab: string, runId: string) =>
+/** Opens the page's media WebSocket through Lab with the Run's attachment token, as the page does. */
+const attach = (lab: string, runId: string, attachmentToken: string) =>
   Effect.promise(
     () =>
       new Promise<Heard>((resolve, reject) => {
         const heard: Heard = { messages: [], closed: false };
-        const socket = new WebSocket(
-          `${lab.replace(/^http/u, "ws")}/_api/runtime/runs/${runId}/media`,
-        );
+        const socket = new WebSocket(labMediaUrl(lab, runId), [
+          ...attachmentProtocols(attachmentToken),
+        ]);
         socket.binaryType = "arraybuffer";
         socket.addEventListener("open", () => resolve(heard));
         socket.addEventListener("error", () => reject(new Error("media attachment failed")));
@@ -150,7 +153,7 @@ test(
       output: { sampleRateHz: 24_000 },
     });
 
-    const heard = yield* attach(lab, runId);
+    const heard = yield* attach(lab, runId, yield* attachmentTokenOf(started));
     yield* postJson(`${lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
 
     const stored = yield* until(

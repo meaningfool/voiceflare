@@ -86,6 +86,12 @@ import type {
   ExecutionStartRefusal,
   HostedExecution,
 } from "../declaration.ts";
+import {
+  acceptedAttachment,
+  attachmentTokenRefused,
+  makeAttachmentToken,
+  offersAttachmentToken,
+} from "../attachmentToken.ts";
 import { withDeclaredUsage } from "../declaredUsage.ts";
 import { executionDiagnostic } from "../diagnosticCatalog.ts";
 import { RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
@@ -262,6 +268,8 @@ function cascadeHost(
 
   return (context) => {
     let sessionId: string | null = null;
+    // The Run's attachment token, made once its Start is answered, held here alone.
+    let attachmentToken: string | null = null;
     /** The voice Gate's options the Run applies, from its Start. */
     let gateOptions: GateTestOptions | null = null;
 
@@ -369,6 +377,7 @@ function cascadeHost(
           });
           yield* context.startup({ stage: "providerCreated", at: yield* now });
           sessionId = `cascade-${kept.runId}`;
+          attachmentToken = makeAttachmentToken();
           context.record("cascade.session_opened", yield* now, {
             speechInput: `${settings.speechInput.provider}/${settings.speechInput.model}`,
             languageModel: `${settings.languageModel.provider}/${settings.languageModel.model}`,
@@ -386,13 +395,21 @@ function cascadeHost(
           };
           store.keepStart(answered);
 
-          return { reply: { formats: wsMediaFormats }, diagnostics, kept: answered };
+          return {
+            reply: { formats: wsMediaFormats, attachmentToken },
+            diagnostics,
+            kept: answered,
+          };
         }),
       replay: (kept) =>
         kept.reply?.profile !== wsMediaConnectionProfile
           ? null
           : {
-              reply: { formats: kept.reply.formats },
+              // The token the Run holds; none after a restart, which ended the Run.
+              reply:
+                attachmentToken === null
+                  ? { formats: kept.reply.formats }
+                  : { formats: kept.reply.formats, attachmentToken },
               diagnostics: Schema.decodeUnknownSync(connectionPayloadSchema)(
                 kept.reply.diagnostics,
               ),
@@ -427,8 +444,10 @@ function cascadeHost(
         phase === "live" && code !== null && code !== "started_timeout"
           ? { kind: "session_failed", source: "cascade_execution", errorText: code }
           : null,
-      attach: () =>
+      attach: (request) =>
         Effect.sync(() => {
+          // Checked first: a refused upgrade leaves the Run's one attachment free.
+          if (!offersAttachmentToken(request, attachmentToken)) return attachmentTokenRefused();
           const phase = context.lifecycle()?.phase;
 
           if (sessionId === null || (phase !== "starting" && phase !== "live"))
@@ -438,7 +457,7 @@ function cascadeHost(
           if (!driver.attach(server))
             return Response.json({ error: "browser_attachment_conflict" }, { status: 409 });
 
-          return new Response(null, { status: 101, webSocket: client });
+          return acceptedAttachment(client);
         }),
       close: Effect.sync(() => driver.close()),
       // The streams died with the object: nothing is left to reach.

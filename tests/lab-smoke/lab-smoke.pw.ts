@@ -1,4 +1,5 @@
 import { expect, test as base } from "@playwright/test";
+import { request as httpRequest } from "node:http";
 import { watchPageErrors } from "../pageErrors.ts";
 
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
@@ -12,8 +13,9 @@ import { watchPageErrors } from "../pageErrors.ts";
 // switched to their second provider, whose settings, voices in the language and key show. The page
 // shows the provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
 // from the catalog, and holds a whole Gemini Live call over `ws-media-v1` in Chromium, its audio
-// paced at real time, with its fake microphone, the settings chosen and the language. The stack's
-// harness tests run Realtime and Cascade Runs end to end, on their stand-ins (stack/).
+// paced at real time, with its fake microphone, the settings chosen and the language. Lab serves
+// the page and its built files only to a loopback Host on its port. The stack's harness tests run
+// Realtime and Cascade Runs end to end, on their stand-ins (stack/).
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
 
@@ -80,6 +82,38 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
   );
   await expect(page.getByTestId("lab-missing-keys")).toHaveCount(0);
   await expect(page.getByTestId("lab-start-interview")).toBeEnabled();
+});
+
+/** Lab's status for a GET of `path` at `origin` that names `host` as its `Host`. */
+const statusWithHost = (origin: string, path: string, host: string) =>
+  new Promise<number>((resolve, reject) => {
+    const asked = httpRequest(new URL(path, origin), { headers: { Host: host } }, (answered) => {
+      answered.resume();
+      resolve(answered.statusCode ?? 0);
+    });
+    asked.once("error", reject);
+    asked.end();
+  });
+
+test("Lab serves its page's built files only to a loopback Host on its port, as it answers its API", async ({
+  page,
+  baseURL,
+}) => {
+  await page.goto("/");
+  const script = await page.locator('script[type="module"][src^="/assets/"]').getAttribute("src");
+  const lab = new URL(baseURL ?? "");
+
+  expect(script).not.toBeNull();
+  const files = ["/", script ?? ""];
+
+  const statuses = await Promise.all(
+    files.flatMap((path) => [
+      statusWithHost(lab.origin, path, lab.host),
+      statusWithHost(lab.origin, path, `page.example:${lab.port}`),
+    ]),
+  );
+
+  expect(statuses).toEqual([200, 403, 200, 403]);
 });
 
 test("Lab lets Provider-led · Realtime be inspected without its key: its settings from Runtime's catalog, the key its model lacks, and Start disabled", async ({

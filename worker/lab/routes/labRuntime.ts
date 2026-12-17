@@ -396,9 +396,10 @@ export const stopLabRun = (
 
 /**
  * Attaches a browser's live media to an existing Lab Run: Lab authorizes the Run and forwards
- * the WebSocket upgrade privately to Runtime, whose Run accepts one attachment. RPC cannot carry
- * a socket, so the upgrade stays an HTTP request over the binding, and Runtime's upgraded response,
- * which carries the attachment itself, is returned unchanged.
+ * the WebSocket upgrade privately to Runtime, whose Run accepts one attachment, and only with its
+ * attachment token. RPC cannot carry a socket, so the upgrade stays an HTTP request over the
+ * binding, and Runtime's upgraded response, which carries the attachment itself, is returned
+ * unchanged.
  */
 export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string) =>
   Effect.gen(function* () {
@@ -420,18 +421,23 @@ export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string
 
 /**
  * Forwards a Run's media WebSocket upgrade to Runtime over its binding, whose `fetch` is the
- * platform's promise: RPC cannot carry a socket.
+ * platform's promise: RPC cannot carry a socket. The upgrade keeps its headers, the subprotocols
+ * that carry the Run's attachment token among them, which the Run checks, but not the page's
+ * `Origin`: Lab checked it before its router (labAccess.ts), and forwards the upgrade as its own.
  */
 const forwardMediaAttachment = (runtime: RuntimeBinding, runId: string, request: Request) =>
-  Effect.tryPromise(() =>
-    runtime.fetch(
+  Effect.tryPromise(() => {
+    const headers = new Headers(request.headers);
+    headers.delete("Origin");
+
+    return runtime.fetch(
       // The binding routes by path alone; the request's own origin names no destination.
       new Request(
         new URL(`/_runtime/controllers/${encodeURIComponent(runId)}/attachment`, request.url),
-        { headers: request.headers },
+        { headers },
       ),
-    ),
-  );
+    );
+  });
 
 /** The page's report that its Run's media is ready, which Runtime answers. */
 export const reportLabRunMediaReady = (env: LabEnvironmentCapabilities, param: string) =>

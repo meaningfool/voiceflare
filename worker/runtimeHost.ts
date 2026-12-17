@@ -103,6 +103,13 @@ export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Re
    * (`runtimeMediaHttp`).
    */
   localReads?: boolean;
+  /**
+   * The origins of its application's pages, whose browsers may attach a Run's media at Runtime's
+   * own URL, from the application's configuration. An attachment whose `Origin` is not one of
+   * them is refused with 403; none is allowed when unset. An application that forwards its page's
+   * upgrade itself checks the page's origin and forwards it without one.
+   */
+  allowedOrigins?: readonly string[];
 }>;
 
 /** Runtime's compatibility: today's flags, on the new module registry (#1341). */
@@ -353,16 +360,18 @@ const runtimeParts = <ApplicationRequirements>(
   }).pipe(Effect.provide(Cloudflare.Workers.VersionMetadataBinding));
 
 /**
- * Runtime's HTTP: a Run's media upgrade (`runtimeMediaHttp`) and, when `localReads` exposes them,
- * a Run's state and its diagnostics (`localRuntimeHttp`); `not_found` for any other request.
+ * Runtime's HTTP: a Run's media upgrade (`runtimeMediaHttp`), from `allowedOrigins` or from no
+ * page, and, when `localReads` exposes them, a Run's state and its diagnostics
+ * (`localRuntimeHttp`); `not_found` for any other request.
  */
 const http = (
   parts: Readonly<{ controllers: RunControllers; forward: MediaForward }>,
   localReads: boolean,
+  allowedOrigins: readonly string[],
 ) => {
   const serve = localReads
-    ? localRuntimeHttp(parts.controllers, parts.forward)
-    : runtimeMediaHttp(parts.forward);
+    ? localRuntimeHttp(parts.controllers, parts.forward, allowedOrigins)
+    : runtimeMediaHttp(parts.forward, allowedOrigins);
 
   return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
     Effect.map(serve(platformRequest(request)), asIs),
@@ -384,11 +393,12 @@ export const runtimeEntry = <ApplicationRequirements = never, PropsRequirements 
   jurisdiction,
   layers,
   localReads = false,
+  allowedOrigins = [],
 }: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) =>
   Runtime.make(
     props,
     Effect.map(runtimeParts(declaration, application, jurisdiction, layers), (parts) => ({
       ...applicationRuntimeMethods(parts.controllers, parts.operations),
-      fetch: http(parts, localReads),
+      fetch: http(parts, localReads, allowedOrigins),
     })),
   );

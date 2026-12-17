@@ -52,6 +52,9 @@ type StartInput = Parameters<Seam<"startWsMediaRun">>[0];
 
 type StartupVerdict = Awaited<ReturnType<Seam<"readLabStartup">>>;
 
+/** The attachment token Lab's Start answers with. */
+const attachmentToken = "A".repeat(43);
+
 /**
  * Lab's Worker as the page's calls reach it: it keeps every request, and answers each as Lab
  * would. A test changes an answer to play the Lab it needs; Lab keeps no Run outcome until a test
@@ -71,7 +74,7 @@ class FakeLab {
   answerStart: (input: StartInput) => ReturnType<Seam<"startWsMediaRun">> = async (input) => {
     const runIdentity = this.allocate(input);
 
-    return { runIdentity, sessionId: "gemini-session" };
+    return { runIdentity, sessionId: "gemini-session", attachmentToken };
   };
   /** Lab's verdict on the Run's start. */
   answerStartup: () => Promise<StartupVerdict> = async () => this.verdict("succeeded");
@@ -264,6 +267,7 @@ describe("Lab's ws-media-v1 client", () => {
               input: { encoding: "pcm16le", sampleRateHz: 16_000, channels: 1 },
               output: { encoding: "pcm16le", sampleRateHz: 24_000, channels: 1 },
             },
+            attachmentToken,
           },
           diagnostics: { sessionId: "gemini-session" },
         },
@@ -299,7 +303,9 @@ describe("Lab's ws-media-v1 client", () => {
       language: "fr",
     });
     expect(session.handle).toEqual({ runId, startedAt });
+    // The Run's attachment token travels as a subprotocol, never in the URL.
     expect(h.media.socketUrls).toEqual([`ws://lab.test/_api/runtime/runs/${runId}/media`]);
+    expect(h.media.socketProtocols).toEqual([["ws-media-v1", `ws-media-token.${attachmentToken}`]]);
     const events = new URL(h.lab.eventUrls[0] ?? "");
     expect(Object.fromEntries(events.searchParams)).toEqual({
       runId,

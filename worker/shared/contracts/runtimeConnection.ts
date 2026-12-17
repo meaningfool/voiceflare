@@ -48,13 +48,53 @@ const pcm16Format = Schema.Struct({
   channels: positive,
 });
 
+/** The formats of a `ws-media-v1` Run's audio, as its Start's reply names them. */
+export const wsMediaFormatsSchema = Schema.Struct({ input: pcm16Format, output: pcm16Format });
+
+/**
+ * A Run's attachment token: 32 random bytes, base64url without padding. Runtime makes it at the
+ * Start, holds it in memory alone, and accepts the Run's media attachment only with it.
+ */
+const attachmentTokenSchema = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u));
+
 /**
  * A `ws-media-v1` Start's reply: the formats of the audio the browser sends (`input`) and of the
- * audio it plays (`output`).
+ * audio it plays (`output`), and the Run's attachment token, which the browser offers when it
+ * attaches (`attachmentProtocols`). A repeated exchange answered after a restart, which ended the
+ * Run, has no token: Runtime keeps none across one.
  */
 export const wsMediaReplySchema = Schema.Struct({
-  formats: Schema.Struct({ input: pcm16Format, output: pcm16Format }),
+  formats: wsMediaFormatsSchema,
+  attachmentToken: Schema.optionalKey(attachmentTokenSchema),
 });
+
+/**
+ * The WebSocket subprotocol of a `ws-media-v1` attachment. The browser offers it with the Run's
+ * token, and Runtime's upgrade selects it, never the token.
+ */
+export const wsMediaSubprotocol = "ws-media-v1";
+
+/** The subprotocol that carries a Run's attachment token: a browser sets no header on a WebSocket. */
+const attachmentTokenPrefix = "ws-media-token.";
+
+/** The subprotocols a browser offers when it attaches to a Run, its attachment token among them. */
+export const attachmentProtocols = (token: string): readonly string[] => [
+  wsMediaSubprotocol,
+  `${attachmentTokenPrefix}${token}`,
+];
+
+/**
+ * The attachment token an upgrade offers in its `Sec-WebSocket-Protocol` header, or null when it
+ * offers none, or more than one.
+ */
+export const offeredAttachmentToken = (header: string | null): string | null => {
+  const offered = (header ?? "")
+    .split(",")
+    .map((protocol) => protocol.trim())
+    .filter((protocol) => protocol.startsWith(attachmentTokenPrefix));
+
+  return offered.length === 1 ? (offered[0]?.slice(attachmentTokenPrefix.length) ?? null) : null;
+};
 
 /**
  * A connection profile's setup. A registry entry declares one for each profile it accepts;

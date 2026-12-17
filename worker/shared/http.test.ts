@@ -9,18 +9,25 @@ import { handleHealth } from "./routes/health.ts";
 const fakeKey = (prefix: string) => `${prefix}${"fake-Key_0".repeat(4)}`;
 
 describe("Shared HTTP helpers", () => {
-  it("uses wildcard CORS for Worker environments without an origin binding", () => {
+  it("sends no Access-Control-Allow-Origin without a configured origin, whatever the request's origin", () => {
     const environment = {
       ASSETS: "test-assets-binding",
     };
 
-    const headers = corsHeaders(new Request("https://example.test/health"), environment);
+    const headers = corsHeaders(
+      new Request("https://example.test/health", { headers: { Origin: "https://page.test" } }),
+      environment,
+    );
 
-    expect(headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(headers.has("Access-Control-Allow-Origin")).toBe(false);
     expect(headers.get("Access-Control-Allow-Methods")).toBe("GET,POST,PATCH,OPTIONS");
   });
 
-  it("keeps invalid origin bindings on the wildcard fallback", () => {
+  it("reads an origin binding that is not a string, or is hidden, as no configured origin", () => {
+    const request = new Request("https://example.test/health", {
+      headers: { Origin: "https://hidden.example.test" },
+    });
+
     const malformedEnvironment: HttpEnvironment = new Proxy(
       {},
       {
@@ -28,10 +35,10 @@ describe("Shared HTTP helpers", () => {
       },
     );
 
-    const headers = corsHeaders(new Request("https://example.test/health"), malformedEnvironment);
+    const headers = corsHeaders(request, malformedEnvironment);
 
     const hiddenBindingHeaders = corsHeaders(
-      new Request("https://example.test/health"),
+      request,
       new Proxy(
         { ALLOWED_ORIGIN: "https://hidden.example.test" },
         {
@@ -40,8 +47,24 @@ describe("Shared HTTP helpers", () => {
       ),
     );
 
-    expect(headers.get("Access-Control-Allow-Origin")).toBe("*");
-    expect(hiddenBindingHeaders.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(headers.has("Access-Control-Allow-Origin")).toBe(false);
+    expect(hiddenBindingHeaders.has("Access-Control-Allow-Origin")).toBe(false);
+  });
+
+  it("allows the configured origin only for a request from it", () => {
+    const env = { ALLOWED_ORIGIN: "http://localhost:5173" };
+
+    const from = (origin: string) =>
+      corsHeaders(
+        new Request("http://localhost:8795/health", { headers: { Origin: origin } }),
+        env,
+      );
+
+    expect(from("http://localhost:5173").get("Access-Control-Allow-Origin")).toBe(
+      "http://localhost:5173",
+    );
+    expect(from("https://page.test").has("Access-Control-Allow-Origin")).toBe(false);
+    expect(from("https://page.test").get("Vary")).toBe("Origin");
   });
 
   it("preserves configured CORS, JSON, cache and status, and serializes a held key as <redacted>", async () => {

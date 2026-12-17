@@ -13,8 +13,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
+import { request as httpRequest } from "node:http";
+import { attachmentProtocols } from "../worker/shared/contracts/runtimeConnection.ts";
 import {
   attachMedia,
+  attachmentTokenOf,
+  labMediaUrl,
+  upgradeAnswer,
   cascadeSettings,
   goLiveOnCascade,
   sharedStageUrls,
@@ -96,7 +101,7 @@ test(
       output: { sampleRateHz: 24_000 },
     });
 
-    const heard = yield* attachMedia(lab, runId);
+    const heard = yield* attachMedia(lab, runId, yield* attachmentTokenOf(started));
     yield* postJson(`${lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
 
     const stored = yield* until(
@@ -174,7 +179,7 @@ test(
     });
 
     expect(started.status).toBe(200);
-    const heard = yield* attachMedia(lab, runId);
+    const heard = yield* attachMedia(lab, runId, yield* attachmentTokenOf(started));
     yield* postJson(`${lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
 
     const stored = yield* until(
@@ -312,4 +317,88 @@ test(
     expect(stored?.terminalResult).toEqual({ outcome: "failed_to_start" });
   }),
   30_000,
+);
+
+/** A Run's media attachment at Runtime's own URL. */
+const runtimeMediaUrl = (runtime: string, runId: string) =>
+  `${runtime.replace(/^http/u, "ws")}/_runtime/controllers/${runId}/attachment`;
+
+/** One of the stand-in's tokens changed in its last character: a wrong token of the right form. */
+const changed = (token: string) => `${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`;
+
+test(
+  "a Run's media attaches only with its own token and an allowed origin, through Lab and at Runtime's own URL, and a refused attachment leaves it free for the right page",
+  Effect.gen(function* () {
+    const { lab, runtime } = yield* urls;
+    const first = yield* startCascadeRun(lab);
+    const second = yield* startCascadeRun(lab);
+    const token = yield* attachmentTokenOf(first.started);
+    const otherToken = yield* attachmentTokenOf(second.started);
+    const foreign = "https://page.example";
+
+    const throughLab = (protocols: readonly string[], origin = lab) =>
+      upgradeAnswer(labMediaUrl(lab, first.runId), protocols, origin);
+
+    const atRuntime = (protocols: readonly string[], origin?: string) =>
+      upgradeAnswer(runtimeMediaUrl(runtime, first.runId), protocols, origin);
+
+    const refusals = [
+      yield* throughLab(["ws-media-v1"]),
+      yield* throughLab(attachmentProtocols(changed(token))),
+      yield* throughLab(attachmentProtocols(otherToken)),
+      yield* throughLab(attachmentProtocols(token), foreign),
+      yield* atRuntime(["ws-media-v1"]),
+      yield* atRuntime(attachmentProtocols(changed(token))),
+      yield* atRuntime(attachmentProtocols(otherToken)),
+      yield* atRuntime(attachmentProtocols(token), foreign),
+      yield* atRuntime(attachmentProtocols(token), lab),
+    ];
+
+    expect(refusals.map(({ status }) => status)).toEqual(refusals.map(() => 403));
+
+    // The right page still attaches through Lab, and the subprotocol selected is never the token.
+    expect(yield* throughLab(attachmentProtocols(token))).toEqual({
+      status: 101,
+      protocol: "ws-media-v1",
+    });
+    // At Runtime's own URL, from no page, with its own token.
+    expect(
+      yield* upgradeAnswer(runtimeMediaUrl(runtime, second.runId), attachmentProtocols(otherToken)),
+    ).toEqual({ status: 101, protocol: "ws-media-v1" });
+  }),
+  30_000,
+);
+
+/** Runtime's answer to a read of a Run's state at its own URL, with `headers` as given. */
+const readAt = (runtime: string, runId: string, headers: Readonly<Record<string, string>>) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const asked = httpRequest(
+          `${runtime}/_runtime/controllers/${runId}`,
+          { headers },
+          (answered) => {
+            answered.resume();
+            resolve(answered.statusCode ?? 0);
+          },
+        );
+        asked.once("error", reject);
+        asked.end();
+      }),
+  );
+
+test(
+  "the local Runtime refuses a read of a Run whose Host is not loopback, or which carries an Origin, and answers the stack's test tools",
+  Effect.gen(function* () {
+    const { lab, runtime } = yield* urls;
+    const { runId } = yield* startCascadeRun(lab);
+    const port = new URL(runtime).port;
+
+    expect([
+      yield* readAt(runtime, runId, { Host: `runtime.example:${port}` }),
+      yield* readAt(runtime, runId, { Origin: lab }),
+      yield* readAt(runtime, runId, { Origin: "https://page.example" }),
+      yield* readAt(runtime, runId, {}),
+    ]).toEqual([403, 403, 403, 200]);
+  }),
 );

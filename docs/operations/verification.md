@@ -88,10 +88,12 @@ stops at the first failure:
    the provider keys its environment sets, and refusing a jurisdiction Durable Objects do not
    have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
    selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
-   Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
+   Run's media upgrade, which it forwards unless its `Origin` is not one its application allows,
+   which it refuses with 403, and `not_found` for a Run's state and diagnostics,
    which only the local entry serves, whatever run id they name, a blank or undecodable one
-   included, and that a jurisdiction restricts every lookup of a Run's controller, its methods' and
-   its media upgrade's alike.
+   included, that the local entry refuses with 403 a read whose `Host` is not loopback or which
+   carries an `Origin`, and that a jurisdiction restricts every lookup of a Run's controller, its
+   methods' and its media upgrade's alike.
 
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
@@ -134,7 +136,10 @@ stops at the first failure:
    records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
    a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
-   Cascade Run whose page never attaches failing at Lab's startup deadline; and, in the restart
+   Cascade Run whose page never attaches failing at Lab's startup deadline; a Run's media
+   attaching only with its own token and the Lab's origin, through the Lab and at Runtime's own
+   URL, a refused attachment leaving it free for the right page, and the local Runtime refusing a
+   read whose `Host` is not loopback or which carries an `Origin`; and, in the restart
    test, a live Cascade Run whose Workers stop, its media WebSocket, its providers' streams and its
    Durable Object with them, ended on waking as `runtime_failed` and delivered to Lab as
    interrupted. The Cascade tests judge what the page and Lab see and how Runtime opened the
@@ -372,10 +377,13 @@ keep from starting, and checks that:
   and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
+- Lab serves the page and its built files under `/assets/` only to a loopback `Host` on its port,
+  and refuses another host name with 403, as it refuses one for its API;
 - Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
   and silence duration, from Runtime's catalog, at the values it recommends;
 - a whole Gemini Live call over `ws-media-v1` with a voice, a silence duration and a language the
-  page changed, which the Start carries with every other setting: the Run goes live, the opening
+  page changed, which the Start carries with every other setting: the page attaches its media
+  through the Lab with the Run's attachment token, offered as a subprotocol, the Run goes live, the opening
   reaches the page as 20 ms frames paced at real time though the stand-in sends it at once, the
   agent's audio plays in the page's playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;

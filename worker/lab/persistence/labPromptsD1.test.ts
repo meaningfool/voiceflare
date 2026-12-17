@@ -16,7 +16,7 @@ describe("Lab prompt migration", () => {
       const before = (await runLab(database.d1, listLabPrompts())).length;
 
       const first = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts", {
+        new Request("http://localhost:8795/_api/prompts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: "Experiment", content: " line 1\n\nline 3\n" }),
@@ -37,7 +37,7 @@ describe("Lab prompt migration", () => {
       expect(created).toMatchObject({ fileName: "Experiment", content: " line 1\n\nline 3\n" });
 
       const collision = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts", {
+        new Request("http://localhost:8795/_api/prompts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: "experiment", content: "different" }),
@@ -48,7 +48,7 @@ describe("Lab prompt migration", () => {
       expect(collision.status).toBe(409);
 
       const updated = await labWorkerTestHarness.fetch(
-        new Request(`https://lab.example/_api/prompts/${created.id}`, {
+        new Request(`http://localhost:8795/_api/prompts/${created.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ content: "\nreplacement\n" }),
@@ -88,7 +88,7 @@ describe("Lab prompt migration", () => {
       await database.d1.prepare("DELETE FROM lab_prompts").run();
 
       const response = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts"),
+        new Request("http://localhost:8795/_api/prompts"),
         { LAB_DB: database.d1 },
       );
 
@@ -108,7 +108,7 @@ describe("Lab prompt migration", () => {
       await database.d1.prepare("DELETE FROM lab_prompts").run();
 
       const saved = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts", {
+        new Request("http://localhost:8795/_api/prompts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name: "Experiment", content: "Sample prompt" }),
@@ -119,7 +119,7 @@ describe("Lab prompt migration", () => {
       expect(saved.status).toBe(201);
 
       const response = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts"),
+        new Request("http://localhost:8795/_api/prompts"),
         { LAB_DB: database.d1 },
       );
 
@@ -134,7 +134,7 @@ describe("Lab prompt migration", () => {
 
   it("returns a bounded error when the database read fails", async () => {
     const response = await labWorkerTestHarness.fetch(
-      new Request("https://lab.example/_api/prompts"),
+      new Request("http://localhost:8795/_api/prompts"),
       {
         LAB_DB: {
           prepare() {
@@ -153,7 +153,7 @@ describe("Lab prompt migration", () => {
 
     try {
       const response = await labWorkerTestHarness.fetch(
-        new Request("https://lab.example/_api/prompts"),
+        new Request("http://localhost:8795/_api/prompts"),
         { LAB_DB: database.d1 },
       );
 

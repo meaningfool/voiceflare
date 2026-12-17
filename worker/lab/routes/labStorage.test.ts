@@ -50,7 +50,7 @@ async function call(path: string, method = "GET", body?: string, env: TestLabEnv
   }
 
   const response = await labWorkerTestHarness.fetch(
-    new Request(`https://lab.example.test/_api${path}`, init),
+    new Request(`http://localhost:8795/_api${path}`, init),
     { LAB_DB: database.d1, ...env },
   );
 
