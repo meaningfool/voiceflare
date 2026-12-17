@@ -379,6 +379,24 @@ describe("Lab's ws-media-v1 client", () => {
     expect(h.time.pending).toBe(0);
   });
 
+  it("sends no Stop for a Start Lab refused when the page later leaves", async () => {
+    const h = harness();
+    const page = new AbortController();
+
+    h.lab.answerStart = async (input) => {
+      h.lab.allocate(input);
+      throw new LabStartRefused("unsupported_language");
+    };
+
+    await expect(
+      h.client.start({ runtimeConfig: geminiLiveConfig, signal: page.signal }),
+    ).rejects.toMatchObject({ name: "LabStartRefused" });
+    page.abort();
+    await h.time.advanceAsync(60_000);
+
+    expect(h.lab.stops).toEqual([]);
+  });
+
   it("recovers the Run Lab allocated when Runtime's Worker was unavailable, and reads its failed start", async () => {
     const h = harness();
 

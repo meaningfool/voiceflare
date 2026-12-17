@@ -339,8 +339,10 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
       this.session.dispose();
 
       // A Start Lab or Runtime refused never started: the refusal is reported as it is, and Lab's
-      // own record settles any Run it allocated.
+      // own record settles any Run it allocated. The page recovers no Run for it, so no later Stop,
+      // such as the page leaving, names it.
       if (this.execution.refused(error, this.identity !== null)) {
+        this.recoveryRunId = null;
         this.recovery.abort();
         this.cancelRecoveryBound?.();
         this.cancelOutcomePoll?.();
