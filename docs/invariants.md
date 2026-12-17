@@ -31,9 +31,9 @@ Its comments, lint messages and tests cite these rules by number, such as `Invar
 6. **Lifecycle owns phases, deadlines, and termination.** Conversation logic can only propose
    `close` or `fail`. Only Lifecycle changes phase, enforces every hard timeout (connect,
    audio-ready, presence grace, silence limit, time limit, closing cap, Ending cutoff, provider
-   command wait), and
-   fails the Run cleanly if custom code throws. _Why:_ guarantees every Run terminates with one
-   truthful outcome even if a browser vanishes, a provider hangs, or custom code faults.
+   command wait), and fails the Run cleanly if custom code throws. _Why:_ guarantees every Run
+   terminates with one truthful outcome even if a browser vanishes, a provider hangs, or custom
+   code faults.
 7. **One durable clock.** All Run deadlines live in one durable timer table backed by a single
    Durable Object alarm and return as typed inbox events. Never use `Effect.sleep` for Run state.
    _Why:_ deadlines survive Durable Object eviction/restarts and stay deterministic under
