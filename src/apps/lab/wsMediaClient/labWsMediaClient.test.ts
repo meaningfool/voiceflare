@@ -449,6 +449,40 @@ describe("Lab's ws-media-v1 client", () => {
     expect(h.lab.stops).toEqual([]);
   });
 
+  it("lets the farewell play out when the attachment's media.ending and close come before Runtime's Ending", async () => {
+    const h = await live();
+
+    h.media.attachment.control({ type: "output.started", outputId: "closing" });
+    h.media.attachment.audio(1);
+    h.media.attachment.control({ type: "output.ended", outputId: "closing", chunkCount: 1 });
+    h.media.attachment.control({ type: "media.ending", strategy: "graceful_agent_completion" });
+    h.media.attachment.dropped();
+    h.lab.events.emit("runtime.ending", ending("graceful_agent_completion", h.lab.runId));
+
+    expect(standing(h, h.session)).toMatchObject({
+      status: { phase: "ending", label: "Thank you" },
+      microphone: "ended",
+      playing: true,
+    });
+    expect(h.media.audio.played.map(({ stopped }) => stopped)).toEqual([false]);
+  });
+
+  it("does not end a Live Run at the startup bound while its farewell plays ahead of Runtime's Ending", async () => {
+    const h = await live();
+
+    await h.time.advanceAsync(30_000);
+    h.media.attachment.control({ type: "output.started", outputId: "closing" });
+    h.media.attachment.audio(1);
+    h.media.attachment.control({ type: "output.ended", outputId: "closing", chunkCount: 1 });
+    h.media.attachment.control({ type: "media.ending", strategy: "graceful_agent_completion" });
+    h.media.attachment.dropped();
+    await h.time.advanceAsync(5_000);
+
+    expect(h.media.audio.played.map(({ stopped }) => stopped)).toEqual([false]);
+    expect(h.media.audio.inPage).toBe(true);
+    expect(h.lab.stops).toEqual([]);
+  });
+
   it("silences the page at once on an Ending that names a hard stop", async () => {
     const h = await live();
 

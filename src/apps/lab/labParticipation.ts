@@ -187,6 +187,11 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
   private rejectOutcome: ((error: Error) => void) | null = null;
   /** Whether participation is ending: Runtime announced its Ending, or the participant stopped. */
   private ending = false;
+  /**
+   * Whether the Run's media went Live here. It stays true once set, though the media's own Ending,
+   * such as `media.ending` on the attachment ahead of Runtime's, makes the media no longer Live.
+   */
+  private reachedLive = false;
   private closingCaptureStopped = false;
   private requestedEndReason: LabRunEndReason | null = null;
   private transcriptEvidence: LabInterviewTranscriptEvidence = {
@@ -219,8 +224,12 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
       60_000 +
       (request.runtimeConfig.maximumClosingDurationMs ?? 45_000);
     this.media = execution.openMedia({
-      onReady: () =>
-        this.notify({ phase: "live", label: "Live", detail: this.execution.liveDetail }),
+      onReady: () => {
+        this.reachedLive = true;
+        // The startup bound ends a Run that never went Live, never one that did.
+        this.cancelStartupBound?.();
+        this.notify({ phase: "live", label: "Live", detail: this.execution.liveDetail });
+      },
       onDisposed: () => this.stopParticipation(),
     });
     request.signal?.addEventListener(
@@ -238,7 +247,7 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
 
     if (!this.session.disposed)
       this.cancelStartupBound = this.clock.after(startupBoundMs, () => {
-        if (this.session.liveReady || this.ending) return;
+        if (this.reachedLive || this.ending) return;
         this.session.dispose();
 
         if (this.recoveryRunId !== null) {
@@ -663,10 +672,13 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
    * hard stop, such as the participant's Stop during a graceful completion, still silences the page
    * at once. Ending from Live stops capture and playback only: the media's connection and Runtime's
    * events stay open so final input can settle, until the terminal result or the bounded cleanup
-   * releases them. Ending before Live has no input to settle and stops startup at once.
+   * releases them. Ending before Live has no input to settle and stops startup at once. Whether
+   * the Run went Live is participation's own record: the media's Ending can come first, as
+   * `media.ending` and the attachment's close before `runtime.ending`, and a media no longer Live
+   * then must not be disposed, which would cut a graceful farewell.
    */
   private beginEnding(strategy: RuntimeEndingStrategy): void {
-    const live = this.session.liveReady;
+    const live = this.reachedLive;
     this.session.beginEnding(strategy);
 
     if (this.ending) return;
