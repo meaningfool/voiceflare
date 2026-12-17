@@ -605,7 +605,8 @@ describe("Realtime · a Run that ends while OpenAI creates its call", () => {
       Effect.gen(function* () {
         const state = memoryHostState();
         const creating = gate();
-        const hangups: string[] = [];
+        /** Each hang-up's call, and the Run whose safety identifier it carries. */
+        const hangups: Readonly<{ callId: string; runId: string | null }>[] = [];
         let sideAttempts = 0;
 
         const host = yield* hostOver(
@@ -625,7 +626,7 @@ describe("Realtime · a Run that ends while OpenAI creates its call", () => {
               return providerSuccess(sideConnection().socket);
             },
             hangUp: async (input) => {
-              hangups.push(input.callId);
+              hangups.push({ callId: input.callId, runId: input.runId });
 
               return hungUp;
             },
@@ -664,7 +665,7 @@ describe("Realtime · a Run that ends while OpenAI creates its call", () => {
             acceptance: "accepted",
           },
           repeated: { status: 409, acceptance: "accepted" },
-          hangups: ["rtc_background"],
+          hangups: [{ callId: "rtc_background", runId }],
           sideAttempts: 0,
           phase: "ended",
         });
