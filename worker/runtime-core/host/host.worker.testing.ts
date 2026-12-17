@@ -109,6 +109,11 @@ type Evidence = {
   openSide: (() => void) | null;
   calls: unknown[];
   hangups: string[];
+  /**
+   * The Run each hang-up was made for, in order, whose safety identifier it carries: null when it
+   * names none.
+   */
+  hangupRuns: (string | null)[];
   writes: number[];
   readiness: unknown[];
   deliveries: Delivered[];
@@ -134,6 +139,7 @@ function evidenceOf(name: string): Evidence {
     openSide: null,
     calls: [],
     hangups: [],
+    hangupRuns: [],
     writes: [],
     readiness: [],
     deliveries: [],
@@ -277,6 +283,7 @@ function driverFor(name: string, runEvidence: Evidence) {
     },
     hangUp: async (input) => {
       runEvidence.hangups.push(input.callId);
+      runEvidence.hangupRuns.push(input.runId);
 
       return providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
     },
@@ -451,6 +458,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           sideAwaited: runEvidence.openSide !== null,
           calls: runEvidence.calls,
           hangups: runEvidence.hangups,
+          hangupRuns: runEvidence.hangupRuns,
           writes: runEvidence.writes,
           readiness: runEvidence.readiness,
           deliveries: runEvidence.deliveries,
