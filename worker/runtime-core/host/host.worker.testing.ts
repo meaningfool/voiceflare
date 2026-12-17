@@ -1,10 +1,13 @@
 // The Runtime Worker of the host's composition on workerd (host.platform.test.ts): Runtime's real
-// methods for Lab, serving provider-led on Realtime, with the host as the Run's controller
-// (`TestHost`). Each Run's object keeps the evidence the test reads, by its run id:
+// methods for its application, serving provider-led on Realtime, Gemini Live and Cascade, with the
+// host as the Run's controller (`TestHost`). Each Run's object keeps the evidence the test reads, by
+// its run id:
 //
 // - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
 //   process takes over. A Run's name chooses how OpenAI answers it (`refused-call`, `connecting`,
 //   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`).
+// - Google and Cascade's providers are their stand-ins at their edges, which read no key
+//   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 // - The Run's store and log are production's, observed: each write's bytes and each record kept,
 //   and a write the test makes fail.
 // - The application's receivers are a stand-in at the delivery transport: it records each
@@ -18,7 +21,8 @@
 // Runtime's.
 import { Clock, Context, Effect, Layer, Schema } from "effect";
 import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
-import { ApplicationRefused, ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
+import { ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
+import { ApplicationRefused } from "../../shared/contracts/application.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
@@ -32,10 +36,14 @@ import {
   type FakeRealtimeSideConnection,
 } from "../../providers/openaiRealtime/testing/fakeSideConnection.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
+import { cascadeStandIn } from "../../providers/cascade/testing/standIn.ts";
+import { geminiLiveStandIn } from "../../providers/geminiLive/testing/standIn.ts";
 import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { gateLayer } from "./gate.ts";
 import { hostLayer } from "./hostLayer.ts";
+import { hostedCascadeOn } from "./executions/cascade.ts";
+import { hostedGeminiLiveOn } from "./executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, HostGate, type HostEnvironment } from "./services.ts";
 import { RunStore } from "./store.ts";
@@ -45,11 +53,17 @@ type HostTestEnvironment = TestRuntimeEnvironment &
   HostEnvironment &
   Readonly<{ TEST_CLOCK_START: number }>;
 
+/** Gemini Live and Cascade, each on its stand-in, as every Run's host serves them. */
+const onStandIns = () => [
+  hostedGeminiLiveOn({ connection: geminiLiveStandIn }),
+  hostedCascadeOn({ connection: cascadeStandIn }),
+];
+
 /**
- * Provider-led on Realtime, as the composition's Runtime lists it; each Run's host serves it on the
- * OpenAI its name scripts (`TestHost`).
+ * Provider-led on Realtime, Gemini Live and Cascade, as the composition's Runtime lists it; each
+ * Run's host serves Realtime on the OpenAI its name scripts (`TestHost`).
  */
-const onRealtime = declareRuntime({ "provider-led": [hostedRealtimeOn({ standIn: false })] });
+const served = declareRuntime({ "provider-led": [hostedRealtimeOn(), ...onStandIns()] });
 
 /** The test's time, which every host reads once the first object opened. */
 let clockAt: number | null = null;
@@ -98,6 +112,8 @@ type Evidence = {
   writes: number[];
   readiness: unknown[];
   deliveries: Delivered[];
+  /** The delivery target each authorization and each delivery was given, in order. */
+  targets: unknown[];
   recorded: Parameters<RunDiagnosticLog["Service"]["record"]>[0][];
 };
 
@@ -121,6 +137,7 @@ function evidenceOf(name: string): Evidence {
     writes: [],
     readiness: [],
     deliveries: [],
+    targets: [],
     recorded: [],
   };
   evidence.set(name, created);
@@ -293,8 +310,10 @@ const storeFor = (name: string, runEvidence: Evidence) =>
  */
 const deliveryFor = (name: string, runEvidence: Evidence) =>
   Layer.succeed(HostDelivery, {
-    authorize: () =>
+    authorize: (target) =>
       Effect.suspend(() => {
+        runEvidence.targets.push(target);
+
         if (name.includes("authorization-refused"))
           return Effect.fail(
             new AuthorizationFailure({ message: "runtime_delivery_unauthorized" }),
@@ -317,8 +336,10 @@ const deliveryFor = (name: string, runEvidence: Evidence) =>
 
         return Effect.void;
       }),
-    deliver: (_target, callback, delivered) =>
+    deliver: (target, callback, delivered) =>
       Effect.gen(function* () {
+        runEvidence.targets.push(target);
+
         if (callback === "reportReadiness") {
           runEvidence.readiness.push(delivered);
 
@@ -376,9 +397,10 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
     // A Run named for it is hosted as production hosts it: with the host's own log, which has no
     // reader.
-    // Realtime on the test's OpenAI, which the Run's name scripts.
+    // Realtime on the test's OpenAI, which the Run's name scripts, and the other executions on
+    // their stand-ins.
     const declaration = declareRuntime({
-      "provider-led": [hostedRealtimeOn({ standIn: false, driver })],
+      "provider-led": [hostedRealtimeOn({ driver }), ...onStandIns()],
     });
 
     if (name.includes("production-log"))
@@ -432,6 +454,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           writes: runEvidence.writes,
           readiness: runEvidence.readiness,
           deliveries: runEvidence.deliveries,
+          targets: runEvidence.targets,
           recorded: runEvidence.recorded,
           alarmAt: await this.ctx.storage.getAlarm(),
         });
@@ -585,4 +608,4 @@ function front(request: Request, env: HostTestEnvironment) {
     : null;
 }
 
-export default testRuntimeEntrypoint(onRealtime, front);
+export default testRuntimeEntrypoint(served, front);

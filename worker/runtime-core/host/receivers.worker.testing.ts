@@ -1,6 +1,6 @@
 // The Runtime Worker of the receivers' composition (receivers.platform.test.ts): the full Runtime,
-// with its host as the Run's controller, delivering to Lab over Lab's RPC methods as a local
-// Runtime does. OpenAI is the Realtime test driver and its fake side connection, whose provider
+// with its host as the Run's controller, delivering to Lab, bound as its one application
+// (`APPLICATION`), over Lab's RPC methods as a local Runtime does. OpenAI is the Realtime test driver and its fake side connection, whose provider
 // end the test process takes over (`/provider/<run>`), and which counts the events the Runtime
 // took in (`/taken-in/<run>`). A Run set to crash (`/crash/<run>`) loses its object after its
 // result's write and before its send. Each result is reported to the test process before it goes
@@ -21,17 +21,20 @@ import { fullRuntime } from "../../runtime.local.ts";
 import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { createFakeRealtimeSideConnection } from "../../providers/openaiRealtime/testing/fakeSideConnection.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
-import type { LabMethods } from "../../shared/contracts/lab.ts";
+import type { ApplicationMethods } from "../../shared/contracts/application.ts";
 import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
 import { declareRuntime } from "./declaration.ts";
 import { hostLayer } from "./hostLayer.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import type { HostEnvironment } from "./services.ts";
 
-/** The composition's environment: Runtime's, Lab's binding, and the test process's `PROVIDER`. */
+/**
+ * The composition's environment: Runtime's, Lab's binding as its application, and the test
+ * process's `PROVIDER`.
+ */
 type ReceiversEnvironment = TestRuntimeEnvironment &
   HostEnvironment &
-  Readonly<{ Lab: RpcBinding<LabMethods>; PROVIDER: Fetcher }>;
+  Readonly<{ APPLICATION: RpcBinding<ApplicationMethods>; PROVIDER: Fetcher }>;
 
 /** What the Runtime took in from a Run's side connection, and whether it still reads it. */
 type Reading = { takenIn: number; readonly open: () => boolean };
@@ -139,15 +142,15 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
   protected layer(ctx: DurableObjectState, bound: ReceiversEnvironment) {
     // Lab's deliveries over its RPC methods, as a local Runtime makes them.
     const env = withApplicationCallbacks(bound);
-    const lab = env.LAB_CALLBACK_WORKER;
+    const lab = env.APPLICATION_CALLBACKS;
 
     return hostLayer(
       ctx,
-      lab === undefined ? env : { ...env, LAB_CALLBACK_WORKER: reportingResults(lab, bound, ctx) },
+      lab === undefined
+        ? env
+        : { ...env, APPLICATION_CALLBACKS: reportingResults(lab, bound, ctx) },
       declareRuntime({
-        "provider-led": [
-          hostedRealtimeOn({ standIn: false, driver: driverFor(bound, ctx.id.name ?? "") }),
-        ],
+        "provider-led": [hostedRealtimeOn({ driver: driverFor(bound, ctx.id.name ?? "") })],
       }),
     );
   }

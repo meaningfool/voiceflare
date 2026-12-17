@@ -28,9 +28,12 @@ stops at the first failure:
    - the projects of what ships, `tsconfig.browser.json`, `worker/tsconfig.runtime.json` and
      `worker/tsconfig.lab.json`, resolve no test code, neither as a file they include nor as one
      those files import. Test code is test and spec files, `*.testing.*` helpers, `testing/`
-     folders and the test folders, such as `src/test/` and `tests/`. Runtime's project is the one
-     exception: it holds the build-gated stand-ins (described under `pnpm test:stack`
-     below) and the test driver it builds on.
+     folders and the test folders, such as `src/test/` and `tests/`. None is an exception:
+     Runtime's project is the standalone Runtime a deploy builds (`worker/runtime.ts`), and its
+     local entry (`worker/runtime.dev.ts`), the local build's configuration and the build-gated
+     stand-ins it selects (described under `pnpm test:stack` below), with the test driver the
+     Realtime one builds on, are its local project's, `worker/tsconfig.runtime.local.json`, which
+     ships nothing.
 3. `pnpm effect:check` (`scripts/check-effect-diagnostics.ts`): the lint policy names every rule
    `@effect/tsgo` ships and says why each one it turns off is off; Runtime and Lab Worker code
    (`worker/runtime-core/`, `worker/runtime/`, `worker/runtime*.ts`, `worker/media/`,
@@ -79,6 +82,17 @@ stops at the first failure:
    so that a test that depends on another's state fails. Each run prints its seed
    (`Running tests with seed "<n>"`); `pnpm test:run --sequence.seed=<n>` repeats that order.
 
+   Among them, `stack/standalone.test.ts` plans the stack offline, five stages in one process,
+   with no Cloudflare credential, as a deploy would: Runtime alone, from its standalone entry (`worker/runtime.ts`), with no Lab,
+   no Lab database or assets and no build constant, binding as secret text the jurisdiction and
+   the provider keys its environment sets, and refusing a jurisdiction Durable Objects do not
+   have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
+   selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
+   Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
+   which only the local entry serves, whatever run id they name, a blank or undecodable one
+   included, and that a jurisdiction restricts every lookup of a Run's controller, its methods' and
+   its media upgrade's alike.
+
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
    cutoff, on the fixed seed 1087, so that it gives the same answer on every run. The invariants
@@ -87,15 +101,24 @@ stops at the first failure:
    ([testing policy](testing-policy.md#the-property-based-oracle)). The
    [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
 
-9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), one file at a time.
-   Each starts Runtime and the Lab locally with Alchemy on a stage of its own, with Runtime built
-   on stand-ins for OpenAI Realtime, Gemini Live and Cascade, and checks Lab-to-Runtime health, the prompt
-   library, a Realtime Run going Start, Live and Stop with its result delivered to Lab, a refused
-   Start recorded as `failed_to_start`, Lab's startup deadline ending a Run through its required
-   stop, with Runtime's result, `failed_to_start`, stored in Lab, a restart's recovery as
-   `runtime_failed`, delivered to Lab, and a Gemini Live Run over `ws-media-v1`: the page's media
-   WebSocket reaching the Run through Lab, the agent's audio as binary frames between its
-   `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
+9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
+   and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
+   Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
+   (`labWithoutPage` in `stack/environment.ts`); `pnpm dev` and the Lab smoke test still build and
+   serve the page. Its configuration (`stack/vitest.config.ts`) has two Vitest projects, run one
+   after the other (`groupOrder`):
+   - `steady`: Vitest's global setup (`stack/harness.globalSetup.ts`) starts the stack once, on the
+     shared stage `harness-shared`, before any of these files, gives them its URLs, and destroys
+     it after the last. The three files run at once, on the same Workers, each on Runs of its own,
+     by their run ids, and none starts a Worker, so none takes a local port another freed.
+   - `restart`: the restart test stops and starts its own stage's Workers once the steady files are
+     done, so that no other Worker takes a port its stopped Runtime freed (#1316).
+
+   They check Lab-to-Runtime health, the prompt library, a Realtime Run going Start, Live and Stop
+   with its result delivered to Lab, a refused Start recorded as `failed_to_start`, Lab's startup
+   deadline ending a Run through its required stop, with Runtime's result, `failed_to_start`,
+   stored in Lab, and a Gemini Live Run over `ws-media-v1`: the page's media WebSocket reaching
+   the Run through Lab, the agent's audio as binary frames between its `output.*` control messages, the agent's `finish`, the farewell and `media.ending` before the
    attachment closes, and Lab's record of the agent's end; Gemini's session opened with the
    Start's execution settings (its voice, end-of-speech sensitivity and silence) and language
    (`FR` as `fr-FR`), and Lab's record of the model, `gemini-4-live`, with no output cap; and
@@ -103,20 +126,24 @@ stops at the first failure:
    session, settings Gemini Live does not take or a Start that leaves one out, a language it does
    not support and one that is no language tag; and a Cascade Run over `ws-media-v1`: Lab starts
    it with Cascade's settings, one group per part, the opening's speech reaches the page as 20 ms
-   binary frames paced at real time between its control messages, the input gate opens a cushion
-   after the opening played (`GateOpen`), the page's audio reaches a fresh recognition stream that
-   hears the turn, the model answers it and calls `finish`, the farewell plays, `media.ending`
-   comes before the attachment closes, and Lab records the three parts' models,
+   binary frames paced at real time between its control messages, the page's audio reaches the
+   recognition, which hears the turn, the model answers it and calls `finish`, the farewell plays,
+   `media.ending` comes before the attachment closes, and Lab records the three parts' models,
    `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; the same
    Run on each part's second provider, Gradium's speech and OpenAI Responses' model, which Lab
    records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
    a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
-   Cascade Run whose page never attaches failing at Lab's startup deadline; and a restart's recovery of a
-   live Cascade Run as `runtime_failed`. Every Start names all of its execution's settings
-   and its language, as Runtime requires. They read a Run's state
-   strictly (`runState` in `stack/harness.ts`): only Runtime's `runtime_controller_not_started`
-   reads as no Run, and any other answer, or a body that does not decode, fails the test.
+   Cascade Run whose page never attaches failing at Lab's startup deadline; and, in the restart
+   test, a live Cascade Run whose Workers stop, its media WebSocket, its providers' streams and its
+   Durable Object with them, ended on waking as `runtime_failed` and delivered to Lab as
+   interrupted. The Cascade tests judge what the page and Lab see and how Runtime opened the
+   providers, never the order of Runtime's internal passes. A restart on each execution, Realtime,
+   Gemini Live and Cascade, is checked on workerd too
+   (`worker/runtime-core/host/host.platform.test.ts`): the Run ends as `runtime_failed` and its
+   interrupted result is delivered (invariant 4). Every Start names all of its execution's settings
+   and its language, as Runtime requires. They read a Run's state strictly (`runState` in
+   `stack/harness.ts`): only Runtime's `runtime_controller_not_started` reads as no Run, and any other answer, or a body that does not decode, fails the test.
 
    The stand-in sits at OpenAI's edge alone (`worker/providers/openaiRealtime/testing/standInDriver.ts`):
    it accepts a valid offer without a key and answers it with a stub, opens an in-memory side
@@ -126,6 +153,14 @@ stops at the first failure:
    Everything above it, from the engine to Lab, runs as in a real Run. Only the harness selects
    it, through the build constant `LOCAL_REALTIME_STAND_IN` (`stack/harness.setup.ts`); `pnpm dev`,
    the Lab smoke test and the live voice suite never do.
+
+   No stand-in reads a key, but Runtime has no exception for them: its catalog reports, and its
+   input check and Start require, each provider's key as on the providers. A stage that selects a
+   stand-in binds a non-empty placeholder for each key of that stand-in's execution
+   (`stack/environment.ts`), and a real key the caller passes stays as it is: `OPENAI_API_KEY` for
+   Realtime's, `GEMINI_API_KEY` for Gemini Live's, and `SONIOX_API_KEY`, `CEREBRAS_API_KEY`,
+   `GRADIUM_API_KEY` and `OPENAI_API_KEY` for Cascade's, every provider of each of its parts. The
+   harness selects all three, so Runtime reports every key held.
 
    The Gemini Live stand-in sits at Google's edge alone
    (`worker/providers/geminiLive/testing/standIn.ts`): it answers in Gemini's own frames, which
@@ -176,7 +211,8 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `Effect.fork*`, `Effect.sleep`, `Effect.promise`, `Effect.tryPromise`), and keeps no
   module-level `let` or `var` (`tools/oxlint/runtime-core/`). This enforces invariant 2 of the
   [runtime invariants](../invariants.md);
-- the core's import rules, one `no-restricted-imports` override per folder:
+- the core's import rules, one `no-restricted-imports` override per folder, and one rule for what
+  `host/` and the drivers import from outside the core:
   - a design imports only `designs/api/`, and only `catalog.ts` imports individual designs;
   - `lifecycle/` and `record/` import nothing from `executions/` or `designs/`;
   - an execution imports only its contract (`executions/contract/`), and only its driver reaches
@@ -185,16 +221,25 @@ Besides the TypeScript and Effect rules, the lint policy holds:
     a driver, and from outside the folder only types from `worker/shared/` and the lifecycle
     numbers (`worker/shared/contracts/runtimeLifecyclePolicy.ts`); `host/` and the drivers may
     also import the provider connections, the media session (`worker/media/`, never its test
-    code) and Runtime's delivery code;
+    code) and Runtime's delivery code. That list is stated once, for `host/` and the drivers
+    together, by the `runtime-core/edge-imports` rule (`tools/oxlint/runtime-core/`): it resolves
+    each relative import from the importing file and allows, from outside the core, only what
+    its `allow` list names from `worker/`, at any depth below the core. An import that climbs out
+    of the core and back in counts as leaving it;
   - `host/` keeps generic hosting at its top level, and each execution's part of the host in
     `host/executions/`, such as Realtime's `realtime.ts`, Gemini Live's `geminiLive.ts` and
-    Cascade's `cascade.ts`, under
-    the same rules, in an override of
-    its own since its paths are one folder deeper. `host/` imports `executions/`, never the other
-    way;
+    Cascade's `cascade.ts`, under the same rules, in the same override. `host/` imports
+    `executions/`, never the other way;
   - outside the folder, only tests and Runtime's entry files (`worker/runtime.ts`,
     `worker/runtime.*.ts`, `worker/runtimeWorker.ts`, `worker/runtimeHost.ts`) import it, and
     the entry files import only its `host/`;
+  - the fence's and these rules' overrides, and the Effect rules' override, name the core, its
+    folders and Runtime's vendored modules by a glob that matches under any folder
+    (`**/worker/runtime-core/**`, `**/worker/runtimeHost.ts`), and the rules match relative
+    imports, so they hold the same where an application mirrors voiceflare under a folder of its
+    own ([vendoring](vendoring.md)). What no application vendors, Lab, the stand-ins' selection
+    (`worker/runtimeLocalConfiguration.ts`) and test code such as the oracle's, keeps paths from
+    the repository's root;
 - no module imports test code (`*.test.*` files, `*.testing.*` helpers, `*.typecheck.ts`
   contracts, `testing/` folders and the test folders, such as `src/test/`), except test code
   itself and the stack harness's own modules (`stack/harness*.ts`). The one exception is the
@@ -202,7 +247,13 @@ Besides the TypeScript and Effect rules, the lint policy holds:
   `worker/runtimeLocalConfiguration.ts` alone imports.
 
   `scripts/runtime-core-lint.test.ts` lints fixture modules with the real policy to show which
-  imports pass and which fail, and what the fence refuses in the core and allows outside it;
+  imports pass and which fail, and what the fence refuses in the core and allows outside it, then
+  lints each module an application vendors again, mirrored under `vendor/voiceflare/`, where it
+  must report exactly the same. `scripts/runtime-core-edge-imports.test.ts` runs
+  `runtime-core/edge-imports` in oxlint's own rule tester, in process, on files named by a path
+  relative to the folder linted, as a runner may name them, where the rule holds as it does on an
+  absolute path. `scripts/vendoring-lock.test.ts` checks the
+  [vendoring lock](vendoring.md): what it selects, and its verifier on a mirrored folder;
 
 - `no-unused-vars` as an error;
 - the test rules. Test code is the same as above: test and spec files, `*.testing.*` helpers,
@@ -296,8 +347,9 @@ staged files. Do not bypass it.
 suite's testkit runs it, rather than Playwright's headless shell, so that the page loads as in a
 browser, its favicon request included, with its fake microphone granted. It builds the Lab page,
 starts Runtime and the Lab on a stage of their own as `pnpm dev` runs them, with no provider key,
-Gemini Live on its stand-in at Google's edge, and Realtime and Cascade on their providers, which the
-missing keys keep from starting, and checks that:
+Gemini Live on its stand-in at Google's edge, with the placeholder for `GEMINI_API_KEY` its stage
+binds (`stack/environment.ts`), and Realtime and Cascade on their providers, which the missing keys
+keep from starting, and checks that:
 
 - the Lab page boots and reads Runtime's catalog through the Lab;
 - the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
@@ -413,27 +465,42 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on `7a783f6` (2026-12-16), in a 4-CPU cloud session:
+Measured on `ecce9f6` (2026-12-16), in a 4-CPU cloud session, each stage alone, on a fresh
+checkout with its dependencies installed. The times leave out the checkout and the install, which
+the budget counts:
 
 | Stage                | Time       |
 | -------------------- | ---------- |
-| `lint`               | 12 s       |
-| `architecture:check` | 13 s       |
+| `lint`               | 7 s        |
+| `architecture:check` | 11 s       |
 | `effect:check`       | 2 s        |
-| `knip:check`         | 4 s        |
-| `worker:types:check` | 6 s        |
+| `knip:check`         | 3 s        |
+| `worker:types:check` | 5 s        |
 | `typecheck`          | 6 s        |
 | `build`              | 2 s        |
-| `test:run`           | 71 s       |
-| `test:stack`         | 125 s      |
-| **Total**            | **~240 s** |
+| `test:run`           | 55 s       |
+| `test:stack`         | 63 s       |
+| **Total**            | **~155 s** |
+
+On the same machine the Lab smoke test took about 27 s, its page's build and its stage included.
+This session was slower than the one that measured `17bdc41` at about 130 s (46 s in `test:run`,
+53 s in `test:stack`): on it, `ac3909e`, before the standalone test planned its stages in one
+process, took 65 to 75 s in `test:run` over three runs, and `ecce9f6` 55 to 65 s over four. The
+earlier measurement, about 240 s on `7a783f6`, came from a slower session still.
 
 Notes on the largest stages:
 
 - `test:run` includes the property-based oracle at its committed depth. On its own, that file
-  takes about 40 s; it runs beside the other files.
-- The stack tests are half of the total. Their restart test alone, with one case per execution,
-  each starting the stack twice, takes about 50 s.
+  takes about 25 s; it runs beside the other files, and its slowest case, Ending's cutoff over
+  1500 histories, comes within a few seconds of Vitest's 5 s per test when the files beside it
+  load the processors, even on `main`: CPU-heavy work added beside it, such as a test that starts
+  processes, is what takes it over. The stage also holds the restart test of each execution on
+  workerd (`worker/runtime-core/host/host.platform.test.ts`), and the standalone test's five plans
+  of the stack, in one process (`describeStacks`, `stack/description.ts`): each plan in a process
+  of its own cost about 15 CPU-seconds and timed out on GitHub's runner.
+- The stack tests are about 40% of the total. The steady files share one stage, started once, and
+  run at once. The restart test, one Cascade case on a stage of its own, which it starts twice,
+  takes about 23 s.
 
 ### The rules
 

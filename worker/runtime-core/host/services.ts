@@ -12,7 +12,7 @@
  */
 import { Context, Effect, Layer } from "effect";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
-import { createRuntimeHostDelivery, type ApplicationBindings } from "../../runtimeHostDelivery.ts";
+import { createRuntimeHostDelivery, type ApplicationBinding } from "../../runtimeHostDelivery.ts";
 import type { ProviderKeys } from "../../shared/contracts/conversationSelection.ts";
 import type {
   GateTestOptions,
@@ -29,11 +29,11 @@ import type { Execution } from "../executions/contract/performer.ts";
 import type { HostCredentialValues } from "./selections.ts";
 
 /**
- * What the host reads of its Worker's environment: the providers' keys as text, once Runtime's
- * Run controller read them (`worker/runtimeHost.ts`), of which the host reads those its executions
- * declare (`HostCredentials`).
+ * What the host reads of its Worker's environment: its one application's callbacks, and the
+ * providers' keys as text, once Runtime's Run controller read them (`worker/runtimeHost.ts`), of
+ * which the host reads those its executions declare (`HostCredentials`).
  */
-export type HostEnvironment = ApplicationBindings &
+export type HostEnvironment = ApplicationBinding &
   ProviderKeys &
   Readonly<{
     PROVIDER_HANGUP_TIMEOUT_MS?: string;

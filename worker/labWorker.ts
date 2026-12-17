@@ -8,7 +8,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
-import type { LabMethods } from "./shared/contracts/lab.ts";
+import type { ApplicationMethods } from "./shared/contracts/application.ts";
 
 /** A Run's startup deadline is already armed with another Run or another expiry. */
 export class StartupDeadlineMismatch extends Data.TaggedError("StartupDeadlineMismatch") {}
@@ -37,8 +37,8 @@ export class LabStartupDeadline extends Cloudflare.DurableObject<
 >()("LAB_STARTUP_DEADLINE", { className: "LabStartupDeadline" }) {}
 
 /**
- * Lab, as a local stage of the stack declares it and Runtime's entry binds it: it serves `/_api`
- * and its page, and receives Runtime's deliveries for its Runs over RPC
- * (worker/shared/contracts/lab.ts).
+ * Lab, as a local stage of the stack declares it and Runtime's local entry binds it as its one
+ * application: it serves `/_api` and its page, and receives Runtime's deliveries for its Runs over
+ * RPC, as any application does (worker/shared/contracts/application.ts).
  */
-export class Lab extends Cloudflare.Worker<Lab, LabMethods>()("Lab") {}
+export class Lab extends Cloudflare.Worker<Lab, ApplicationMethods>()("Lab") {}

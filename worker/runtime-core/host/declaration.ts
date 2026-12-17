@@ -2,8 +2,9 @@
  * What a Runtime serves, as its Worker's entry declares it: each conversation it offers, with
  * the executions it runs that conversation on. The entry plugs each execution into the host with
  * its part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
- * nothing of an execution it does not declare: the full Runtime (`worker/runtime.ts`) declares
- * provider-led on Realtime, the one pairing the catalog lists. The host starts only a declared
+ * nothing of an execution it does not declare: the full Runtime (`worker/runtime.local.ts`) and the
+ * standalone one a deploy runs (`worker/runtime.ts`) declare provider-led on Realtime, on Gemini
+ * Live and on Cascade, the pairings the catalog lists. The host starts only a declared
  * combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
  * Piece: host
@@ -114,8 +115,6 @@ type RunOn = <Raw, Command, Own extends ExecutionDiagnostics>(
 /** An execution as a Runtime's entry plugs it into the host. */
 export type HostedExecution = Readonly<{
   selection: ExecutionSelection;
-  /** Whether it runs on stand-ins, which need no credential: only a local or test Runtime's. */
-  standIns: boolean;
   /**
    * Whether its part stores a provider call before the Run's Start is decoded (`StoredCall`): a
    * restart then releases that call through this part even when the stored Start no longer

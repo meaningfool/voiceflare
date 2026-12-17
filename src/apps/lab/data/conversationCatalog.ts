@@ -33,15 +33,15 @@ const served = (part: ExecutionPartDeclaration, chosen: LabChosenProviders) =>
   candidates(part, chosen).some(({ held }) => held);
 
 /**
- * Whether Runtime reports it can start the entry: it runs on stand-ins, or each part of its
- * execution has a provider whose credential Runtime holds, the one chosen when the page chose
- * one. Lab offers every entry, and starts only one Runtime can start.
+ * Whether Runtime reports it can start the entry: each part of its execution has a provider whose
+ * credential Runtime holds, the one chosen when the page chose one. Lab offers every entry, and
+ * starts only one Runtime can start.
  */
 export function canStartLabConversation(
-  option: Pick<LabConversationOption, "parts" | "standIns">,
+  option: Pick<LabConversationOption, "parts">,
   chosen: LabChosenProviders = {},
 ) {
-  return option.standIns || option.parts.every((part) => served(part, chosen));
+  return option.parts.every((part) => served(part, chosen));
 }
 
 /** A part Runtime cannot serve, with the credentials of its providers, any one of which serves it. */
@@ -52,11 +52,9 @@ export type LabMissingPart = Readonly<{ part: string; credentials: readonly stri
  * provider's alone when the page chose one; none when it can.
  */
 export function labMissingParts(
-  option: Pick<LabConversationOption, "parts" | "standIns">,
+  option: Pick<LabConversationOption, "parts">,
   chosen: LabChosenProviders = {},
 ): readonly LabMissingPart[] {
-  if (option.standIns) return [];
-
   return option.parts
     .filter((part) => !served(part, chosen))
     .map((part) => ({

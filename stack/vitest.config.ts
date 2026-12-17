@@ -1,24 +1,54 @@
 // The harness tests of the Alchemy stack (`pnpm test:stack`), apart from the unit and platform
-// suites of `vite.config.ts`: each test file runs the stack's Workers locally.
+// suites of `vite.config.ts`: each runs the stack's Workers locally, with no `pnpm build` first.
+//
+// - `steady`: the steady-state tests share one stage, which the global setup starts once and
+//   destroys after the last of them (stack/harness.globalSetup.ts). Their files run alongside each
+//   other, each on Runs of its own, by their run ids; none starts Workers of its own.
+// - `restart`: the restart test stops and starts its Workers on a stage of its own, once the steady
+//   tests are done (`groupOrder`). Each Worker takes the free local ports from 1337 up, so a Worker
+//   starting alongside could take a port the stopped Runtime freed while the test checks that it no
+//   longer answers (#1316); after the steady tests, the restart test's are the only Workers that
+//   start.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { isTextModule, textModuleSource } from "./textModules.ts";
 
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+const plugins = [
+  {
+    name: "voiceflare-stack-text-modules",
+    load: (id: string) => (isTextModule(id) ? textModuleSource(id) : null),
+  },
+];
+
 export default defineConfig({
-  plugins: [
-    {
-      name: "voiceflare-stack-text-modules",
-      load: (id) => (isTextModule(id) ? textModuleSource(id) : null),
-    },
-  ],
   test: {
-    root: fileURLToPath(new URL("..", import.meta.url)),
-    include: ["stack/**/*.harness.test.ts"],
-    setupFiles: ["stack/harness.setup.ts"],
-    // One file at a time: each file's sidecar takes the free local ports from 1337 up, so a file
-    // running alongside could take a port another file's stopped Worker freed, as a Worker took the
-    // stopped Runtime's while the restart test checked it no longer answered (#1316). Vitest lets
-    // VITEST_MAX_WORKERS override this, so `pnpm test:stack` sets it to 1 as well.
-    fileParallelism: false,
+    root,
+    // The three steady files at once, whatever the machine's processors: they wait on the stage.
+    maxWorkers: 3,
+    projects: [
+      {
+        plugins,
+        test: {
+          name: "steady",
+          root,
+          include: ["stack/**/*.harness.test.ts"],
+          exclude: ["stack/restart.harness.test.ts"],
+          globalSetup: ["stack/harness.globalSetup.ts"],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        plugins,
+        test: {
+          name: "restart",
+          root,
+          include: ["stack/restart.harness.test.ts"],
+          setupFiles: ["stack/harness.setup.ts"],
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 });

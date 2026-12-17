@@ -1,122 +1,45 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WsMediaObjectControl } from "../../../../worker/shared/contracts/wsMedia.ts";
-import { FakeMicrophone } from "../../../browser/testing/fakeBrowserMedia";
+import { describe, expect, it } from "vitest";
 import { CaptureFramer } from "./pcm";
-import { WsMediaSession, type WsMediaAudio, type WsMediaPorts } from "./wsMediaSession";
+import { FakeWsMedia } from "./testing/fakeWsMedia";
+import { afterPromises, ManualClock } from "./testing/manualClock";
+import { WsMediaSession } from "./wsMediaSession";
 
-type Listener = (event: Event) => void;
-
-/** The Run's media attachment in memory: what the page sent, and frames the object sends it. */
-class FakeAttachment {
-  binaryType: BinaryType = "blob";
-  readyState = 0;
-  readonly sent: (string | number)[] = [];
-  private readonly listeners = new Map<string, Listener[]>();
-
-  send(data: string | ArrayBuffer): void {
-    this.sent.push(typeof data === "string" ? data : data.byteLength);
-  }
-
-  close(): void {
-    this.readyState = 3;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-  }
-
-  private emit(type: string, event: Event): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
-  }
-
-  open(): void {
-    this.readyState = 1;
-    this.emit("open", new Event("open"));
-  }
-
-  control(message: WsMediaObjectControl): void {
-    this.emit("message", new MessageEvent("message", { data: JSON.stringify(message) }));
-  }
-
-  audio(seconds: number): void {
-    const data = new ArrayBuffer(Math.round(seconds * 24_000) * 2);
-    this.emit("message", new MessageEvent("message", { data }));
-  }
-
-  dropped(): void {
-    this.readyState = 3;
-    this.emit("close", new Event("close"));
-  }
-}
-
-/** The page's audio in memory, on a clock the test moves: what plays, and when it stops. */
-class FakeAudio {
-  time = 0;
-  inPage = true;
-  readonly played: { at: number; seconds: number; stopped: boolean }[] = [];
-  frame: (pcm: ArrayBuffer) => void = () => undefined;
-
-  readonly audio: WsMediaAudio = {
-    now: () => this.time,
-    play: (samples, at) => {
-      const entry = { at, seconds: samples.length / 24_000, stopped: false };
-      this.played.push(entry);
-
-      return {
-        seconds: entry.seconds,
-        stop: () => {
-          entry.stopped = true;
-        },
-      };
-    },
-    remove: () => {
-      this.inPage = false;
-    },
-    close: () => undefined,
-  };
-}
-
+/** A session on the page's media in memory, its timers on a clock the test moves. */
 function harness(interruption: "allowed" | "not_allowed") {
-  const microphone = new FakeMicrophone();
-  const attachment = new FakeAttachment();
-  const audio = new FakeAudio();
+  const media = new FakeWsMedia();
+  const time = new ManualClock();
   const settled: string[] = [];
-
-  const ports: WsMediaPorts = {
-    getUserMedia: () => Promise.resolve(microphone),
-    openAudio: (_stream, frame) => {
-      audio.frame = frame;
-
-      return Promise.resolve(audio.audio);
-    },
-    openSocket: () => attachment,
-  };
+  const disposed: string[] = [];
 
   const session = new WsMediaSession({
     interruption,
-    ports,
+    ports: media.ports,
+    clock: time.clock,
     onPlaybackSettled: () => settled.push("settled"),
+    onDisposed: () => disposed.push("disposed"),
   });
 
-  return { session, microphone, attachment, audio, settled };
+  return {
+    session,
+    time,
+    settled,
+    disposed,
+    microphone: media.microphone,
+    attachment: media.attachment,
+    audio: media.audio,
+  };
 }
 
 /** A live session: prepared, attached and permitted to start. */
 async function live(interruption: "allowed" | "not_allowed") {
   const parts = harness(interruption);
   await parts.session.prepare();
-  const attached = parts.session.attach("ws://lab.test/_api/runtime/runs/run-1/media");
-  parts.attachment.open();
-  await attached;
+  await parts.session.attach("ws://lab.test/_api/runtime/runs/run-1/media");
   parts.session.setStartupDisposition("succeeded");
 
   return parts;
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe("the page's ws-media-v1 session", () => {
   it("asks for arraybuffer frames, sends each captured frame once attached, and goes live with its microphone on", async () => {
@@ -130,8 +53,7 @@ describe("the page's ws-media-v1 session", () => {
   });
 
   it("not allowed: switches the microphone off while an output plays here, and back on once it drained, saying it played", async () => {
-    vi.useFakeTimers();
-    const { attachment, audio, microphone } = await live("not_allowed");
+    const { attachment, audio, microphone, time } = await live("not_allowed");
 
     attachment.control({ type: "output.started", outputId: "reply-1" });
     expect(microphone.track.enabled).toBe(false);
@@ -141,9 +63,9 @@ describe("the page's ws-media-v1 session", () => {
 
     // Its two seconds play back to back, from just after it started.
     expect(audio.played.map(({ at }) => at)).toEqual([0.06, 1.06]);
-    vi.advanceTimersByTime(2_000);
+    time.advance(2_000);
     expect(microphone.track.enabled).toBe(false);
-    vi.advanceTimersByTime(100);
+    time.advance(100);
     expect(microphone.track.enabled).toBe(true);
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.played", outputId: "reply-1" }),
@@ -170,8 +92,7 @@ describe("the page's ws-media-v1 session", () => {
   });
 
   it("lets an ended output play out its tail when the next starts, and plays the next after it", async () => {
-    vi.useFakeTimers();
-    const { attachment, audio, microphone } = await live("not_allowed");
+    const { attachment, audio, microphone, time } = await live("not_allowed");
 
     attachment.control({ type: "output.started", outputId: "reply-1" });
     attachment.audio(1);
@@ -186,8 +107,8 @@ describe("the page's ws-media-v1 session", () => {
       { at: 1.06, seconds: 1, stopped: false },
     ]);
     expect(microphone.track.enabled).toBe(false);
-    // The reply drained, as the page's timer for it says: the farewell still plays.
-    vi.advanceTimersByTime(1_100);
+    // The reply drained, as the session's clock says: the farewell still plays.
+    time.advance(1_100);
     expect(attachment.sent).toEqual([
       JSON.stringify({ type: "output.played", outputId: "reply-1" }),
     ]);
@@ -221,8 +142,7 @@ describe("the page's ws-media-v1 session", () => {
   });
 
   it("a graceful ending lets what the page received finish playing, then settles", async () => {
-    vi.useFakeTimers();
-    const { attachment, audio, settled } = await live("not_allowed");
+    const { attachment, audio, settled, time } = await live("not_allowed");
 
     attachment.control({ type: "output.started", outputId: "closing" });
     attachment.audio(1);
@@ -232,7 +152,7 @@ describe("the page's ws-media-v1 session", () => {
 
     expect(audio.inPage).toBe(true);
     expect(audio.played[0]?.stopped).toBe(false);
-    vi.advanceTimersByTime(1_100);
+    time.advance(1_100);
     expect(settled).toEqual(["settled"]);
   });
 
@@ -244,6 +164,90 @@ describe("the page's ws-media-v1 session", () => {
     attachment.dropped();
 
     expect(audio.inPage).toBe(false);
+  });
+});
+
+describe("the session's clock", () => {
+  it("cancels a cancelled output's drain on its clock, so it never reports that output played", async () => {
+    const { attachment, time } = await live("not_allowed");
+
+    attachment.control({ type: "output.started", outputId: "reply-1" });
+    attachment.audio(1);
+    attachment.control({ type: "output.ended", outputId: "reply-1", chunkCount: 1 });
+    expect(time.pending).toBe(1);
+    attachment.control({ type: "output.cancelled", outputId: "reply-1" });
+
+    expect(time.pending).toBe(0);
+    time.advance(5_000);
+    expect(attachment.sent).toEqual([]);
+  });
+
+  it("retries the media-ready report every 500 ms on its clock, until Lab takes it", async () => {
+    const { session, time } = await live("not_allowed");
+    const answers = [false, false, true];
+    const reports: number[] = [];
+
+    session.setMediaReadyTransport(() => {
+      reports.push(time.clock.now());
+
+      return Promise.resolve(answers.shift() ?? false);
+    });
+    await time.advanceAsync(5_000);
+
+    expect(reports).toEqual([0, 500, 1_000]);
+    // Taken: neither a retry nor the readiness deadline is left on the clock.
+    expect(time.pending).toBe(0);
+  });
+
+  it("stops retrying the media-ready report at its 15 s bound", async () => {
+    const { session, time } = await live("not_allowed");
+    let reports = 0;
+
+    session.setMediaReadyTransport(() => {
+      reports += 1;
+
+      return Promise.resolve(false);
+    });
+    await time.advanceAsync(15_000);
+    const bounded = reports;
+    await time.advanceAsync(5_000);
+
+    // Its reports at 0 to 14.5 s: the bound falls due before the retry set for the same moment.
+    expect(bounded).toBe(30);
+    expect(reports).toBe(bounded);
+    expect(time.pending).toBe(0);
+  });
+
+  it("disposes itself 25 s after an Ending on its clock, closing the attachment and the audio", async () => {
+    const { session, attachment, audio, disposed, time } = await live("not_allowed");
+
+    session.beginEnding("graceful_agent_completion");
+    time.advance(24_999);
+    expect(disposed).toEqual([]);
+    time.advance(1);
+
+    expect(disposed).toEqual(["disposed"]);
+    expect(attachment.closed).toEqual({ code: 1000, reason: "participation_ended" });
+    expect(audio.closed).toBe(true);
+    expect(time.pending).toBe(0);
+  });
+
+  it("leaves no timer on its clock once disposed", async () => {
+    const { session, attachment, time } = await live("not_allowed");
+
+    session.setMediaReadyTransport(() => Promise.resolve(false));
+    attachment.control({ type: "output.started", outputId: "reply-1" });
+    attachment.audio(1);
+    attachment.control({ type: "output.ended", outputId: "reply-1", chunkCount: 1 });
+    session.beginEnding("graceful_agent_completion");
+    // The Ending ended the readiness's bound: the report in flight's timeout, the output's drain
+    // and the cleanup are left.
+    expect(time.pending).toBe(3);
+    session.dispose();
+    // The report in flight settles, aborted, and its timeout with it.
+    await afterPromises();
+
+    expect(time.pending).toBe(0);
   });
 });
 

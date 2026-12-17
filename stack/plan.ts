@@ -1,6 +1,7 @@
 // The stack's plan on a stage, made locally from an empty state: every resource is one Alchemy
-// would create, with the props the stack declares for it. Nothing is deployed, no provider is
-// called and the checkout's own state is not read. stack/describe.ts and stack/bundle.ts read it.
+// would create, with the props the stack declares for it, under `alchemy dev` or, for a deploy's
+// stage, outside it. Nothing is deployed, no provider is called and the checkout's own state is not
+// read. stack/describe.ts and stack/bundle.ts read it.
 import { ArtifactStore, createArtifactStore } from "alchemy/Artifacts";
 import { evalStack } from "alchemy/EvalStack";
 import * as Interaction from "alchemy/Interaction";
@@ -31,12 +32,13 @@ const decodeNode = Schema.decodeUnknownEffect(
 
 /**
  * Runs `use` on the stack's plan for `stage`, by logical id, in the stack's own context, where
- * its resources' environment values resolve and Alchemy's platform services are provided.
- * Alchemy's logs are left out.
+ * its resources' environment values resolve and Alchemy's platform services are provided: the plan
+ * `alchemy dev` makes, or with `dev` false the one a deploy makes. Alchemy's logs are left out.
  */
 export const withPlan = <A, E, R>(
   stage: string,
   use: (resources: Readonly<Record<string, PlannedResource>>) => Effect.Effect<A, E, R>,
+  { dev }: Readonly<{ dev: boolean }> = { dev: true },
 ) =>
   evalStack(
     Stack,
@@ -62,7 +64,7 @@ export const withPlan = <A, E, R>(
 
         return yield* use(resources);
       }),
-    { stage, dev: true },
+    { stage, dev },
   ).pipe(
     // What evalStack's type asks of its caller; the stack's own context provides each.
     Effect.provide(Alchemy.inMemoryState()),

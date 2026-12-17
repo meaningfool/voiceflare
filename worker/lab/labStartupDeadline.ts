@@ -23,7 +23,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Clock, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { LabDb } from "../../stack/databases.ts";
-import type { LabRuntimeBinding } from "../shared/contracts/runtime.ts";
+import type { RuntimeBinding } from "../shared/contracts/runtime.ts";
 import {
   LabStartupDeadline,
   StartupDeadlineMismatch,
@@ -67,7 +67,7 @@ const earlierWakeKey = "runId";
 const retry = { retry: { delay: stopRetryLimitMs, parkedDelay: "1 hour" } } as const;
 
 /** What a startup deadline reads of Lab's environment: Runtime's binding. */
-type DeadlineBindings = Readonly<{ RUNTIME_WORKER?: LabRuntimeBinding }>;
+type DeadlineBindings = Readonly<{ RUNTIME_WORKER?: RuntimeBinding }>;
 
 function logUndecodableJob(callback: string): void {
   console.error(

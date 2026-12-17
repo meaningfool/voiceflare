@@ -22,7 +22,7 @@
  */
 import { Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
-import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
+import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { RunAlarm } from "./alarm.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
@@ -42,7 +42,7 @@ export type { StartFailure } from "./execution.ts";
 export type HostRunService = Readonly<{
   /** Called once, when the Durable Object wakes: a stored Run restarted. */
   restore: Effect.Effect<void>;
-  start(request: RuntimeStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
+  start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   /** A repeated connection exchange for this Run, answered from the retained Start. */
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(

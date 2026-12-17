@@ -5,7 +5,9 @@
 > is the design note from
 > [#88](https://github.com/meaningfool/voiceflare/issues/88), under
 > [#89](https://github.com/meaningfool/voiceflare/issues/89). The wire contract
-> (`worker/shared/contracts/wsMedia.ts`), the page's client (`src/apps/lab/wsMediaClient/`) and
+> (`worker/shared/contracts/wsMedia.ts`), the page's client (then `src/apps/lab/wsMediaClient/`,
+> since [#152](https://github.com/meaningfool/voiceflare/issues/152) the public browser client's
+> `src/browser/wsMediaSession.ts`, with Lab's client left in `src/apps/lab/wsMediaClient/`) and
 > Gemini Live over it, with its media handling concrete inside `gemini-live`, landed with
 > [#98](https://github.com/meaningfool/voiceflare/issues/98); the lean `worker/media/` follows. It folds in
 > the findings of the Gemini 4 Live probe

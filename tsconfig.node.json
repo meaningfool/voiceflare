@@ -38,6 +38,7 @@
     "tests/lab-smoke/**/*.ts",
     "tests/voice/**/*.ts",
     "vite.config.ts",
+    "tools/oxlint/runtime-core/index.ts",
     "tools/oxlint/test-policy/index.ts",
     "tooling/check-knip.ts",
     "tooling/check-typescript-foundation.ts",

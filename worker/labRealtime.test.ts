@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import { runLab } from "./lab/testing/labDatabase.ts";
 import { providerLedInputBuilder } from "../src/apps/lab/data/conversationPresets.ts";
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
 import { fakeRuntime } from "./runtime/testing/fakeRuntime.ts";
+import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
 import { heldClock } from "./providers/openaiRealtime/testing/heldClock.ts";
 import {
@@ -16,7 +17,7 @@ import {
 } from "./providers/openaiRealtime/preparedModelSession.ts";
 import { realtimeRecommendedSettings } from "./providers/openaiRealtime/settings.ts";
 import { createTestLabD1Database } from "./shared/testing/d1.ts";
-import { RuntimeRefused } from "./shared/contracts/runtime.ts";
+import { RuntimeRefused, type RuntimeBinding } from "./shared/contracts/runtime.ts";
 import type { RuntimeStartRequest } from "./shared/contracts/runtimeStart.ts";
 import type { StructuredLogSink } from "./shared/structuredLog.ts";
 
@@ -228,7 +229,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           LAB_STARTUP_DEADLINE: startupDeadline,
           RUNTIME_WORKER: fakeRuntime({
-            startLabRun: (start) => {
+            startRun: (start) => {
               dispatched.push(start);
 
               return Effect.succeed({
@@ -296,7 +297,7 @@ describe("Lab Worker routes", () => {
     const runtimeStarts: unknown[] = [];
 
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         runtimeStarts.push(start);
 
         return Effect.succeed({
@@ -445,7 +446,7 @@ describe("Lab Worker routes", () => {
         LAB_STARTUP_DEADLINE: startupDeadline,
         RUNTIME_WORKER: fakeRuntime({
           // Runtime's reply is lost: the Start never answers.
-          startLabRun: (start) => {
+          startRun: (start) => {
             observe();
             received.push(start.runId);
 
@@ -477,7 +478,7 @@ describe("Lab Worker routes", () => {
     const received: unknown[] = [];
 
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         received.push(start);
 
         return Effect.succeed({
@@ -854,7 +855,7 @@ describe("Lab Worker routes", () => {
 
     // Runtime's Start answer, whose diagnostics carry the settings its provider confirmed.
     const runtime = fakeRuntime({
-      startLabRun: (start) => {
+      startRun: (start) => {
         starts.push(start);
 
         return Effect.succeed({
@@ -879,7 +880,6 @@ describe("Lab Worker routes", () => {
       // The page's settings and language, as it sent them: Lab fills in none.
       executionSettings: chosen,
       language: "fr",
-      deliveryTarget: { integration: "lab", context: { runId } },
       diagnosticsContext: {
         surface: "lab",
         environment: "local",
@@ -1468,7 +1468,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           RUNTIME_WORKER: fakeRuntime({
             checkConversationInput: notRunning,
-            startLabRun: notRunning,
+            startRun: notRunning,
           }).binding,
           log: logs.sink,
         },
@@ -1494,6 +1494,109 @@ describe("Lab Worker routes", () => {
     }
   });
 
+  describe("a failure Runtime's contract does not name", () => {
+    /** A failure no Runtime method declares, which Alchemy's stub passes on as the bridge sent it. */
+    class RuntimeDefect extends Data.TaggedError("RuntimeDefect")<{ readonly message: string }> {}
+
+    /** Runtime's answer to a call that failed so: the bridge's envelope of that failure. */
+    const undeclaredFailure = () =>
+      overTheBridge(Effect.fail(new RuntimeDefect({ message: "boom" })));
+
+    /** The Start the page sends, and the wakes Lab asked of the Run's startup deadline. */
+    async function startWith(runtime: RuntimeBinding) {
+      const database = createTestLabD1Database();
+      const logs = captureLabLogs();
+      const woken: string[] = [];
+      const armed: string[] = [];
+
+      const response = await labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
+          }),
+        }),
+        {
+          LAB_STARTUP_DEADLINE: {
+            getByName: (_name: string) => ({
+              arm: async (runId: string, _expiresAt: number) => void armed.push(runId),
+              wake: async (runId: string) => void woken.push(runId),
+            }),
+          },
+          LAB_DB: database.d1,
+          RUNTIME_WORKER: runtime,
+          log: logs.sink,
+        },
+      );
+
+      return { database, logs, response, woken, armed };
+    }
+
+    it("in Runtime's check of the Start's input answers Lab's typed 503 with the Run's id, not a 500, and ends the Run as failed", async () => {
+      const { database, logs, response, armed } = await startWith({
+        ...fakeRuntime().binding,
+        checkConversationInput: undeclaredFailure,
+      });
+
+      try {
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toMatchObject({
+          error: "runtime_worker_unavailable",
+          reason: "service_binding_fetch_failed",
+        });
+        const runId = requireResponseHeader(response, "X-Lab-Run-Id");
+        expect(armed).toEqual([runId]);
+        expect(logs.setupFailures()).toEqual([
+          expect.objectContaining({
+            runId,
+            failureKind: "runtime_worker_unavailable",
+            code: "service_binding_fetch_failed",
+          }),
+        ]);
+        await expect(runLab(database.d1, getLabRun(runId))).resolves.toMatchObject({
+          runId,
+          outcome: "failed",
+          endReason: "runtime_failed",
+        });
+      } finally {
+        database.close();
+      }
+    });
+
+    it("in Runtime's Start answers Lab's typed 503 with the Run's id, not a 500, and wakes the Run's startup deadline", async () => {
+      const { database, logs, response, woken, armed } = await startWith({
+        ...fakeRuntime().binding,
+        startRun: undeclaredFailure,
+      });
+
+      try {
+        expect(response.status).toBe(503);
+        await expect(response.json()).resolves.toMatchObject({
+          error: "runtime_worker_unavailable",
+          reason: "service_binding_fetch_failed",
+        });
+        const runId = requireResponseHeader(response, "X-Lab-Run-Id");
+        // Whether Runtime started the Run is unknown: the armed deadline settles it, now.
+        expect(armed).toEqual([runId]);
+        expect(woken).toEqual([runId]);
+        expect(logs.setupFailures()).toEqual([
+          expect.objectContaining({
+            runId,
+            failureKind: "runtime_worker_unavailable",
+            code: "service_binding_fetch_failed",
+          }),
+        ]);
+      } finally {
+        database.close();
+      }
+    });
+  });
+
   it("does not synthesize a terminal Lab result after an ambiguous Runtime start failure", async () => {
     const database = createTestLabD1Database();
 
@@ -1515,7 +1618,7 @@ describe("Lab Worker routes", () => {
           LAB_DB: database.d1,
           RUNTIME_WORKER: fakeRuntime({
             // The call fails, and whether Runtime started the Run is unknown.
-            startLabRun: () => Effect.die(new Error("ambiguous_service_binding_failure")),
+            startRun: () => Effect.die(new Error("ambiguous_service_binding_failure")),
           }).binding,
         },
       );

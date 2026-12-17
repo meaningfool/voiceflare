@@ -85,7 +85,7 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
         },
         durableObjects: { RUN_CONTROLLER: "Controller" },
         serviceBindings: {
-          Lab: "lab",
+          APPLICATION: "lab",
           PROVIDER: async (request: Request) => {
             const [, kind, name = ""] = new URL(request.url).pathname.split("/");
 

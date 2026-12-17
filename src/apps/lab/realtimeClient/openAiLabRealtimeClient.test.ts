@@ -10,6 +10,7 @@ import type { LabRealtimeClientStartRequest } from "./labRealtimeClient";
 import { RealtimeCallError, signalRealtimeCall } from "./realtimeSignaling";
 import { defaultFinishToolDescription } from "../content/presets";
 import type { RuntimeEnding } from "../../../../worker/shared/contracts/runtimeEnding.ts";
+import { ManualClock } from "../../../browser/testing/manualClock";
 import { createFetchRecorder } from "../testing/fetchRecorder";
 import { sentRequest } from "../testing/sentRequest";
 import {
@@ -702,6 +703,32 @@ describe("Lab application conversation adapter", () => {
     });
     expect(h.peer.offerCount).toBe(1);
     expect(session.handle).toEqual(identity);
+  });
+  it("sends no Start again once participation is disposed during the retry's backoff", async () => {
+    const h = harness();
+    const time = new ManualClock(identity.startedAt);
+    const page = new AbortController();
+    // Lab allocated the Run, but its answer was lost on the way back.
+    h.lab.answerStart = async (input) => {
+      input.onRunAllocated?.(identity);
+      throw new TypeError("network interrupted");
+    };
+    const client = createOpenAiLabRealtimeClient({ ...h.options, clock: time.clock });
+
+    const start = client.start({ runtimeConfig: defaultRuntimeConfig, signal: page.signal });
+    await time.advanceAsync(0);
+    expect(h.lab.starts).toHaveLength(1);
+    page.abort();
+    await time.advanceAsync(500);
+
+    expect(h.lab.starts).toHaveLength(1);
+    const session = await start;
+    expect(session.getStatus()).toMatchObject({ phase: "ending", label: "Resolving Interview" });
+    expect(h.lab.stops.map(({ endReason }) => endReason)).toEqual(["participant_disconnected"]);
+    h.lab.outcome = detail("failed_to_start");
+    await time.advanceAsync(500);
+    expect(session.getStatus()).toMatchObject({ phase: "failed", failureKind: "setup" });
+    expect(time.pending).toBe(0);
   });
   it("releases pending microphone setup immediately and rejects a late allocation-free setup", async () => {
     const h = harness();
