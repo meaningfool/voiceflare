@@ -4,6 +4,7 @@ import { runLab } from "../testing/labDatabase.ts";
 import { providerLedInputBuilder } from "../../../src/apps/lab/data/conversationPresets.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestLabD1Database, type TestD1DatabaseHandle } from "../../shared/testing/d1.ts";
+import { heldClock } from "../../providers/openaiRealtime/testing/heldClock.ts";
 import {
   createLabRun,
   getLabRun,
@@ -58,12 +59,18 @@ afterEach(() => database.close());
 
 describe("Lab authoritative startup and canonical result receipts", () => {
   it("sends no Start once the page's setup failure ends the Run, and the Run cannot go live", async () => {
-    const run = await runLab(database.d1, createLabRun());
+    const clock = heldClock(1_700_000_000_000);
+    const run = await runLab(database.d1, clock.provide(createLabRun()));
+    clock.set(run.startedAt + 1);
 
+    // The page names its own time, which need not be a whole millisecond; Lab decides the failed
+    // start at its own.
     await expect(
       runLab(
         database.d1,
-        recordLabRunSetupFailureEnd({ runId: run.runId, endedAt: run.startedAt + 1 }),
+        clock.provide(
+          recordLabRunSetupFailureEnd({ runId: run.runId, endedAt: run.startedAt + 0.5 }),
+        ),
       ),
     ).resolves.toBe(true);
 
@@ -91,7 +98,7 @@ describe("Lab authoritative startup and canonical result receipts", () => {
       ),
     ).resolves.toMatchObject({ status: "failed", decidedAt: run.startedAt + 1 });
     await expect(runLab(database.d1, getLabRun(run.runId))).resolves.toMatchObject({
-      endedAt: run.startedAt + 1,
+      endedAt: run.startedAt + 0.5,
       outcome: "failed",
       endReason: "runtime_failed",
     });

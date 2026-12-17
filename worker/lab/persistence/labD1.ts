@@ -296,14 +296,17 @@ export const persistLabRunTranscriptSnapshot = ({
 
 /**
  * Ends a Run whose Start Lab never dispatched and which has no transcript, as its page asks. The
- * same write fails its pending start, so a Start not yet sent can no longer be sent or succeed.
+ * same write fails its pending start, decided at the Clock's time rather than the page's, so a Start
+ * not yet sent can no longer be sent or succeed.
  */
 export const recordLabRunSetupFailureEnd = ({
   runId,
   endedAt,
 }: Readonly<{ runId: string; endedAt: number }>): LabStatements<boolean> =>
-  Effect.map(
-    write(
+  Effect.gen(function* () {
+    const decidedAt = yield* Clock.currentTimeMillis;
+
+    const changed = yield* write(
       `UPDATE lab_runs
        SET ended_at = ?, outcome = 'failed', end_reason = 'runtime_failed',
            startup_decided_at = CASE WHEN startup_status = 'pending' THEN ? ELSE startup_decided_at END,
@@ -316,10 +319,11 @@ export const recordLabRunSetupFailureEnd = ({
          AND transcript_revision = 0
          AND transcript_turn_count = 0
        RETURNING run_id`,
-      [endedAt, endedAt, runId],
-    ),
-    (changed) => changed > 0,
-  );
+      [endedAt, decidedAt, runId],
+    );
+
+    return changed > 0;
+  });
 
 /** The most recent Runs, newest first. */
 export const listLabRuns = (): LabStatements<LabRunSummary[]> =>
