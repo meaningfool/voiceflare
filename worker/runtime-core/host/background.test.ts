@@ -313,6 +313,61 @@ describe("Realtime · the host's background work is retained by its object", () 
   );
 
   it.effect(
+    "Realtime · a connection error, then a 503, on the side connection's first attempts do not end the Run, which goes live once an attempt opens it",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        const side = sideConnection();
+        const upgrade = new Response(null);
+        Object.defineProperty(upgrade, "webSocket", { value: side.socket });
+
+        const answers = [
+          () => Promise.reject(new TypeError("Network connection lost.")),
+          () => Promise.resolve(new Response("unavailable", { status: 503 })),
+          () => Promise.resolve(upgrade),
+        ];
+
+        let attempted = 0;
+
+        const transport = () => {
+          const answer = answers[attempted];
+          attempted += 1;
+
+          return answer?.() ?? Promise.reject(new Error("unexpected attempt"));
+        };
+
+        const host = yield* hostOver(
+          state,
+          {
+            createCall: async () => created,
+            connectSideband: (input) => openAiDriverOver(transport).connectSideband(input),
+            hangUp: async () => hungUp,
+          },
+          application([]),
+        );
+
+        yield* TestClock.setTime(startedAt);
+        yield* host.methods.startRun(startBody);
+
+        // Each answer settles on the platform's time, then the pause it leads to passes.
+        for (let pause = 0; pause < 3; pause += 1) {
+          yield* TestClock.withLive(Effect.sleep(1));
+          yield* TestClock.adjust(2_000);
+        }
+
+        const opening = (yield* host.methods.readState(runId))?.phase;
+        yield* host.methods.reportMediaReady(runId).pipe(Effect.ignore);
+        const ready = (yield* host.methods.readState(runId))?.phase;
+
+        expect({ attempted, opening, ready }).toEqual({
+          attempted: 3,
+          opening: "starting",
+          ready: "live",
+        });
+      }),
+  );
+
+  it.effect(
     "a request to the object's alarm runs in a task the object retains, and the alarm returns only once the platform answered it",
     () =>
       Effect.gen(function* () {

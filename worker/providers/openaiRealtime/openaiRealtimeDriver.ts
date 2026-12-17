@@ -35,7 +35,10 @@ import {
 const OPENAI_BASE = "https://api.openai.com/v1";
 const DEFAULT_PROVIDER_HANGUP_TIMEOUT_MS = 8_000;
 const SIDEBAND_MAX_ATTEMPTS = 38;
+/** An attempt cut by the deadline: no time is left for another. */
 const sidebandDeadlineFailure = { code: "sideband_connect_failed", retryable: false } as const;
+/** An attempt whose connection failed, such as one reset: another may succeed. */
+const sidebandTransportFailure = { code: "sideband_connect_failed", retryable: true } as const;
 
 /** A call creation without a deadline: only its caller's interruption ends its native waits. */
 const noDeadline = Number.POSITIVE_INFINITY;
@@ -592,8 +595,10 @@ function sidebandRetries(deadline: number) {
 
 /**
  * Attempts the side connection until one is accepted, an attempt is refused for good, the
- * attempts run out or the deadline passes, pausing up to 2 s between attempts. Its outcome is
- * the accepted socket or the last attempt's failure.
+ * attempts run out or the deadline passes, pausing up to 2 s between attempts. A failed
+ * connection, a call OpenAI does not know yet and a refusal that may pass, such as a 429 or a
+ * 5xx (`isRetryableProviderStatus`), are attempted again; any other refusal is for good. Its
+ * outcome is the accepted socket or the last attempt's failure.
  */
 function connectSideband(
   transport: typeof fetch,
@@ -784,21 +789,26 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
           );
         }
 
-        const body = yield* callUntilDeadline({
-          deadlineAt: input.deadlineAt,
-          operation: () => response.text(),
-          onTransportFailure: (cause) => new ProviderSidebandTransportError({ cause }),
-          onTimeout: () => new ProviderRequestDeadline(),
-        });
+        // Only a 404's body says more than its status. Any other refusal stands on its status
+        // alone, even when its body stalls or is lost: the attempt's end aborts it unread.
+        const body =
+          response.status === 404
+            ? yield* callUntilDeadline({
+                deadlineAt: input.deadlineAt,
+                operation: () => response.text(),
+                onTransportFailure: (cause) => new ProviderSidebandTransportError({ cause }),
+                onTimeout: () => new ProviderRequestDeadline(),
+              })
+            : "";
 
         yield* failAtDeadline(input.deadlineAt);
-        const isRetryableCallIdMiss = response.status === 404 && body.includes("call_id_not_found");
+        const isRetryableCallIdMiss = body.includes("call_id_not_found");
         const upstreamRequestId = response.headers.get("x-request-id");
 
         const failure: ProviderSidebandRejection = {
           code: isRetryableCallIdMiss ? "sideband_call_id_not_found" : "sideband_connect_rejected",
           providerStatus: response.status,
-          retryable: isRetryableCallIdMiss,
+          retryable: isRetryableCallIdMiss || isRetryableProviderStatus(response.status),
         };
 
         input.emit("sideband.connect_attempt_rejected", {
@@ -843,7 +853,7 @@ function sidebandAttempt(transport: typeof fetch, input: Readonly<ProviderSideba
 
           return {
             ok: false,
-            failure: sidebandDeadlineFailure,
+            failure: sidebandTransportFailure,
           } as const;
         }),
     }),
