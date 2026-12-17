@@ -289,6 +289,89 @@ describe("browser participation resource ownership", () => {
     session.dispose();
   });
 
+  describe.each([
+    ["the data channel first", ["data channel", "relay"]],
+    ["the relay first", ["relay", "data channel"]],
+    ["the relay alone", ["relay"]],
+  ] as const)("with OpenAI's events on %s", (_order, routes) => {
+    /**
+     * Delivers OpenAI's events on one route after the other, each route all of them in order, and
+     * returns whether the microphone was on after each delivery.
+     */
+    function deliver(
+      harness: Awaited<ReturnType<typeof liveAfterOpening>>,
+      events: readonly string[],
+    ): boolean[] {
+      return routes.flatMap((route) =>
+        events.map((event) => {
+          if (route === "relay") harness.session.observeOpenAiEvent(event);
+          else harness.peer.channel.receive({ type: event });
+
+          return harness.stream.track.enabled;
+        }),
+      );
+    }
+
+    it("keeps the microphone off while a reply plays when a second reply is created and cancelled", async () => {
+      const harness = await liveAfterOpening();
+      const whilePlaying = deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "response.output_audio_transcript.delta",
+        // The participant spoke as the reply started: OpenAI creates a second reply, which
+        // Runtime cancels while the first one's audio still plays.
+        "response.created",
+        "response.done",
+        "response.output_audio_transcript.delta",
+        "response.done",
+      ]);
+      expect(whilePlaying).toEqual(whilePlaying.map(() => false));
+      const stopped = deliver(harness, ["output_audio_buffer.stopped"]);
+      expect(stopped).toEqual([...stopped.slice(1).map(() => false), true]);
+      harness.session.dispose();
+    });
+
+    it("turns the microphone back on when a reply whose audio was cleared, and whose text went on, is done", async () => {
+      const harness = await liveAfterOpening();
+      deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "response.output_audio_transcript.delta",
+        "output_audio_buffer.cleared",
+        "response.output_audio_transcript.delta",
+      ]);
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+
+    it("turns the microphone back on when a reply cancelled after some text, before any audio, is done", async () => {
+      const harness = await liveAfterOpening();
+      const beforeDone = deliver(harness, [
+        "response.created",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_audio_transcript.delta",
+      ]);
+      expect(beforeDone).toEqual(beforeDone.map(() => false));
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+
+    it("turns the microphone back on when a second reply is done after audio that was cleared twice", async () => {
+      const harness = await liveAfterOpening();
+      deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "output_audio_buffer.cleared",
+        "output_audio_buffer.started",
+        "response.created",
+        "output_audio_buffer.cleared",
+      ]);
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+  });
+
   it("opens the microphone at Live when the opening finished playing before Live", async () => {
     const { stream, session } = await nativeReady();
     session.observeOpenAiEvent("response.created");
