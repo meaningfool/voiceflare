@@ -6,7 +6,7 @@
  * media at once whatever strategy Runtime's Ending names.
  */
 import { Option, Schema } from "effect";
-import { browserClock } from "../../../browser/browserClock";
+import { browserClock, type BrowserClock } from "../../../browser/browserClock";
 import {
   BrowserConversationSession,
   type BrowserMediaPorts,
@@ -100,11 +100,15 @@ export function createOpenAiLabRealtimeClient(
 
                       if (
                         session.disposed ||
+                        start.signal.aborted ||
                         clock.now() >= start.deadlineAt ||
                         !(error instanceof TypeError)
                       )
                         throw error;
-                      await new Promise<void>((resolve) => clock.after(startRetryMs, resolve));
+                      await backoff(clock, startRetryMs, start.signal);
+
+                      // Participation disposed during the wait sends no Start again.
+                      if (session.disposed || start.signal.aborted) throw error;
                     }
                   }
                 };
@@ -119,6 +123,25 @@ export function createOpenAiLabRealtimeClient(
         request,
       ),
   };
+}
+
+/**
+ * Waits `delayMs` on `clock`, or until `signal` aborts, whichever comes first: an abort cancels the
+ * timer, so none is left behind.
+ */
+function backoff(clock: BrowserClock, delayMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const abandon = () => {
+      cancel();
+      resolve();
+    };
+    const cancel = clock.after(delayMs, () => {
+      signal.removeEventListener("abort", abandon);
+      resolve();
+    });
+
+    signal.addEventListener("abort", abandon, { once: true });
+  });
 }
 
 /**
