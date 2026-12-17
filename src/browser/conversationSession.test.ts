@@ -62,6 +62,43 @@ describe("browser participation resource ownership", () => {
     expect(document.querySelector("audio")).toBeNull();
   });
 
+  it.each([
+    ["begins ending", (session: BrowserConversationSession) => session.beginEnding("hard_stop")],
+    [
+      "begins a graceful ending",
+      (session: BrowserConversationSession) => session.beginEnding("graceful_agent_completion"),
+    ],
+    ["stops the microphone", (session: BrowserConversationSession) => session.stopMicrophone()],
+  ])(
+    "releases the microphone and yields no offer when it %s during permission",
+    async (_name, end) => {
+      const harness = sessionOn();
+      const microphone = deferred<FakeMicrophone>();
+      harness.media.grantMicrophone = () => microphone.promise;
+      const setup = harness.session.prepare();
+      end(harness.session);
+      microphone.resolve(harness.stream);
+      await expect(setup).rejects.toMatchObject({ name: "AbortError" });
+      expect(harness.stream.track.readyState).toBe("ended");
+      expect(harness.media.peersCreated).toBe(0);
+      expect(harness.peer.localDescriptions).toEqual([]);
+      expect(document.querySelector("audio")).toBeNull();
+    },
+  );
+
+  it("yields no offer when the session begins ending while the offer is made", async () => {
+    const harness = sessionOn();
+    const offer = deferred<RTCSessionDescriptionInit>();
+    harness.peer.makeOffer = () => offer.promise;
+    const setup = harness.session.prepare();
+    await harness.peer.offerRequested.promise;
+    harness.session.beginEnding("hard_stop");
+    offer.resolve({ type: "offer", sdp: "original-offer" });
+    await expect(setup).rejects.toMatchObject({ name: "AbortError" });
+    expect(harness.stream.track.readyState).toBe("ended");
+    expect(harness.peer.closeCount).toBe(1);
+  });
+
   it("does not apply a late offer or recreate resources after setup disposal", async () => {
     const harness = sessionOn();
     const offer = deferred<RTCSessionDescriptionInit>();

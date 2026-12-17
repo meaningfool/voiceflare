@@ -161,9 +161,12 @@ export function createCall(
   });
 }
 
-/** Hangs the exact call up, bounded by `timeoutMs`; its answer is the call driver's message. */
+/**
+ * Hangs the exact call of the Run `runId` up, bounded by `timeoutMs`; its answer is the call
+ * driver's message. `runId` is null for a Run whose Start can no longer be read.
+ */
 export function hangUpCall(
-  input: Readonly<{ apiKey: string; callId: string; timeoutMs: number }>,
+  input: Readonly<{ apiKey: string; callId: string; runId: string | null; timeoutMs: number }>,
 ): Effect.Effect<RealtimeRaw, never, RealtimeDriver> {
   return Effect.gen(function* () {
     const driver = yield* RealtimeDriver;

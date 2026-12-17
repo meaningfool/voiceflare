@@ -282,6 +282,8 @@ function realtimeHost(
 
   return (context) => {
     let side: SideConnection | null = null;
+    /** The Run's id, from its Start, once connected or restored: its hang-ups carry it. */
+    let runId: string | null = null;
     let callId: string | null = null;
     let creating = false;
     let abandoned = false;
@@ -435,7 +437,7 @@ function realtimeHost(
         ),
     };
 
-    const hangUp = (target: string) =>
+    const hangUp = (target: string, of: string | null) =>
       Effect.gen(function* () {
         const at = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
         const lifecycle = context.lifecycle();
@@ -448,7 +450,7 @@ function realtimeHost(
         );
 
         const answer = yield* withDriver(
-          hangUpCall({ apiKey: openAiKey() ?? "", callId: target, timeoutMs }),
+          hangUpCall({ apiKey: openAiKey() ?? "", callId: target, runId: of, timeoutMs }),
         );
 
         if (answer.type === "call.hung_up")
@@ -506,6 +508,7 @@ function realtimeHost(
         executionOf(decodeRealtimeSessionSettings(kept.settings), kept.interruption),
       connect: (kept, request, act) =>
         Effect.gen(function* () {
+          runId = kept.runId;
           const now = Effect.clockWith((clock) => clock.currentTimeMillis);
 
           const creation = act.commands.find(
@@ -577,7 +580,9 @@ function realtimeHost(
           // and no answer for the call is kept or given.
           if (abandoned || lifecycle?.phase !== "starting") {
             if (abandoned)
-              yield* background.awaited(Effect.flatMap(hangUp(reply.callId), context.deliver));
+              yield* background.awaited(
+                Effect.flatMap(hangUp(reply.callId, runId), context.deliver),
+              );
 
             return yield* Effect.fail<StartFailure>({
               failure: new RequestConflict({ code: "runtime_controller_start_failed" }),
@@ -670,7 +675,7 @@ function realtimeHost(
             return;
           }
 
-          yield* background.awaited(Effect.flatMap(hangUp(target), context.deliver));
+          yield* background.awaited(Effect.flatMap(hangUp(target, runId), context.deliver));
         }),
       providerMessage: (raw) =>
         driversOwn.has(raw.type) || !("event_id" in raw)
@@ -697,12 +702,15 @@ function realtimeHost(
         // wait for the opening to stop, and may run within it.
         if (stopping !== null) yield* background.detach(Fiber.interrupt(stopping));
       }),
-      restore: (_kept, handle, call) =>
+      restore: (kept, handle, call) =>
         Effect.sync(() => {
+          runId = kept.runId;
           callId = readHandle(handle)?.callId ?? call?.callId ?? null;
         }),
-      releaseLate: (call) =>
-        openAiKey() === null ? Effect.void : Effect.asVoid(background.awaited(hangUp(call.callId))),
+      releaseLate: (call, of) =>
+        openAiKey() === null
+          ? Effect.void
+          : Effect.asVoid(background.awaited(hangUp(call.callId, of))),
     };
   };
 }

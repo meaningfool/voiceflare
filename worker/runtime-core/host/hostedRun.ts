@@ -1134,7 +1134,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         finishStream();
         yield* alarm.arm(null);
 
-        if (lateCall !== null) yield* execution.releaseLate(lateCall);
+        if (lateCall !== null) yield* execution.releaseLate(lateCall, kept?.runId ?? null);
 
         // A Run whose stored failure no longer decodes had already ended, and its result had gone
         // out then.
@@ -1188,7 +1188,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
             yield* drain;
 
-            if (lateCall !== null) yield* execution.releaseLate(lateCall);
+            if (lateCall !== null) yield* execution.releaseLate(lateCall, loaded.start.runId);
 
             return;
           }

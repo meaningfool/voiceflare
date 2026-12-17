@@ -53,6 +53,11 @@ class ProviderHeaderObservationDefect extends Data.TaggedError("ProviderHeaderOb
   cause: unknown;
 }> {}
 
+/** The platform's digest of a Run's safety identifier failed: a defect, never expected. */
+class SafetyIdentifierDefect extends Data.TaggedError("SafetyIdentifierDefect")<{
+  readonly cause: unknown;
+}> {}
+
 /** Only rejected persistence at the identity facade is an expected handoff failure. */
 class ProviderIdentityPersistenceError extends Data.TaggedError(
   "ProviderIdentityPersistenceError",
@@ -141,7 +146,8 @@ type ProviderSidebandAttempt = {
  * The OpenAI call the session creates for the browser's SDP offer. The call's identity is
  * reported to `onCallIdentified` as soon as its headers arrive, from the native continuation,
  * so it is persisted even when the caller stops waiting at `deadlineAt`; `retainCallIdentity`
- * receives that continuation, for the platform to keep until it settles.
+ * receives that continuation, for the platform to keep until it settles. The call carries the
+ * safety identifier of the session's Run (`runSafetyIdentifier`).
  */
 type RealtimeCallRequest = Readonly<{
   apiKey: string;
@@ -171,10 +177,15 @@ export type RealtimeSidebandRequest = Readonly<{
   retainAcquisition?: (task: Promise<void>) => void;
 }>;
 
-/** The hang-up of one exact call, bounded by `timeoutMs` (8 s without it). */
+/**
+ * The hang-up of one exact call, bounded by `timeoutMs` (8 s without it). It carries the safety
+ * identifier of the call's Run, `runId`, the one its creation carried; null for a call whose Run
+ * can no longer be read, whose hang-up then carries none.
+ */
 type RealtimeHangupRequest = Readonly<{
   apiKey: string;
   callId: string;
+  runId: string | null;
   timeoutMs?: number;
 }>;
 
@@ -226,6 +237,27 @@ export function openAiRealtimeDriver(
       }),
     ),
   ).pipe(Layer.provide(httpClient));
+}
+
+/**
+ * The `OpenAI-Safety-Identifier` of one Run: a digest of its id, the same for each of its
+ * requests and different for each Run. The Run's id is the application's, so only its digest
+ * reaches OpenAI.
+ */
+function runSafetyIdentifier(runId: string): Effect.Effect<string> {
+  // The platform's digest never fails for SHA-256: a failure is a defect.
+  return callUntilDeadline({
+    deadlineAt: noDeadline,
+    operation: () =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(`voiceflare-run:${runId}`)),
+    onTransportFailure: (cause) => new SafetyIdentifierDefect({ cause }),
+    onTimeout: () => new SafetyIdentifierDefect({ cause: "safety_identifier_unbounded" }),
+  }).pipe(
+    Effect.orDie,
+    Effect.map((digest) =>
+      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    ),
+  );
 }
 
 /** A response header's value; none when the response does not send it. */
@@ -312,10 +344,12 @@ function createCall(
         settleIdentity = (defect) => (Option.isSome(defect) ? reject(defect.value) : resolve());
       });
 
+      const safetyIdentifier = yield* runSafetyIdentifier(input.session.runId);
+
       // The headers are observed apart from the call's creation, so the identity is reported
       // even once the creation stops waiting for them at its deadline. No SDP is read there.
       const headers = yield* HttpClient.withScope(client)
-        .execute(buildProviderCallRequest(input, sessionConfig))
+        .execute(buildProviderCallRequest(input, sessionConfig, safetyIdentifier))
         .pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.mapError(
@@ -451,6 +485,7 @@ function providerRequestUntil<A, E, R>(
 function buildProviderCallRequest(
   input: Readonly<{ apiKey: string; sdp: string }>,
   sessionConfig: ProviderRealtimeSession,
+  safetyIdentifier: string,
 ): HttpClientRequest.HttpClientRequest {
   const formData = new FormData();
   formData.set("sdp", input.sdp);
@@ -459,7 +494,7 @@ function buildProviderCallRequest(
   return HttpClientRequest.post(`${OPENAI_BASE}/realtime/calls`).pipe(
     HttpClientRequest.setHeaders({
       Authorization: `Bearer ${input.apiKey}`,
-      "OpenAI-Safety-Identifier": "runtime-server-call",
+      "OpenAI-Safety-Identifier": safetyIdentifier,
     }),
     HttpClientRequest.bodyFormData(formData),
   );
@@ -483,16 +518,22 @@ function hangUp(
   return Effect.gen(function* () {
     const deadlineAt = (yield* Clock.currentTimeMillis) + timeoutMs;
 
+    const safetyIdentifier = input.runId === null ? null : yield* runSafetyIdentifier(input.runId);
+
     // The request ends with its outcome: its scope closes, aborting the unread body.
     const response = yield* Effect.scoped(
       HttpClient.withScope(client).execute(
         HttpClientRequest.post(
           `${OPENAI_BASE}/realtime/calls/${encodeURIComponent(input.callId)}/hangup`,
         ).pipe(
-          HttpClientRequest.setHeaders({
-            Authorization: `Bearer ${input.apiKey}`,
-            "OpenAI-Safety-Identifier": "runtime-close",
-          }),
+          HttpClientRequest.setHeaders(
+            safetyIdentifier === null
+              ? { Authorization: `Bearer ${input.apiKey}` }
+              : {
+                  Authorization: `Bearer ${input.apiKey}`,
+                  "OpenAI-Safety-Identifier": safetyIdentifier,
+                },
+          ),
         ),
       ),
     ).pipe(

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "@effect/vitest";
 import { Cause, Clock, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
@@ -46,6 +47,11 @@ function preparedSession(
       "en",
     ),
   );
+}
+
+/** The safety identifier a Run's requests carry: the SHA-256 of its id, as hexadecimal. */
+function safetyIdentifierOf(runId: string): string {
+  return createHash("sha256").update(`voiceflare-run:${runId}`).digest("hex");
 }
 
 /** One operation of OpenAI's driver, through its service, on `transport`. */
@@ -210,6 +216,7 @@ describe("OpenAI Realtime provider driver", () => {
         instructions: "Prepared instructions",
         reasoningEffort: "medium",
       });
+      const safetyIdentifier = safetyIdentifierOf("run_123");
 
       const { fetchImpl } = openAiEdge(async (input: RequestInfo | URL, init?: RequestInit) => {
         expect(
@@ -218,7 +225,7 @@ describe("OpenAI Realtime provider driver", () => {
         const headers = new Headers(init?.headers);
         expect(Object.fromEntries(headers.entries())).toEqual({
           authorization: "Bearer sk-test-secret",
-          "openai-safety-identifier": "runtime-server-call",
+          "openai-safety-identifier": safetyIdentifier,
         });
         const body: unknown = init?.body;
 
@@ -1151,12 +1158,60 @@ describe("OpenAI Realtime provider driver", () => {
           }),
         ).toMatchObject({ ok: false, failure: { code: "provider_call_request_failed" } });
         expect(requests).toHaveLength(0);
-        expect(yield* hangUp({ apiKey: "test", callId: "rtc_once", fetchImpl })).toMatchObject({
+        expect(
+          yield* hangUp({ apiKey: "test", callId: "rtc_once", runId: "run_hangup", fetchImpl }),
+        ).toMatchObject({
           ok: false,
           failure: { code: "session_release_uncertain" },
         });
         expect(requests).toHaveLength(1);
       }),
+  );
+
+  it.effect("sends each Run's own safety identifier on its call and its hang-up", () =>
+    Effect.gen(function* () {
+      const { fetchImpl, requests } = openAiEdge((input) =>
+        String(input).endsWith("/hangup")
+          ? new Response(null, { status: 200 })
+          : new Response("answer-sdp", {
+              status: 201,
+              headers: { Location: "https://api.openai.com/v1/realtime/calls/rtc_safety" },
+            }),
+      );
+
+      const call = (runId: string) =>
+        createCall({
+          apiKey: "sk-test-secret",
+          sdp: "v=0",
+          session: preparedSession({ runId, instructions: "Prepared instructions" }),
+          fetchImpl,
+        });
+
+      const hangUpOf = (runId: string | null) =>
+        hangUp({ apiKey: "sk-test-secret", callId: "rtc_safety", runId, fetchImpl });
+
+      expect(yield* call("participant@example.com")).toMatchObject({ ok: true });
+      expect(yield* hangUpOf("participant@example.com")).toMatchObject({ ok: true });
+      expect(yield* call("run_other")).toMatchObject({ ok: true });
+      expect(yield* hangUpOf("run_other")).toMatchObject({ ok: true });
+      // A call whose Run can no longer be read is hung up without one.
+      expect(yield* hangUpOf(null)).toMatchObject({ ok: true });
+
+      const identifiers = requests.map(({ init }) =>
+        new Headers(init?.headers).get("openai-safety-identifier"),
+      );
+      const [firstCall, firstHangUp, otherCall, otherHangUp, unknownHangUp] = identifiers;
+
+      expect(firstCall).toMatch(/^[0-9a-f]{64}$/);
+      expect(firstHangUp).toBe(firstCall);
+      expect(otherCall).toMatch(/^[0-9a-f]{64}$/);
+      expect(otherHangUp).toBe(otherCall);
+      expect(otherCall).not.toBe(firstCall);
+      expect(unknownHangUp).toBeNull();
+      // Nothing of the Run's id, which an application may build from its participant, is sent.
+      expect(firstCall).toBe(safetyIdentifierOf("participant@example.com"));
+      expect(identifiers.join(" ")).not.toContain("participant");
+    }),
   );
 
   it.effect("finishes hangup from headers with an unused stalled body", () =>
@@ -1169,6 +1224,7 @@ describe("OpenAI Realtime provider driver", () => {
         yield* hangUp({
           apiKey: "test",
           callId: "rtc_headers",
+          runId: "run_hangup",
           fetchImpl: openAiEdge(async (input: RequestInfo | URL, init?: RequestInit) => {
             received.push({
               url:
@@ -1186,7 +1242,7 @@ describe("OpenAI Realtime provider driver", () => {
           url: "https://api.openai.com/v1/realtime/calls/rtc_headers/hangup",
           headers: {
             authorization: "Bearer test",
-            "openai-safety-identifier": "runtime-close",
+            "openai-safety-identifier": safetyIdentifierOf("run_hangup"),
           },
           body: null,
         },
@@ -1211,6 +1267,7 @@ describe("OpenAI Realtime provider driver", () => {
         hangUp({
           apiKey: "sk-test-secret",
           callId: "rtc_provider_call",
+          runId: "run_hangup",
           fetchImpl,
         }),
       );
@@ -1242,6 +1299,7 @@ describe("OpenAI Realtime provider driver", () => {
         hangUp({
           apiKey: "test",
           callId: "rtc_late_hangup",
+          runId: "run_hangup",
           timeoutMs: 10,
           fetchImpl,
         }),
@@ -1269,12 +1327,15 @@ describe("OpenAI Realtime provider driver", () => {
           hangUp({
             apiKey: "test",
             callId: "rtc_original_cutoff",
+            runId: "run_hangup",
             timeoutMs: 10,
             fetchImpl,
           }),
         ),
       );
 
+      // The hang-up is on its way when its cutoff passes.
+      yield* waitFor(() => expect(requests).toHaveLength(1));
       clock.set(1_020);
       headers.resolve(new Response(null, { status: 200 }));
       expect(yield* Fiber.join(result)).toMatchObject({
@@ -1298,6 +1359,7 @@ describe("OpenAI Realtime provider driver", () => {
         hangUp({
           apiKey: "sk-test-secret",
           callId: "rtc_provider_call",
+          runId: "run_hangup",
           timeoutMs: 5,
           fetchImpl,
         }),
@@ -1331,6 +1393,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
+        runId: "run_hangup",
         fetchImpl: openAiEdge(async () => {
           throw new TypeError("network connection reset");
         }).fetchImpl,
@@ -1353,6 +1416,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
+        runId: "run_hangup",
         fetchImpl: openAiEdge(
           async () =>
             new Response("Bearer sk-test-secret provider unavailable", {
@@ -1390,6 +1454,7 @@ describe("OpenAI Realtime provider driver", () => {
       const result = yield* hangUp({
         apiKey: "sk-test-secret",
         callId: "rtc_provider_call",
+        runId: "run_hangup",
         fetchImpl: openAiEdge(
           async () =>
             new Response("not found", {

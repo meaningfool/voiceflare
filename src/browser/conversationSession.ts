@@ -235,6 +235,14 @@ export class BrowserConversationSession {
     if (this.disposed) throw new DOMException("Participation disposed", "AbortError");
   }
 
+  /** Whether the session may still yield an offer: not disposed, ending, or without microphone. */
+  private assertPreparing(): void {
+    this.assertActive();
+
+    if (this.microphoneStopped || this.ending !== null)
+      throw new DOMException("Participation ending", "AbortError");
+  }
+
   private async prepareMedia(): Promise<ConversationMedia> {
     this.assertActive();
 
@@ -242,9 +250,11 @@ export class BrowserConversationSession {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
 
-    if (this.disposed) {
+    // The session was disposed, began ending or stopped its microphone while permission was
+    // pending: the stream is released at once, and no offer is made with it.
+    if (this.disposed || this.microphoneStopped || this.ending !== null) {
       for (const track of stream.getTracks()) track.stop();
-      this.assertActive();
+      this.assertPreparing();
     }
 
     this.stream = stream;
@@ -296,6 +306,7 @@ export class BrowserConversationSession {
       this.assertActive();
 
       if (typeof offer.sdp !== "string") throw new Error("missing_offer");
+      this.assertPreparing();
       this.media = { peer, stream, remoteAudio, dataChannel, offerSdp: offer.sdp };
       this.options.onStage?.("connectionInputReady");
 
