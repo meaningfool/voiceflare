@@ -1474,10 +1474,13 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           return { acceptance };
         }),
       acceptance: resolveAcceptance,
-      // The alarm then waits for the attempts in flight (`hostRun.ts`): each failure is caught
-      // and answered.
+      // The alarm then waits for the attempts in flight (`alarm.ts`): each failure is caught
+      // and answered. A failed Run has no pass to set the alarm again: it is set for the log's
+      // expiry, and an attempt then sets it for its own retry.
       wake: Effect.gen(function* () {
         yield* drain;
+
+        if (run === null) yield* alarm.arm(null);
         yield* sendFailed;
       }),
       state: (runId) =>

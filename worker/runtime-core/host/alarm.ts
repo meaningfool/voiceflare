@@ -10,11 +10,15 @@
  * It also wakes for the expiry of the Run's diagnostic log (`diagnosticLog.ts`): each request asks
  * for the earlier of the time it is given and the log's expiry.
  *
+ * The object's alarm handler runs through `wake`, which first forgets the alarm that fired: the
+ * platform no longer holds it. The platform may fire before the host's clock reaches the time asked
+ * for, and then nothing is due yet and the same time has to be asked for again.
+ *
  * Piece: host
  * Implements: none
  * I/O: the Durable Object's alarm.
  */
-import { Context, Data, Effect, Layer } from "effect";
+import { Clock, Context, Data, Effect, Layer } from "effect";
 import { HostBackground } from "./background.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { HostPlatform } from "./services.ts";
@@ -26,6 +30,11 @@ export class RunAlarm extends Context.Service<
   Readonly<{
     /** Sets the alarm at `at` or the log's expiry, whichever comes first; null for neither. */
     arm(at: number | null): Effect.Effect<void>;
+    /**
+     * The object's alarm fired: drops the diagnostic log if it expired, runs `due`, which handles
+     * what fell due and sets the alarm again, and returns once the work in flight has settled.
+     */
+    wake(due: Effect.Effect<void>): Effect.Effect<void>;
     /** How many times this instance set or cleared the alarm. */
     requests(): number;
   }>
@@ -36,7 +45,8 @@ export class RunAlarm extends Context.Service<
       const { ctx } = yield* HostPlatform;
       const log = yield* RunDiagnosticLog;
       const background = yield* HostBackground;
-      // What this instance last asked for; unknown after a restart, so the first pass asks again.
+      // The alarm the platform holds, as this instance last asked for it; unknown after a restart
+      // and once the alarm fired, so the next pass asks again.
       let armed: number | null | undefined;
       let requests = 0;
 
@@ -45,7 +55,10 @@ export class RunAlarm extends Context.Service<
         arm: (timer) =>
           Effect.gen(function* () {
             const expiry = log.expiresAt();
-            const at = timer === null ? expiry : expiry === null ? timer : Math.min(timer, expiry);
+            const next =
+              timer === null ? expiry : expiry === null ? timer : Math.min(timer, expiry);
+            // The platform drops a fraction of a millisecond, which would fire the alarm early.
+            const at = next === null ? null : Math.ceil(next);
 
             if (at === armed) return;
             armed = at;
@@ -64,6 +77,16 @@ export class RunAlarm extends Context.Service<
                 ),
               ),
             );
+          }),
+        // It returns once the work it, or the object's restart before it, set going has settled:
+        // an alarm that returned early could let the platform drop the object mid hang-up or mid
+        // delivery.
+        wake: (due) =>
+          Effect.gen(function* () {
+            armed = undefined;
+            log.expire(yield* Clock.currentTimeMillis);
+            yield* due;
+            yield* background.settled;
           }),
       });
     }),

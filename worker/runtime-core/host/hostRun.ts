@@ -14,20 +14,18 @@
  * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
  * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
  * The alarm returns only once the hang-ups, deliveries and alarm requests in flight have settled,
- * and those they led to (`background.ts`).
+ * and those they led to (`alarm.ts`).
  *
  * Piece: host
  * Implements: none
  * I/O: the Durable Object's storage, through the Run it holds.
  */
-import { Clock, Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { RuntimeStartRequest } from "../../shared/contracts/runtimeStart.ts";
 import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { RunAlarm } from "./alarm.ts";
-import { HostBackground } from "./background.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { RequestConflict, RunNotStarted, type RequestFailure } from "./errors.ts";
 import type { StartFailure } from "./execution.ts";
 import {
@@ -86,8 +84,6 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     const store = yield* RunStore;
     const hostedRuns = yield* HostedRuns;
     const alarm = yield* RunAlarm;
-    const diagnosticLog = yield* RunDiagnosticLog;
-    const background = yield* HostBackground;
 
     const hostings = yield* Effect.forEach(
       yield* HostExecutions,
@@ -181,17 +177,8 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
           ? Effect.map(fence(runId), (acceptance) => ({ acceptance }))
           : hosted.requiredStop(runId),
       acceptance: (runId) => (hosted === null ? fence(runId) : hosted.acceptance(runId)),
-      // The alarm may be due for the diagnostic log's expiry, which comes first; with no Run, the
-      // alarm is set again for whatever the log still needs. It returns once the work it, or the
-      // object's restart before it, set going has settled: an alarm that returned early could let
-      // the platform drop the object mid hang-up or mid delivery.
-      wake: Effect.gen(function* () {
-        diagnosticLog.expire(yield* Clock.currentTimeMillis);
-
-        if (hosted === null) yield* alarm.arm(null);
-        else yield* hosted.wake;
-        yield* background.settled;
-      }),
+      // With no Run, the alarm is set again for whatever the diagnostic log still needs.
+      wake: alarm.wake(Effect.suspend(() => (hosted === null ? alarm.arm(null) : hosted.wake))),
       state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),
