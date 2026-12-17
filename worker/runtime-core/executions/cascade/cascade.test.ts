@@ -160,6 +160,29 @@ describe("Cascade", () => {
     expect(labels(sim)).toEqual(["respond reply-1"]);
   });
 
+  it("not allowed: a turn over the agent whose end never came is over once a fresh stream opens, so the next answer is a turn of its own and gets its reply", () => {
+    const { sim, cascade } = run();
+    opening(sim, cascade);
+    // A closed recognition stream reports speech late, and never ends its turn.
+    cascade.speakUp("Leaked", true);
+    sim.advance(5 * wordMs + gateCushionMs);
+    cascade.answer();
+    cascade.speakUp("Fine, thanks.");
+    cascade.endTurn("Fine, thanks.");
+    cascade.answer();
+
+    expect(
+      participantTurns(sim).map(({ commitId, text, ignored }) => [commitId, text, ignored]),
+    ).toEqual([
+      ["input-1", "", true],
+      ["input-2", "Fine, thanks.", false],
+    ]);
+    expect(cascade.requests()[1]?.history).toEqual([
+      { role: "agent", text: "Hello there, how are you?" },
+      { role: "participant", text: "Fine, thanks." },
+    ]);
+  });
+
   it("allowed: hears the participant from going live, cuts the opening at once on speech over it, keeping the words heard by its timestamps", () => {
     const { sim, cascade } = run("allowed");
     goLiveOnCascade(sim, cascade);
@@ -479,6 +502,45 @@ describe("Cascade's failures", () => {
     cascade.answer();
 
     expect(sim.stored().lifecycle.end?.reason).toBe("runtime_failed");
+  });
+
+  it("keeps the turn a lost recognition stream left open: the final input names the answer whose words never came", () => {
+    const { sim, cascade } = run();
+    opening(sim, cascade);
+    sim.advance(5 * wordMs + gateCushionMs);
+    cascade.answer();
+    cascade.speakUp("I was saying");
+    sim.raw({ type: "provider.lost", part: "speech_input", code: "soniox_closed_1011" });
+    // The driver dropped the stream as it was lost: nothing is left to finalize.
+    sim.raw({
+      type: "input.finalized",
+      directiveId: "ending:settle_last_answer#1",
+      text: null,
+    });
+
+    expect(sim.stored().record.finalInput).toMatchObject({
+      outcome: "failed",
+      commitId: "input-1",
+    });
+  });
+
+  it("keeps the turn the closing's stream left open: the final input names the answer the time limit interrupted", () => {
+    const { sim, cascade } = run();
+    opening(sim, cascade);
+    sim.advance(5 * wordMs + gateCushionMs);
+    cascade.answer();
+    cascade.speakUp("I was saying");
+    sim.advance(withFarewell.durationMs);
+    cascade.answer();
+    expect(sim.stored().lifecycle.phase).toBe("closing");
+    expect(cascade.listening()).toBe(false);
+    sim.send({ source: "browser", kind: "stop", cause: "participant_stopped" });
+    cascade.answer();
+
+    expect(sim.stored().record.finalInput).toMatchObject({
+      outcome: "failed",
+      commitId: "input-1",
+    });
   });
 
   it("after a restart, names the speech the handle says was heard pending in the final input", () => {

@@ -430,6 +430,11 @@ building it:
 - Each Soniox text-to-speech stream is a connection of its own, with one stream id
   (`cascade-output`), configured with its first text. Under `allowed`, Carry out asks for a fresh
   recognition stream (`listen`) at each turn's end.
+- While live, a turn's end closes or replaces the recognition stream that heard it, so words Soniox
+  sends after `<end>` in the same message are dropped: they open no turn, cut no reply and are not
+  in the transcript. Soniox's documentation does not say whether it sends any. A turn that a closed
+  stream left open is over once a fresh stream opens; in Ending it still names the answer whose
+  words never came.
 - Lab's voice picker offers the recommended voice first, under "Recommended", then the others
   grouped by initial; `LabSelectField` takes labelled groups.
 - Ending sends settling the last answer and the release in one pass. Cascade holds the release

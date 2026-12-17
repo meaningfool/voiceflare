@@ -7,13 +7,13 @@
  * playhead, with their timestamps or without. It reports each recognition stream's usage as it
  * closes, answers every Ending operation, settling the last answer with the words the recognition
  * stream heard and not yet ended, and closes on the release. A recognition stream can also leak:
- * report speech after it was closed, as a late message would. Its faults (`CascadeFaults`) make
- * the providers misbehave as they can: a finalization that settles nothing or never comes back,
- * the model refusing a reply, and a provider's operation lost on any part, with any of the codes
- * the driver reports. As a witness it keeps every reply's
- * request, every output it spoke, when its audio started and ended on the playhead, its words and
- * whether it was cancelled, and how many recognition streams opened. Inputs are the Runtime's own
- * samples, whose wording no model receives, or placeholders.
+ * report speech after it was closed, as a late message would, whose turn never ends once Carry out
+ * asked for a fresh stream. Its faults (`CascadeFaults`) make the providers misbehave as they can: a
+ * finalization that settles nothing or never comes back, the model refusing a reply, and a
+ * provider's operation lost on any part, with any of the codes the driver reports. As a witness it
+ * keeps every reply's request, every output it spoke, when its audio started and ended on the
+ * playhead, its words and whether it was cancelled, and how many recognition streams opened. Inputs
+ * are the Runtime's own samples, whose wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -119,7 +119,10 @@ export interface CascadeFake {
    * is open and the page's audio reaches it, or as a leak, from a stream already closed.
    */
   speakUp(words?: string, leak?: boolean): boolean;
-  /** The recognition stream takes the participant's turn as ended, with these words. */
+  /**
+   * The recognition stream takes the participant's turn as ended, with these words: never, once
+   * Carry out asked for a fresh stream in its place.
+   */
   endTurn(words: string): void;
   /** A provider's operation is lost. */
   lose(): void;
@@ -152,6 +155,8 @@ export function fakeCascade(
   let closed = false;
   let attached = false;
   let heard: string | null = null;
+  /** How many commands had been sent when the participant was last heard to start speaking. */
+  let heardAfter = 0;
   let calls = 0;
   let playhead = 0;
   const outputs: FakeOutput[] = [];
@@ -272,6 +277,17 @@ export function fakeCascade(
     sim
       .commands()
       .some((command) => command.op === "cancel_output" && command.outputId === outputId);
+
+  /**
+   * Whether Carry out asked for a fresh recognition stream since the participant started speaking:
+   * the driver replaces the stream at once, and reads nothing more from the old one, whether or
+   * not the fake answered the command yet.
+   */
+  const replaced = () =>
+    sim
+      .commands()
+      .slice(heardAfter)
+      .some((command) => command.op === "listen");
 
   const play = (outputId: string, timestamps = true) => {
     const output = outputOf(outputId);
@@ -398,6 +414,7 @@ export function fakeCascade(
     speakUp(words = "<words>", leak = false) {
       if (closed || heard !== null || !(forwarding || leak)) return false;
       heard = words;
+      heardAfter = sim.commands().length;
       feed({ type: "input.started" });
 
       return true;
@@ -405,6 +422,8 @@ export function fakeCascade(
     endTurn(words) {
       if (closed || heard === null) return;
       heard = null;
+
+      if (replaced()) return;
       feed({ type: "input.ended", text: words });
     },
     lose() {

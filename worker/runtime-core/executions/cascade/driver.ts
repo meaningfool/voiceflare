@@ -10,7 +10,8 @@
  *   opens, then sent; `deafen` closes it, and
  *   `hold` stops sending it the page's audio, keeping it open so that Ending can finalize it. Its
  *   words become the driver's messages: a turn's first word heard, its words at its end, and the
- *   words a finalization settled.
+ *   words a finalization settled. A turn's end usually closes or replaces the stream that heard
+ *   it, and nothing that stream reports after that is read, even in the same message.
  * - A reply (`respond`) streams the model's reply, from Cerebras or OpenAI, and sends its text to
  *   the output's speech as it comes, the speech stream opening beside it; the farewell (`say`) goes to speech as it is. Each
  *   output's speech plays at the page in the output Carry out opened for it, paced by the media
@@ -229,8 +230,6 @@ export function cascadeDriver(
   };
 
   const heard = (current: Recognition, pieces: readonly RecognitionPiece[]) => {
-    if (recognition !== current || closed) return;
-
     const start = (text: string) => {
       if (current.hearing || text.trim() === "") return;
       current.hearing = true;
@@ -238,6 +237,10 @@ export function cascadeDriver(
     };
 
     for (const piece of pieces) {
+      // Checked for each piece: the passes a turn's end runs may close or replace this stream
+      // before the message's next piece, whose turn no stream would then end.
+      if (recognition !== current || closed) return;
+
       switch (piece.kind) {
         case "final":
           start(piece.text);
