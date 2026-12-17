@@ -78,7 +78,12 @@ type ConversationMedia = Readonly<{
   offerSdp: string;
 }>;
 
-/** What an OpenAI event means for the interviewer's output, on either of its two routes. */
+/**
+ * What an OpenAI event means for the interviewer's output, on either of its two routes. It reads
+ * the event's type alone: OpenAI can create and cancel a second reply while the first one's audio
+ * plays, and a reply's text keeps arriving after its audio is cut, so only the output audio
+ * buffer's own events say whether audio plays.
+ */
 type OutputSignal =
   | "reply_started"
   | "output_started"
@@ -92,11 +97,11 @@ function outputSignal(eventType: string | null): OutputSignal | null {
       return "reply_started";
     case "response.output_item.added":
     case "response.content_part.added":
-      return "output_started";
     case "response.output_audio.delta":
     case "response.output_audio_transcript.delta":
     case "response.audio.delta":
     case "response.audio_transcript.delta":
+      return "output_started";
     case "output_audio_buffer.started":
       return "audio_started";
     case "response.done":
@@ -469,9 +474,6 @@ export class BrowserConversationSession {
 
     switch (outputSignal(eventType)) {
       case "reply_started":
-        this.outputBufferActive = false;
-        this.silenceForRelayedOutput();
-        break;
       case "output_started":
         this.silenceForRelayedOutput();
         break;
@@ -510,7 +512,8 @@ export class BrowserConversationSession {
 
     switch (outputSignal(eventType)) {
       case "reply_started":
-        this.directReply = { audio: false };
+        // A reply created while another one's audio plays keeps that audio's hold.
+        this.directReply = { audio: this.directReply?.audio ?? false };
         this.silenceMicrophoneForOutput();
         break;
       case "audio_started":
