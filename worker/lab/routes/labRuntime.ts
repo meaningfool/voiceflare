@@ -223,9 +223,13 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       ? recordRuntimeFailedEnd(statements, runId)
       : Effect.void;
 
-    const settleFailedDispatch = labRun.created
-      ? Effect.andThen(recordSetupFailure, requestLabStartupWake(env, runId))
-      : Effect.void;
+    // A Start Runtime did not answer, or refused other than as in progress, wakes the deadline
+    // owner whichever Start allocated the Run: the first may have been dropped before it reached
+    // Runtime, and then nothing else would wake it before the deadline.
+    const settleFailedDispatch = Effect.andThen(
+      recordSetupFailure,
+      requestLabStartupWake(env, runId),
+    );
 
     const armed = yield* Effect.exit(armLabStartupDeadline(env, runId, expiresAt));
 

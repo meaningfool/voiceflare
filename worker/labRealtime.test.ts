@@ -461,6 +461,102 @@ describe("Lab Worker routes", () => {
     }
   });
 
+  it("wakes the startup deadline when Runtime refuses the page's repeated Start outright, recording no failure for the first", async () => {
+    const database = createTestLabD1Database();
+    const runId = "lab_0b7e4c2a-3f61-4d8e-b5a9-7c2e1d4f6a83";
+    const woken: string[] = [];
+    let releaseFirst = () => {};
+    let firstArrived = () => {};
+
+    const arrived = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
+
+    const released = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    let starts = 0;
+
+    const runtime = fakeRuntime({
+      startRun: () => {
+        starts += 1;
+
+        // The repeat is refused for good, not as a Start in progress.
+        if (starts > 1)
+          return Effect.fail(
+            new RuntimeRefused({
+              status: 400,
+              error: "invalid_conversation_input",
+              acceptance: "not_accepted",
+            }),
+          );
+        firstArrived();
+
+        // The first Start gets no answer until the test is done with the repeat.
+        return Effect.promise(() => released).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new RuntimeRefused({
+                status: 400,
+                error: "invalid_conversation_input",
+                acceptance: "not_accepted",
+              }),
+            ),
+          ),
+        );
+      },
+    });
+
+    const env = {
+      LAB_DB: database.d1,
+      LAB_STARTUP_DEADLINE: {
+        getByName: (_name: string) => ({
+          arm: async (_runId: string, _expiresAt: number) => {},
+          wake: async (woke: string) => void woken.push(woke),
+        }),
+      },
+      RUNTIME_WORKER: runtime.binding,
+    };
+
+    const start = () =>
+      labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: runId.slice("lab_".length),
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
+          }),
+        }),
+        env,
+      );
+
+    try {
+      const first = start();
+      await arrived;
+      const repeated = await start();
+
+      expect(repeated.status).toBe(400);
+      expect(woken).toEqual([runId]);
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "pending",
+      });
+
+      releaseFirst();
+      expect((await first).status).toBe(400);
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "failed",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
   it("sends no Start once the page reports its setup failure during the Start", async () => {
     const database = createTestLabD1Database();
     const env = { LAB_DB: database.d1, LAB_STARTUP_DEADLINE: startupDeadline };
