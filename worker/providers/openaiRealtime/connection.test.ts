@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
 import { decodeConversationOffer, realtimeConnectionSetup } from "./connection.ts";
 
 /**
- * An offer Chromium 158 made as the browser session makes its own
- * (`src/browser/conversationSession.ts`): the `oai-events` data channel and one microphone track,
- * before any candidate is gathered. Recorded with Playwright's Chromium and a fake microphone.
+ * An offer Chromium 158 made as the browser session made its own
+ * (`src/browser/conversationSession.ts`) when it still opened the `oai-events` data channel: that
+ * channel and one microphone track, before any candidate is gathered. Recorded with Playwright's
+ * Chromium and a fake microphone. The session now offers the track alone, a shorter offer.
  */
 const chromiumOffer = [
   "v=0",

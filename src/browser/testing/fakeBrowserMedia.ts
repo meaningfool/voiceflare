@@ -2,7 +2,7 @@ import type { BrowserMediaPorts } from "../conversationSession";
 
 type Peer = ReturnType<BrowserMediaPorts["createPeerConnection"]>;
 
-type TrackListener = Parameters<Peer["addEventListener"]>[1];
+type TrackListener = (event: Readonly<{ streams: readonly MediaStream[] }>) => void;
 
 /** A promise and the function that settles it, for a step a test holds until it lets it go. */
 export function deferred<T>() {
@@ -37,29 +37,12 @@ export class FakeMicrophone {
   }
 }
 
-/** The call's `oai-events` data channel: connecting until the provider opens it. */
-class FakeDataChannel extends EventTarget {
-  readyState: RTCDataChannelState = "connecting";
-
-  /** OpenAI opens the channel. */
-  open(): void {
-    this.readyState = "open";
-    this.dispatchEvent(new Event("open"));
-  }
-
-  /** An OpenAI server event on the channel, ahead of its relay; a string is sent as it is. */
-  receive<Message>(event: Message): void {
-    const data = typeof event === "string" ? event : JSON.stringify(event);
-    this.dispatchEvent(new MessageEvent("message", { data }));
-  }
-}
-
 /**
  * The WebRTC connection to OpenAI, at the call's edge: it keeps what the page gives it, answers its
- * offer, and lets the test deliver OpenAI's audio and open its data channel.
+ * offer, and lets the test deliver OpenAI's audio and move its connection state.
  */
 class FakePeer implements Peer {
-  readonly channel = new FakeDataChannel();
+  connectionState: RTCPeerConnectionState = "new";
   readonly addedTracks: FakeTrack[] = [];
   readonly localDescriptions: RTCSessionDescriptionInit[] = [];
   readonly remoteDescriptions: RTCSessionDescriptionInit[] = [];
@@ -73,19 +56,23 @@ class FakePeer implements Peer {
     sdp: "offer-sdp",
   });
   private readonly trackListeners = new Set<TrackListener>();
+  private readonly stateListeners = new Set<() => void>();
 
+  addEventListener(type: "track", listener: TrackListener, options: AddEventListenerOptions): void;
   addEventListener(
-    _type: "track",
-    listener: TrackListener,
+    type: "connectionstatechange",
+    listener: () => void,
+    options: AddEventListenerOptions,
+  ): void;
+  addEventListener(
+    type: "track" | "connectionstatechange",
+    listener: TrackListener | (() => void),
     options: AddEventListenerOptions,
   ): void {
-    this.trackListeners.add(listener);
-    options.signal?.addEventListener("abort", () => this.trackListeners.delete(listener), {
-      once: true,
-    });
-  }
-  createDataChannel(): FakeDataChannel {
-    return this.channel;
+    const listeners: Set<TrackListener | (() => void)> =
+      type === "track" ? this.trackListeners : this.stateListeners;
+    listeners.add(listener);
+    options.signal?.addEventListener("abort", () => listeners.delete(listener), { once: true });
   }
   addTrack(track: FakeTrack): void {
     this.addedTracks.push(track);
@@ -111,10 +98,16 @@ class FakePeer implements Peer {
     for (const listener of this.trackListeners) listener({ streams: [stream] });
   }
 
-  /** The call is ready: OpenAI's audio arrives and its data channel opens. */
+  /** The connection moves to `state`, as WebRTC reports it. */
+  moveTo(state: RTCPeerConnectionState): void {
+    this.connectionState = state;
+    for (const listener of this.stateListeners) listener();
+  }
+
+  /** The call is ready: OpenAI's audio arrives and the connection connects. */
   ready(): void {
     this.track();
-    this.channel.open();
+    this.moveTo("connected");
   }
 }
 
