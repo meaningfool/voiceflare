@@ -30,8 +30,11 @@ export function onGeminiLive<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption = "not_allowed",
+  silenceLimitMs: number | null = null,
 ): GeminiSimulation {
-  return simulate({ design, execution: geminiLiveExecution({ interruption }), input, now: 0 });
+  const execution = geminiLiveExecution({ interruption });
+
+  return simulate({ design, execution, input, silenceLimitMs, now: 0 });
 }
 
 /** One model turn as the fake Gemini says it went. */

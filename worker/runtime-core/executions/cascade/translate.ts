@@ -374,12 +374,22 @@ function speechStarted(state: CascadeState): Translated {
     ? ["final_input_may_be_incomplete"]
     : [];
 
-  const started: DriverEvent = { source: "driver", kind: "participant_started_speaking", warnings };
+  // Speech within a commit already heard is that commit's, ignored or not.
+  if (state.inputClosed || state.heard !== null) {
+    const ignored = !state.inputClosed && state.heard !== null && state.heard.ignored;
 
-  if (state.inputClosed || state.heard !== null) return [state, [started]];
+    return [state, [{ source: "driver", kind: "participant_started_speaking", warnings, ignored }]];
+  }
+
   const inputs = state.inputs + 1;
   const commitId = `input-${String(inputs)}`;
   const ignored = state.settings.interruption === "not_allowed" && state.outputs.some(inFlight);
+  const started: DriverEvent = {
+    source: "driver",
+    kind: "participant_started_speaking",
+    warnings,
+    ignored,
+  };
 
   return [
     { ...state, inputs, heard: { commitId, ignored } },

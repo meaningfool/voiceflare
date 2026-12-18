@@ -37,8 +37,11 @@ export function onCascade<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: DesignInput,
   interruption: Interruption = "not_allowed",
+  silenceLimitMs: number | null = null,
 ): CascadeSimulation {
-  return simulate({ design, execution: cascadeExecution({ interruption }), input, now: 0 });
+  const execution = cascadeExecution({ interruption });
+
+  return simulate({ design, execution, input, silenceLimitMs, now: 0 });
 }
 
 /** How long each spoken word lasts. */

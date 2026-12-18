@@ -488,7 +488,7 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "restart":
       return event;
     case "participant_started_speaking":
-      return { kind: "participant_started_speaking" };
+      return { kind: "participant_started_speaking", ignored: event.ignored };
     case "acknowledgement":
     case "input_gate_opened":
     case "output_audio_complete":

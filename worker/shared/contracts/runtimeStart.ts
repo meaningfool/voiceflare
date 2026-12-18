@@ -67,8 +67,10 @@ const runtimeStartRequestSchema = Schema.Struct({
   interruption: Schema.optional(interruptionSchema),
   /**
    * Optional: when set, a live Run in which the participant has not started speaking within this
-   * many milliseconds ends with `participant_silent`. A Start without it behaves as before, and
-   * never receives that end reason.
+   * many milliseconds ends with `participant_silent`. The limit starts when the Run enters `live`,
+   * not at Start. Speech spoken over the agent while interruption is not allowed is ignored and
+   * does not count as speaking. A Start without it behaves as before, and never receives that end
+   * reason.
    */
   silenceLimitMs: Schema.optional(silenceLimitSchema),
   /**

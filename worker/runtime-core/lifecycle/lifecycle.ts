@@ -215,7 +215,7 @@ export type LifecycleEvent =
   | Readonly<{ kind: "execution_connected"; handle: string }>
   | Readonly<{ kind: "stop"; cause: StopCause }>
   | Readonly<{ kind: "browser_presence_report"; mediaPresent: boolean }>
-  | Readonly<{ kind: "participant_started_speaking" }>
+  | Readonly<{ kind: "participant_started_speaking"; ignored: boolean }>
   | Readonly<{ kind: "timer_fired"; timer: FiredLifecycleTimer }>
   | Readonly<{ kind: "output_cut"; outputId: string }>
   | Readonly<{ kind: "output_played"; outputId: string }>
@@ -313,7 +313,7 @@ export function lifecycleStep<M>(
     case "browser_presence_report":
       return presenceReported(state, event.mediaPresent, context);
     case "participant_started_speaking":
-      return participantSpoke(state);
+      return participantSpoke(state, event.ignored);
     case "timer_fired":
       return timerFired(state, event.timer, proposal, context);
     case "output_cut":
@@ -445,11 +445,11 @@ function becomeReady<M>(
 
 /**
  * The participant started speaking. The first time while live, the silence limit, if the Start set
- * one, no longer applies: a pause later never ends the Run. Speech spoken over the agent counts
- * too: the participant is there.
+ * one, no longer applies: a pause later never ends the Run. Speech the execution ignored, spoken
+ * over the agent while the Run does not allow interruption, does not count: the Run never heard it.
  */
-function participantSpoke<M>(state: LifecycleState): LifecycleOutput<M> {
-  if (state.phase !== "live" || !isArmed(state, "SilenceLimit")) return unchanged(state);
+function participantSpoke<M>(state: LifecycleState, ignored: boolean): LifecycleOutput<M> {
+  if (ignored || state.phase !== "live" || !isArmed(state, "SilenceLimit")) return unchanged(state);
 
   return unchanged(withoutTimer(state, "SilenceLimit"));
 }

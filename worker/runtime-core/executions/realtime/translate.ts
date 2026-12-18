@@ -372,6 +372,7 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
     !heard.overAgent.includes(itemId);
 
   const marked = over ? { ...heard, overAgent: [...heard.overAgent, itemId] } : heard;
+  const ignored = !marked.inputClosed && marked.overAgent.includes(itemId);
 
   const started: RealtimeState = { ...marked, speechSinceCommit: true };
 
@@ -382,6 +383,7 @@ function speechStarted(state: RealtimeState, itemId: string, eventId: string | n
         source: "driver",
         kind: "participant_started_speaking",
         warnings: state.endingClosedInput ? late : [],
+        ignored,
       },
     ],
   ];

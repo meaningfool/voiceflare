@@ -160,6 +160,31 @@ describe("Cascade", () => {
     expect(labels(sim)).toEqual(["respond reply-1"]);
   });
 
+  it("not allowed: speech a late stream reports over the agent is ignored and leaves the silence limit armed", () => {
+    const sim = onCascade(providerLedDesign, withFarewell, "not_allowed", 20_000);
+    const cascade = fakeCascade(sim);
+    const silenceLimit = () =>
+      sim.stored().lifecycle.timers.some((timer) => timer.id === "SilenceLimit");
+    goLiveOnCascade(sim, cascade);
+    sim.raw({ type: "input.started" });
+
+    expect(silenceLimit()).toBe(true);
+
+    sim.raw({ type: "input.started" }, { type: "input.ended", text: "Leaked words." });
+    cascade.answer();
+
+    expect(silenceLimit()).toBe(true);
+  });
+
+  it("allowed: speech over the agent counts and clears the silence limit", () => {
+    const sim = onCascade(providerLedDesign, withFarewell, "allowed", 20_000);
+    const cascade = fakeCascade(sim);
+    goLiveOnCascade(sim, cascade);
+    sim.raw({ type: "input.started" });
+
+    expect(sim.stored().lifecycle.timers.some((timer) => timer.id === "SilenceLimit")).toBe(false);
+  });
+
   it("not allowed: a turn over the agent whose end never came is over once a fresh stream opens, so the next answer is a turn of its own and gets its reply", () => {
     const { sim, cascade } = run();
     opening(sim, cascade);

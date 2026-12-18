@@ -148,6 +148,32 @@ describe("Gemini Live", () => {
     expect(agentTurns(sim).map((entry) => entry.outputId)).toEqual(["reply-1"]);
   });
 
+  it("not allowed: speech over the agent is ignored and leaves the silence limit armed, while speech heard as a turn clears it", () => {
+    const sim = onGeminiLive(providerLedDesign, withFarewell, "not_allowed", 20_000);
+    const gemini = fakeGemini(sim, "not_allowed");
+    const silenceLimit = () =>
+      sim.stored().lifecycle.timers.some((timer) => timer.id === "SilenceLimit");
+    goLiveOnGemini(sim, gemini);
+    gemini.startTurn(false);
+    gemini.answer();
+    gemini.produce("A long passage");
+    gemini.speak(true);
+
+    expect(silenceLimit()).toBe(true);
+
+    gemini.endSpeech("Wait, sorry.");
+    gemini.answer();
+    gemini.finish();
+    gemini.answer();
+    sim.advance(1_000);
+
+    expect(silenceLimit()).toBe(true);
+
+    gemini.speak();
+
+    expect(silenceLimit()).toBe(false);
+  });
+
   it("allowed: speech over the agent clears the output playing at once and files it cut with the words heard by then", () => {
     const { sim, gemini } = run("allowed");
     goLiveOnGemini(sim, gemini);
