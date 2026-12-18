@@ -273,3 +273,128 @@ test("Realtime · a browser that stops reporting its presence ends the live Run 
     { outcome: "ended", endReason: "participant_disconnected", warnings: [] },
   ]);
 });
+
+/** The silence limit these scenarios' Starts set: 20 s. */
+const silenceLimitMs = 20_000;
+
+/** The Run goes live and its opening is asked for, spoken and played; the participant is silent. */
+function silentOpening(sim: RealtimeSimulation, openai: OpenAiFake): void {
+  goLive(sim);
+  openai.settle();
+  openai.reply(openai.latest(), ["<question 1>"]);
+  openai.settle();
+}
+
+test("Realtime · with a silence limit set and no participant speech, the live Run ends at the limit with participant_silent, which its result carries", () => {
+  const sim = onSteps("not_allowed", silenceLimitMs);
+  const claims = claim(sim, label, observable);
+  const openai = fakeOpenAi(sim);
+  silentOpening(sim, openai);
+  claims.commands();
+  // The limit counts from when the Run went live, at 0.
+  sim.advance(silenceLimitMs - 1 - sim.now());
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([]);
+  expect(sim.stored().lifecycle.phase).toBe("live");
+  sim.advance(1);
+  openai.settle();
+
+  // It ends through the normal Ending: the last answer is settled and the call hung up.
+  expect(claims.commands()).toEqual(releaseCommands);
+  expect(claims.deliveries(summary)).toEqual([
+    { outcome: "ended", endReason: "participant_silent", warnings: [] },
+  ]);
+  expect(sim.stored().lifecycle.end?.cause).toBe("silence_limit");
+});
+
+test("Realtime · with a silence limit set, participant speech before the limit keeps the Run live past it, through a later silence, until its time limit", () => {
+  const sim = onSteps("not_allowed", silenceLimitMs);
+  const claims = claim(sim, label, observable);
+  const openai = fakeOpenAi(sim);
+  silentOpening(sim, openai);
+  claims.commands();
+  // The participant first speaks 1 s before the limit, then says nothing until well past it.
+  sim.advance(silenceLimitMs - 1_000 - sim.now());
+  openai.turn("<answer 1>");
+  openai.settle();
+  // The speech cleared the limit: only the time limit and the presence deadline remain.
+  expect(
+    sim
+      .stored()
+      .lifecycle.timers.map((timer) => timer.id)
+      .sort(),
+  ).toEqual(["PresenceGrace", "TimeLimit"]);
+  openai.reply(openai.latest(), ["<question 2>"]);
+  openai.settle();
+  sim.advance(59_999 - sim.now());
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([]);
+  expect(sim.stored().lifecycle.phase).toBe("live");
+  sim.advance(1);
+  // The time limit closes the Run, as it always has.
+  expect(claims.commands()).toEqual(["update closing.0: -, input closed"]);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
+  expect(sim.stored().lifecycle.end?.reason).toBe("timebox_reached");
+});
+
+test("Realtime · with a silence limit set and interruption not allowed, speech over the agent is ignored: it leaves the limit armed, and the Run still ends at it with participant_silent", () => {
+  const sim = onSteps("not_allowed", silenceLimitMs);
+  const claims = claim(sim, label, observable);
+  const openai = fakeOpenAi(sim);
+  goLive(sim);
+  openai.settle();
+  const opening = openai.latest();
+  openai.speak(opening, ["<question 1>"]);
+  openai.settle();
+  // The participant speaks over the opening, which the Run does not allow.
+  const item = openai.startSpeaking();
+  openai.endTurn(item, "<words over the agent>");
+  openai.settle();
+  expect(sim.stored().lifecycle.timers.some((timer) => timer.id === "SilenceLimit")).toBe(true);
+  openai.finish(opening);
+  openai.play(opening);
+  openai.settle();
+  claims.commands();
+  sim.advance(silenceLimitMs - sim.now());
+  openai.settle();
+
+  expect(claims.commands()).toEqual(releaseCommands);
+  expect(claims.deliveries(summary)).toEqual([
+    { outcome: "ended", endReason: "participant_silent", warnings: [] },
+  ]);
+  expect(sim.stored().lifecycle.end?.cause).toBe("silence_limit");
+});
+
+test("Realtime · with a silence limit set and interruption allowed, speech over the agent counts: it clears the limit", () => {
+  const sim = onSteps("allowed", silenceLimitMs);
+  const openai = fakeOpenAi(sim);
+  goLive(sim);
+  openai.settle();
+  openai.speak(openai.latest(), ["<question 1>"]);
+  openai.settle();
+  openai.startSpeaking();
+  openai.settle();
+
+  expect(sim.stored().lifecycle.timers.some((timer) => timer.id === "SilenceLimit")).toBe(false);
+});
+
+test("Realtime · with no silence limit set, a silent Run runs to its time limit, as before", () => {
+  const sim = onSteps();
+  const claims = claim(sim, label, observable);
+  const openai = fakeOpenAi(sim);
+  silentOpening(sim, openai);
+  claims.commands();
+  expect(sim.stored().lifecycle.timers.map((timer) => timer.id)).toEqual([
+    "TimeLimit",
+    "PresenceGrace",
+  ]);
+  sim.advance(59_999 - sim.now());
+  expect(claims.commands()).toEqual([]);
+  expect(claims.deliveries(summary)).toEqual([]);
+  expect(sim.stored().lifecycle.phase).toBe("live");
+  sim.advance(1);
+  // The time limit closes the Run, as it always has.
+  expect(claims.commands()).toEqual(["update closing.0: -, input closed"]);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
+  expect(sim.stored().lifecycle.end?.reason).toBe("timebox_reached");
+});

@@ -20,7 +20,7 @@ import type {
   RuntimeConnectionExchange,
   RuntimeConnectionResult,
 } from "../../shared/contracts/runtimeConnection.ts";
-import { redactSecrets, safeString } from "../../shared/http.ts";
+import { safeString } from "../../shared/http.ts";
 import { consoleLog } from "../../shared/structuredLog.ts";
 import {
   createLabRun,
@@ -32,7 +32,7 @@ import {
 import { readDiagnosticsEnvironment } from "../../shared/persistence/runDiagnosticsD1.ts";
 import {
   isRuntimeEndReason,
-  type RuntimeEndReason,
+  type RuntimeStopEndReason,
 } from "../../shared/runtimeControllerCallback.ts";
 import {
   parseRuntimeStartRequest,
@@ -217,6 +217,20 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     const ranRefused = (status: number, body: LabRouteRefused["body"]) =>
       refused(status, body, labRunHeaders(labRun));
 
+    // Only the Start that allocated the Run records its setup failure. The page's repeat of that
+    // Start finds the Run already allocated, and the first Start may still be starting it.
+    const recordSetupFailure = labRun.created
+      ? recordRuntimeFailedEnd(statements, runId)
+      : Effect.void;
+
+    // A Start Runtime did not answer, or refused other than as in progress, wakes the deadline
+    // owner whichever Start allocated the Run: the first may have been dropped before it reached
+    // Runtime, and then nothing else would wake it before the deadline.
+    const settleFailedDispatch = Effect.andThen(
+      recordSetupFailure,
+      requestLabStartupWake(env, runId),
+    );
+
     const armed = yield* Effect.exit(armLabStartupDeadline(env, runId, expiresAt));
 
     // An object that refuses, or a call that does not reach it, fails or dies: either way the Run
@@ -235,7 +249,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
               : "startup_deadline_unavailable",
         code: "startup_deadline_unavailable",
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       return yield* ranRefused(503, { error: "startup_deadline_unavailable" });
     }
@@ -247,7 +261,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
         errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
         code: "missing_binding",
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       return yield* runtimeWorkerUnavailable("missing_binding", labRun);
     }
@@ -288,7 +302,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
           errorText: "Runtime Worker is not reachable through the RUNTIME_WORKER service binding.",
           code: error.reason,
         });
-        yield* recordRuntimeFailedEnd(statements, runId);
+        yield* recordSetupFailure;
 
         return yield* runtimeWorkerUnavailable(error.reason, labRun);
       }
@@ -301,7 +315,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
         errorText: code,
         code,
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
+      yield* recordSetupFailure;
 
       // A combination Runtime cannot start is unavailable, as Runtime's Start answers it.
       if (isMissingCredentialsRefusal(code)) return yield* ranRefused(503, { error: code });
@@ -318,6 +332,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
     if (
       dispatch === null ||
       dispatch.status === "failed" ||
+      dispatch.dispatchIntentAt === null ||
       (yield* Clock.currentTimeMillis) >= dispatch.expiresAt
     )
       return yield* ranRefused(409, { error: "lab_startup_expired" });
@@ -337,8 +352,7 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       });
       // The browser receives a failure either way. The required stop resolves whether Runtime
       // received this Start: it ends an accepted Run, or fences one it never accepted.
-      yield* recordRuntimeFailedEnd(statements, runId);
-      yield* requestLabStartupWake(env, runId);
+      yield* settleFailedDispatch;
 
       return yield* runtimeWorkerUnavailable(answer.reason, labRun);
     }
@@ -349,15 +363,14 @@ export const startLabRun = (env: LabEnvironmentCapabilities, start: typeof LabRu
       // The run page's settings must not change provider call success.
       if (summary !== null)
         yield* Effect.exit(statements(recordLabRunSettings({ runId, settingsSummary: summary })));
-    } else {
+    } else if (!isStartInProgress(answer.refusal)) {
       yield* logLabSetupFailure(env, {
         runId,
         failureKind: "provider_signaling",
         errorText: describeRuntimeRefusal(answer.refusal),
         code: `runtime_http_${answer.refusal.status}`,
       });
-      yield* recordRuntimeFailedEnd(statements, runId);
-      yield* requestLabStartupWake(env, runId);
+      yield* settleFailedDispatch;
     }
 
     return yield* Effect.map(relayRuntimeAnswer(env, answer), withLabRun(labRun));
@@ -387,9 +400,10 @@ export const stopLabRun = (
 
 /**
  * Attaches a browser's live media to an existing Lab Run: Lab authorizes the Run and forwards
- * the WebSocket upgrade privately to Runtime, whose Run accepts one attachment. RPC cannot carry
- * a socket, so the upgrade stays an HTTP request over the binding, and Runtime's upgraded response,
- * which carries the attachment itself, is returned unchanged.
+ * the WebSocket upgrade privately to Runtime, whose Run accepts one attachment, and only with its
+ * attachment token. RPC cannot carry a socket, so the upgrade stays an HTTP request over the
+ * binding, and Runtime's upgraded response, which carries the attachment itself, is returned
+ * unchanged.
  */
 export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string) =>
   Effect.gen(function* () {
@@ -411,18 +425,23 @@ export const attachLabRunMedia = (env: LabEnvironmentCapabilities, param: string
 
 /**
  * Forwards a Run's media WebSocket upgrade to Runtime over its binding, whose `fetch` is the
- * platform's promise: RPC cannot carry a socket.
+ * platform's promise: RPC cannot carry a socket. The upgrade keeps its headers, the subprotocols
+ * that carry the Run's attachment token among them, which the Run checks, but not the page's
+ * `Origin`: Lab checked it before its router (labAccess.ts), and forwards the upgrade as its own.
  */
 const forwardMediaAttachment = (runtime: RuntimeBinding, runId: string, request: Request) =>
-  Effect.tryPromise(() =>
-    runtime.fetch(
+  Effect.tryPromise(() => {
+    const headers = new Headers(request.headers);
+    headers.delete("Origin");
+
+    return runtime.fetch(
       // The binding routes by path alone; the request's own origin names no destination.
       new Request(
         new URL(`/_runtime/controllers/${encodeURIComponent(runId)}/attachment`, request.url),
-        { headers: request.headers },
+        { headers },
       ),
-    ),
-  );
+    );
+  });
 
 /** The page's report that its Run's media is ready, which Runtime answers. */
 export const reportLabRunMediaReady = (env: LabEnvironmentCapabilities, param: string) =>
@@ -545,6 +564,13 @@ const recordRuntimeFailedEnd = (statements: LabStatementsRunner, runId: string) 
     );
   }).pipe(Effect.orDie);
 
+/**
+ * Runtime's refusal of a repeated Start while the Run's first Start is still starting it: the Run
+ * has not failed, and the first Start settles it.
+ */
+const isStartInProgress = (refusal: LabRuntimeRefusal) =>
+  refusal.status === 409 && refusal.error === "runtime_controller_start_in_progress";
+
 /** Lab's refusal when Runtime cannot be reached, naming the Run a start allocated, if any. */
 function runtimeWorkerUnavailable(
   reason: RuntimeUnavailableReason,
@@ -652,7 +678,7 @@ const logLabSetupFailure = (
       runId: failure.runId,
       failureKind: failure.failureKind,
       code: failure.code,
-      reason: redactSecrets(failure.errorText),
+      reason: failure.errorText,
       service: "voiceflare-lab",
     }),
   );
@@ -681,10 +707,11 @@ function isRecord<Value>(value: Value): value is Value & JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function readCompletionEndReason<Value>(value: Value): RuntimeEndReason | null {
+function readCompletionEndReason<Value>(value: Value): RuntimeStopEndReason | null {
   if (value === undefined) return "participant_stopped";
 
-  return isRuntimeEndReason(value) ? value : null;
+  // Only a silence limit ends a Run as silent: no Stop names it.
+  return isRuntimeEndReason(value) && value !== "participant_silent" ? value : null;
 }
 
 /** A Start Lab could not build for Runtime, named by the reason it failed. */

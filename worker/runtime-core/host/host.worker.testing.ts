@@ -26,6 +26,7 @@ import { ApplicationRefused } from "../../shared/contracts/application.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
+  heldKeys,
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
 } from "../../runtime/testing/runtimeEntrypoint.ts";
@@ -109,6 +110,11 @@ type Evidence = {
   openSide: (() => void) | null;
   calls: unknown[];
   hangups: string[];
+  /**
+   * The Run each hang-up was made for, in order, whose safety identifier it carries: null when it
+   * names none.
+   */
+  hangupRuns: (string | null)[];
   writes: number[];
   readiness: unknown[];
   deliveries: Delivered[];
@@ -134,6 +140,7 @@ function evidenceOf(name: string): Evidence {
     openSide: null,
     calls: [],
     hangups: [],
+    hangupRuns: [],
     writes: [],
     readiness: [],
     deliveries: [],
@@ -277,6 +284,7 @@ function driverFor(name: string, runEvidence: Evidence) {
     },
     hangUp: async (input) => {
       runEvidence.hangups.push(input.callId);
+      runEvidence.hangupRuns.push(input.runId);
 
       return providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
     },
@@ -386,7 +394,9 @@ const observedLog = (runEvidence: Evidence) =>
   );
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  protected layer(ctx: DurableObjectState, env: HostTestEnvironment) {
+  protected layer(ctx: DurableObjectState, bound: HostTestEnvironment) {
+    // The keys held as Runtime's Worker holds them, `Redacted`.
+    const env = { ...bound, ...heldKeys(bound) };
     const name = ctx.id.name ?? "";
     const runEvidence = evidenceOf(name);
     const driver = driverFor(name, runEvidence);
@@ -451,6 +461,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           sideAwaited: runEvidence.openSide !== null,
           calls: runEvidence.calls,
           hangups: runEvidence.hangups,
+          hangupRuns: runEvidence.hangupRuns,
           writes: runEvidence.writes,
           readiness: runEvidence.readiness,
           deliveries: runEvidence.deliveries,
@@ -467,6 +478,8 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
         return Response.json({ ok: true });
       case "/probe/alarm":
+        // As the platform fires it: the alarm is no longer set once its handler starts.
+        await this.ctx.storage.deleteAlarm();
         await this.alarm();
 
         return Response.json({ ok: true });

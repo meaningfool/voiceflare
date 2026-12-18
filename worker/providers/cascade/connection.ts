@@ -10,7 +10,7 @@
  * Implements: none
  * I/O: Soniox's and Gradium's WebSockets, and Cerebras's and OpenAI's APIs.
  */
-import { Context, Effect, Layer, type Stream } from "effect";
+import { Context, Effect, Layer, Redacted, type Stream } from "effect";
 import { providerHttpClient, providerHttpClientOver } from "../providerHttpClient.ts";
 import { cerebrasReply } from "./cerebrasChatCompletions.ts";
 import { openGradiumRecognition } from "./gradiumSpeechInput.ts";
@@ -40,7 +40,7 @@ export type CascadeConnection = Readonly<{
   /** Opens a recognition stream in the Run's language, by `deadlineAt`. */
   openRecognition(
     input: Readonly<{
-      apiKey: string;
+      apiKey: Redacted.Redacted<string>;
       settings: SpeechInputSettings;
       language: string;
       deadlineAt: number;
@@ -50,7 +50,7 @@ export type CascadeConnection = Readonly<{
   /** Opens one output's synthesis stream in the Run's language, by `deadlineAt`. */
   openSynthesis(
     input: Readonly<{
-      apiKey: string;
+      apiKey: Redacted.Redacted<string>;
       settings: SpeechOutputSettings;
       language: string;
       deadlineAt: number;
@@ -60,7 +60,7 @@ export type CascadeConnection = Readonly<{
   /** Streams one reply; interrupting the stream cancels it. */
   respond(
     input: Readonly<{
-      apiKey: string;
+      apiKey: Redacted.Redacted<string>;
       settings: LanguageModelSettings;
       request: LanguageModelRequest;
     }>,

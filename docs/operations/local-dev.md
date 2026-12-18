@@ -13,9 +13,9 @@ pnpm 10, a browser with a microphone and a provider key. Two more points:
 - **Chromium for Playwright**, for the Lab smoke test and the live voice suite:
   `pnpm exec playwright install chromium`, once.
 
-`pnpm install` installs the dependencies and sets up the git pre-commit hook. pnpm says that it
-ignored the build scripts of esbuild and workerd; voiceflare runs without them, so there is nothing
-to approve.
+`pnpm install` installs the dependencies and sets up the git pre-commit hook. It runs the build
+scripts of the packages `pnpm-workspace.yaml` allows (`allowBuilds`) and of no other, so there is
+nothing to approve. It checks every download against the lockfile's `integrity`.
 
 ## Provider keys: `.dev.vars` and `pnpm keys`
 
@@ -49,6 +49,26 @@ runs from the environment first, and from `.dev.vars` otherwise.
 runtime on your machine. The Workers are named `voiceflare-runtime` and `voiceflare-lab`, and the
 Lab's database `voiceflare-lab`. When it prints `Lab: http://localhost:8795`, open that address.
 Ctrl-C stops both Workers. `pnpm dev --port <port>` gives the Lab another port.
+
+The Lab answers only its own page, on this machine (`worker/lab/labAccess.ts`):
+
+- It refuses with 403 a request, for its page's built files as for its API, whose `Host` is not
+  loopback (`localhost`, `127.0.0.1` or `[::1]`) on the Lab's port, and one whose `Origin` is
+  present and is not the Lab's own, the origin its `Host` names. Open the Lab at the address
+  `pnpm dev` prints: its page calls that origin.
+- `pnpm dev --allow-origin <origin>` allows one more local origin, such as another local server's
+  page at `http://localhost:5173`; it takes a loopback origin only. Its answers to that origin
+  carry `Access-Control-Allow-Origin` for it; no answer ever carries `*`, and without that option
+  none carries the header.
+- Its writes need a JSON body: a body whose `Content-Type` is not `application/json` is refused.
+- It forwards a Run's media WebSocket to Runtime without the page's `Origin`, and the Run accepts
+  it only with its attachment token, which the page offers as a WebSocket subprotocol
+  ([`ws-media-v1`](../plans/ws-media-v1.md#the-attachment-token-and-its-checks)).
+
+Runtime's local URL answers the stack's test tools' reads of a Run's state and diagnostics only on
+loopback and without an `Origin`: it refuses any other `Host`, and any request with an `Origin`,
+with 403. A Run's media attachment at that URL needs the Run's token too, and an `Origin` there is
+refused: the local Runtime allows no page's origin, since its page attaches through the Lab.
 
 Alchemy runs only locally here:
 

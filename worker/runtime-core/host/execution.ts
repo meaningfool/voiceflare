@@ -59,7 +59,11 @@ export type HostedContext<Raw, Own extends ExecutionDiagnostics = NoOwnDiagnosti
     at: number,
     payload: RecordedPayload<Own, Kind>,
   ): void;
-  /** A browser event in its envelope: one of the live stream's declared events. */
+  /**
+   * A browser event in its envelope: one of the live stream's declared events, its data as it is
+   * given. What was said reaches the page unchanged; a provider's key is never in it, since
+   * Runtime holds keys `Redacted` and keeps only providers' error codes.
+   */
   publish<Data extends object>(name: LiveEventName, at: number, data: Data): void;
   /**
    * A browser event of a command the pass's commands carried out, sent once that pass's own events
@@ -177,8 +181,11 @@ type ExecutionHost<Raw, Command> = Readonly<{
     call: StoredCall | null,
     lifecycle: LifecycleState,
   ): Effect.Effect<void>;
-  /** Releases a call created before its handle was stored, which only the stored call names. */
-  releaseLate(call: StoredCall): Effect.Effect<void>;
+  /**
+   * Releases a call created before its handle was stored, which only the stored call names, of
+   * the Run `runId`: null when the Run's Start can no longer be read.
+   */
+  releaseLate(call: StoredCall, runId: string | null): Effect.Effect<void>;
 }>;
 
 /** An execution's part, made for one Run from what the Run gives it. */

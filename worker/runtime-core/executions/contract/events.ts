@@ -79,6 +79,11 @@ export type DriverEvent =
       kind: "participant_started_speaking";
       /** The result warnings this speech gives rise to. */
       warnings: readonly ResultWarning[];
+      /**
+       * Spoken over the agent while interruption is not allowed: the speech is ignored, so it
+       * neither interrupts nor counts against the silence limit.
+       */
+      ignored: boolean;
     }>
   | Readonly<{
       source: "driver";

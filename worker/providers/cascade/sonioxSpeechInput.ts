@@ -18,10 +18,10 @@
  * Implements: none
  * I/O: Soniox's speech-to-text WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { SonioxSpeechInputSettings } from "./settings.ts";
 import {
-  closeOf,
+  closeCode,
   closeSocket,
   sendOn,
   upgradeSocket,
@@ -56,8 +56,7 @@ function recognitionOver(socket: ProviderSocket, listener: RecognitionListener):
     if (read.finished) lose("soniox_finished", "");
   });
   socket.addEventListener("close", (event) => {
-    const { code, reason } = closeOf(event);
-    lose(`soniox_closed_${String(code)}`, reason);
+    lose(`soniox_closed_${String(closeCode(event))}`, "");
   });
   socket.addEventListener("error", () => lose("soniox_socket_error", ""));
 
@@ -81,7 +80,7 @@ function recognitionOver(socket: ProviderSocket, listener: RecognitionListener):
 export function openSonioxRecognition(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: SonioxSpeechInputSettings;
     language: string;
     deadlineAt: number;

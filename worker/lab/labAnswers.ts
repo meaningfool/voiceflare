@@ -1,13 +1,14 @@
 // How Lab's routes answer its page (#1376). Lab writes its own answers and refusals as the page has
-// always read them: JSON indented two spaces, with secrets redacted, never stored, and with Lab's
-// CORS headers. Runtime's answers are relayed as Runtime gave them (routes/labRuntime.ts).
+// always read them: JSON indented two spaces, never stored, and with Lab's CORS headers. What a
+// person wrote or said, such as a prompt, a saved Start or a transcript, is answered exactly as Lab
+// stores it. Runtime's answers are relayed as Runtime gave them (routes/labRuntime.ts).
 import * as Effect from "effect/Effect";
 import * as Headers from "effect/http/Headers";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { LabRouteRefused, type LabRefusalHeaders } from "../shared/contracts/labApi.ts";
-import { corsHeaders, redactSecrets } from "../shared/http.ts";
+import { corsHeaders } from "../shared/http.ts";
 import { overLabDatabase } from "./persistence/labDatabase.ts";
 import type { LabEnvironmentCapabilities } from "./types.ts";
 
@@ -20,7 +21,11 @@ export const webRequest = Effect.flatMap(HttpServerRequest.HttpServerRequest, (r
 export const labCorsHeaders = (env: LabEnvironmentCapabilities, exposed: readonly string[] = []) =>
   Effect.map(webRequest, (request) => corsHeaders(request, env, exposed));
 
-/** Lab's own answer: `data` as JSON with `status`, as the page has always read it. */
+/**
+ * Lab's own answer: `data` as JSON with `status`, as it is. What a person wrote or said, such as a
+ * prompt, a saved Start or a transcript, is answered exactly as Lab stores it: the page saves back
+ * what it reads, so a change made here would end up stored.
+ */
 export const labJson = <Data>(
   env: LabEnvironmentCapabilities,
   data: Data,
@@ -30,7 +35,7 @@ export const labJson = <Data>(
   Effect.map(labCorsHeaders(env, exposed), (headers) => {
     headers.set("Cache-Control", "no-store");
 
-    return HttpServerResponse.text(JSON.stringify(redactSecrets(data), null, 2), {
+    return HttpServerResponse.text(JSON.stringify(data, null, 2), {
       status,
       contentType: "application/json; charset=utf-8",
       headers: Headers.fromInput(headers),

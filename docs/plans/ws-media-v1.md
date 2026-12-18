@@ -151,8 +151,9 @@ The Lifecycle goes live, as it does for Realtime, once it has both `execution_co
 
 1. **The Start.** Once accepted, the execution opens its provider socket and sends its setup. The
    Start's reply gives the browser the formats it plays and sends.
-2. **The attachment.** The browser opens `/attachment`; the media session accepts it, one per Run,
-   with its input gate closed.
+2. **The attachment.** The browser opens `/attachment`, offering the Run's attachment token
+   ([below](#the-attachment-token-and-its-checks)); the media session accepts it, one per Run, with
+   its input gate closed.
 3. **`execution_connected`.** The execution reports it once its provider is set up (Gemini's
    `setupComplete`, Phonic's `ready_to_start_conversation`) and the attachment is accepted,
    whichever comes last: before both, no audio can flow.
@@ -171,6 +172,34 @@ after a graceful announcement does not cut the farewell. The announcement travel
 stream, which can arrive after the attachment closes, so the media session also sends the strategy
 as a last control message, `media.ending { strategy }`, before it closes the attachment. An
 attachment that closes with no strategy known is treated as `hard_stop`.
+
+### The attachment token and its checks
+
+A Run accepts its media attachment only from the page its application started it for:
+
+- **The token.** At the Start, Runtime makes the Run's attachment token, 32 random bytes in
+  base64url (`makeAttachmentToken` in `worker/runtime-core/host/attachmentToken.ts`), and gives it
+  to the application in the Start's reply, as `attachmentToken` beside `formats`
+  (`wsMediaReplySchema` in `worker/shared/contracts/runtimeConnection.ts`). The Run holds it in
+  memory alone: it is in no URL, no log, no diagnostic record and no stored row, and a restart,
+  which ends the Run ([invariant 4](../invariants.md)), leaves none to keep. A repeated exchange
+  answered by the same object gives the same token; one answered after a restart gives none.
+- **The subprotocol.** A browser sets no header on a WebSocket, so the page offers the token as a
+  subprotocol, beside `ws-media-v1` (`attachmentProtocols`): `ws-media-token.<token>`. The Run's
+  upgrade selects `ws-media-v1`, never the token. `WsMediaSession.attach(url, attachmentToken)`
+  (`src/browser/wsMediaSession.ts`) opens the socket so.
+- **The Run's check.** Before it accepts the attachment, the Run compares the offered token with
+  its own in constant time. A missing, wrong or other Run's token is refused with 403
+  (`media_attachment_forbidden`), and the Run's one attachment stays free for the right page.
+- **The origin.** Runtime's own URL refuses with 403 an upgrade whose `Origin` is not one its
+  application allows (`allowedOrigins` of `runtimeEntry`, from the application's configuration;
+  none when unset). The Lab answers only its own page, so it refuses another `Origin` with 403
+  before its router, and forwards its page's upgrade to Runtime without the page's `Origin`, its
+  subprotocols kept (`attachLabRunMedia` in `worker/lab/routes/labRuntime.ts`). Runtime's own URL
+  still needs the Run's token from an upgrade with no `Origin`.
+
+Only `ws-media-v1` executions, Gemini Live and Cascade, have a token: a Realtime Start and its
+reply carry none.
 
 ### The input gate under `not_allowed`
 

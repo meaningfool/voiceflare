@@ -8,11 +8,10 @@
 // Each method's argument is the delivery itself, typed, as Runtime's delivery makes it
 // (`worker/runtime-core/host/delivery.ts`); the application decodes it with the callback's contract
 // where it stores it. A receipt is the method's value. A refusal crosses as `ApplicationRefused`,
-// by its `_tag`, with the status Runtime's delivery reads it by
-// (`worker/runtime-core/host/delivery.ts`): a retryable status (408, 429, 5xx) is temporary, any
-// other permanent; it carries the receipt the application stored when it has one. A call the
-// application did not answer fails Runtime's stub with `RpcCallError`, which its delivery treats as
-// a transport failure.
+// by its `_tag`, with the status Runtime's deliveries read it by (`isTemporaryRefusal`): a
+// retryable status (408, 429, 5xx) is temporary, any other permanent; it carries the receipt the
+// application stored when it has one. A call the application did not answer fails Runtime's stub
+// with `RpcCallError`, which its delivery treats as a transport failure.
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 
@@ -50,6 +49,13 @@ export class ApplicationRefused extends Data.TaggedError("ApplicationRefused")<{
   readonly error?: string;
   readonly receipt?: ApplicationReceipt;
 }> {}
+
+/**
+ * Whether a refusal's status is temporary, so the delivery may be tried again: 408, 429 and 5xx.
+ * Any other status is permanent. Runtime's deliveries read every refusal by this one rule.
+ */
+export const isTemporaryRefusal = (status: number): boolean =>
+  status === 408 || status === 429 || status >= 500;
 
 /** Runtime's readiness callback: the Run went live at `liveAt`. */
 export type RuntimeReadinessCallback = Readonly<{ runId: string; liveAt: number }>;

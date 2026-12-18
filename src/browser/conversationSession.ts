@@ -1,4 +1,3 @@
-import { Option, Schema } from "effect";
 import type { RuntimeEndingStrategy } from "../../worker/shared/contracts/runtimeEnding.ts";
 
 /** The interruption the Run's Start set: `interruption` in the Runtime Start contract. */
@@ -25,24 +24,20 @@ type MicrophoneStream = Readonly<{
   getTracks(): readonly MicrophoneTrack[];
 }>;
 
-/** The call's `oai-events` data channel, on which OpenAI sends its own events. */
-type ConversationDataChannel = {
-  readonly readyState: RTCDataChannelState;
-  addEventListener(
-    type: "open" | "message" | "closing" | "close",
-    listener: (event: Event) => void,
-    options: AddEventListenerOptions,
-  ): void;
-};
-
-/** The WebRTC connection that carries the call's audio and its data channel. */
+/** The WebRTC connection that carries the call's audio. */
 type ConversationPeer = {
+  /** How the connection stands: the session is ready only once it is `connected`. */
+  readonly connectionState: RTCPeerConnectionState;
   addEventListener(
     type: "track",
     listener: (event: Readonly<{ streams: readonly MediaStream[] }>) => void,
     options: AddEventListenerOptions,
   ): void;
-  createDataChannel(label: string): ConversationDataChannel;
+  addEventListener(
+    type: "connectionstatechange",
+    listener: () => void,
+    options: AddEventListenerOptions,
+  ): void;
   addTrack(track: MicrophoneTrack, stream: MicrophoneStream): unknown;
   createOffer(): Promise<RTCSessionDescriptionInit>;
   setLocalDescription(description: RTCSessionDescriptionInit): Promise<void>;
@@ -74,11 +69,15 @@ type ConversationMedia = Readonly<{
   peer: ConversationPeer;
   stream: MicrophoneStream;
   remoteAudio: HTMLAudioElement;
-  dataChannel: ConversationDataChannel;
   offerSdp: string;
 }>;
 
-/** What an OpenAI event means for the interviewer's output, on either of its two routes. */
+/**
+ * What an OpenAI event, as Runtime relays it, means for the interviewer's output. It reads
+ * the event's type alone: OpenAI can create and cancel a second reply while the first one's audio
+ * plays, and a reply's text keeps arriving after its audio is cut, so only the output audio
+ * buffer's own events say whether audio plays.
+ */
 type OutputSignal =
   | "reply_started"
   | "output_started"
@@ -92,11 +91,11 @@ function outputSignal(eventType: string | null): OutputSignal | null {
       return "reply_started";
     case "response.output_item.added":
     case "response.content_part.added":
-      return "output_started";
     case "response.output_audio.delta":
     case "response.output_audio_transcript.delta":
     case "response.audio.delta":
     case "response.audio_transcript.delta":
+      return "output_started";
     case "output_audio_buffer.started":
       return "audio_started";
     case "response.done":
@@ -108,18 +107,6 @@ function outputSignal(eventType: string | null): OutputSignal | null {
     default:
       return null;
   }
-}
-
-// OpenAI Realtime server events on the call's oai-events data channel. OpenAI adds event fields
-// independently; the session reads only the native event name, and ignores any other message.
-const decodeDataChannelEvent = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
-);
-
-function readDataChannelEventType(event: Event): string | null {
-  if (!(event instanceof MessageEvent) || typeof event.data !== "string") return null;
-
-  return Option.getOrNull(Option.map(decodeDataChannelEvent(event.data), ({ type }) => type));
 }
 
 type SessionOptions = Readonly<{
@@ -161,6 +148,8 @@ export class BrowserConversationSession {
   private readinessStarted = false;
   private startupPermitted = false;
   private liveNotified = false;
+  /** Whether the connection failed or closed: it never carries the call again. */
+  private connectionEnded = false;
   /** How the session is ending, once it is: a hard stop overrides a graceful completion. */
   private ending: BrowserEndingStrategy | null = null;
   private playbackContained = false;
@@ -172,11 +161,6 @@ export class BrowserConversationSession {
   private settlementNotified = false;
   /** Whether the relayed events last showed interviewer output, which keeps the microphone off. */
   private relayedOutputActive = false;
-  /**
-   * The reply OpenAI's data channel announced, until that channel shows it finished: it keeps the
-   * microphone off before its relayed events arrive. Null when none, and always when interruptible.
-   */
-  private directReply: { audio: boolean } | null = null;
 
   constructor(options: SessionOptions = {}) {
     this.options = options;
@@ -197,8 +181,19 @@ export class BrowserConversationSession {
       this.answerApplied &&
       this.media !== null &&
       this.media.remoteAudio.srcObject !== null &&
-      this.media.dataChannel.readyState === "open"
+      this.connected
     );
+  }
+
+  /**
+   * Whether the connection carries the call. Before Live it must be `connected`. Once Live, a
+   * transient `disconnected`, which WebRTC may recover from on its own, keeps it: only `failed` or
+   * `closed` ends it.
+   */
+  private get connected(): boolean {
+    if (this.connectionEnded || this.media === null) return false;
+
+    return this.liveNotified || this.media.peer.connectionState === "connected";
   }
 
   get liveReady(): boolean {
@@ -235,16 +230,26 @@ export class BrowserConversationSession {
     if (this.disposed) throw new DOMException("Participation disposed", "AbortError");
   }
 
-  private async prepareMedia(): Promise<ConversationMedia> {
+  /** Whether the session may still yield an offer: not disposed, ending, or without microphone. */
+  private assertPreparing(): void {
     this.assertActive();
+
+    if (this.microphoneStopped || this.ending !== null)
+      throw new DOMException("Participation ending", "AbortError");
+  }
+
+  private async prepareMedia(): Promise<ConversationMedia> {
+    this.assertPreparing();
 
     const stream = await this.devices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
 
-    if (this.disposed) {
+    // The session was disposed, began ending or stopped its microphone while permission was
+    // pending: the stream is released at once, and no offer is made with it.
+    if (this.disposed || this.microphoneStopped || this.ending !== null) {
       for (const track of stream.getTracks()) track.stop();
-      this.assertActive();
+      this.assertPreparing();
     }
 
     this.stream = stream;
@@ -261,8 +266,7 @@ export class BrowserConversationSession {
       remoteAudio.autoplay = true;
       remoteAudio.hidden = true;
       document.body.append(remoteAudio);
-      const dataChannel = peer.createDataChannel("oai-events");
-      this.media = { peer, stream, remoteAudio, dataChannel, offerSdp: "" };
+      this.media = { peer, stream, remoteAudio, offerSdp: "" };
       peer.addEventListener(
         "track",
         (event) => {
@@ -274,20 +278,9 @@ export class BrowserConversationSession {
         },
         { signal: this.lifetime.signal },
       );
-      dataChannel.addEventListener("open", () => this.coordinateReadiness(), {
+      peer.addEventListener("connectionstatechange", () => this.observeConnectionState(), {
         signal: this.lifetime.signal,
       });
-      dataChannel.addEventListener(
-        "message",
-        (event) => this.observeDataChannelEvent(readDataChannelEventType(event)),
-        { signal: this.lifetime.signal },
-      );
-
-      for (const name of ["closing", "close"] as const) {
-        dataChannel.addEventListener(name, () => this.cancelReadiness(), {
-          signal: this.lifetime.signal,
-        });
-      }
 
       for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
       const offer = await peer.createOffer();
@@ -296,7 +289,8 @@ export class BrowserConversationSession {
       this.assertActive();
 
       if (typeof offer.sdp !== "string") throw new Error("missing_offer");
-      this.media = { peer, stream, remoteAudio, dataChannel, offerSdp: offer.sdp };
+      this.assertPreparing();
+      this.media = { peer, stream, remoteAudio, offerSdp: offer.sdp };
       this.options.onStage?.("connectionInputReady");
 
       return this.media;
@@ -331,6 +325,21 @@ export class BrowserConversationSession {
     else this.coordinateReadiness();
   }
 
+  /** A connection that failed or closed stops readiness; one that connected may make it ready. */
+  private observeConnectionState(): void {
+    if (this.disposed || this.media === null) return;
+    const state = this.media.peer.connectionState;
+
+    if (state === "failed" || state === "closed") {
+      this.connectionEnded = true;
+      this.cancelReadiness();
+
+      return;
+    }
+
+    this.coordinateReadiness();
+  }
+
   private coordinateReadiness(): void {
     if (!this.nativeReady || this.ending !== null) return;
 
@@ -339,10 +348,7 @@ export class BrowserConversationSession {
       // Interviewer audio can play before its provider events arrive, so Live
       // alone never opens the microphone: the opening's playback settling does,
       // unless the participant may interrupt the interviewer.
-      this.setMicrophoneEnabled(
-        this.interruptible ||
-          (this.settlementObserved && !this.outputBufferActive && this.directReply === null),
-      );
+      this.setMicrophoneEnabled(this.interruptible || this.playbackSettled);
       this.options.onReady?.();
     }
 
@@ -450,17 +456,15 @@ export class BrowserConversationSession {
 
   /**
    * The app decodes the relayed provider ingress into the native event name once. The relayed
-   * events decide when the microphone comes back on, and switch it off when the data channel
-   * delivers nothing.
+   * events alone switch the microphone off while the interviewer speaks, and back on once its
+   * output finished playing. The microphone is a noise measure only: Runtime ignores speech that
+   * still reaches the provider.
    */
   observeOpenAiEvent(eventType: string | null): void {
     if (this.disposed || this.playbackContained || this.media === null) return;
 
     switch (outputSignal(eventType)) {
       case "reply_started":
-        this.outputBufferActive = false;
-        this.silenceForRelayedOutput();
-        break;
       case "output_started":
         this.silenceForRelayedOutput();
         break;
@@ -487,49 +491,10 @@ export class BrowserConversationSession {
     this.silenceMicrophoneForOutput();
   }
 
-  /**
-   * OpenAI's own events on the call's data channel reach the browser before their relay through
-   * Runtime and the application (#1226), so a reply's start there switches the microphone off at
-   * once. The same channel's end of that reply releases only its own hold: a start that arrives
-   * after its relayed end cannot keep the microphone off.
-   */
-  private observeDataChannelEvent(eventType: string | null): void {
-    if (this.disposed || this.playbackContained || this.media === null || this.interruptible)
-      return;
-
-    switch (outputSignal(eventType)) {
-      case "reply_started":
-        this.directReply = { audio: false };
-        this.silenceMicrophoneForOutput();
-        break;
-      case "audio_started":
-        if (this.directReply !== null) this.directReply.audio = true;
-        break;
-      case "reply_done":
-        if (this.directReply?.audio === false) this.releaseDirectReply();
-        break;
-      case "audio_done":
-        this.releaseDirectReply();
-        break;
-      case "output_started":
-      case null:
-      default:
-        break;
-    }
-  }
-
-  private releaseDirectReply(): void {
-    if (this.directReply === null) return;
-    this.directReply = null;
-
-    if (this.settlementObserved && !this.relayedOutputActive)
-      this.setMicrophoneEnabled(this.liveReady);
-  }
-
   private settlePlayback(): void {
     this.settlementObserved = true;
     this.relayedOutputActive = false;
-    this.setMicrophoneEnabled(this.liveReady && this.directReply === null);
+    this.setMicrophoneEnabled(this.liveReady);
 
     if (this.ending === "graceful_agent_completion") this.notifyPlaybackSettled();
   }

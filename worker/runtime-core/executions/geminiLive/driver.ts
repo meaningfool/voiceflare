@@ -26,7 +26,7 @@
  * Implements: none
  * I/O: Gemini Live's session, and the page's media attachment through the media session.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { geminiOutputTokens, geminiTurnUsage } from "../../../providers/geminiLive/usage.ts";
 import {
   audioMessage,
@@ -85,7 +85,7 @@ export type GeminiLiveDriver = Readonly<{
       languageCode: string;
       turns: GeminiTurnSettings;
     }>,
-    apiKey: string,
+    apiKey: Redacted.Redacted<string>,
     deadlineAt: number,
   ): Effect.Effect<GeminiOpening>;
   /** Accepts the page's attachment; false when one was already attached. */

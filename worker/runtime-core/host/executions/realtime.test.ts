@@ -1,12 +1,13 @@
 /**
  * Realtime's side connection under the host's own clock: the platform calls the connection's
  * listeners outside any Effect, and what they record must still be stamped by the clock the host
- * runs with, here a `TestClock` far from the platform's. The host runs in Node over an in-memory
+ * runs with, here a `TestClock` far from the platform's. Also a Start whose offer is longer than
+ * Runtime reads, which is refused before OpenAI is reached. The host runs in Node over an in-memory
  * SQLite storage (`memoryState.testing.ts`); OpenAI's call and side connection are stand-ins, and so is the application's
  * delivery.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import type { ProviderWebSocket } from "../../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import {
@@ -111,7 +112,7 @@ describe("Realtime's side connection, under the host's clock", () => {
 
         const layer = hostLayer(
           memoryHostState(),
-          { OPENAI_API_KEY: "test-key" },
+          { OPENAI_API_KEY: Redacted.make("test-key") },
           declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           { delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
@@ -150,6 +151,71 @@ describe("Realtime's side connection, under the host's clock", () => {
           { kind: "realtime.provider_event_observed", at: startedAt + 1_005 },
           { kind: "runtime.live_degraded", at: startedAt + 1_010 },
         ]);
+      }),
+  );
+});
+
+describe("Realtime's Start, with an offer longer than Runtime reads", () => {
+  it.effect(
+    "is refused as invalid_sdp_offer and never reaches OpenAI's call creation or side connection",
+    () =>
+      Effect.gen(function* () {
+        const reached: string[] = [];
+
+        const driver = realtimeTestDriver({
+          createCall: async () => {
+            reached.push("createCall");
+
+            return providerSuccess({
+              status: 201,
+              answerSdp: "answer-sdp",
+              responseContentType: "application/sdp",
+              sessionLocation: "https://provider.test/rtc_oversized",
+              sessionId: "rtc_oversized",
+              upstreamRequestId: "req_call",
+            });
+          },
+          connectSideband: async () => {
+            reached.push("connectSideband");
+
+            return new Promise<never>(() => undefined);
+          },
+        });
+
+        const layer = hostLayer(
+          memoryHostState(),
+          { OPENAI_API_KEY: Redacted.make("test-key") },
+          declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
+          {
+            delivery: Layer.succeed(HostDelivery, storingDelivery()),
+            diagnosticLog: RunDiagnosticLog.readable,
+          },
+        );
+
+        yield* TestClock.setTime(startedAt);
+        const host = yield* openHost(layer);
+
+        // A session description one character past the 64 KiB Runtime reads.
+        const sdp = "v=0\r\n".padEnd(65_537, "a");
+
+        expect(sdp).toHaveLength(65_537);
+
+        const refused = yield* Effect.flip(
+          host.methods.startRun({
+            ...startBody,
+            connection: { ...startBody.connection, input: { sdp } },
+          }),
+        );
+
+        expect({
+          refused: { status: refused.status, error: refused.error, acceptance: refused.acceptance },
+          reached,
+          state: yield* host.methods.readState(runId),
+        }).toEqual({
+          refused: { status: 400, error: "invalid_sdp_offer", acceptance: "not_accepted" },
+          reached: [],
+          state: null,
+        });
       }),
   );
 });

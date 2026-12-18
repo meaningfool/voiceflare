@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { acquireSideband, type ProviderOperationFailed } from "./sidebandAcquisition.ts";
@@ -84,7 +84,7 @@ describe("acquireSideband", () => {
         failureOf(
           acquireSideband({
             callId: "rtc_controlled_cutoff",
-            apiKey: "test",
+            apiKey: Redacted.make("test"),
             emit: () => {},
             retryDeadlineAt: deadlineAt,
           }),
@@ -161,7 +161,7 @@ describe("acquireSideband", () => {
             failureOf(
               acquireSideband({
                 callId: "rtc_cutoff",
-                apiKey: "test",
+                apiKey: Redacted.make("test"),
                 emit: () => {},
                 retryDeadlineAt: 1_010,
                 retainAcquisition: (task) => retained.push(task),

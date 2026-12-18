@@ -61,9 +61,7 @@ const providerEventObserved = Schema.Struct({
     }),
   ),
   session: Schema.optional(observedSession),
-  error: Schema.optional(
-    Schema.Struct({ type: text, code: text, message: text, param: text, eventId: text }),
-  ),
+  error: Schema.optional(Schema.Struct({ type: text, code: text, param: text, eventId: text })),
   /** When the first fragment of a message this event closes arrived, in Unix milliseconds. */
   firstFragmentAt: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   /** How many fragments of the messages this event closes arrived. */

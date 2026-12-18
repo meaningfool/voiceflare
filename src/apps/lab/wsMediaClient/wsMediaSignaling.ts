@@ -70,7 +70,9 @@ export async function startWsMediaRun(
     /** The page's `fetch`; a test gives its own. */
     fetchImpl?: LabFetch | undefined;
   }>,
-): Promise<Readonly<{ runIdentity: LabInterviewRunIdentity; sessionId: string }>> {
+): Promise<
+  Readonly<{ runIdentity: LabInterviewRunIdentity; sessionId: string; attachmentToken: string }>
+> {
   const { config } = input;
 
   if (config.selection === undefined) throw new Error("conversation_selection_unavailable");
@@ -122,10 +124,15 @@ export async function startWsMediaRun(
       ? null
       : Option.getOrNull(decodeStartDiagnostics(reply.diagnostics))?.sessionId;
 
+  // The token the Run's media attachment needs, which the page offers when it attaches.
+  const attachmentToken =
+    reply === null || !("formats" in reply.reply) ? undefined : reply.reply.attachmentToken;
+
   if (
     reply === null ||
     sessionId === null ||
     sessionId === undefined ||
+    attachmentToken === undefined ||
     reply.runId !== identity.runId ||
     reply.exchangeId !== input.exchangeId
   )
@@ -133,5 +140,5 @@ export async function startWsMediaRun(
       runIdentity: identity,
     });
 
-  return { runIdentity: identity, sessionId };
+  return { runIdentity: identity, sessionId, attachmentToken };
 }

@@ -122,26 +122,36 @@ describe("Cloudflare sideband Runtime Events", () => {
     });
   });
 
-  it("redacts secret-looking values and omits HTTP-shaped request data", () => {
-    const payloadJson = JSON.stringify(
-      compactRealtimeEventPayload({
-        type: "error",
-        request: {
-          headers: {
-            Authorization: "Bearer sk-test-secret",
-          },
-        },
-        error: {
-          type: "server_error",
-          code: "provider_failed",
-          message: "OpenAI key sk-test-secret failed",
-          stack: "stack trace",
-        },
-      }),
-    );
+  it("keeps an error's codes, never its message, and omits HTTP-shaped request data", () => {
+    const secret = `sk-${"fake-Key_0".repeat(4)}`;
 
-    expect(payloadJson).toContain("sk-redacted");
-    expect(payloadJson).not.toContain("sk-test-secret");
+    const payload = compactRealtimeEventPayload({
+      type: "error",
+      request: {
+        headers: {
+          Authorization: `Bearer ${secret}`,
+        },
+      },
+      error: {
+        type: "server_error",
+        code: "provider_failed",
+        message: `OpenAI key ${secret} failed a task-based check in week_1`,
+        param: "session.risk-free",
+        event_id: "event_week_1",
+        stack: "stack trace",
+      },
+    });
+
+    expect(payload.error).toEqual({
+      type: "server_error",
+      code: "provider_failed",
+      param: "session.risk-free",
+      eventId: "event_week_1",
+    });
+
+    const payloadJson = JSON.stringify(payload);
+    expect(payloadJson).not.toContain(secret);
+    expect(payloadJson).not.toContain("failed a task-based check");
     expect(payloadJson).not.toContain("Authorization");
     expect(payloadJson).not.toContain("stack trace");
   });

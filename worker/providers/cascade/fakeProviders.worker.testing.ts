@@ -10,7 +10,8 @@
 //   stream.
 // - `/tts-websocket`, Soniox's text-to-speech: it reads the configuration and the text, then
 //   speaks it in two messages of audio with character timestamps, a sample split between them,
-//   and terminates the stream; a cancel terminates it at once.
+//   and terminates the stream; a cancel terminates it at once. For `tts-closed`, it closes the
+//   socket at the text's end instead, with a reason in its own words that repeats the key.
 // - `/v1/chat/completions`, Cerebras's Chat Completions: it streams a reply as server-sent events,
 //   or refuses it, as the scenario says.
 // - `/api/speech/asr`, Gradium's speech-to-text: it reads the setup and answers `ready`, then the
@@ -173,6 +174,13 @@ function synthesis(scenario: string): Response {
     if (typeof message?.text === "string") text += message.text;
 
     if (message?.text_end !== true) return;
+
+    if (scenario === "tts-closed") {
+      server.close(1011, `Invalid API key provided: probe-key-${scenario}`);
+
+      return;
+    }
+
     const split = Math.ceil(text.length / 2);
     // A sample split between the two messages: 3 bytes, then 5.
     sendJson(server, {

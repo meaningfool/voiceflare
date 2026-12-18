@@ -88,10 +88,12 @@ stops at the first failure:
    the provider keys its environment sets, and refusing a jurisdiction Durable Objects do not
    have; and as `alchemy dev` does: Runtime's local entry with Lab and the stand-ins the stage
    selects. `worker/runtimeWorker.test.ts` checks that a deployed Runtime answers over HTTP only a
-   Run's media upgrade, which it forwards, and `not_found` for a Run's state and diagnostics,
+   Run's media upgrade, which it forwards unless its `Origin` is not one its application allows,
+   which it refuses with 403, and `not_found` for a Run's state and diagnostics,
    which only the local entry serves, whatever run id they name, a blank or undecodable one
-   included, and that a jurisdiction restricts every lookup of a Run's controller, its methods' and
-   its media upgrade's alike.
+   included, that the local entry refuses with 403 a read whose `Host` is not loopback or which
+   carries an `Origin`, and that a jurisdiction restricts every lookup of a Run's controller, its
+   methods' and its media upgrade's alike.
 
    Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
    its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
@@ -134,7 +136,10 @@ stops at the first failure:
    records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
    a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
-   Cascade Run whose page never attaches failing at Lab's startup deadline; and, in the restart
+   Cascade Run whose page never attaches failing at Lab's startup deadline; a Run's media
+   attaching only with its own token and the Lab's origin, through the Lab and at Runtime's own
+   URL, a refused attachment leaving it free for the right page, and the local Runtime refusing a
+   read whose `Host` is not loopback or which carries an `Origin`; and, in the restart
    test, a live Cascade Run whose Workers stop, its media WebSocket, its providers' streams and its
    Durable Object with them, ended on waking as `runtime_failed` and delivered to Lab as
    interrupted. The Cascade tests judge what the page and Lab see and how Runtime opened the
@@ -191,9 +196,10 @@ stops at the first failure:
    fake Google Worker in its place: the upgrade with `Upgrade: websocket` and the key in
    `x-goog-api-key`, never in the URL; Gemini's binary frames read as its JSON, which the socket's
    `ArrayBuffer` frames allow; an upgrade refused (`gemini_upgrade_rejected`), a request that fails
-   (`gemini_upgrade_failed`) and one past its deadline (`gemini_upgrade_timed_out`); a frame that
-   does not read and a close the owner did not ask for, each reported once; the owner's own close;
-   and the model's resolved version, or none.
+   (`gemini_upgrade_failed`) and one past its deadline (`gemini_upgrade_timed_out`); an upgrade that
+   arrives once its opening has ended, closed; a frame that does not read, its audio included, and a
+   close the owner did not ask for, each reported once; the owner's own close; and the model's
+   resolved version, or none.
 
    The harness also builds Lab and Runtime with a startup budget of 2 s rather than 30 s
    (`applicationStartupBudgetMs`), through the build constant `LOCAL_STARTUP_BUDGET_MS`, so the
@@ -371,10 +377,13 @@ keep from starting, and checks that:
   and keeps Start disabled;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
+- Lab serves the page and its built files under `/assets/` only to a loopback `Host` on its port,
+  and refuses another host name with 403, as it refuses one for its API;
 - Gemini Live's settings panel replaces Realtime's: its model, voice, end-of-speech sensitivity
   and silence duration, from Runtime's catalog, at the values it recommends;
 - a whole Gemini Live call over `ws-media-v1` with a voice, a silence duration and a language the
-  page changed, which the Start carries with every other setting: the Run goes live, the opening
+  page changed, which the Start carries with every other setting: the page attaches its media
+  through the Lab with the Run's attachment token, offered as a subprotocol, the Run goes live, the opening
   reaches the page as 20 ms frames paced at real time though the stand-in sends it at once, the
   agent's audio plays in the page's playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;
@@ -434,10 +443,20 @@ its seed and result, or why it was skipped.
 The Checks workflow (`.github/workflows/checks.yml`) runs on every pull request into `main`, drafts
 included, with two jobs in parallel on Node 24. Neither gets a secret.
 
-- **pnpm check.** It first rejects tracked personal agent config: the job fails if git tracks any
-  file under `.agents/`, `.claude/` or `.codex/`, or any `*.local.md` file. Then it runs
-  `pnpm check`.
+- **pnpm check.** It first rejects tracked personal agent config: the job fails if git tracks a
+  `.agents`, `.claude` or `.codex` folder or file in any folder, the top level included, or any
+  `*.local.md` file. Then it runs `pnpm check`.
 - **Lab smoke test.** It installs Chromium and runs `pnpm test:lab-smoke`.
+
+Every workflow names each action by a full 40-character commit, with its release in a comment
+(`# v5.1.0`), so that a moved tag cannot change what runs; a newer release is a change of its own.
+`pnpm install --frozen-lockfile` checks every download against the lockfile's `integrity`, the
+browser audio testkit's release archive included. The Voice workflow's paid job restores and saves
+no pnpm cache, and both its jobs refuse a `sha` that is not a full 40-character commit, the job
+that posts included. Before checking a named `sha` out, the paid job fetches the repository's
+branches, commits only and with no credential, and refuses a commit none of them contains, such as
+a fork's, which GitHub also serves through its pull request's refs. `scripts/github-workflows.test.ts`, in `pnpm check`, holds the workflows to
+these rules, and runs the agent config step and the input checks on their own.
 
 The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep` only
 when started, on the branch it is started on. Its `seed` input repeats a seed. It gets no secret,

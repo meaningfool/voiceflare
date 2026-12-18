@@ -494,6 +494,8 @@ function geminiWorld<State, Input, Timer>(
       command.op === "cancel_output" &&
       !cuts.some(({ replyId, runtimeFirst }) => !runtimeFirst && replyId === command.outputId),
     providerCuts: () => cuts,
+    // Gemini Live's only cut, a cancel, names the output it cuts.
+    commandedCuts: () => [],
     // What Ending waits for on Gemini Live: the driver's answer to each of its operations.
     debts: () => {
       const commands = sim.commands();

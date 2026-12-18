@@ -1,7 +1,8 @@
 // Cascade's speech output, Soniox's real-time text-to-speech, on workerd against its wire: the
 // upgrade with the key in its header, the configuration sent with the first text and asking for
 // timestamps, the text and its end, the audio joined across a split sample, the character
-// timestamps grouped into words across messages, and a cancel.
+// timestamps grouped into words across messages, a cancel, and Soniox's close of the stream, by
+// its code alone.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { providersPlatform, type ProvidersPlatform } from "./testing/providersPlatform.ts";
 
@@ -58,6 +59,17 @@ describe("Soniox text-to-speech on workerd", () => {
       { message: { stream_id: "cascade-output", text: "le monde.", text_end: false } },
       { message: { stream_id: "cascade-output", text: "", text_end: true } },
     ]);
+  });
+
+  it("reports Soniox's close by its code, never its words, even one that repeats the key", async () => {
+    const report = await platform.probe({ probe: "tts", scenario: "tts-closed" });
+
+    expect(report).toEqual({
+      audio: [],
+      words: [],
+      lost: [{ code: "soniox_tts_closed_1011", reason: "" }],
+      ended: false,
+    });
   });
 
   it("cancels the stream at Soniox, and reports nothing after", async () => {

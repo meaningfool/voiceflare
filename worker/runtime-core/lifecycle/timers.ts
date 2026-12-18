@@ -15,6 +15,8 @@ export const LifecycleTimer = Schema.TaggedUnion({
   Starting: {},
   /** The presence deadline, renewed by browser presence reports. */
   PresenceGrace: {},
+  /** The silence limit the Start set, cleared when the participant first starts speaking. */
+  SilenceLimit: {},
   /** The Run's time limit, which the Design hears first. */
   TimeLimit: {},
   /** The closing's hard deadline, from the declared allowance. */
@@ -54,6 +56,7 @@ export function timerBody(stored: Pick<StoredTimer, "body">): LifecycleTimer {
 export const lifecycleTimerTags = [
   "Starting",
   "PresenceGrace",
+  "SilenceLimit",
   "TimeLimit",
   "ClosingCutoff",
   "MarginEnd",

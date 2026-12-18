@@ -139,7 +139,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
       // Allowed, a fresh recognition stream hears the next turn.
       const rotated =
         work.state.settings.interruption === "allowed" && work.state.listening
-          ? send(work, { op: "listen" })
+          ? listen(work)
           : work;
 
       return work.state.queued.some((intent) => intent.kind === "reply")
@@ -506,8 +506,13 @@ function setGate(work: Work, phase: CarryOutInput["phase"], now: number): Work {
   });
 }
 
+/**
+ * A fresh recognition stream hears the participant, with no turn open. A turn that a closed stream
+ * left open never ends: kept, it would take the next answer as its own, ignored if it was. Until a
+ * fresh stream opens it stays, so that Ending names the answer whose words never came.
+ */
 function listen(work: Work): Work {
-  return send(withState(work, { listening: true }), { op: "listen" });
+  return send(withState(work, { listening: true, heard: null }), { op: "listen" });
 }
 
 function deafen(work: Work): Work {

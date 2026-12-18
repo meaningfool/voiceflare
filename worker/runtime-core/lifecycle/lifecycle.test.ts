@@ -8,13 +8,16 @@ import {
   settleEnding,
   type FakeSimulation,
 } from "../run/scenario.testing.ts";
+import { fakeDesign } from "../designs/api/fakeDesign.testing.ts";
+import { fakeExecution } from "../executions/contract/fakeExecution.testing.ts";
+import { simulate } from "../run/simulation.testing.ts";
 import { createLifecycle, lifecycleStep, timerAt, type LifecycleState } from "./lifecycle.ts";
 
 const silent = { outputs: [], audioPlaying: false };
 
 function liveLifecycle(): LifecycleState {
   const connected = lifecycleStep(
-    createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000 }, 0),
+    createLifecycle({ timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null }, 0),
     {
       kind: "event",
       event: { kind: "execution_connected", handle: "session-1" },
@@ -478,4 +481,65 @@ test("a Run passes through starting, live, closing, ending, ended and delivered,
     "ended",
     "delivered",
   ]);
+});
+
+/** A Run of the fake design on the fake execution whose Start set a silence limit. */
+function silenceLimited(silenceLimitMs: number): FakeSimulation {
+  return simulate({
+    design: fakeDesign(),
+    execution: fakeExecution,
+    input: fakeInput(),
+    silenceLimitMs,
+    now: 0,
+  });
+}
+
+test("a silence limit starts when the Run goes live, and the participant's first speech clears it for good", () => {
+  const sim = silenceLimited(20_000);
+  expect(timerAt(sim.stored().lifecycle, "SilenceLimit")).toBeNull();
+  sim.advance(3_000);
+  goLive(sim);
+  expect(timerAt(sim.stored().lifecycle, "SilenceLimit")).toBe(23_000);
+  sim.advance(10_000);
+  sim.raw({ type: "speech_started" });
+  expect(timerAt(sim.stored().lifecycle, "SilenceLimit")).toBeNull();
+  // Speaking again changes nothing stored.
+  sim.raw({ type: "speech_started" });
+  expect(lastPass(sim).wrote).toBe(false);
+  sim.advance(30_000);
+  expect(sim.stored().lifecycle.phase).toBe("live");
+});
+
+test("a silence limit due at the time limit comes after it: the Design hears the time limit, and the Run ends with timebox_reached", () => {
+  const sim = silenceLimited(60_000);
+  goLive(sim);
+  sim.advance(60_000);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
+  expect(sim.stored().lifecycle.end?.reason).toBe("timebox_reached");
+});
+
+test("closing clears the silence limit: the closing's own reason ends the Run", () => {
+  const sim = silenceLimited(20_000);
+  goLive(sim);
+  closeByTool(sim);
+  expect(sim.stored().lifecycle.phase).toBe("closing");
+  expect(timerAt(sim.stored().lifecycle, "SilenceLimit")).toBeNull();
+  playClosing(sim);
+  sim.advance(2_000);
+  settleEnding(sim);
+  expect(sim.stored().lifecycle.end?.reason).toBe("agent_requested_end");
+});
+
+test("a silence limit that runs out while live ends the Run through Ending with participant_silent", () => {
+  const sim = silenceLimited(20_000);
+  goLive(sim);
+  sim.advance(20_000);
+  expect(sim.stored().lifecycle.phase).toBe("ending");
+  settleEnding(sim);
+  expect(sim.stored().lifecycle.end).toMatchObject({
+    reason: "participant_silent",
+    outcome: "ended",
+    interrupted: true,
+  });
+  expect(sim.deliveries().map((result) => result.endReason)).toEqual(["participant_silent"]);
 });

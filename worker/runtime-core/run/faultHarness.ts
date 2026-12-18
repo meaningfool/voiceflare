@@ -24,7 +24,7 @@ import {
 } from "../designs/api/design.ts";
 import type { MoveOf, ProposalOf, ProposalRules } from "../designs/api/proposal.ts";
 import type { View } from "../executions/contract/view.ts";
-import type { LifecycleLimits } from "../lifecycle/lifecycle.ts";
+import type { DeclaredLimits } from "../lifecycle/lifecycle.ts";
 
 type FaultStage = "start" | "on" | "view" | "declarations";
 
@@ -50,11 +50,11 @@ export interface DesignHost {
 type HostedDesign = Readonly<{
   host: DesignHost;
   opening: readonly HostMove[];
-  limits: LifecycleLimits;
+  limits: DeclaredLimits;
 }>;
 
 /** A Design that faulted while it was created, with its limits when its declarations held. */
-type HostingFault = Readonly<{ fault: DesignFault; limits: LifecycleLimits | null }>;
+type HostingFault = Readonly<{ fault: DesignFault; limits: DeclaredLimits | null }>;
 
 export type Hosting =
   | Readonly<{ ok: true; value: HostedDesign }>
@@ -167,7 +167,7 @@ function checkedView<State, Input, Timer>(
 function declaredLimits<State, Input, Timer>(
   design: Design<State, Input, Timer>,
   input: Frozen<Input>,
-): LifecycleLimits {
+): DeclaredLimits {
   const timeLimitMs = design.declarations.timeLimitMs(input);
   const closingAllowanceMs = design.declarations.closingAllowanceMs(input);
 

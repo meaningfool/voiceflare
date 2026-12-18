@@ -5,9 +5,25 @@ import {
   type ConnectionSetup,
 } from "../../shared/contracts/runtimeConnection.ts";
 
-/** The browser's SDP offer: its text, which must hold a session description, and nothing else. */
+/**
+ * The longest SDP offer Runtime reads, in characters. A browser's offer for a Realtime call, one
+ * audio track and the events channel, is under 2 KB (Chromium's measured 1,656 characters);
+ * the bound leaves room for other browsers and gathered candidates, and refuses a text far larger
+ * before Runtime hashes it or sends it to OpenAI.
+ */
+const realtimeOfferMaxLength = 65_536;
+
+/**
+ * The browser's SDP offer: its text, which must hold a session description and stay within
+ * `realtimeOfferMaxLength`, and nothing else.
+ */
 const decodeRealtimeOffer = Schema.decodeUnknownOption(
-  Schema.Struct({ sdp: Schema.String.check(Schema.makeFilter((value) => value.includes("v=0"))) }),
+  Schema.Struct({
+    sdp: Schema.String.check(
+      Schema.isMaxLength(realtimeOfferMaxLength),
+      Schema.makeFilter((value) => value.includes("v=0")),
+    ),
+  }),
   { onExcessProperty: "error" },
 );
 

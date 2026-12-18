@@ -3,7 +3,7 @@
  * edge: streams in memory that record what they were sent and answer as each provider would. The
  * clock is the test's, and the driver's fibers run on Effect's own runtime.
  */
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { Deferred, Effect, Fiber, Redacted, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
@@ -12,12 +12,17 @@ import type { Opening } from "../../../providers/cascade/socket.ts";
 import type {
   RecognitionLink,
   RecognitionListener,
+  RecognitionPiece,
   SynthesisLink,
   SynthesisListener,
 } from "../../../providers/cascade/speech.ts";
 import { readObjectControl } from "../../../shared/contracts/wsMedia.ts";
 import type { AttachmentSocket } from "../../../media/mediaSession.ts";
-import { cascadeDriver } from "./driver.ts";
+import { withFarewell } from "../../designs/api/inputSamples.testing.ts";
+import { providerLedDesign } from "../../designs/providerLed/design.ts";
+import { cascadeLabel, onCascade } from "../../run/cascade.testing.ts";
+import type { Interruption } from "../contract/interruption.ts";
+import { cascadeDriver, type DriverPort } from "./driver.ts";
 import type { CascadeRaw } from "./messages.ts";
 
 type Recognition = {
@@ -156,18 +161,18 @@ const halfSecond = () => new Uint8Array(24_000);
 /** Lets the driver's fibers run as far as they can. */
 const settle = () => Effect.runPromise(Effect.yieldNow);
 
-function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => Stream.empty) {
-  const now = 10_000;
-  const delivered: CascadeRaw[] = [];
+/** The driver at its providers' edge, for the Run `run` stands for: its inbox and its clock. */
+function drivenFor(
+  run: Pick<DriverPort, "deliver" | "queue" | "now">,
+  script: () => Stream.Stream<LanguageModelEvent, never>,
+) {
   const edge = providers(script);
   const attachment = page();
 
   const driver = cascadeDriver(
     edge.connection,
     {
-      deliver: (raw) => delivered.push(raw),
-      queue: (raw) => delivered.push(raw),
-      now: () => now,
+      ...run,
       // The clock never moves on by itself: only the media session's cushion leaves.
       after: () => undefined,
       fork: (task) => {
@@ -189,12 +194,32 @@ function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => S
   );
 
   driver.configure({
-    keys: { speechInput: "soniox-key", languageModel: "cerebras-key", speechOutput: "soniox-key" },
+    keys: {
+      speechInput: Redacted.make("soniox-key"),
+      languageModel: Redacted.make("cerebras-key"),
+      speechOutput: Redacted.make("soniox-key"),
+    },
     settings: cascadeRecommendedSettings,
     language: "fr",
   });
 
-  return { driver, edge, attachment, delivered };
+  return { driver, edge, attachment };
+}
+
+function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => Stream.empty) {
+  const delivered: CascadeRaw[] = [];
+
+  return {
+    ...drivenFor(
+      {
+        deliver: (raw) => delivered.push(raw),
+        queue: (raw) => delivered.push(raw),
+        now: () => 10_000,
+      },
+      script,
+    ),
+    delivered,
+  };
 }
 
 const reply = (text: string): Stream.Stream<LanguageModelEvent, never> =>
@@ -404,4 +429,167 @@ describe("Cascade's driver", () => {
       { type: "input.finalized", directiveId: "ending:settle_last_answer#1", text: null },
     ]);
   });
+});
+
+/**
+ * The driver and its Run together, as the host joins them: a message's pass runs before `deliver`
+ * returns, and so do the commands it sends, which may close the stream that reported it. Each
+ * reply is the same short sentence, and the opening has played: a recognition stream hears the
+ * participant.
+ */
+async function conversing(interruption: Interruption) {
+  const sim = onCascade(providerLedDesign, withFarewell, interruption);
+  const pending: CascadeRaw[] = [];
+  let carriedOut = 0;
+  let draining = false;
+
+  const drain = () => {
+    if (draining) return;
+    draining = true;
+
+    for (;;) {
+      const command = sim.commands()[carriedOut];
+
+      if (command !== undefined) {
+        carriedOut += 1;
+        driver.command(command);
+        continue;
+      }
+
+      const raw = pending.shift();
+
+      if (raw === undefined) break;
+      sim.raw(raw);
+    }
+
+    draining = false;
+  };
+
+  const { driver, edge, attachment } = drivenFor(
+    {
+      deliver: (raw) => {
+        pending.push(raw);
+        drain();
+      },
+      queue: (raw) => pending.push(raw),
+      now: sim.now,
+    },
+    () =>
+      Stream.fromIterable<LanguageModelEvent>([
+        { kind: "text", text: "Go on." },
+        { kind: "usage", model: "qwen-3.8-27b", inputTokens: 20, outputTokens: 4 },
+      ]),
+  );
+
+  const openStreams = async () => {
+    await settle();
+    edge.open();
+    await settle();
+  };
+
+  /** The last reply asked for is spoken and plays to its end, and the participant is heard again. */
+  const replyPlays = async () => {
+    await openStreams();
+    const speech = edge.syntheses.at(-1)?.listener;
+    speech?.audio(halfSecond());
+    speech?.ended();
+    sim.advance(1_000);
+    drain();
+    await openStreams();
+  };
+
+  driver.attach(attachment.socket);
+  sim.send({ source: "browser", kind: "browser_audio_ready" });
+  drain();
+  await replyPlays();
+
+  return {
+    edge,
+    replyPlays,
+    /** One message of the recognition stream open now. */
+    hears: (...pieces: readonly RecognitionPiece[]) =>
+      edge.recognitions.at(-1)?.listener.heard(pieces),
+    /** The participant's turns as the Record keeps them: their words, and whether ignored. */
+    turns: () =>
+      sim
+        .stored()
+        .record.transcript.flatMap((entry) =>
+          entry.role === "participant" ? [[entry.text, entry.ignored]] : [],
+        ),
+    /** What each reply asked the model with, of the participant's. */
+    answered: () =>
+      sim
+        .commands()
+        .flatMap((command) =>
+          command.op === "respond"
+            ? [
+                command.request.history.flatMap((turn) =>
+                  turn.role === "participant" ? [turn.text] : [],
+                ),
+              ]
+            : [],
+        ),
+    cancelled: () =>
+      sim
+        .commands()
+        .filter((command) => command.op === "cancel_output")
+        .map(cascadeLabel),
+  };
+}
+
+describe("Cascade's driver with its Run, when a turn's end closes the stream that heard it", () => {
+  const trailing: readonly (readonly [string, readonly RecognitionPiece[]])[] = [
+    ["words it may still revise", [{ kind: "provisional", text: " And" }]],
+    ["final words", [{ kind: "final", text: " And" }]],
+    ["final words and a second end", [{ kind: "final", text: " And then." }, { kind: "endpoint" }]],
+  ];
+
+  const settings: readonly Interruption[] = ["not_allowed", "allowed"];
+
+  it.each(
+    settings.flatMap((interruption) =>
+      trailing.map(([what, pieces]) => [interruption, what, pieces] as const),
+    ),
+  )(
+    "%s: reads nothing after the end in the same message, %s: the reply plays uncut and the next answer gets its own",
+    async (interruption, _what, pieces) => {
+      const { hears, replyPlays, turns, answered, cancelled } = await conversing(interruption);
+
+      hears({ kind: "final", text: "Fine, thanks." }, { kind: "endpoint" }, ...pieces);
+      await replyPlays();
+      hears({ kind: "provisional", text: "I work" });
+      hears({ kind: "final", text: "I work nights." }, { kind: "endpoint" });
+
+      expect(cancelled()).toEqual([]);
+      expect(answered()).toEqual([[], ["Fine, thanks."], ["Fine, thanks.", "I work nights."]]);
+      expect(turns()).toEqual([
+        ["Fine, thanks.", false],
+        ["I work nights.", false],
+      ]);
+    },
+  );
+
+  it.each(settings)(
+    "%s: an end that arrives alone, as Gradium's does, ends the turn, and each answer gets its reply",
+    async (interruption) => {
+      const { edge, hears, replyPlays, turns, answered, cancelled } =
+        await conversing(interruption);
+
+      hears({ kind: "final", text: "Fine," });
+      hears({ kind: "final", text: " thanks." });
+      hears({ kind: "endpoint" });
+      const ended = edge.recognitions.at(interruption === "allowed" ? -2 : -1);
+      expect(ended?.closed).toBe(true);
+      await replyPlays();
+      hears({ kind: "final", text: "I work nights." });
+      hears({ kind: "endpoint" });
+
+      expect(cancelled()).toEqual([]);
+      expect(turns()).toEqual([
+        ["Fine, thanks.", false],
+        ["I work nights.", false],
+      ]);
+      expect(answered()).toEqual([[], ["Fine, thanks."], ["Fine, thanks.", "I work nights."]]);
+    },
+  );
 });

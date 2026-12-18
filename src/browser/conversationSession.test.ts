@@ -13,7 +13,7 @@ function sessionOn(options: Omit<SessionOptions, "devices"> = {}) {
   return { media, stream: media.microphone, peer: media.peer, session };
 }
 
-/** A session whose call is ready: OpenAI's audio arrived, its data channel opened, its answer applied. */
+/** A session whose call is ready: OpenAI's audio arrived, its connection connected, its answer applied. */
 async function nativeReady(options: Omit<SessionOptions, "devices"> = {}) {
   const harness = sessionOn(options);
   await harness.session.prepare();
@@ -60,6 +60,43 @@ describe("browser participation resource ownership", () => {
     expect(harness.stream.track.readyState).toBe("ended");
     expect(harness.media.peersCreated).toBe(0);
     expect(document.querySelector("audio")).toBeNull();
+  });
+
+  it.each([
+    ["begins ending", (session: BrowserConversationSession) => session.beginEnding("hard_stop")],
+    [
+      "begins a graceful ending",
+      (session: BrowserConversationSession) => session.beginEnding("graceful_agent_completion"),
+    ],
+    ["stops the microphone", (session: BrowserConversationSession) => session.stopMicrophone()],
+  ])(
+    "releases the microphone and yields no offer when it %s during permission",
+    async (_name, end) => {
+      const harness = sessionOn();
+      const microphone = deferred<FakeMicrophone>();
+      harness.media.grantMicrophone = () => microphone.promise;
+      const setup = harness.session.prepare();
+      end(harness.session);
+      microphone.resolve(harness.stream);
+      await expect(setup).rejects.toMatchObject({ name: "AbortError" });
+      expect(harness.stream.track.readyState).toBe("ended");
+      expect(harness.media.peersCreated).toBe(0);
+      expect(harness.peer.localDescriptions).toEqual([]);
+      expect(document.querySelector("audio")).toBeNull();
+    },
+  );
+
+  it("yields no offer when the session begins ending while the offer is made", async () => {
+    const harness = sessionOn();
+    const offer = deferred<RTCSessionDescriptionInit>();
+    harness.peer.makeOffer = () => offer.promise;
+    const setup = harness.session.prepare();
+    await harness.peer.offerRequested.promise;
+    harness.session.beginEnding("hard_stop");
+    offer.resolve({ type: "offer", sdp: "original-offer" });
+    await expect(setup).rejects.toMatchObject({ name: "AbortError" });
+    expect(harness.stream.track.readyState).toBe("ended");
+    expect(harness.peer.closeCount).toBe(1);
   });
 
   it("does not apply a late offer or recreate resources after setup disposal", async () => {
@@ -147,7 +184,7 @@ describe("browser participation resource ownership", () => {
   });
 
   it("keeps the microphone on from Live while the interviewer speaks when the Run allows interruption", async () => {
-    const { stream, peer, session } = await nativeReady({ interruption: "allowed" });
+    const { stream, session } = await nativeReady({ interruption: "allowed" });
     expect(stream.track.enabled).toBe(false);
     session.setStartupDisposition("succeeded");
     // Live opens it, before the opening has played; no interviewer output closes it again.
@@ -162,8 +199,6 @@ describe("browser participation resource ownership", () => {
       "response.done",
       "output_audio_buffer.stopped",
     ]) {
-      peer.channel.receive({ type: event, response: { id: "resp_2" } });
-      expect(stream.track.enabled).toBe(true);
       session.observeOpenAiEvent(event);
       expect(stream.track.enabled).toBe(true);
     }
@@ -174,45 +209,8 @@ describe("browser participation resource ownership", () => {
     session.dispose();
   });
 
-  it("switches the microphone off on the data channel's response.created, before any relayed event", async () => {
-    const { stream, peer, session } = await liveAfterOpening();
-    peer.channel.receive({
-      type: "response.created",
-      event_id: "event_1",
-      response: { id: "resp_2" },
-    });
-    expect(stream.track.enabled).toBe(false);
-    // The relayed events follow; the microphone comes back on when the relay reports the reply
-    // finished playing, as before, even though the data channel reported it first.
-    relay(session, ["response.created"]);
-    peer.channel.receive({ type: "output_audio_buffer.started", response_id: "resp_2" });
-    relay(session, ["output_audio_buffer.started"]);
-    peer.channel.receive({
-      type: "response.done",
-      response: { id: "resp_2", status: "completed" },
-    });
-    peer.channel.receive({ type: "output_audio_buffer.stopped", response_id: "resp_2" });
-    relay(session, ["response.done"]);
-    expect(stream.track.enabled).toBe(false);
-    relay(session, ["output_audio_buffer.stopped"]);
-    expect(stream.track.enabled).toBe(true);
-
-    // The next reply starts on the data channel before the relay reports this one finished.
-    relay(session, ["response.created", "output_audio_buffer.started", "response.done"]);
-    peer.channel.receive({ type: "response.created", response: { id: "resp_4" } });
-    relay(session, ["output_audio_buffer.stopped"]);
-    expect(stream.track.enabled).toBe(false);
-    session.dispose();
-  });
-
-  it("switches the microphone off on the relayed response.created when the data channel reports nothing", async () => {
-    const { stream, peer, session } = await liveAfterOpening();
-
-    // Messages the session cannot read announce nothing.
-    for (const message of ["not json", { type: 42 }, { response: { id: "resp_2" } }])
-      peer.channel.receive(message);
-    peer.channel.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(4) }));
-    expect(stream.track.enabled).toBe(true);
+  it("switches the microphone off on the relayed response.created, and back on once the reply finished playing", async () => {
+    const { stream, session } = await liveAfterOpening();
     relay(session, ["response.created"]);
     expect(stream.track.enabled).toBe(false);
     relay(session, ["output_audio_buffer.started", "response.done"]);
@@ -222,33 +220,180 @@ describe("browser participation resource ownership", () => {
     session.dispose();
   });
 
-  it("turns the microphone back on after a reply the runtime cancels, whichever route reports it first", async () => {
-    const { stream, peer, session } = await liveAfterOpening();
-    // The data channel reports the cancelled reply ahead of its relay.
-    peer.channel.receive({ type: "response.created", response: { id: "resp_2" } });
+  it("turns the microphone back on after a reply the runtime cancels, with or without audio", async () => {
+    const { stream, session } = await liveAfterOpening();
+    relay(session, ["response.created"]);
     expect(stream.track.enabled).toBe(false);
-    peer.channel.receive({
-      type: "response.done",
-      response: { id: "resp_2", status: "cancelled" },
-    });
-    relay(session, ["response.created", "response.done"]);
+    relay(session, ["response.done"]);
     expect(stream.track.enabled).toBe(true);
-
-    // The relay reports a cancelled reply that had started playing before the data channel does.
     relay(session, ["response.created", "output_audio_buffer.started", "response.done"]);
     expect(stream.track.enabled).toBe(false);
     relay(session, ["output_audio_buffer.cleared"]);
     expect(stream.track.enabled).toBe(true);
-    peer.channel.receive({ type: "response.created", response: { id: "resp_3" } });
-    expect(stream.track.enabled).toBe(false);
-    peer.channel.receive({ type: "output_audio_buffer.started", response_id: "resp_3" });
-    peer.channel.receive({
-      type: "response.done",
-      response: { id: "resp_3", status: "cancelled" },
+    session.dispose();
+  });
+
+  describe("with OpenAI's events as Runtime relays them", () => {
+    /** Delivers the relayed events in order, and returns whether the microphone was on after each. */
+    function deliver(
+      harness: Awaited<ReturnType<typeof liveAfterOpening>>,
+      events: readonly string[],
+    ): boolean[] {
+      return events.map((event) => {
+        harness.session.observeOpenAiEvent(event);
+
+        return harness.stream.track.enabled;
+      });
+    }
+
+    it("keeps the microphone off while a reply plays when a second reply is created and cancelled", async () => {
+      const harness = await liveAfterOpening();
+      const whilePlaying = deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "response.output_audio_transcript.delta",
+        // The participant spoke as the reply started: OpenAI creates a second reply, which
+        // Runtime cancels while the first one's audio still plays.
+        "response.created",
+        "response.done",
+        "response.output_audio_transcript.delta",
+        "response.done",
+      ]);
+      expect(whilePlaying).toEqual(whilePlaying.map(() => false));
+      expect(deliver(harness, ["output_audio_buffer.stopped"])).toEqual([true]);
+      harness.session.dispose();
     });
+
+    it("turns the microphone back on when a reply whose audio was cleared, and whose text went on, is done", async () => {
+      const harness = await liveAfterOpening();
+      deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "response.output_audio_transcript.delta",
+        "output_audio_buffer.cleared",
+        "response.output_audio_transcript.delta",
+      ]);
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+
+    it("turns the microphone back on when a reply cancelled after some text, before any audio, is done", async () => {
+      const harness = await liveAfterOpening();
+      const beforeDone = deliver(harness, [
+        "response.created",
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.output_audio_transcript.delta",
+      ]);
+      expect(beforeDone).toEqual(beforeDone.map(() => false));
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+
+    it("turns the microphone back on when a second reply is done after audio that was cleared twice", async () => {
+      const harness = await liveAfterOpening();
+      deliver(harness, [
+        "response.created",
+        "output_audio_buffer.started",
+        "output_audio_buffer.cleared",
+        "output_audio_buffer.started",
+        "response.created",
+        "output_audio_buffer.cleared",
+      ]);
+      expect(deliver(harness, ["response.done"]).at(-1)).toBe(true);
+      harness.session.dispose();
+    });
+  });
+
+  it("keeps the microphone closed at Live while relayed output still plays", async () => {
+    const { stream, session } = await nativeReady();
+    relay(session, [
+      "response.created",
+      "output_audio_buffer.started",
+      "output_audio_buffer.stopped",
+      "response.created",
+    ]);
+    session.setStartupDisposition("succeeded");
     expect(stream.track.enabled).toBe(false);
-    peer.channel.receive({ type: "output_audio_buffer.cleared", response_id: "resp_3" });
+    relay(session, ["response.done"]);
     expect(stream.track.enabled).toBe(true);
+    session.dispose();
+  });
+
+  it("asks for no microphone once the session began ending before it prepared", async () => {
+    const harness = sessionOn();
+    harness.session.beginEnding("hard_stop");
+    await expect(harness.session.prepare()).rejects.toMatchObject({ name: "AbortError" });
+    expect(harness.media.microphoneRequests).toBe(0);
+    expect(harness.media.peersCreated).toBe(0);
+  });
+
+  it("does not go Live until the connection is connected", async () => {
+    const ready = vi.fn();
+    const { session, peer } = sessionOn({ onReady: ready });
+    await session.prepare();
+    peer.track();
+    await session.applyAnswer("answer");
+    session.setStartupDisposition("succeeded");
+    peer.moveTo("connecting");
+    expect(session.liveReady).toBe(false);
+    expect(ready).not.toHaveBeenCalled();
+    peer.moveTo("connected");
+    expect(session.liveReady).toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it("does not enter Live while the connection is disconnected", async () => {
+    const ready = vi.fn();
+    const { session, peer } = sessionOn({ onReady: ready });
+    await session.prepare();
+    peer.track();
+    peer.moveTo("connected");
+    peer.moveTo("disconnected");
+    await session.applyAnswer("answer");
+    session.setStartupDisposition("succeeded");
+    expect(session.liveReady).toBe(false);
+    expect(ready).not.toHaveBeenCalled();
+    peer.moveTo("connected");
+    expect(session.liveReady).toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it("stays Live through a transient disconnection once Live, and ends on failed", async () => {
+    const { session, peer } = await liveAfterOpening();
+    peer.moveTo("disconnected");
+    expect(session.liveReady).toBe(true);
+    peer.moveTo("connected");
+    expect(session.liveReady).toBe(true);
+    peer.moveTo("failed");
+    expect(session.liveReady).toBe(false);
+    peer.moveTo("connected");
+    expect(session.liveReady).toBe(false);
+    session.dispose();
+  });
+
+  it("stops readiness when the connection closes", async () => {
+    vi.useFakeTimers();
+    const { session, peer } = sessionOn();
+    const signals: AbortSignal[] = [];
+    await session.prepare();
+    session.setMediaReadyTransport(async (signal) => {
+      signals.push(signal);
+
+      return false;
+    });
+    peer.ready();
+    await session.applyAnswer("answer");
+    await vi.advanceTimersByTimeAsync(600);
+    const attempts = signals.length;
+    expect(attempts).toBeGreaterThan(0);
+    peer.moveTo("closed");
+    expect(signals.at(-1)?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(signals).toHaveLength(attempts);
+    expect(session.nativeReady).toBe(false);
     session.dispose();
   });
 

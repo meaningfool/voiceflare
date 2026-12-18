@@ -451,6 +451,8 @@ function cascadeWorld<State, Input, Timer>(
     stops: (command) => command.op === "cancel_output",
     // Cascade's providers never cut an output on their own.
     providerCuts: () => [],
+    // Cascade's only cut, a cancel, names the output it cuts.
+    commandedCuts: () => [],
     // What Ending waits for on Cascade: the driver's answer to each of its operations, settling
     // the last answer with the recognition stream's finalization included.
     debts: () => {

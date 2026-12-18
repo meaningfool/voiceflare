@@ -298,7 +298,7 @@ describe("Lab application conversation adapter", () => {
     expect(h.stream.track.readyState).toBe("ended");
     await vi.advanceTimersByTimeAsync(20_000);
     expect(h.lab.presences.at(-1)?.mediaPresent).toBe(true);
-    h.peer.channel.readyState = "closed";
+    h.peer.moveTo("closed");
     await vi.advanceTimersByTimeAsync(5000);
     expect(h.lab.presences.at(-1)?.mediaPresent).toBe(false);
     const ending = session.complete("participant_stopped");

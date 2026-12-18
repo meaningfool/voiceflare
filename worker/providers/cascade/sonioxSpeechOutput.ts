@@ -19,10 +19,10 @@
  * Implements: none
  * I/O: Soniox's text-to-speech WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { SonioxSpeechOutputSettings } from "./settings.ts";
 import {
-  closeOf,
+  closeCode,
   closeSocket,
   sendOn,
   upgradeSocket,
@@ -114,8 +114,7 @@ function synthesisOver(
     if (words.length > 0) listener.words(words);
   });
   socket.addEventListener("close", (event) => {
-    const { code, reason } = closeOf(event);
-    lose(`soniox_tts_closed_${String(code)}`, reason);
+    lose(`soniox_tts_closed_${String(closeCode(event))}`, "");
   });
   socket.addEventListener("error", () => lose("soniox_tts_socket_error", ""));
 
@@ -165,7 +164,7 @@ function synthesisOver(
 export function openSonioxSynthesis(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: SonioxSpeechOutputSettings;
     language: string;
     deadlineAt: number;

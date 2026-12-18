@@ -25,7 +25,10 @@ export type RecognitionPiece =
 export type RecognitionListener = Readonly<{
   /** One message's pieces, in order. */
   heard: (pieces: readonly RecognitionPiece[]) => void;
-  /** The stream ended without its owner asking: its code and reason. */
+  /**
+   * The stream ended without its owner asking: its code and reason, never the provider's own
+   * words.
+   */
   lost: (code: string, reason: string) => void;
 }>;
 
@@ -50,7 +53,10 @@ export type SynthesisListener = Readonly<{
   words: (words: readonly SpokenWord[]) => void;
   /** All of the output's audio arrived, and the stream completed. */
   ended: () => void;
-  /** The stream ended without its owner asking: its code and reason. */
+  /**
+   * The stream ended without its owner asking: its code and reason, never the provider's own
+   * words.
+   */
   lost: (code: string, reason: string) => void;
 }>;
 

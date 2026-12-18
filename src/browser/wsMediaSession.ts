@@ -24,6 +24,7 @@
  *   another, and is cancelled when its output is cancelled, its readiness settles or the session
  *   is disposed.
  */
+import { attachmentProtocols } from "../../worker/shared/contracts/runtimeConnection.ts";
 import { outputPlayedText, readObjectControl } from "../../worker/shared/contracts/wsMedia.ts";
 import type { RuntimeEndingStrategy } from "../../worker/shared/contracts/runtimeEnding.ts";
 import { browserClock, withClockTimeout, type BrowserClock } from "./browserClock.ts";
@@ -86,7 +87,8 @@ export type WsMediaPorts = Readonly<{
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<MicrophoneStream>;
   /** The audio graph for the stream: each 20 ms frame of its capture goes to `frame`. */
   openAudio: (stream: MicrophoneStream, frame: (pcm: ArrayBuffer) => void) => Promise<WsMediaAudio>;
-  openSocket: (url: string) => MediaSocket;
+  /** Opens a WebSocket to `url`, offering `protocols`. */
+  openSocket: (url: string, protocols: readonly string[]) => MediaSocket;
 }>;
 
 /**
@@ -162,7 +164,7 @@ const pagePorts: WsMediaPorts = {
     stream instanceof MediaStream
       ? pageAudio(stream, frame)
       : Promise.reject(new Error("microphone_unavailable")),
-  openSocket: (url) => new WebSocket(url),
+  openSocket: (url, protocols) => new WebSocket(url, [...protocols]),
 };
 
 type SessionOptions = Readonly<{
@@ -288,10 +290,14 @@ export class WsMediaSession {
     }
   }
 
-  /** Opens the Run's media attachment; resolves once it is open. */
-  attach(url: string): Promise<void> {
+  /**
+   * Opens the Run's media attachment with its attachment token, from the Start's answer, which the
+   * socket offers as a subprotocol (`attachmentProtocols`), never in the URL; resolves once it is
+   * open. Runtime refuses an attachment without the Run's token.
+   */
+  attach(url: string, attachmentToken: string): Promise<void> {
     this.assertActive();
-    const socket = this.ports.openSocket(url);
+    const socket = this.ports.openSocket(url, attachmentProtocols(attachmentToken));
     socket.binaryType = "arraybuffer";
     this.socket = socket;
 

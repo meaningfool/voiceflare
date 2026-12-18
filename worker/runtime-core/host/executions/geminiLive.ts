@@ -34,7 +34,7 @@
  * Implements: none
  * I/O: Gemini Live's session, its model metadata and the page's media attachment.
  */
-import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import { Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect";
 import {
   geminiLiveConnector,
   GeminiLiveConnector,
@@ -81,6 +81,12 @@ import type {
   ExecutionStartRefusal,
   HostedExecution,
 } from "../declaration.ts";
+import {
+  acceptedAttachment,
+  attachmentTokenRefused,
+  makeAttachmentToken,
+  offersAttachmentToken,
+} from "../attachmentToken.ts";
 import { withDeclaredUsage } from "../declaredUsage.ts";
 import { executionDiagnostic } from "../diagnosticCatalog.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
@@ -230,7 +236,7 @@ const ownDiagnostics = {
     geminiLiveDiagnostics["gemini_live.session_opened"],
   ),
   "gemini_live.session_lost": executionDiagnostic(
-    "Gemini's session could not open, or ended without the Run asking: its code and reason.",
+    "Gemini's session could not open, or ended without the Run asking: its code, and why in Runtime's own words, never Google's.",
     geminiLiveDiagnostics["gemini_live.session_lost"],
   ),
   "gemini_live.provider_message": executionDiagnostic(
@@ -276,6 +282,8 @@ function geminiLiveHost(
 
   return (context) => {
     let sessionId: string | null = null;
+    // The Run's attachment token, made once its Start is answered, held here alone.
+    let attachmentToken: string | null = null;
     /** The voice Gate's options the Run applies, from its Start. */
     let gateOptions: GateTestOptions | null = null;
 
@@ -361,7 +369,7 @@ function geminiLiveHost(
               acceptance: "accepted",
             });
           const settings = decodeSettings(kept.settings);
-          const apiKey = geminiKey() ?? "";
+          const apiKey = geminiKey() ?? Redacted.make("");
           const gated = services.gate();
 
           if (gated !== null) {
@@ -395,6 +403,7 @@ function geminiLiveHost(
 
           yield* context.startup({ stage: "providerCreated", at: yield* now });
           sessionId = `gemini-live-${kept.runId}`;
+          attachmentToken = makeAttachmentToken();
 
           // The model's resolved version is recorded once Google names it: the Start never waits.
           yield* background.detach(
@@ -423,13 +432,21 @@ function geminiLiveHost(
           };
           store.keepStart(answered);
 
-          return { reply: { formats: wsMediaFormats }, diagnostics, kept: answered };
+          return {
+            reply: { formats: wsMediaFormats, attachmentToken },
+            diagnostics,
+            kept: answered,
+          };
         }),
       replay: (kept) =>
         kept.reply?.profile !== wsMediaConnectionProfile
           ? null
           : {
-              reply: { formats: kept.reply.formats },
+              // The token the Run holds; none after a restart, which ended the Run.
+              reply:
+                attachmentToken === null
+                  ? { formats: kept.reply.formats }
+                  : { formats: kept.reply.formats, attachmentToken },
               diagnostics: Schema.decodeUnknownSync(connectionPayloadSchema)(
                 kept.reply.diagnostics,
               ),
@@ -463,8 +480,10 @@ function geminiLiveHost(
         phase === "live" && code !== null && code.startsWith("gemini_")
           ? { kind: "session_failed", source: "gemini_live_execution", errorText: code }
           : null,
-      attach: () =>
+      attach: (request) =>
         Effect.sync(() => {
+          // Checked first: a refused upgrade leaves the Run's one attachment free.
+          if (!offersAttachmentToken(request, attachmentToken)) return attachmentTokenRefused();
           const phase = context.lifecycle()?.phase;
 
           if (sessionId === null || (phase !== "starting" && phase !== "live"))
@@ -474,7 +493,7 @@ function geminiLiveHost(
           if (!driver.attach(server))
             return Response.json({ error: "browser_attachment_conflict" }, { status: 409 });
 
-          return new Response(null, { status: 101, webSocket: client });
+          return acceptedAttachment(client);
         }),
       close: Effect.sync(() => driver.close()),
       // The session died with the object: nothing is left to reach.

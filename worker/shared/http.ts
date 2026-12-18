@@ -10,35 +10,38 @@ export interface DefinedEntries<Value> {
   [key: string]: Value;
 }
 
-export type RedactableData =
-  | string
-  | number
-  | boolean
-  | bigint
-  | symbol
-  | CallableFunction
-  | null
-  | undefined
-  | RedactableData[]
-  | { readonly [key: string]: RedactableData };
+/** The loopback host names: `localhost`, `127.0.0.1` and `[::1]`, as a URL's `hostname` reads. */
+const loopbackHostnames = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** `exposedHeaders` are the caller's own response headers its browser reads besides Location. */
+/** Whether a URL's `hostname` names this machine's loopback interface. */
+export const isLoopbackHostname = (hostname: string): boolean =>
+  loopbackHostnames.has(hostname.toLowerCase());
+
+/** The origin `env` configures for cross-origin pages, if any: a string, as `ALLOWED_ORIGIN`. */
+export const configuredOrigin = <Environment extends object>(
+  env: Environment & HttpEnvironment,
+): string | null =>
+  "ALLOWED_ORIGIN" in env && typeof env.ALLOWED_ORIGIN === "string" && env.ALLOWED_ORIGIN !== ""
+    ? env.ALLOWED_ORIGIN
+    : null;
+
+/**
+ * CORS headers for `request`. `Access-Control-Allow-Origin` names the configured origin, and only
+ * for a request from it; without a configured origin, or for a request from another origin, no
+ * page is allowed, and no wildcard is ever sent. `exposedHeaders` are the caller's own response
+ * headers its browser reads besides Location.
+ */
 export function corsHeaders<Environment extends object>(
   request: Request,
   env: Environment & HttpEnvironment,
   exposedHeaders: readonly string[] = [],
 ): Headers {
   const headers = new Headers();
+  const allowedOrigin = configuredOrigin(env);
 
-  const allowedOrigin =
-    "ALLOWED_ORIGIN" in env && typeof env.ALLOWED_ORIGIN === "string" ? env.ALLOWED_ORIGIN : "*";
-
-  const requestOrigin = request.headers.get("Origin");
-
-  headers.set(
-    "Access-Control-Allow-Origin",
-    allowedOrigin === "*" ? "*" : requestOrigin === allowedOrigin ? requestOrigin : allowedOrigin,
-  );
+  if (allowedOrigin !== null && request.headers.get("Origin") === allowedOrigin)
+    headers.set("Access-Control-Allow-Origin", allowedOrigin);
+  headers.set("Vary", "Origin");
   headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
   headers.set("Access-Control-Expose-Headers", ["Location", ...exposedHeaders].join(","));
@@ -57,7 +60,7 @@ export function jsonResponse<Environment extends object, Data>(
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", "no-store");
 
-  return new Response(JSON.stringify(redactSecrets(data), null, 2), {
+  return new Response(JSON.stringify(data, null, 2), {
     status,
     headers,
   });
@@ -84,40 +87,4 @@ export function withoutUndefined<Value>(object: UndefinedEntries<Value>): Define
   }
 
   return definedEntries;
-}
-
-export function redactSecrets(value: string): string;
-export function redactSecrets<Value>(value: Value): RedactableData;
-export function redactSecrets<Value>(value: Value): RedactableData {
-  if (typeof value === "string") {
-    return redactSecretString(value);
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSecrets(item));
-  }
-
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, redactSecrets(item)]),
-    );
-  }
-
-  if (
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint" ||
-    typeof value === "symbol" ||
-    typeof value === "function"
-  ) {
-    return value;
-  }
-
-  return value === null ? null : undefined;
-}
-
-function redactSecretString(value: string): string {
-  return value
-    .replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
-    .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
 }

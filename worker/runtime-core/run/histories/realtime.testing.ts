@@ -5,7 +5,8 @@
  * answered before the next reply, and OpenAI's own interruption and cuts (Invariant 8). For the
  * invariants every execution keeps, it reports what OpenAI still owed the Run: an answer to each
  * command sent since the Runtime last started, and the transcript of each item it committed while
- * its side connection can carry one; and when each reply's audio stopped playing.
+ * its side connection can carry one; when each reply's audio stopped playing; and the reply each
+ * output clear cut, with what played when the Runtime sent it.
  *
  * The world delivers what OpenAI could: a reply's words only while it is being produced, its audio
  * played only once it has been produced, a call only from a reply still being produced, nothing on
@@ -369,13 +370,47 @@ function realtimeWorld<State, Input, Timer>(
 ): World<RealtimeCommand, RealtimeAction, RealtimeObserved> {
   const simulated = onRealtime(design, input, interruption);
   const fed = new Set<string>();
+  /** For each command sent, by its index, the reply whose audio played then, as OpenAI says. */
+  const playingWhenSent: (string | null)[] = [];
 
-  // Every message fed to the Run, whoever feeds it, counts towards the coverage table.
+  /**
+   * Notes what played as the commands since the last note were sent. OpenAI's state changes only
+   * between the Run's passes, so what plays once they ran played as they sent them.
+   */
+  const noteSent = () => {
+    const playing = openai.states().find(({ audio }) => audio === "playing")?.responseId ?? null;
+
+    while (playingWhenSent.length < simulated.commands().length) playingWhenSent.push(playing);
+  };
+
+  // Every message fed to the Run, whoever feeds it, counts towards the coverage table; whatever
+  // runs passes notes what played as they sent their commands.
   const sim: RealtimeSimulation = {
     ...simulated,
     raw(...messages) {
       for (const message of messages) fed.add(variantOf(message));
       simulated.raw(...messages);
+      noteSent();
+    },
+    drain() {
+      simulated.drain();
+      noteSent();
+    },
+    send(...events) {
+      simulated.send(...events);
+      noteSent();
+    },
+    advance(ms) {
+      simulated.advance(ms);
+      noteSent();
+    },
+    restart(downtimeMs) {
+      simulated.restart(downtimeMs);
+      noteSent();
+    },
+    presence(report) {
+      simulated.presence(report);
+      noteSent();
     },
   };
 
@@ -714,6 +749,23 @@ function realtimeWorld<State, Input, Timer>(
     speaks: asksForReply,
     stops: stopsTheAgent,
     providerCuts: () => cuts,
+    // A clear names no reply: it cuts whatever plays when it reaches OpenAI, which may not be what
+    // played when the Runtime sent it.
+    commandedCuts: () => {
+      const sent = sentBy(sim);
+
+      return openai.answered().flatMap(({ command, cleared }) =>
+        cleared === null
+          ? []
+          : [
+              {
+                replyId: cleared,
+                sentInPass: sent[command] ?? -1,
+                playingWhenSent: playingWhenSent[command] ?? null,
+              },
+            ],
+      );
+    },
     debts,
     playback,
     fed: () => [...fed],

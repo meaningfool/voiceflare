@@ -28,7 +28,7 @@
  * Implements: none
  * I/O: Gradium's speech-to-text WebSocket.
  */
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import {
   gradiumAudio,
   gradiumRecognitionSetup,
@@ -38,7 +38,7 @@ import {
 } from "./gradiumWire.ts";
 import type { GradiumSpeechInputSettings } from "./settings.ts";
 import {
-  closeOf,
+  closeCode,
   closeSocket,
   readiness,
   sendOn,
@@ -140,8 +140,7 @@ function recognitionOver(
     }
   });
   socket.addEventListener("close", (event) => {
-    const { code, reason } = closeOf(event);
-    lose(`gradium_stt_closed_${String(code)}`, reason);
+    lose(`gradium_stt_closed_${String(closeCode(event))}`, "");
   });
   socket.addEventListener("error", () => lose("gradium_stt_socket_error", ""));
 
@@ -172,7 +171,7 @@ function recognitionOver(
 export function openGradiumRecognition(
   transport: typeof fetch,
   input: Readonly<{
-    apiKey: string;
+    apiKey: Redacted.Redacted<string>;
     settings: GradiumSpeechInputSettings;
     language: string;
     deadlineAt: number;

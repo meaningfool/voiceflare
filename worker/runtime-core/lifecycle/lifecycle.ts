@@ -7,8 +7,8 @@
  *
  * - Starting: the execution must connect within the start budget, then browser audio must be
  *   ready within the media deadline, or the Run fails. Both in, the Run
- *   goes live and the Design's opening moves are released; the time limit and the presence
- *   deadline start then.
+ *   goes live and the Design's opening moves are released; the time limit, the presence
+ *   deadline and the silence limit, when the Start sets one, start then.
  * - Live: `close` enters closing: input closes, the cutoff comes from the declared allowance, the
  *   final output is noted, and the reason comes from the cause. The output in flight
  *   always finishes: the farewell's output is the final one, or with no farewell the output in
@@ -37,6 +37,11 @@
  *   Stop, with the reason kept. When it falls due at exactly the time limit, the time limit
  *   is handled first: the time limit is armed before the
  *   presence deadline, and each renewal stores the presence deadline after it.
+ * - Silence: when the Start sets a silence limit, it starts when the Run goes live, and the
+ *   participant's first speech while live clears it for good. Running out while live ends the Run
+ *   with `participant_silent`, through Ending as any other end; closing clears it. When it falls
+ *   due at exactly the time limit, the time limit is handled first, as for the presence deadline.
+ *   A Start that sets none arms no such timer.
  * - The execution handle is the Run's own execution's, kept as the execution reports it until
  *   the Run ends.
  * - Delivery: the frozen result is delivered once the Run has ended. Each attempt is recorded
@@ -131,7 +136,14 @@ export const deliveryAttemptMs = 4_000;
 /** The identity the Lifecycle gives the closing's output, so it can recognize its playback. */
 export const closingOutputId = "run:closing";
 
-export type LifecycleLimits = Readonly<{ timeLimitMs: number; closingAllowanceMs: number }>;
+/** The limits the Design declares for its input. */
+export type DeclaredLimits = Readonly<{ timeLimitMs: number; closingAllowanceMs: number }>;
+
+/**
+ * The Run's limits: the Design's, and the silence limit its Start set, or null when the Start set
+ * none.
+ */
+export type LifecycleLimits = DeclaredLimits & Readonly<{ silenceLimitMs: number | null }>;
 
 /** How delivering the frozen result stands: still trying, or how it stopped. */
 type Delivery = Readonly<{
@@ -203,6 +215,7 @@ export type LifecycleEvent =
   | Readonly<{ kind: "execution_connected"; handle: string }>
   | Readonly<{ kind: "stop"; cause: StopCause }>
   | Readonly<{ kind: "browser_presence_report"; mediaPresent: boolean }>
+  | Readonly<{ kind: "participant_started_speaking"; ignored: boolean }>
   | Readonly<{ kind: "timer_fired"; timer: FiredLifecycleTimer }>
   | Readonly<{ kind: "output_cut"; outputId: string }>
   | Readonly<{ kind: "output_played"; outputId: string }>
@@ -270,7 +283,10 @@ export function failAtStart<M>(
   now: number,
 ): LifecycleOutput<M> {
   const created: LifecycleState = {
-    ...createLifecycle(limits ?? { timeLimitMs: 0, closingAllowanceMs: 0 }, now),
+    ...createLifecycle(
+      limits ?? { timeLimitMs: 0, closingAllowanceMs: 0, silenceLimitMs: null },
+      now,
+    ),
     executionRequested: false,
   };
 
@@ -296,6 +312,8 @@ export function lifecycleStep<M>(
       return stopped(state, event.cause, context);
     case "browser_presence_report":
       return presenceReported(state, event.mediaPresent, context);
+    case "participant_started_speaking":
+      return participantSpoke(state, event.ignored);
     case "timer_fired":
       return timerFired(state, event.timer, proposal, context);
     case "output_cut":
@@ -335,6 +353,10 @@ function timerFired<M>(
         : unchanged<M>(due),
     PresenceGrace: () =>
       endFromAnyPhase<M>(due, { kind: "presence_grace" }, { kind: "presence_grace" }, context),
+    SilenceLimit: () =>
+      due.phase === "live"
+        ? enterEnding<M>(due, { kind: "silence_limit" }, context)
+        : unchanged<M>(due),
     TimeLimit: () => timeLimitReached(due, proposal, context),
     ClosingCutoff: () => endClosing<M>(due, { kind: "closing_cutoff" }, context),
     MarginEnd: () => endClosing<M>(due, { kind: "margin_end" }, context),
@@ -399,7 +421,8 @@ function becomeReady<M>(
     return unchanged(ready);
   }
 
-  // The time limit first: a presence deadline due at the same time comes after it.
+  // The time limit first: a presence deadline or a silence limit due at the same time comes
+  // after it.
   const live: LifecycleState = withTimer(
     withTimer(
       { ...withoutTimer(ready, "Starting"), phase: "live", liveAt: context.now },
@@ -410,7 +433,25 @@ function becomeReady<M>(
     context.now + presenceGraceMs,
   );
 
-  return { ...unchanged<M>(live), moves: opening?.kind === "moves" ? opening.moves : [] };
+  const silenceLimitMs = state.limits.silenceLimitMs;
+
+  const limited =
+    silenceLimitMs === null
+      ? live
+      : withTimer(live, LifecycleTimer.cases.SilenceLimit.make({}), context.now + silenceLimitMs);
+
+  return { ...unchanged<M>(limited), moves: opening?.kind === "moves" ? opening.moves : [] };
+}
+
+/**
+ * The participant started speaking. The first time while live, the silence limit, if the Start set
+ * one, no longer applies: a pause later never ends the Run. Speech the execution ignored, spoken
+ * over the agent while the Run does not allow interruption, does not count: the Run never heard it.
+ */
+function participantSpoke<M>(state: LifecycleState, ignored: boolean): LifecycleOutput<M> {
+  if (ignored || state.phase !== "live" || !isArmed(state, "SilenceLimit")) return unchanged(state);
+
+  return unchanged(withoutTimer(state, "SilenceLimit"));
 }
 
 /**
@@ -499,7 +540,7 @@ function enterClosing<M>(
       played: nothingToHear,
       retainedReply: retained !== null,
     },
-    // The time limit is over; the presence deadline keeps running.
+    // The time limit and the silence limit are over; the presence deadline keeps running.
     timers: state.timers.filter((timer) => timer.id === "PresenceGrace"),
   };
 

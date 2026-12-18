@@ -2,7 +2,8 @@
 // worker/shared/contracts/labApi.ts), #1376. The API decodes each endpoint's parameters and body
 // before its handler; Lab has always read and refused them in its own way, which this keeps:
 //
-// - Lab reads every body as JSON, whatever its content type, but a Start's, which must name JSON.
+// - Lab reads a body only as JSON: a body whose `Content-Type` is not `application/json` is
+//   refused as one that is not the endpoint's payload, and a Start's before anything else.
 // - A Stop, a presence report and a new Run without a body are read as an empty object.
 // - A body that is not the endpoint's payload is refused with the endpoint's own error, after the
 //   checks Lab made before it read the body: its database, the Run the path names, and whether
@@ -30,8 +31,8 @@ type Params = Readonly<Record<string, string | undefined>>;
 
 /** How Lab reads one endpoint's body. */
 type BodyRead = Readonly<{
-  /** The content types Lab reads the body with, and its refusal of others; any, when not named. */
-  contentType?: Readonly<{ accepts: (contentType: string) => boolean; refusal: LabRouteRefused }>;
+  /** The refusal of a body that is not JSON, before anything else; when not named, `unreadable`. */
+  notJson?: LabRouteRefused;
   /** Whether Lab reads the request as one without a body, as an empty object. */
   bodyless?: (request: Request) => boolean;
   /** The refusal of a body that is not the payload, given the body's text and the request's URL. */
@@ -101,10 +102,7 @@ const bodyReads = (env: LabEnvironmentCapabilities) =>
   new Map<string, BodyRead>(
     Object.entries({
       startRun: {
-        contentType: {
-          accepts: (contentType: string) => contentType.includes("application/json"),
-          refusal: refused(400, { error: "invalid_run_start_request" }),
-        },
+        notJson: refused(400, { error: "invalid_run_start_request" }),
         unreadable: unreadableStart,
       },
       continueConnection: { unreadable: ofRun(env, "invalid_connection_exchange", true) },
@@ -132,6 +130,10 @@ const bodyReads = (env: LabEnvironmentCapabilities) =>
       },
     }),
   );
+
+/** Whether a `Content-Type` names JSON: `application/json`, with or without parameters. */
+const namesJson = (contentType: string | undefined) =>
+  contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
 
 /** The body's JSON object, or null when it is not one. */
 const jsonObjectOf = (text: string): Readonly<Record<string, unknown>> | null => {
@@ -164,28 +166,34 @@ export const LabRequestsLive = Layer.effect(
         const arrived = yield* HttpServerRequest.HttpServerRequest;
         const web = yield* Effect.orDie(HttpServerRequest.toWeb(arrived));
 
-        if (
-          read.contentType !== undefined &&
-          !read.contentType.accepts(arrived.headers["content-type"] ?? "")
-        )
-          return yield* read.contentType.refusal;
+        const bodyless = read.bodyless?.(web) === true;
 
-        // Lab reads the body as JSON; the API decodes it from the request Lab read.
-        const headers = { ...arrived.headers, "content-type": "application/json" };
+        if (!bodyless && !namesJson(arrived.headers["content-type"])) {
+          if (read.notJson !== undefined) return yield* read.notJson;
 
-        const request =
-          read.bodyless?.(web) === true
-            ? HttpServerRequest.fromWeb(
-                new Request(web.url, {
-                  method: web.method,
-                  // The new body's own length replaces the one the request named.
-                  headers: Object.fromEntries(
-                    Object.entries(headers).filter(([name]) => name !== "content-length"),
+          return yield* Effect.flatMap(Effect.orDie(arrived.text), (text) =>
+            read.unreadable(text, params, new URL(web.url)),
+          );
+        }
+
+        // A request without a body is read as an empty JSON object, whose own length and type
+        // replace the ones the request named.
+        const request = bodyless
+          ? HttpServerRequest.fromWeb(
+              new Request(web.url, {
+                method: web.method,
+                headers: {
+                  ...Object.fromEntries(
+                    Object.entries(arrived.headers).filter(
+                      ([name]) => name !== "content-length" && name !== "content-type",
+                    ),
                   ),
-                  body: "{}",
-                }),
-              )
-            : arrived.modify({ headers });
+                  "content-type": "application/json",
+                },
+                body: "{}",
+              }),
+            )
+          : arrived;
 
         return yield* Effect.provideService(
           httpEffect,

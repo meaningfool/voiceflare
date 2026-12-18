@@ -8,18 +8,34 @@
 // or a test's caller, calls over RPC.
 import { makeRpcStub } from "@alchemy.run/cloudflare/Bridge";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import type { RuntimeDeclaration } from "../../runtime-core/host/declaration.ts";
 import type { RunControllerMethods } from "../../runtime-core/host/operations.ts";
 import { applicationRuntimeMethods } from "../../runtimeRunMethods.ts";
 import { localRuntimeHttp, runtimeOperations, type RunControllers } from "../../runtimeWorker.ts";
 import { RuntimeRefused, type RpcClient } from "../../shared/contracts/runtime.ts";
+import type { ProviderKeyName } from "../../shared/contracts/conversationSelection.ts";
 import type { RuntimeKeys } from "../types.ts";
 import { bridgedRuntimeMethods, type BridgedRuntimeMethods } from "./rpcBridge.ts";
 
+/** The providers' keys as a test composition binds them: as text, by name. */
+type TestKeyBindings = Readonly<{ [Name in ProviderKeyName]?: string | undefined }>;
+
 /** A test Runtime's environment: the providers' keys as text, and its Run controllers. */
-export type TestRuntimeEnvironment = RuntimeKeys &
+export type TestRuntimeEnvironment = TestKeyBindings &
   Readonly<{ RUN_CONTROLLER: DurableObjectNamespace }>;
+
+/**
+ * The providers' keys a test composition binds, each `Redacted`, as Runtime's Worker reads them
+ * from its bindings (`worker/runtimeHost.ts`).
+ */
+export function heldKeys(env: TestKeyBindings): RuntimeKeys {
+  return Object.fromEntries(
+    Object.entries(env).flatMap(([name, key]) =>
+      name.endsWith("_API_KEY") && typeof key === "string" ? [[name, Redacted.make(key)]] : [],
+    ),
+  );
+}
 
 /** What a composition answers before Runtime: its own probes, or null for Runtime's reads. */
 export type RuntimeFront<Env> = (
@@ -43,7 +59,10 @@ function runtimeOver(declaration: RuntimeDeclaration, env: TestRuntimeEnvironmen
 
   return {
     methods: bridgedRuntimeMethods(
-      applicationRuntimeMethods(controllers, runtimeOperations(declaration, Effect.succeed(env))),
+      applicationRuntimeMethods(
+        controllers,
+        runtimeOperations(declaration, Effect.succeed(heldKeys(env))),
+      ),
     ),
     reads: localRuntimeHttp(controllers, forward),
   };

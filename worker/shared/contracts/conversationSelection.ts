@@ -1,3 +1,4 @@
+import type * as Redacted from "effect/Redacted";
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import { usageDeclarationSchema } from "../../../src/browser/runtimeTerminalResult.ts";
 import { serialized } from "../structs.ts";
@@ -126,8 +127,13 @@ export type ConversationCatalog = typeof conversationCatalogSchema.Type;
  */
 export type ProviderKeyName = `${string}_API_KEY`;
 
-/** Provider keys as text, by name; an unset one is absent. */
-export type ProviderKeys = Readonly<{ [Name in ProviderKeyName]?: string | undefined }>;
+/**
+ * Provider keys by name, each `Redacted`, so that logging, printing or serializing one shows
+ * `<redacted>`; an unset one is absent.
+ */
+export type ProviderKeys = Readonly<{
+  [Name in ProviderKeyName]?: Redacted.Redacted<string> | undefined;
+}>;
 
 /**
  * The refusal of a combination that cannot start because Runtime lacks credentials its providers

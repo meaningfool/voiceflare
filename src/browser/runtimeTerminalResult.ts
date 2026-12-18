@@ -184,7 +184,8 @@ const completedReason = Schema.Literals(completedReasons);
 
 /**
  * The end reason of an interrupted Run, as Runtime's completion names it: a participant who left
- * (`participant_disconnected`), a failure (`runtime_failed`), or the reason a closing kept when a
+ * (`participant_disconnected`), a participant who never spoke within the silence limit the Start
+ * set (`participant_silent`), a failure (`runtime_failed`), or the reason a closing kept when a
  * provider failure ended it. A Runtime released before it names none, and results stored before
  * it hold none.
  */
@@ -192,6 +193,7 @@ const interruptedReason = Schema.Literals([
   ...completedReasons,
   "participant_disconnected",
   "runtime_failed",
+  "participant_silent",
 ]);
 
 const interruptedResultSchema = Schema.Struct({

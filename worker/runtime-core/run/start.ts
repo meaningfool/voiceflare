@@ -25,6 +25,11 @@ export type StartSpec<State, Input, Timer, Raw, Command> = Readonly<{
   execution: Execution<Raw, Command>;
   /** The design's input as the application sent it; the design's contract parses it. */
   input: unknown;
+  /**
+   * The silence limit the application's Start set, in milliseconds: the Run ends when the
+   * participant has not spoken that long after it went live. None when omitted or null.
+   */
+  silenceLimitMs?: number | null;
   now: number;
 }>;
 
@@ -49,6 +54,7 @@ export function startRun<State, Input, Timer, Raw, Command>(
   if (Result.isFailure(parsed))
     return { kind: "refused", cause: "input", problems: parsed.failure };
   const hosted = hostDesign(spec.design, parsed.success);
+  const silenceLimitMs = spec.silenceLimitMs ?? null;
 
   const memory: RunMemory<Raw, Command> = {
     execution: spec.execution,
@@ -61,7 +67,11 @@ export function startRun<State, Input, Timer, Raw, Command>(
 
   if (!hosted.ok) {
     const { fault, limits } = hosted.failure;
-    const failed = failAtStart(`design_fault in ${fault.stage}`, limits, spec.now);
+    const failed = failAtStart(
+      `design_fault in ${fault.stage}`,
+      limits === null ? null : { ...limits, silenceLimitMs },
+      spec.now,
+    );
 
     const recordChange: RecordInput = {
       fact: null,
@@ -104,7 +114,7 @@ export function startRun<State, Input, Timer, Raw, Command>(
   );
 
   const stored: Stored = {
-    lifecycle: createLifecycle(hosted.value.limits, spec.now),
+    lifecycle: createLifecycle({ ...hosted.value.limits, silenceLimitMs }, spec.now),
     record: createRecord(),
   };
 

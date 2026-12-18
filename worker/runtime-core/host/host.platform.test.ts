@@ -33,6 +33,7 @@ import { diagnosticPageSchema } from "./diagnosticPage.testing.ts";
 import type { RuntimeDiagnosticsContext } from "../../shared/contracts/runtimeStart.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 import { RuntimeRefused, type ApplicationRuntimeMethods } from "../../shared/contracts/runtime.ts";
+import { attachmentProtocols } from "../../shared/contracts/runtimeConnection.ts";
 import { runtimeTerminalResultSchema } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { hostDiagnostics } from "./hostDiagnostics.ts";
@@ -164,8 +165,9 @@ type Selection = typeof providerLedSelection;
 const withoutFarewellInput = (durationMs = 300_000) =>
   createProviderLedInput("<agent instructions>", "<finish description>", durationMs);
 
+/** A Run's path on the local Runtime's own URL, which answers its reads on loopback alone. */
 const controller = (runId: string, operation = "") =>
-  `https://runtime.test/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
+  `http://localhost/_runtime/controllers/${runId}${operation === "" ? "" : `/${operation}`}`;
 
 /** The responses whose bodies are Runtime's event streams, held while their tests read them. */
 const streamResponses: Response[] = [];
@@ -238,6 +240,8 @@ const evidenceSchema = Schema.Struct({
     }),
   ),
   hangups: Schema.Array(Schema.String),
+  /** The Run each hang-up was made for, whose safety identifier it carries: null for none. */
+  hangupRuns: Schema.Array(Schema.NullOr(Schema.String)),
   writes: Schema.Array(Schema.Number),
   readiness: Schema.Array(Schema.Unknown),
   deliveries: Schema.Array(
@@ -532,6 +536,9 @@ function transcriptionUsage() {
 
 type StreamEvent = Readonly<{ name: string; payload: Readonly<Record<string, unknown>> }>;
 
+/** A made-up key of a real key's length, whose start tells it from the others. */
+const fakeKey = (prefix: string) => `${prefix}${"fake-Key_0".repeat(4)}`;
+
 /** The browser's events, from its stream's text. */
 function readEvents(text: string): readonly StreamEvent[] {
   return text
@@ -629,17 +636,40 @@ function wsMediaStartBody(runId: string, execution: WsMediaExecution) {
   };
 }
 
-/**
- * Start over `ws-media-v1`, the page's media attached and ready, as the page attaches it: the Run
- * is live on its execution's stand-in.
- */
-async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+/** The attachment token a `ws-media-v1` Start's answer gives. */
+const attachmentTokenOf = (started: unknown) =>
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      value: Schema.Struct({ reply: Schema.Struct({ attachmentToken: Schema.String }) }),
+    }),
+  )(started).value.reply.attachmentToken;
+
+/** A Run's media attachment upgrade, offering `protocols` as the page's WebSocket offers them. */
+const attach = (runId: string, protocols: readonly string[] | null, origin?: string) =>
+  platform.dispatchFetch(controller(runId, "attachment"), {
+    headers: {
+      Upgrade: "websocket",
+      ...(protocols === null ? {} : { "Sec-WebSocket-Protocol": protocols.join(", ") }),
+      ...(origin === undefined ? {} : { Origin: origin }),
+    },
+  });
+
+/** Starts a Run over `ws-media-v1`: its attachment token, from the Start's answer. */
+async function startOverWsMedia(runId: string, execution: WsMediaExecution) {
   const started = await answer(runtime.startRun(wsMediaStartBody(runId, execution)));
 
   expect(started).toMatchObject({ value: { acceptance: "accepted" } });
-  const attached = await platform.dispatchFetch(controller(runId, "attachment"), {
-    headers: { Upgrade: "websocket" },
-  });
+
+  return attachmentTokenOf(started);
+}
+
+/**
+ * Start over `ws-media-v1`, the page's media attached with the Run's token and ready, as the page
+ * attaches it: the Run is live on its execution's stand-in.
+ */
+async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+  const token = await startOverWsMedia(runId, execution);
+  const attached = await attach(runId, attachmentProtocols(token));
   const media = attached.webSocket;
 
   if (media === null) throw new Error(`no media attachment: ${String(attached.status)}`);
@@ -696,6 +726,13 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
 
     return [{ name }];
   });
+
+/** The version the log writes each kind at: the catalog's first, but for the kinds that moved on. */
+function expectedVersion(kind: string): number {
+  if (kind === "run.started") return 4;
+
+  return kind === "realtime.provider_event_observed" ? 3 : 2;
+}
 
 describe("Realtime · the host on workerd", () => {
   it("Realtime · a Start is accepted with OpenAI's answer, and the Run goes live once the call connected and browser audio is ready", async () => {
@@ -1275,6 +1312,8 @@ describe("Realtime · restarts and storage", () => {
       completion: { endReason: "runtime_failed" },
     });
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_e6"]);
+    // The restored Run hangs its call up as its own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   }, 15_000);
 
   it("Realtime · a restart while the execution is still connecting hangs up the call created before it", async () => {
@@ -1294,6 +1333,8 @@ describe("Realtime · restarts and storage", () => {
       completion: { endReason: "runtime_failed" },
     });
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_connecting"]);
+    // The call created before the restart is hung up as the Run's own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   }, 15_000);
 
   it("Realtime · a side connection lost while live ends the Run as runtime_failed, with no reconnection, and the call is hung up", async () => {
@@ -1467,7 +1508,7 @@ describe("Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":11', '"version":99'));
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":12', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1482,6 +1523,8 @@ describe("Realtime · restarts and storage", () => {
     expect(undecodable?.payload).toMatchObject({ kind: "lifecycle", version: "99" });
     expect(undecodable?.payload.reason).toEqual(expect.stringContaining("version"));
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_version"]);
+    // Its Start still reads, so its call is hung up as the Run's own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
 
     // Its Lifecycle does not decode, so the result vouches for neither its going live nor a
     // transcript. Its call is stored, so it may have gone live: Runtime lost it.
@@ -1496,7 +1539,7 @@ describe("Realtime · restarts and storage", () => {
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
     for (const table of ["run_start", "run_lifecycle"])
-      await rewriteRows(runId, table, (row) => row.replace('"version":11', '"version":10'));
+      await rewriteRows(runId, table, (row) => row.replace('"version":12', '"version":11'));
 
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({
@@ -1506,12 +1549,14 @@ describe("Realtime · restarts and storage", () => {
     await expect
       .poll(async () => (await evidence(runId)).hangups)
       .toEqual(["rtc_host_older_start"]);
+    // Its Start no longer reads, so its hang-up names no Run.
+    expect((await evidence(runId)).hangupRuns).toEqual([null]);
 
     const [undecodable] = (await diagnostics(runId)).filter(
       ({ type }) => type === "run.stored_state_undecodable",
     );
 
-    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "10" });
+    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "11" });
     // Without its Start, the Run's receiver is unknown: nothing is delivered.
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);
@@ -1780,6 +1825,73 @@ describe("Restarts on every execution through the host", () => {
   );
 });
 
+describe("The media attachment's token through the host", () => {
+  const wsMediaExecutions = [
+    ["Gemini Live", "gemini-live"],
+    ["Cascade", "cascade"],
+  ] as const;
+
+  it.each(wsMediaExecutions)(
+    "%s · the Run accepts its media only with its own token, refuses a missing, wrong or other Run's token with 403, and stays free for the right page",
+    async (_name, execution) => {
+      const runId = `host-token-${execution}`;
+      const otherId = `host-token-other-${execution}`;
+      await setClock(runId, now);
+      await setClock(otherId, now);
+      const token = await startOverWsMedia(runId, execution);
+      const otherToken = await startOverWsMedia(otherId, execution);
+
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+      expect(otherToken).not.toBe(token);
+
+      const refusals = [
+        await attach(runId, null),
+        await attach(runId, ["ws-media-v1"]),
+        await attach(
+          runId,
+          attachmentProtocols(`${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`),
+        ),
+        await attach(runId, attachmentProtocols(otherToken)),
+      ];
+
+      expect(refusals.map(({ status }) => status)).toEqual([403, 403, 403, 403]);
+      expect(refusals.every(({ webSocket }) => webSocket === null)).toBe(true);
+
+      const attached = await attach(runId, attachmentProtocols(token));
+
+      expect(attached.status).toBe(101);
+      expect(attached.headers.get("Sec-WebSocket-Protocol")).toBe("ws-media-v1");
+      attached.webSocket?.accept();
+
+      if (attached.webSocket !== null) openSockets.push(attached.webSocket);
+
+      // The token is in no stored row and no diagnostic record of the Run.
+      expect(JSON.stringify(await stateTables(runId))).not.toContain(token);
+      expect(JSON.stringify(await diagnostics(runId))).not.toContain(token);
+    },
+    15_000,
+  );
+
+  it("the local Runtime's reads refuse a Host that is not loopback and any request with an Origin", async () => {
+    const runId = "host-token-reads";
+    await setClock(runId, now);
+    await startOverWsMedia(runId, "gemini-live");
+
+    const read = (url: string, origin?: string) =>
+      platform.dispatchFetch(url, origin === undefined ? {} : { headers: { Origin: origin } });
+
+    const foreignHost = controller(runId).replace("localhost", "runtime.test");
+
+    expect([
+      (await read(foreignHost)).status,
+      (await read(`${foreignHost}/diagnostics`)).status,
+      (await read(controller(runId), "http://localhost:8795")).status,
+      (await read(controller(runId, "diagnostics"), "https://page.test")).status,
+      (await read(controller(runId))).status,
+    ]).toEqual([403, 403, 403, 403, 200]);
+  });
+});
+
 describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
   it("#76 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
     const runId = "host-former-tables";
@@ -1954,6 +2066,8 @@ describe("Realtime · a Stop's cause and the application's required stop through
       completion: { outcome: "failed", endReason: "runtime_failed" },
     });
     expect((await evidence(runId)).hangups).toEqual(["rtc_host_required_stop"]);
+    // The Run hangs its call up as its own.
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
   });
 
   it("Realtime · a required stop for a Run never accepted stores the fence, so a later Start for that run id is refused as not accepted", async () => {
@@ -2706,11 +2820,10 @@ describe("Realtime · the diagnostics context and failure records through the ho
   /**
    * An OpenAI error while the Run is live is recorded as the Run's degradation, once per Run,
    * before the error's own record, and the Run stays live: `{ source: "provider", errorText,
-   * code, degradationKind: "provider_error", sessionId }`, after the context. OpenAI's message is
-   * kept as a diagnostic's text is kept: `"Bad  value.\n  here"` reads `"Bad value.
-   * here"`.
+   * code, degradationKind: "provider_error", sessionId }`, after the context. Its text is
+   * OpenAI's code, never OpenAI's message (#172).
    */
-  it("Realtime · an OpenAI error while live records provider_error once, with OpenAI's message and code, before the error's own record, and the Run stays live", async () => {
+  it("Realtime · an OpenAI error while live records provider_error once, named by OpenAI's code, before the error's own record, and the Run stays live", async () => {
     const runId = "host-provider-error";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
@@ -2732,7 +2845,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(runId)).toEqual([
       {
         source: "provider",
-        errorText: "Bad value. here",
+        errorText: "invalid_value",
         code: "invalid_value",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error",
@@ -2751,7 +2864,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
    * Once the side connection opens, before the browser's audio is ready (#1160), an OpenAI
    * error and an error event on the side connection record `provider_error` and
    * `sideband_websocket`. An error with
-   * neither message nor code reads `"OpenAI sideband provider error observed."`, with no code.
+   * neither type nor code reads `"openai_error"`, with no code.
    * Each kind is recorded once per Run, so the same failures once live record nothing more.
    */
   it("Realtime · an OpenAI error and a side connection error after the execution connected, before browser audio, record provider_error and sideband_websocket, and neither again once live", async () => {
@@ -2778,7 +2891,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     const failures = [
       {
         source: "provider",
-        errorText: "OpenAI sideband provider error observed.",
+        errorText: "openai_error",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error_early",
       },
@@ -2852,7 +2965,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       .toEqual([
         {
           source: "provider",
-          errorText: "In closing.",
+          errorText: "closing_code",
           code: "closing_code",
           degradationKind: "provider_error",
           sessionId: "rtc_host_provider_error_closing",
@@ -2872,7 +2985,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(ending)).toEqual([
       {
         source: "provider",
-        errorText: "In ending.",
+        errorText: "ending_code",
         code: "ending_code",
         degradationKind: "provider_error",
         sessionId: "rtc_host_provider_error_ending",
@@ -3001,9 +3114,9 @@ describe("Realtime · the diagnostics context and failure records through the ho
   });
 
   /**
-   * Every payload is kept as the sanitizer leaves it (#1158): the context's strings and OpenAI's have their whitespace collapsed and secrets redacted, and are
+   * Every payload is kept as the sanitizer leaves it (#1158): the context's strings and OpenAI's have their whitespace collapsed, and are
    * cut at 500 characters; a payload whose JSON still exceeds 4,000 bytes is replaced by its
-   * omission.
+   * omission. OpenAI's error is kept by its codes, never its message (#172).
    */
   it("Realtime · every record's payload is sanitized, the Start's context kept once in the opening record, and one still past 4,000 bytes is omitted", async () => {
     const runId = "host-sanitized";
@@ -3011,7 +3124,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
       surface: "lab   surface\twith\nspace",
-      environment: "env sk-secretKey123 and ek_abc",
+      environment: "env  task-based,\tweek_1",
       appResourceKind: "lab_run",
       appResourceId: "x".repeat(700),
     });
@@ -3022,7 +3135,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
       error: {
         type: "invalid_request_error",
         code: "bad_param",
-        message: "A  message\nwith sk-leaked1 secret",
+        message: `A  message\nwith ${fakeKey("sk-")} secret in week_1`,
         param: `p${"a".repeat(600)}`,
         event_id: "  client   ev  ",
       },
@@ -3032,7 +3145,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
 
     const kept = {
       surface: "lab surface with space",
-      environment: "env sk-redacted and ek_redacted",
+      environment: "env task-based, week_1",
       appResourceKind: "lab_run",
       appResourceId: `${"x".repeat(497)}...`,
     };
@@ -3058,7 +3171,6 @@ describe("Realtime · the diagnostics context and failure records through the ho
       error: {
         type: "invalid_request_error",
         code: "bad_param",
-        message: "A message with sk-redacted secret",
         param: `p${"a".repeat(496)}...`,
         eventId: "client ev",
       },
@@ -3066,12 +3178,15 @@ describe("Realtime · the diagnostics context and failure records through the ho
     expect(await degradationsOf(runId)).toEqual([
       {
         source: "provider",
-        errorText: "A message with sk-redacted secret",
+        errorText: "bad_param",
         code: "bad_param",
         degradationKind: "provider_error",
         sessionId: "rtc_host_sanitized",
       },
     ]);
+    // No record keeps any of the message's words.
+    expect(records.filter(({ payloadJson }) => payloadJson.includes("secret"))).toEqual([]);
+    expect(records.filter(({ payloadJson }) => payloadJson.includes(fakeKey("sk-")))).toEqual([]);
 
     const big = "host-sanitized-size";
     await setClock(big, now);
@@ -3125,42 +3240,53 @@ describe("Realtime · the diagnostics context and failure records through the ho
   });
 
   /**
-   * Every event streamed to the browser has its data's secrets redacted (#1160) (`sk-…` reads `sk-redacted`, `ek_…` reads `ek_redacted`) wherever they are:
-   * a provider event's transcript, ids and error, and the source a Stop named. The provider's
-   * event types and reply ids, which the pages read for playback, are kept.
+   * OpenAI's error reaches the browser by its type, code, param and event id, never its message,
+   * whose free text may hold anything, a key included (#172). Every other field streams as it
+   * was given: what was said, ids and the source a Stop named, words such as `task-based`,
+   * `risk-free` or `week_1` included. The provider's event types and reply ids, which the pages
+   * read for playback, are kept.
    */
-  it("Realtime · every browser event's data has its secrets redacted, and the pages' playback fields are kept", async () => {
-    const runId = "host-browser-redaction";
+  it("Realtime · OpenAI's error streams by its codes alone, and what was said and every other field streams unchanged", async () => {
+    const runId = "host-browser-stream";
     await setClock(runId, now);
 
     const { openai, events } = await goLive(runId, providerLedSelection, withoutFarewellInput(), {
-      surface: "lab sk-ctx1",
+      surface: "lab task-based",
     });
 
+    const agentWords = "Is it task-based, risk-free? Say sk-learn.";
+    const participantWords = "In week_1 it was task-based, and risk-free.";
+
     const reply = openai.latest();
-    openai.speak(reply, "Hello sk-abc123");
+    openai.speak(reply, agentWords);
     openai.send(
       {
         type: "response.output_audio_transcript.done",
         response_id: reply,
-        item_id: "item_sk-9",
-        transcript: "Hello sk-abc123 and ek_live9 done",
+        item_id: "item_week_1",
+        transcript: agentWords,
       },
       { type: "response.done", response: { id: reply, status: "completed", usage: usage() } },
       { type: "output_audio_buffer.stopped", response_id: reply },
     );
-    openai.turn("item-2", "my key is sk-proj-XYZ_9 ok");
+    openai.turn("item-2", participantWords);
     openai.send({
       type: "error",
-      event_id: "ev sk-e1",
-      error: { message: "Bad sk-err1 thing", code: "c_ek_1", param: "p" },
+      event_id: "event_week_1",
+      error: {
+        type: "invalid_request_error",
+        message: `Bad ${fakeKey("sk-error")}, ${fakeKey("csk-error")} in a provider-side thing`,
+        code: "invalid_value",
+        param: "session.risk-free",
+        event_id: "client_task-based",
+      },
     });
     await openai.settle();
     expect(await degradationsOf(runId)).toHaveLength(1);
     await answer(
       runtime.stopRun(runId, {
         endReason: "participant_stopped",
-        source: "browser sk-stop1",
+        source: "browser task-based",
       }),
     );
     await settleEnding(runId, openai);
@@ -3176,7 +3302,7 @@ describe("Realtime · the diagnostics context and failure records through the ho
     const envelope = {
       event: "session.provider_event",
       runId,
-      sessionId: "rtc_host_browser_redaction",
+      sessionId: "rtc_host_browser_stream",
     };
 
     expect(
@@ -3194,41 +3320,41 @@ describe("Realtime · the diagnostics context and failure records through the ho
       {
         ...envelope,
         type: "response.output_audio_transcript.done",
-        item_id: "item_sk-redacted",
+        item_id: "item_week_1",
         response_id: reply,
-        transcript: "Hello sk-redacted and ek_redacted done",
+        transcript: agentWords,
       },
       {
         ...envelope,
         type: "conversation.item.input_audio_transcription.completed",
         item_id: "item-2",
-        transcript: "my key is sk-redacted ok",
+        transcript: participantWords,
       },
       {
         ...envelope,
         type: "error",
-        event_id: "ev sk-redacted",
-        error: { code: "c_ek_redacted", message: "Bad sk-redacted thing", param: "p" },
+        event_id: "event_week_1",
       },
     ]);
+
+    const streamedError = before.find(
+      ({ name, payload }) => name === "session.provider_event" && payload.type === "error",
+    )?.payload;
+
+    expect(streamedError?.error).toEqual({
+      type: "invalid_request_error",
+      code: "invalid_value",
+      param: "session.risk-free",
+      event_id: "client_task-based",
+    });
     expect(streamed.find(({ name }) => name === "runtime.ending")?.payload).toMatchObject({
       endReason: "participant_stopped",
-      source: "browser sk-redacted",
+      source: "browser task-based",
     });
-
-    const secrets = [
-      "sk-ctx1",
-      "sk-abc123",
-      "ek_live9",
-      "item_sk-9",
-      "sk-proj",
-      "sk-e1",
-      "sk-err1",
-      "ek_1",
-      "sk-stop1",
-    ];
-
-    expect(secrets.filter((secret) => text.includes(secret))).toEqual([]);
+    // None of the error's message reaches the browser.
+    expect(
+      ["sk-error", "csk-error", "provider-side"].filter((word) => text.includes(word)),
+    ).toEqual([]);
   });
 
   /**
@@ -3510,10 +3636,11 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    // `run.started` is at version 3 since its Start's reasoning effort moved into its settings.
-    expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 3 : 2) === version)),
-    ).toEqual(new Set([true]));
+    // `run.started` is at version 4 since its limits name the Start's silence limit, and
+    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
+      new Set([true]),
+    );
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
@@ -3553,6 +3680,8 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     await setClock(runId, frozenAt + 30 * day - 1);
     await probe(runId, "alarm");
     expect((await logRows(runId))?.length).toBeGreaterThan(0);
+    // An alarm that fires before its time is set again.
+    expect((await evidence(runId)).alarmAt).toBe(frozenAt + 30 * day);
 
     // The object has long left memory: the alarm wakes a fresh one.
     await evict(runId);
@@ -3817,10 +3946,11 @@ describe("Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    // `run.started` is at version 3 since its Start's reasoning effort moved into its settings.
-    expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 3 : 2) === version)),
-    ).toEqual(new Set([true]));
+    // `run.started` is at version 4 since its limits name the Start's silence limit, and
+    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
+      new Set([true]),
+    );
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);
     expect(
       rows

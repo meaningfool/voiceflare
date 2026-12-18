@@ -6,7 +6,7 @@
  * its answers, its state and its diagnostic log.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Redacted, Result, Schema } from "effect";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
@@ -67,8 +67,8 @@ function sideConnection() {
   return { connect: async () => providerSuccess(socket), listening };
 }
 
-/** What a test may change of the host: its environment's provider keys. */
-type HostOptions = Readonly<{ keys?: HostEnvironment }>;
+/** What a test may change of the host: its environment's provider keys, and the Start it sends. */
+type HostOptions = Readonly<{ keys?: HostEnvironment; start?: HostedStartRequest }>;
 
 /**
  * A host with its Run started: OpenAI accepts the call and its side connection opens. The
@@ -95,7 +95,7 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: Hos
     const host = yield* openHost(
       hostLayer(
         memoryHostState(),
-        options.keys ?? { OPENAI_API_KEY: "test-key" },
+        options.keys ?? { OPENAI_API_KEY: Redacted.make("test-key") },
         declareRuntime({
           "provider-led": [hostedRealtimeOn({ driver })],
         }),
@@ -106,7 +106,7 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: Hos
       ),
     );
 
-    const started = yield* Effect.result(host.methods.startRun(startBody));
+    const started = yield* Effect.result(host.methods.startRun(options.start ?? startBody));
 
     return { host, started, listening: Effect.promise(() => side.listening) };
   });
@@ -215,8 +215,14 @@ describe("the host's operations decode their requests", () => {
       }),
   );
 
-  it.effect.each([{}, { endReason: "participant_left" }, { endReason: 3 }])(
-    "a Stop without one of the end reasons is refused before it reaches the Run: %j",
+  it.effect.each([
+    {},
+    { endReason: "participant_left" },
+    { endReason: 3 },
+    // Only a silence limit ends a Run as silent.
+    { endReason: "participant_silent" },
+  ])(
+    "a Stop without one of the end reasons a Stop may name is refused before it reaches the Run: %j",
     (stop) =>
       Effect.gen(function* () {
         const host = yield* liveHost;
@@ -319,11 +325,45 @@ describe("the host's operations decode their requests", () => {
         };
 
         expect(yield* refusalWith({ keys: {} })).toMatchObject(missing);
-        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "" } })).toMatchObject(missing);
-        expect(yield* refusalWith({ keys: { SONIOX_API_KEY: "<other key>" } })).toMatchObject(
+        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: Redacted.make("") } })).toMatchObject(
           missing,
         );
-        expect(yield* refusalWith({ keys: { OPENAI_API_KEY: "test-key" } })).toBeNull();
+        expect(
+          yield* refusalWith({ keys: { SONIOX_API_KEY: Redacted.make("<other key>") } }),
+        ).toMatchObject(missing);
+        expect(
+          yield* refusalWith({ keys: { OPENAI_API_KEY: Redacted.make("test-key") } }),
+        ).toBeNull();
       }),
+  );
+});
+
+describe("a Start's silence limit", () => {
+  /** The limits the Run's `run.started` record names, for a Start with these extra fields. */
+  const startedLimits = (start: HostedStartRequest) =>
+    Effect.gen(function* () {
+      const { host } = yield* startedHost(storingDelivery(), { start });
+      const page = yield* host.methods.readDiagnostics(runId, null);
+      const opening = page.records.find(({ kind }) => kind === "run.started");
+
+      const { limits } = loose({
+        limits: loose({ silenceLimitMs: Schema.NullOr(Schema.Number) }),
+      }).pipe(read)(JSON.parse(opening?.payload ?? "null"));
+
+      return { silenceLimitMs: limits.silenceLimitMs };
+    });
+
+  it.effect("reaches the Run, which records it with its limits", () =>
+    Effect.gen(function* () {
+      expect(yield* startedLimits({ ...startBody, silenceLimitMs: 120_000 })).toEqual({
+        silenceLimitMs: 120_000,
+      });
+    }),
+  );
+
+  it.effect("is none for a Start that sets none", () =>
+    Effect.gen(function* () {
+      expect(yield* startedLimits(startBody)).toEqual({ silenceLimitMs: null });
+    }),
   );
 });

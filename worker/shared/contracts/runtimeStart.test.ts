@@ -121,6 +121,22 @@ describe("Runtime start contract", () => {
     Object.setPrototypeOf(inherited, { interruption: "allowed" });
     expect(parseRuntimeStartRequest(inherited)).toMatchObject({ ok: false });
   });
+  it("carries an optional silence limit, in whole milliseconds from 1 to one day", () => {
+    const application = buildRuntimeStartRequest(applicationInput);
+    expect(application).not.toHaveProperty("silenceLimitMs");
+
+    for (const silenceLimitMs of [1, 120_000, 86_400_000])
+      expect(parseRuntimeStartRequest({ ...application, silenceLimitMs })).toEqual({
+        ok: true,
+        value: { ...application, silenceLimitMs },
+      });
+
+    for (const silenceLimitMs of [0, -1, 1.5, 86_400_001, "120000", null, Number.NaN])
+      expect(parseRuntimeStartRequest({ ...application, silenceLimitMs })).toEqual({
+        ok: false,
+        error: "invalid_silence_limit",
+      });
+  });
 
   it("carries the participant's language as any language tag, whose support only the execution decides, and refuses a Start without one", () => {
     for (const language of ["en", "fr", "fr-FR", "EN", "de", "zh-Hant-TW", "yue"]) {

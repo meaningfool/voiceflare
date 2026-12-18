@@ -18,7 +18,7 @@ import { Cause, Exit, Schema } from "effect";
 import {
   realtimeConnectionProfile,
   wsMediaConnectionProfile,
-  wsMediaReplySchema,
+  wsMediaFormatsSchema,
 } from "../../shared/contracts/runtimeConnection.ts";
 import { runtimeUsageUnits } from "../../shared/contracts/runtimeTerminalResult.ts";
 import {
@@ -46,10 +46,11 @@ import type { RecordInput } from "../record/record.ts";
  * a union by connection profile, `realtime-v1`'s answer or `ws-media-v1`'s formats, each naming its
  * profile; version 11 keeps the settings every execution now takes whole from its Start, its
  * reasoning effort among them where it has one, and Gemini Live's model and language code, as any
- * language tag (#108). A Run stored at an earlier version no longer decodes: it ends as
- * `runtime_failed`.
+ * language tag (#108); version 12 adds the silence limit the Start set to the Lifecycle's limits,
+ * and its `SilenceLimit` timer (#174). A Run stored at an earlier version no longer decodes: it
+ * ends as `runtime_failed`.
  */
-const storedVersion = 11;
+const storedVersion = 12;
 
 /**
  * The version a stored call is written at, its own rather than `storedVersion`: a deploy that
@@ -74,7 +75,11 @@ const Lifecycle = Schema.Struct({
   phase: Schema.Literals(phases),
   readiness: Schema.Struct({ browserAudio: Schema.Boolean, execution: Schema.Boolean }),
   executionRequested: Schema.Boolean,
-  limits: Schema.Struct({ timeLimitMs: Schema.Number, closingAllowanceMs: Schema.Number }),
+  limits: Schema.Struct({
+    timeLimitMs: Schema.Number,
+    closingAllowanceMs: Schema.Number,
+    silenceLimitMs: Schema.NullOr(Schema.Number),
+  }),
   timers: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -235,7 +240,8 @@ const DiagnosticsContext = Schema.Struct({
 /**
  * The Start's reply, once its execution answered it, by connection profile, with the Start
  * reply's diagnostics: OpenAI's answer to the offer for `realtime-v1`, the audio formats for
- * `ws-media-v1`.
+ * `ws-media-v1`. A `ws-media-v1` Run's attachment token is never stored: the Run holds it in memory
+ * alone, and a restart ends the Run (Invariant 4).
  */
 const Reply = Schema.Union([
   Schema.Struct({
@@ -245,7 +251,7 @@ const Reply = Schema.Union([
   }),
   Schema.Struct({
     profile: Schema.Literal(wsMediaConnectionProfile),
-    ...wsMediaReplySchema.fields,
+    formats: wsMediaFormatsSchema,
     diagnostics: Schema.Json,
   }),
 ]);

@@ -181,7 +181,10 @@ function translateRaw(
         [{ source: "driver", kind: "execution_connected", handle: raw.handle }],
       ];
     case "speech_started":
-      return [state, [{ source: "driver", kind: "participant_started_speaking", warnings: [] }]];
+      return [
+        state,
+        [{ source: "driver", kind: "participant_started_speaking", warnings: [], ignored: false }],
+      ];
     case "turn_ended": {
       const commits = state.commits + 1;
       const committed = { commitId: `commit-${String(commits)}`, step: currentStep(state) };

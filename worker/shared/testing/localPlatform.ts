@@ -602,7 +602,13 @@ async function dispatch(
     });
     target.protocol = "ws:";
 
-    return upgrade(target, headers);
+    // The subprotocols the upgrade offers, which the WebSocket client offers as a browser does.
+    const protocols = (request.headers.get("Sec-WebSocket-Protocol") ?? "")
+      .split(",")
+      .map((protocol) => protocol.trim())
+      .filter((protocol) => protocol !== "");
+
+    return upgrade(target, headers, protocols);
   }
 
   for (const [name, value] of Object.entries(entryHeaders(secret, url)))
@@ -613,13 +619,16 @@ async function dispatch(
 }
 
 /** A WebSocket upgrade: its socket once accepted, or the Response that refused it. */
-function upgrade(target: URL, headers: Record<string, string>) {
+function upgrade(target: URL, headers: Record<string, string>, protocols: readonly string[]) {
   return new Promise<PlatformResponse>((resolve, reject) => {
-    const socket = new WebSocket(target.href, { headers });
+    const socket = new WebSocket(target.href, [...protocols], { headers });
     const platformSocket = new PlatformSocket(socket);
     socket.once("error", reject);
-    socket.once("upgrade", () => {
-      const response = new Response(null, { status: 200 });
+    socket.once("upgrade", (accepted) => {
+      const response = new Response(null, {
+        status: 200,
+        headers: requestHeaders(accepted.headers),
+      });
       Object.defineProperty(response, "status", { value: 101 });
       resolve(Object.assign(response, { webSocket: platformSocket }));
     });

@@ -5,7 +5,7 @@
 // test names; any other method the test gives no fake for is a call Lab should not have made, and
 // fails as a call Runtime did not answer. Its `fetch`, which carries a Run's media upgrade, is the
 // test's.
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { fullRuntime } from "../../runtime.local.ts";
 import { runtimeOperations } from "../../runtimeWorker.ts";
 import type { ApplicationRuntimeMethods, RuntimeBinding } from "../../shared/contracts/runtime.ts";
@@ -22,7 +22,7 @@ const unexpected = (method: MethodName) => () =>
   Effect.die(new Error(`Runtime's ${method} was not expected`));
 
 /** Every key Runtime's providers need. */
-const everyKey: RuntimeKeys = { OPENAI_API_KEY: "sk-test" };
+const everyKey: RuntimeKeys = { OPENAI_API_KEY: Redacted.make("sk-test") };
 
 /** A Run's media upgrade, which a test that forwards none never sends. */
 const noUpgrade = async (): Promise<Response> => {

@@ -10,7 +10,7 @@
  * Implements: none
  * I/O: the Durable Object's state and environment, and the host's delivery transport.
  */
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Redacted } from "effect";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import { createRuntimeHostDelivery, type ApplicationBinding } from "../../runtimeHostDelivery.ts";
 import type { ProviderKeys } from "../../shared/contracts/conversationSelection.ts";
@@ -30,8 +30,9 @@ import type { HostCredentialValues } from "./selections.ts";
 
 /**
  * What the host reads of its Worker's environment: its one application's callbacks, and the
- * providers' keys as text, once Runtime's Run controller read them (`worker/runtimeHost.ts`), of
- * which the host reads those its executions declare (`HostCredentials`).
+ * providers' keys, each `Redacted`, once Runtime's Run controller read them
+ * (`worker/runtimeHost.ts`), of which the host reads those its executions declare
+ * (`HostCredentials`).
  */
 export type HostEnvironment = ApplicationBinding &
   ProviderKeys &
@@ -75,6 +76,7 @@ export class HostCatalog extends Context.Service<
       execution: Execution<Raw, Command>,
       contract: string,
       input: DesignInput,
+      silenceLimitMs: number | null,
       now: number,
     ): CatalogStart<Raw, Command>;
   }>
@@ -82,9 +84,9 @@ export class HostCatalog extends Context.Service<
   /** The catalog narrowed to the combinations a Runtime offers: any other is refused. */
   static offering(offers: readonly Offer[]): Layer.Layer<HostCatalog> {
     return Layer.succeed(HostCatalog, {
-      start: (execution, contract, input, now) =>
+      start: (execution, contract, input, silenceLimitMs, now) =>
         catalogOffers(offers, execution.name, contract)
-          ? startFromCatalog(execution, contract, input, now)
+          ? startFromCatalog(execution, contract, input, silenceLimitMs, now)
           : { kind: "refused", cause: "catalog", contract },
     });
   }
@@ -112,8 +114,11 @@ export class HostDelivery extends Context.Service<HostDelivery, RuntimeDelivery>
 export class HostCredentials extends Context.Service<
   HostCredentials,
   Readonly<{
-    /** The declared credential of this name, or null when the Runtime does not hold it. */
-    credential(name: string): string | null;
+    /**
+     * The declared credential of this name, still `Redacted`, or null when the Runtime does not
+     * hold it: a driver reads its value only where it builds a request.
+     */
+    credential(name: string): Redacted.Redacted<string> | null;
     hangupTimeoutMs: number;
     workerVersion: string | null;
   }>
@@ -128,8 +133,10 @@ export class HostCredentials extends Context.Service<
 
         const held: HostCredentialValues = Object.fromEntries(
           Object.entries(env).filter(
-            (entry): entry is [string, string] =>
-              names.includes(entry[0]) && typeof entry[1] === "string" && entry[1].length > 0,
+            (entry): entry is [string, Redacted.Redacted<string>] =>
+              names.includes(entry[0]) &&
+              Redacted.isRedacted(entry[1]) &&
+              Redacted.value(entry[1]).length > 0,
           ),
         );
 

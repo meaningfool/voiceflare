@@ -69,7 +69,8 @@ async function createPlatform(variant: Variant, scripts: Scripts) {
           {
             name: "router.js",
             type: "ESModule",
-            content: `export default { fetch(request, env) { return (new URL(request.url).hostname.startsWith("runtime.") ? env.RUNTIME : env.LAB).fetch(request); } };`,
+            // Runtime's own paths reach Runtime on loopback, where its local reads answer.
+            content: `export default { fetch(request, env) { const url = new URL(request.url); return (url.hostname.startsWith("runtime.") || url.pathname.startsWith("/_runtime/") ? env.RUNTIME : env.LAB).fetch(request); } };`,
           },
         ],
         compatibilityDate: "2026-06-05",
@@ -375,7 +376,7 @@ async function runtimeState(variant: Variant, runId: string) {
   return loose({ phase: Schema.String }).pipe(read)(
     await (
       await platformOf(variant).platform.dispatchFetch(
-        `https://runtime.test/_runtime/controllers/${runId}`,
+        `http://localhost/_runtime/controllers/${runId}`,
       )
     ).json(),
   );
@@ -408,7 +409,7 @@ type Application = Readonly<{
 const lab: Application = {
   name: "lab",
   async start(variant, attempt) {
-    const started = await post(variant, "https://lab.test/_api/runtime/runs", {
+    const started = await post(variant, "http://localhost/_api/runtime/runs", {
       profile: "realtime-v1",
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
       selection: providerLedRealtimeSelection,
@@ -421,9 +422,9 @@ const lab: Application = {
 
     return started.headers.get("X-Lab-Run-Id") ?? "";
   },
-  mediaReady: (runId) => `https://lab.test/_api/runtime/runs/${runId}/media-ready`,
+  mediaReady: (runId) => `http://localhost/_api/runtime/runs/${runId}/media-ready`,
   stop: (runId) => ({
-    url: `https://lab.test/_api/runtime/runs/${runId}/complete`,
+    url: `http://localhost/_api/runtime/runs/${runId}/complete`,
     body: { endReason: "participant_stopped" },
   }),
   result: (variant, runId) => runLab(platformOf(variant).labDb, getLabTerminalResult(runId)),
@@ -616,7 +617,7 @@ describe("Realtime · the host delivers to Lab's real receivers", () => {
     const attempt = crypto.randomUUID();
 
     // Lab keeps the Start it was asked for under its attempt.
-    const started = await post(variant, "https://lab.test/_api/runtime/runs", {
+    const started = await post(variant, "http://localhost/_api/runtime/runs", {
       attemptId: attempt,
       profile: "realtime-v1",
       connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
@@ -648,7 +649,7 @@ describe("Realtime · the host delivers to Lab's real receivers", () => {
     openai.close();
     await expect.poll(() => lab.result(variant, runId), { timeout: 20_000 }).not.toBeNull();
 
-    const run = await (await platform.dispatchFetch(`https://lab.test/_api/runs/${runId}`)).json();
+    const run = await (await platform.dispatchFetch(`http://localhost/_api/runs/${runId}`)).json();
 
     const decoded = Schema.Struct({ endReason: Schema.String, transcript: transcriptSchema }).pipe(
       read,

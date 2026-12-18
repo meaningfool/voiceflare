@@ -12,6 +12,7 @@ import {
   selectionCatalog,
 } from "./runtime-core/host/selections.ts";
 import { decodeConversationInputCheck } from "./shared/contracts/conversationSelection.ts";
+import { isLoopbackHostname } from "./shared/http.ts";
 import {
   RuntimeRefused,
   type ApplicationRuntimeMethods,
@@ -97,6 +98,31 @@ const readAnswer = <Value>(read: Effect.Effect<Value, RuntimeRefused | RpcCallEr
 /** A Run's media attachment upgrade: the application forwards it, RPC cannot carry a socket. */
 export type MediaForward = (runId: string, request: Request) => Effect.Effect<Response>;
 
+const forbidden = (error: string) => Response.json({ error }, { status: 403 });
+
+/**
+ * A Run's media attachment, with the origins its application allows: an upgrade whose `Origin` is
+ * present and not one of them is refused before it reaches the Run, whose own check of its
+ * attachment token follows. An upgrade without an `Origin` comes from no browser page, such as the
+ * application's own forward of its page's upgrade, and still needs the Run's token.
+ */
+const attachAllowed =
+  (forward: MediaForward, allowedOrigins: readonly string[]): MediaForward =>
+  (runId, request) => {
+    const origin = request.headers.get("Origin");
+
+    return origin !== null && !allowedOrigins.includes(origin)
+      ? Effect.succeed(forbidden("media_attachment_forbidden"))
+      : forward(runId, request);
+  };
+
+/**
+ * Whether a local test tool's read may be answered: its `Host` is loopback, and it carries no
+ * `Origin`, which only a browser page sends. The stack's test tools send none.
+ */
+const localReadAllowed = (request: Request) =>
+  request.headers.get("Origin") === null && isLoopbackHostname(new URL(request.url).hostname);
+
 /** What a request for one of Runtime's paths asks of the Run it names. */
 type RunRead = "state" | "diagnostics" | "attachment";
 
@@ -142,27 +168,30 @@ const runRequest = (request: Request, served: readonly RunRead[]): RunRequest =>
  * Runtime's HTTP as it is deployed: a Run's media attachment, the only request it answers over
  * HTTP. The application forwards a Run's media WebSocket upgrade over its binding, since RPC cannot
  * carry a socket (`ws-media-v1`), and the upgrade reaches the Run's controller through its
- * `fetch`. Any other request answers `not_found`, a Run's state and its diagnostics included,
- * whatever run id they name: this handler holds no way to read them.
+ * `fetch`, which accepts it only with the Run's attachment token. An upgrade whose `Origin` is not
+ * one of `allowedOrigins`, its application's, is refused with 403. Any other request answers
+ * `not_found`, a Run's state and its diagnostics included, whatever run id they name: this handler
+ * holds no way to read them.
  */
 export const runtimeMediaHttp =
-  (forward: MediaForward) =>
+  (forward: MediaForward, allowedOrigins: readonly string[] = []) =>
   (request: Request): Effect.Effect<Response> => {
     const named = runRequest(request, ["attachment"]);
 
     return named.kind === "answered"
       ? Effect.succeed(named.response)
-      : forward(named.runId, request);
+      : attachAllowed(forward, allowedOrigins)(named.runId, request);
   };
 
 /**
  * Runtime's HTTP as a local entry runs it: a Run's media attachment, as deployed
  * (`runtimeMediaHttp`), and the local test tools' reads of a Run's state and its diagnostics
- * (`stack/harness.ts`), over the Run's controller's RPC methods. Any other request answers
+ * (`stack/harness.ts`), over the Run's controller's RPC methods. A read whose `Host` is not
+ * loopback, or which carries an `Origin`, is refused with 403. Any other request answers
  * `not_found`.
  */
 export const localRuntimeHttp =
-  (controllers: RunControllers, forward: MediaForward) =>
+  (controllers: RunControllers, forward: MediaForward, allowedOrigins: readonly string[] = []) =>
   (request: Request): Effect.Effect<Response> => {
     const named = runRequest(request, ["state", "diagnostics", "attachment"]);
 
@@ -170,7 +199,9 @@ export const localRuntimeHttp =
 
     const { runId, read } = named;
 
-    if (read === "attachment") return forward(runId, request);
+    if (read === "attachment") return attachAllowed(forward, allowedOrigins)(runId, request);
+
+    if (!localReadAllowed(request)) return Effect.succeed(forbidden("runtime_read_forbidden"));
 
     if (read === "diagnostics")
       return readAnswer(

@@ -14,6 +14,7 @@ import { providerSuccess } from "../../runtime/providerOutcomes.ts";
 import { withApplicationCallbacks } from "../../runtime/testing/applicationCallbacks.ts";
 import { PlatformHost } from "../../runtime/testing/platformHost.ts";
 import {
+  heldKeys,
   testRuntimeEntrypoint,
   type TestRuntimeEnvironment,
 } from "../../runtime/testing/runtimeEntrypoint.ts";
@@ -141,7 +142,8 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
 
   protected layer(ctx: DurableObjectState, bound: ReceiversEnvironment) {
     // Lab's deliveries over its RPC methods, as a local Runtime makes them.
-    const env = withApplicationCallbacks(bound);
+    // The keys held as Runtime's Worker holds them, `Redacted`.
+    const env = withApplicationCallbacks({ ...bound, ...heldKeys(bound) });
     const lab = env.APPLICATION_CALLBACKS;
 
     return hostLayer(

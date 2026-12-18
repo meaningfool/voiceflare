@@ -14,7 +14,7 @@ import {
 // of a Run's end: a Design that faults before the Run starts, a session lost in Ending, a restart
 // while starting, and a Stop, a restart or a lost session once the result froze or was delivered.
 
-const limits = { timeLimitMs: 60_000, closingAllowanceMs: 10_000 };
+const limits = { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null };
 const silent: LifecyclePlayback = { outputs: [], audioPlaying: false };
 
 /** The agent's reply out-1 still being produced, and its audio playing. */
@@ -106,6 +106,7 @@ describe("a Design that faulted while the Run was created", () => {
     expect(failAtStart<never>("design_fault in limits", null, 5_000).state.limits).toEqual({
       timeLimitMs: 0,
       closingAllowanceMs: 0,
+      silenceLimitMs: null,
     });
   });
 });

@@ -25,6 +25,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import type { Mutable } from "effect/Types";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -51,11 +52,7 @@ import {
 import type { ApplicationMethods } from "./shared/contracts/application.ts";
 import type { ProviderKeyName } from "./shared/contracts/conversationSelection.ts";
 import type { RpcClient } from "./shared/contracts/runtime.ts";
-import {
-  readStoredSecret,
-  type SecretsStoreBinding,
-  storedSecretText,
-} from "./shared/secretsStore.ts";
+import { readStoredSecret, type SecretsStoreBinding } from "./shared/secretsStore.ts";
 
 /**
  * Runtime's environment as its props bind it: each provider key a Secrets Store binding or secret
@@ -106,6 +103,13 @@ export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Re
    * (`runtimeMediaHttp`).
    */
   localReads?: boolean;
+  /**
+   * The origins of its application's pages, whose browsers may attach a Run's media at Runtime's
+   * own URL, from the application's configuration. An attachment whose `Origin` is not one of
+   * them is refused with 403; none is allowed when unset. An application that forwards its page's
+   * upgrade itself checks the page's origin and forwards it without one.
+   */
+  allowedOrigins?: readonly string[];
 }>;
 
 /** Runtime's compatibility: today's flags, on the new module registry (#1341). */
@@ -154,23 +158,24 @@ export const runtimeWorkerProps = <Env>({ name, main, env }: RuntimeWorkerPropsO
 type VersionAccessor = Cloudflare.Workers.VersionMetadataAccessor;
 
 /**
- * A provider key as text, as the host and Runtime's operations read it, from its binding: secret
- * text as it is, a Secrets Store secret read with `get()`; missing when the stage binds none. A
- * key that cannot be read is missing, which makes the combinations that need it unavailable.
+ * A provider key as the host and Runtime's operations read it, from its binding, `Redacted` so
+ * that nothing prints it: secret text as it is, a Secrets Store secret read with `get()`; missing
+ * when the stage binds none. A key that cannot be read is missing, which makes the combinations
+ * that need it unavailable.
  */
 const readProviderKey = (name: ProviderKeyName, bound: SecretsStoreBinding | string | undefined) =>
   typeof bound === "string"
-    ? Effect.succeed(bound)
+    ? Effect.succeed(Redacted.make(bound))
     : Effect.map(
         readStoredSecret(bound, {
           event: "provider_key_unavailable",
           service: "runtime",
           key: name,
         }),
-        storedSecretText,
+        Option.getOrUndefined,
       );
 
-/** The keys the declared executions name, each as text; a missing one is absent. */
+/** The keys the declared executions name, each `Redacted`; a missing one is absent. */
 const keysOf = (
   env: RuntimeBindings,
   names: readonly ProviderKeyName[],
@@ -355,16 +360,18 @@ const runtimeParts = <ApplicationRequirements>(
   }).pipe(Effect.provide(Cloudflare.Workers.VersionMetadataBinding));
 
 /**
- * Runtime's HTTP: a Run's media upgrade (`runtimeMediaHttp`) and, when `localReads` exposes them,
- * a Run's state and its diagnostics (`localRuntimeHttp`); `not_found` for any other request.
+ * Runtime's HTTP: a Run's media upgrade (`runtimeMediaHttp`), from `allowedOrigins` or from no
+ * page, and, when `localReads` exposes them, a Run's state and its diagnostics
+ * (`localRuntimeHttp`); `not_found` for any other request.
  */
 const http = (
   parts: Readonly<{ controllers: RunControllers; forward: MediaForward }>,
   localReads: boolean,
+  allowedOrigins: readonly string[],
 ) => {
   const serve = localReads
-    ? localRuntimeHttp(parts.controllers, parts.forward)
-    : runtimeMediaHttp(parts.forward);
+    ? localRuntimeHttp(parts.controllers, parts.forward, allowedOrigins)
+    : runtimeMediaHttp(parts.forward, allowedOrigins);
 
   return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
     Effect.map(serve(platformRequest(request)), asIs),
@@ -386,11 +393,12 @@ export const runtimeEntry = <ApplicationRequirements = never, PropsRequirements 
   jurisdiction,
   layers,
   localReads = false,
+  allowedOrigins = [],
 }: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) =>
   Runtime.make(
     props,
     Effect.map(runtimeParts(declaration, application, jurisdiction, layers), (parts) => ({
       ...applicationRuntimeMethods(parts.controllers, parts.operations),
-      fetch: http(parts, localReads),
+      fetch: http(parts, localReads, allowedOrigins),
     })),
   );

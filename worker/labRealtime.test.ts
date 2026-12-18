@@ -6,7 +6,7 @@ import { defaultFinishToolDescription } from "../src/apps/lab/content/presets.ts
 import { getLabStartupState } from "./lab/persistence/labStartup.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
+import { labReadiness, labWorkerTestHarness as labWorker } from "./lab/testing/labWorker.ts";
 import { fakeRuntime } from "./runtime/testing/fakeRuntime.ts";
 import { overTheBridge } from "./runtime/testing/rpcBridge.ts";
 import { createLabRun, getLabRun, listLabRuns } from "./lab/persistence/labD1.ts";
@@ -56,7 +56,7 @@ const startupDeadline = {
   }),
 };
 
-const labUrl = "https://lab.example.test";
+const labUrl = "http://localhost:8795";
 
 const rawExecution = (instructions = "Lab prompt") => ({
   agentInput: labInput(instructions),
@@ -153,6 +153,9 @@ describe("Lab connection start boundary", () => {
   it.each([
     { body: "v=0", contentType: "application/sdp" },
     { body: "{", contentType: "application/json" },
+    // A real JSON body that names another content type is refused all the same.
+    { body: JSON.stringify(valid), contentType: "text/plain" },
+    { body: JSON.stringify(valid), contentType: "text/plain;charset=application/json" },
   ])(
     "refuses non-JSON or malformed JSON Start bodies at the real route: $contentType",
     async ({ body, contentType }) => {
@@ -358,6 +361,257 @@ describe("Lab Worker routes", () => {
       expect(expired.status).toBe(409);
       expect(runtimeStarts).toHaveLength(2);
       await expect(runLab(database.d1, listLabRuns())).resolves.toHaveLength(1);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps the first Start going live while the page sends it again, asking for no stop", async () => {
+    const database = createTestLabD1Database();
+    const runId = "lab_6f1d1a52-8c35-4c3e-9a51-1f1f4b7c2d10";
+    const woken: string[] = [];
+    let answerFirst = () => {};
+    let firstArrived = () => {};
+
+    const arrived = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
+
+    const firstAnswered = new Promise<void>((resolve) => {
+      answerFirst = resolve;
+    });
+
+    let starts = 0;
+
+    const runtime = fakeRuntime({
+      startRun: () => {
+        starts += 1;
+
+        // Runtime holds the first Start while it starts the Run, and refuses its repeat as
+        // Runtime does while that Start is in progress.
+        if (starts > 1)
+          return Effect.fail(
+            new RuntimeRefused({
+              status: 409,
+              error: "runtime_controller_start_in_progress",
+              acceptance: "accepted",
+            }),
+          );
+        firstArrived();
+
+        return Effect.promise(() => firstAnswered).pipe(
+          Effect.as({ runId, exchangeId: "initial", acceptance: "accepted" as const }),
+        );
+      },
+    });
+
+    const env = {
+      LAB_DB: database.d1,
+      LAB_STARTUP_DEADLINE: {
+        getByName: (_name: string) => ({
+          arm: async (_runId: string, _expiresAt: number) => {},
+          wake: async (woke: string) => void woken.push(woke),
+        }),
+      },
+      RUNTIME_WORKER: runtime.binding,
+    };
+
+    const start = () =>
+      labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: runId.slice("lab_".length),
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
+          }),
+        }),
+        env,
+      );
+
+    try {
+      const first = start();
+      await arrived;
+      const repeated = await start();
+
+      expect(repeated.status).toBe(409);
+      expect(repeated.headers.get("X-Lab-Run-Id")).toBe(runId);
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "pending",
+        stopRequired: false,
+      });
+
+      answerFirst();
+      expect((await first).status).toBe(200);
+      await labReadiness({ runId, liveAt: Date.now() }, env);
+
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "succeeded",
+        stopRequired: false,
+      });
+      expect(await runLab(database.d1, getLabRun(runId))).not.toHaveProperty("endedAt");
+      expect(woken).toEqual([runId]);
+      expect(runtime.calls).not.toContain("stopFailedStart");
+    } finally {
+      database.close();
+    }
+  });
+
+  it("wakes the startup deadline when Runtime refuses the page's repeated Start outright, recording no failure for the first", async () => {
+    const database = createTestLabD1Database();
+    const runId = "lab_0b7e4c2a-3f61-4d8e-b5a9-7c2e1d4f6a83";
+    const woken: string[] = [];
+    let releaseFirst = () => {};
+    let firstArrived = () => {};
+
+    const arrived = new Promise<void>((resolve) => {
+      firstArrived = resolve;
+    });
+
+    const released = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    let starts = 0;
+
+    const runtime = fakeRuntime({
+      startRun: () => {
+        starts += 1;
+
+        // The repeat is refused for good, not as a Start in progress.
+        if (starts > 1)
+          return Effect.fail(
+            new RuntimeRefused({
+              status: 400,
+              error: "invalid_conversation_input",
+              acceptance: "not_accepted",
+            }),
+          );
+        firstArrived();
+
+        // The first Start gets no answer until the test is done with the repeat.
+        return Effect.promise(() => released).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new RuntimeRefused({
+                status: 400,
+                error: "invalid_conversation_input",
+                acceptance: "not_accepted",
+              }),
+            ),
+          ),
+        );
+      },
+    });
+
+    const env = {
+      LAB_DB: database.d1,
+      LAB_STARTUP_DEADLINE: {
+        getByName: (_name: string) => ({
+          arm: async (_runId: string, _expiresAt: number) => {},
+          wake: async (woke: string) => void woken.push(woke),
+        }),
+      },
+      RUNTIME_WORKER: runtime.binding,
+    };
+
+    const start = () =>
+      labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: runId.slice("lab_".length),
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
+          }),
+        }),
+        env,
+      );
+
+    try {
+      const first = start();
+      await arrived;
+      const repeated = await start();
+
+      expect(repeated.status).toBe(400);
+      expect(woken).toEqual([runId]);
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "pending",
+      });
+
+      releaseFirst();
+      expect((await first).status).toBe(400);
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "failed",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("sends no Start once the page reports its setup failure during the Start", async () => {
+    const database = createTestLabD1Database();
+    const env = { LAB_DB: database.d1, LAB_STARTUP_DEADLINE: startupDeadline };
+    const reports: number[] = [];
+
+    const runtime = fakeRuntime({
+      // The page's setup failure lands while Runtime checks the Start's input, which it accepts.
+      checkConversationInput: () =>
+        Effect.promise(async () => {
+          const [run] = await runLab(database.d1, listLabRuns());
+
+          const reported = await labWorker.fetch(
+            new Request(`${labUrl}/_api/runs/${run?.runId ?? "missing"}/setup-failure`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endedAt: (run?.startedAt ?? 0) + 1 }),
+            }),
+            env,
+          );
+
+          reports.push(reported.status);
+
+          return null;
+        }),
+    });
+
+    try {
+      const response = await labWorker.fetch(
+        new Request(`${labUrl}/_api/runtime/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile: "realtime-v1",
+            connection: { exchangeId: "initial", input: { sdp: "v=0" } },
+            selection: providerLedRealtimeSelection,
+            agentInput: labInput("Lab prompt"),
+            ...realtimeChoices,
+          }),
+        }),
+        { ...env, RUNTIME_WORKER: runtime.binding },
+      );
+
+      expect(reports).toEqual([200]);
+      expect(response.status).toBe(409);
+      const runId = requireResponseHeader(response, "X-Lab-Run-Id");
+      expect(runtime.calls).not.toContain("startRun");
+      await expect(runLab(database.d1, getLabStartupState(runId))).resolves.toMatchObject({
+        status: "failed",
+        dispatchIntentAt: null,
+        stopRequired: false,
+      });
+      await expect(runLab(database.d1, getLabRun(runId))).resolves.toMatchObject({
+        outcome: "failed",
+        endReason: "runtime_failed",
+      });
     } finally {
       database.close();
     }
@@ -660,21 +914,21 @@ describe("Lab Worker routes", () => {
     }
   });
 
-  it("answers CORS preflight before route handling", async () => {
+  it("answers the configured local origin's CORS preflight before route handling", async () => {
     const response = await labWorker.fetch(
       new Request(`${labUrl}/_api/runtime/runs`, {
         method: "OPTIONS",
         headers: {
-          Origin: "https://lab.example.test",
+          Origin: "http://localhost:5173",
         },
       }),
       {
-        ALLOWED_ORIGIN: "https://lab.example.test",
+        ALLOWED_ORIGIN: "http://localhost:5173",
       },
     );
 
     expect(response.status).toBe(204);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://lab.example.test");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
     expect(response.headers.get("Access-Control-Allow-Headers")).toBe("Content-Type");
   });
 

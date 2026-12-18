@@ -2,13 +2,13 @@ import type { ProviderEventFields } from "./diagnostics.ts";
 import { summarizeProviderRealtimeSessionEvent } from "./preparedModelSession.ts";
 import type { ParsedProviderEvent, ProviderEventRecord } from "./providerEvents.ts";
 
-const maxStringLength = 500;
 const maxArrayItems = 8;
 
 /**
  * An OpenAI server event's record payload (`realtime.provider_event_observed`): its type, ids,
- * audio offsets, status, items and session settings, and an error's code and message, without
- * its content. Every string is redacted of secrets; the record's kind names its source.
+ * audio offsets, status, items and session settings, and an error's codes, without its content:
+ * an error's `message` is free text, which Runtime does not carry. The record's kind names its
+ * source.
  */
 export function compactRealtimeEventPayload(
   event: ParsedProviderEvent,
@@ -19,16 +19,16 @@ export function compactRealtimeEventPayload(
   const response = compactProviderResponse(value?.response, type === "response.done");
 
   return {
-    eventId: redactedString(value?.event_id),
-    providerEventType: redactedString(type) ?? "unknown",
-    itemId: redactedString(value?.item_id) ?? item?.id,
-    responseId: redactedString(value?.response_id) ?? response?.id,
-    previousItemId: redactedString(value?.previous_item_id),
+    eventId: asOptionalString(value?.event_id),
+    providerEventType: asOptionalString(type) ?? "unknown",
+    itemId: asOptionalString(value?.item_id) ?? item?.id,
+    responseId: asOptionalString(value?.response_id) ?? response?.id,
+    previousItemId: asOptionalString(value?.previous_item_id),
     outputIndex: asOptionalNumber(value?.output_index),
     contentIndex: asOptionalNumber(value?.content_index),
     audioStartMs: asOptionalNumber(value?.audio_start_ms),
     audioEndMs: asOptionalNumber(value?.audio_end_ms),
-    status: redactedString(value?.status),
+    status: asOptionalString(value?.status),
     statusDetails: compactStatusDetails(value?.status_details),
     item,
     response,
@@ -68,8 +68,8 @@ function compactProviderResponse(
       : undefined;
 
   return {
-    id: redactedString(record.id),
-    status: redactedString(record.status),
+    id: asOptionalString(record.id),
+    status: asOptionalString(record.status),
     statusDetails: compactStatusDetails(record.status_details),
     output: output === undefined || output.length === 0 ? undefined : output,
     outputTokens,
@@ -84,10 +84,10 @@ function compactProviderItem(value: ParsedProviderEvent | undefined): Item | und
   }
 
   return {
-    id: redactedString(record.id),
-    type: redactedString(record.type),
-    role: redactedString(record.role),
-    status: redactedString(record.status),
+    id: asOptionalString(record.id),
+    type: asOptionalString(record.type),
+    role: asOptionalString(record.role),
+    status: asOptionalString(record.status),
   };
 }
 
@@ -101,11 +101,10 @@ function compactProviderError(
   }
 
   return {
-    type: redactedString(record.type),
-    code: redactedString(record.code),
-    message: redactSecrets(boundedString(record.message)),
-    param: redactedString(record.param),
-    eventId: redactedString(record.event_id),
+    type: asOptionalString(record.type),
+    code: asOptionalString(record.code),
+    param: asOptionalString(record.param),
+    eventId: asOptionalString(record.event_id),
   };
 }
 
@@ -118,23 +117,7 @@ function compactStatusDetails(
     return undefined;
   }
 
-  return { type: redactedString(record.type), reason: redactedString(record.reason) };
-}
-
-function boundedString<Value>(value: Value): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const normalized = value.trim().replace(/\s+/g, " ");
-
-  if (normalized.length === 0) {
-    return undefined;
-  }
-
-  return normalized.length > maxStringLength
-    ? `${normalized.slice(0, maxStringLength - 3)}...`
-    : normalized;
+  return { type: asOptionalString(record.type), reason: asOptionalString(record.reason) };
 }
 
 function asOptionalString<Value>(value: Value): string | undefined {
@@ -147,15 +130,4 @@ function asOptionalNumber<Value>(value: Value): number | undefined {
 
 function asRecord(value: ParsedProviderEvent | undefined): ProviderEventRecord | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
-}
-
-/** A non-empty string, with anything that looks like an OpenAI key redacted. */
-function redactedString<Value>(value: Value): string | undefined {
-  return redactSecrets(asOptionalString(value));
-}
-
-function redactSecrets(value: string | undefined): string | undefined {
-  return value
-    ?.replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
-    .replace(/ek_[A-Za-z0-9_-]+/g, "ek_redacted");
 }

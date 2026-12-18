@@ -11,23 +11,23 @@
  * itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query
- * stores a fence, so no later Start is accepted. The alarm also wakes for the expiry of
+ * stores a fence, so no later Start is accepted. Starts of one Run may overlap while the
+ * application confirms them: they share one Run, which the object forgets only once the last of
+ * them ends without creating it. The alarm also wakes for the expiry of
  * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
  * The alarm returns only once the hang-ups, deliveries and alarm requests in flight have settled,
- * and those they led to (`background.ts`).
+ * and those they led to (`alarm.ts`).
  *
  * Piece: host
  * Implements: none
  * I/O: the Durable Object's storage, through the Run it holds.
  */
-import { Clock, Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
-import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
+import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { RunAlarm } from "./alarm.ts";
-import { HostBackground } from "./background.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { RequestConflict, RunNotStarted, type RequestFailure } from "./errors.ts";
 import type { StartFailure } from "./execution.ts";
 import {
@@ -49,7 +49,7 @@ export type HostRunService = Readonly<{
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(
     runId: string,
-    endReason: RuntimeEndReason,
+    endReason: RuntimeStopEndReason,
     source: string | null,
   ): Effect.Effect<StopAnswer, RequestFailure>;
   presence(
@@ -86,8 +86,6 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     const store = yield* RunStore;
     const hostedRuns = yield* HostedRuns;
     const alarm = yield* RunAlarm;
-    const diagnosticLog = yield* RunDiagnosticLog;
-    const background = yield* HostBackground;
 
     const hostings = yield* Effect.forEach(
       yield* HostExecutions,
@@ -113,6 +111,11 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     };
 
     let hosted: HostedRun | null = null;
+    /**
+     * The Run a Start opened here before any Run existed, and how many of its Starts are still in
+     * progress: null once that Run was created, or once the last of those Starts ended without it.
+     */
+    let opening: { run: HostedRun; starts: number } | null = null;
     /** The last Run whose Start failed before creating it, which keeps that failure's record. */
     let refused: HostedRun | null = null;
 
@@ -147,20 +150,36 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       }),
       start: (request) =>
         Effect.gen(function* () {
-          if (hosted !== null) return yield* hosted.start(request);
+          if (hosted === null) {
+            const run = yield* hostedOn(
+              ({ selection }) => selection.id === request.selection.execution.id,
+            );
 
-          const run = yield* hostedOn(
-            ({ selection }) => selection.id === request.selection.execution.id,
-          );
+            // Another Start may have opened a Run meanwhile: this one joins it.
+            if (hosted === null) {
+              hosted = run;
+              opening = { run, starts: 0 };
+            }
+          }
+          const run = hosted;
 
-          hosted = run;
+          if (opening?.run !== run) return yield* run.start(request);
+          const starts = opening;
+          starts.starts += 1;
 
-          // A Start refused before its Run was created leaves room for another, and keeps the
-          // record of why it failed.
+          // Starts of one Run may overlap while the application confirms them: only the last of
+          // them to end, with no Run created, leaves room for another Start, and keeps the record
+          // of why it failed. One that created the Run ends the opening for every other.
           return yield* run.start(request).pipe(
             Effect.ensuring(
               Effect.sync(() => {
-                if (hosted === run && !run.started()) {
+                starts.starts -= 1;
+
+                if (opening !== starts) return;
+
+                if (run.started()) opening = null;
+                else if (starts.starts === 0) {
+                  opening = null;
                   hosted = null;
                   refused = run;
                 }
@@ -181,17 +200,8 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
           ? Effect.map(fence(runId), (acceptance) => ({ acceptance }))
           : hosted.requiredStop(runId),
       acceptance: (runId) => (hosted === null ? fence(runId) : hosted.acceptance(runId)),
-      // The alarm may be due for the diagnostic log's expiry, which comes first; with no Run, the
-      // alarm is set again for whatever the log still needs. It returns once the work it, or the
-      // object's restart before it, set going has settled: an alarm that returned early could let
-      // the platform drop the object mid hang-up or mid delivery.
-      wake: Effect.gen(function* () {
-        diagnosticLog.expire(yield* Clock.currentTimeMillis);
-
-        if (hosted === null) yield* alarm.arm(null);
-        else yield* hosted.wake;
-        yield* background.settled;
-      }),
+      // With no Run, the alarm is set again for whatever the diagnostic log still needs.
+      wake: alarm.wake(Effect.suspend(() => (hosted === null ? alarm.arm(null) : hosted.wake))),
       state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),

@@ -29,8 +29,9 @@ type LabStartupDeadlines = Readonly<{
 
 /**
  * What Lab's Worker gives its routes (worker/lab.ts): its database through Effect SQL, Runtime's
- * binding, which Lab calls over RPC, its Runs' startup deadlines, its page's built files, and the
- * origin its CORS answers allow. Each is missing where a test gives none. Lab's structured log
+ * binding, which Lab calls over RPC, its Runs' startup deadlines, its page's built files, its
+ * port, when its stage fixes one, and the one extra local origin its developer allows
+ * (worker/lab/labAccess.ts). Each is missing where a test gives none. Lab's structured log
  * lines go to `log`, the console's error stream unless a test gives another.
  */
 export type LabEnvironmentCapabilities = Readonly<{
@@ -38,6 +39,7 @@ export type LabEnvironmentCapabilities = Readonly<{
   RUNTIME_WORKER?: RuntimeBinding | undefined;
   LAB_STARTUP_DEADLINE?: LabStartupDeadlines | undefined;
   ASSETS?: LabFetchBinding | undefined;
+  LAB_PORT?: number;
   ALLOWED_ORIGIN?: string;
   log?: StructuredLogSink;
 }>;

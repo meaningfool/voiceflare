@@ -257,6 +257,20 @@ export type ProviderCutSeen = Readonly<{
 }>;
 
 /**
+ * A reply the provider cut on a command the Runtime sent, as it says. A command that names no
+ * reply, such as a clear of whatever plays when it arrives, may cut a reply that started after it
+ * was sent, in a pass after the one that sent it.
+ */
+type CommandedCutSeen = Readonly<{
+  /** The reply's id, as the Record's replies name it. */
+  replyId: string;
+  /** The index of the pass that sent the command: -1 for one sent as the Run was created. */
+  sentInPass: number;
+  /** The reply whose audio played when the Runtime sent the command, as the provider says, if any. */
+  playingWhenSent: string | null;
+}>;
+
+/**
  * Something the provider owed the Run, as the fake provider says: an answer to a command the
  * Runtime sent, or something it said it would still deliver, such as a transcript of speech it
  * committed. It is owed from the moment it became so until it was paid, or could no longer be: its
@@ -346,6 +360,8 @@ export interface World<Command, ExecAction extends ExecutionAction, Observed> {
   stops(command: Command): boolean;
   /** The replies the provider cut on its own, as it says, so far. */
   providerCuts(): readonly ProviderCutSeen[];
+  /** The replies the provider cut on a command the Runtime sent, as it says, so far. */
+  commandedCuts(): readonly CommandedCutSeen[];
   /** What the provider owed the Run, as it says, so far: the witness of what Ending waits for. */
   debts(): readonly Debt[];
   /** The outputs the page played, with when the playhead says each one's audio ended, so far. */
@@ -412,6 +428,8 @@ export type Trace<Observed> = Readonly<{
   closing: ClosingPlan;
   /** The replies the provider cut on its own, as it says. */
   providerCuts: readonly ProviderCutSeen[];
+  /** The replies the provider cut on a command the Runtime sent, as it says. */
+  commandedCuts: readonly CommandedCutSeen[];
   /** What the provider owed the Run, as it says. */
   debts: readonly Debt[];
   /** The outputs the page played, with when the playhead says each one's audio ended. */
@@ -575,6 +593,7 @@ export function record<Command, ExecAction extends ExecutionAction, Answers, Obs
     thrown,
     closing,
     providerCuts: world.providerCuts(),
+    commandedCuts: world.commandedCuts(),
     debts: world.debts(),
     playback: world.playback(),
     fed: world.fed(),

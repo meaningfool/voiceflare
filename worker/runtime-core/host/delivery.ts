@@ -28,6 +28,7 @@
 import { Data, Effect, Option, Schema } from "effect";
 import type { ApplicationAnswer, ApplicationDelivery } from "../../runtime/applicationCallbacks.ts";
 import type { RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
+import { isTemporaryRefusal } from "../../shared/contracts/application.ts";
 import type { RuntimeDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeTerminalResult } from "../../shared/contracts/runtimeTerminalResult.ts";
 import { untilDeadline } from "../../shared/deadline.ts";
@@ -214,7 +215,7 @@ function callback<Callback extends "recordTranscript" | "completeRun">(
         Effect.succeed({
           delivered: false,
           error: `callback_http_${String(status)}`,
-          permanent: !(status === 408 || status === 429 || status >= 500),
+          permanent: !isTemporaryRefusal(status),
         }),
       ApplicationUnanswered: ({ cause }) => {
         const failure = transportFailure(cause);

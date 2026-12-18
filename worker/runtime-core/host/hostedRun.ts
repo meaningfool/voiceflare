@@ -61,10 +61,9 @@ import type {
   ConversationTransitionEnd,
 } from "../../shared/contracts/conversationRecords.ts";
 import { untilDeadline } from "../../shared/deadline.ts";
-import type { RuntimeEndReason } from "../../shared/runtimeControllerCallback.ts";
+import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
 import { sanitizeDiagnosticPayload } from "../../shared/diagnosticPayload.ts";
-import { redactSecrets, type RedactableData } from "../../shared/http.ts";
 import {
   closingOutputId,
   deliveryAttemptMs,
@@ -139,19 +138,6 @@ type BrowserEventEnvelope = {
 
 /** One browser event, in its envelope. */
 type BrowserEvent = Readonly<{ name: string; payload: BrowserEventEnvelope }>;
-
-/**
- * A browser event's data as the stream carries it: every string in it, however deep, has its
- * secrets redacted (`redactSecrets`), such as a transcript, an id or a Stop's source; the
- * envelope's own fields are not.
- */
-function streamedData<Data extends object>(data: Data): Readonly<Record<string, RedactableData>> {
-  const redacted = redactSecrets(data);
-
-  return typeof redacted === "object" && redacted !== null && !Array.isArray(redacted)
-    ? redacted
-    : {};
-}
 
 /**
  * Whether the Run counts as live for a degradation: while live, closing or ending.
@@ -236,7 +222,7 @@ export type HostedRun = Readonly<{
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   stop(
     runId: string,
-    endReason: RuntimeEndReason,
+    endReason: RuntimeStopEndReason,
     source: string | null,
   ): Effect.Effect<StopAnswer, RequestFailure>;
   presence(
@@ -292,7 +278,7 @@ const payloadBytes = 4_000;
 
 /**
  * A record's payload JSON as the log keeps it: the whole payload, context included, goes through
- * the sanitizer (`sanitizeDiagnosticPayload`: secrets redacted, every string's whitespace collapsed
+ * the sanitizer (`sanitizeDiagnosticPayload`: every string's whitespace collapsed
  * and cut at 500 characters, arrays cut at 8 items, sensitive fields such as `text`, `transcript`
  * or `instructions` dropped), and a payload whose JSON still exceeds 4,000 bytes is replaced by
  * `{ diagnosticOmitted: true, reason: "payload_size" }`.
@@ -529,7 +515,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       const sessionId = execution.sessionId();
 
       if (sessionId !== null) envelope.sessionId = sessionId;
-      const event: BrowserEvent = { name, payload: { ...envelope, ...streamedData(data) } };
+      const event: BrowserEvent = {
+        name,
+        payload: { ...envelope, ...data },
+      };
       events.push(event);
 
       for (const listener of listeners) listener.write(event);
@@ -1119,7 +1108,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         finishStream();
         yield* alarm.arm(null);
 
-        if (lateCall !== null) yield* execution.releaseLate(lateCall);
+        if (lateCall !== null) yield* execution.releaseLate(lateCall, kept?.runId ?? null);
 
         // A Run whose stored failure no longer decodes had already ended, and its result had gone
         // out then.
@@ -1173,7 +1162,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
             yield* drain;
 
-            if (lateCall !== null) yield* execution.releaseLate(lateCall);
+            if (lateCall !== null) yield* execution.releaseLate(lateCall, loaded.start.runId);
 
             return;
           }
@@ -1255,7 +1244,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             const error = reason?.error.cause;
             const refusal = error instanceof Error ? error.message : undefined;
 
-            // An application that gave no answer is unavailable, and its record names why.
+            // An application that gave no answer, or refused for now, is unavailable, and its
+            // record names why.
             if (refusal === "runtime_delivery_unavailable") {
               const why = error instanceof Error ? error.cause : undefined;
 
@@ -1265,7 +1255,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
               });
 
               yield* Effect.logWarning(
-                "The application gave the Start's authorization no answer",
+                "The application was unavailable for the Start's authorization",
                 failure.reason,
               );
 
@@ -1289,6 +1279,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           prepared.execution,
           contract,
           request.execution.agentInput,
+          request.silenceLimitMs ?? null,
           at,
         );
 
@@ -1350,6 +1341,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           limits: {
             timeLimitMs: started.run.stored.lifecycle.limits.timeLimitMs,
             closingAllowanceMs: started.run.stored.lifecycle.limits.closingAllowanceMs,
+            silenceLimitMs: started.run.stored.lifecycle.limits.silenceLimitMs,
             startupExpiresAt: request.startupExpiresAt,
           },
           runtimeVersion: credentials.workerVersion,
@@ -1477,10 +1469,13 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           return { acceptance };
         }),
       acceptance: resolveAcceptance,
-      // The alarm then waits for the attempts in flight (`hostRun.ts`): each failure is caught
-      // and answered.
+      // The alarm then waits for the attempts in flight (`alarm.ts`): each failure is caught
+      // and answered. A failed Run has no pass to set the alarm again: it is set for the log's
+      // expiry, and an attempt then sets it for its own retry.
       wake: Effect.gen(function* () {
         yield* drain;
+
+        if (run === null) yield* alarm.arm(null);
         yield* sendFailed;
       }),
       state: (runId) =>
