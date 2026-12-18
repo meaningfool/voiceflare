@@ -453,7 +453,9 @@ Every workflow names each action by a full 40-character commit, with its release
 `pnpm install --frozen-lockfile` checks every download against the lockfile's `integrity`, the
 browser audio testkit's release archive included. The Voice workflow's paid job restores and saves
 no pnpm cache, and both its jobs refuse a `sha` that is not a full 40-character commit, the job
-that posts included. `scripts/github-workflows.test.ts`, in `pnpm check`, holds the workflows to
+that posts included. Before checking a named `sha` out, the paid job fetches the repository's
+branches, commits only and with no credential, and refuses a commit none of them contains, such as
+a fork's, which GitHub also serves through its pull request's refs. `scripts/github-workflows.test.ts`, in `pnpm check`, holds the workflows to
 these rules, and runs the agent config step and the input checks on their own.
 
 The Deep oracle workflow (`.github/workflows/oracle-deep.yml`) runs `pnpm test:oracle:deep` only

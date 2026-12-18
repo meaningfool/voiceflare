@@ -6,10 +6,10 @@ name: Voice
 # Cascade) runs its paid suite in the session itself and never here (AGENTS.md), so this workflow
 # offers no other execution and binds no other key. Started by hand only: there is no pull_request or
 # pull_request_target trigger, so a pull request can neither start a paid run nor read the secret.
-# Start it on a reviewed branch, or name a reviewed commit. Naming a pull request posts the results
-# on it; known_gaps adds the tests of known gaps, which fail until their issues are fixed. The key
-# reaches the suite's step alone; the job that posts, the only one that may write comments, checks
-# nothing out and never sees the key.
+# Start it on a reviewed branch, or name a reviewed commit on one of this repository's branches.
+# Naming a pull request posts the results on it; known_gaps adds the tests of known gaps, which fail
+# until their issues are fixed. The key reaches the suite's step alone; the job that posts, the only
+# one that may write comments, checks nothing out and never sees the key.
 on:
   workflow_dispatch:
     inputs:
@@ -60,6 +60,25 @@ jobs:
           fi
           if [ -n "$PR" ] && ! [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]]; then
             echo "::error::pr must be a pull request number"
+            exit 1
+          fi
+
+      # A commit named by its SHA must be on a branch of this repository: a fork's commit, which
+      # GitHub also serves here through its pull request's refs, is never checked out with the key.
+      # Only the commits are fetched, from the public repository, with no credential.
+      - name: Check the commit is on a branch
+        if: inputs.sha != ''
+        env:
+          SHA: ${{ inputs.sha }}
+          ORIGIN: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          git init -q "$RUNNER_TEMP/reachability"
+          cd "$RUNNER_TEMP/reachability"
+          git remote add origin "$ORIGIN"
+          git fetch -q --filter=tree:0 origin "+refs/heads/*:refs/remotes/origin/*"
+          if ! git cat-file -e "$SHA^{commit}" 2>/dev/null ||
+            [ -z "$(git for-each-ref --contains "$SHA" refs/remotes/origin)" ]; then
+            echo "::error::sha must be a commit on a branch of this repository"
             exit 1
           fi
 

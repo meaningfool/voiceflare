@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -155,6 +155,69 @@ describe("GitHub workflows", () => {
       });
 
       expect(outcome).toEqual({ code: 0, stdout: "", stderr: "" });
+    });
+  });
+
+  describe("the voice job's branch check", () => {
+    const step = stepOf(workflow("voice.yml"), "voice", "Check the commit is on a branch");
+    const script = scriptOf(step);
+
+    /**
+     * A repository standing for this one: a commit on a branch, and a commit only a pull request's
+     * ref holds, as GitHub keeps a fork's.
+     */
+    async function origin(): Promise<
+      Readonly<{ path: string; onBranch: string; forkOnly: string }>
+    > {
+      const path = await scratch("voiceflare-origin-");
+      const git = (command: string) => runStep(command, path, {});
+      const identity = "-c user.name=t -c user.email=t@example.invalid";
+      await git(
+        "git init -q -b main . && git config uploadpack.allowFilter true && " +
+          `git ${identity} commit -q --allow-empty -m base`,
+      );
+      await git(
+        `git checkout -q --detach && git ${identity} commit -q --allow-empty -m fork && ` +
+          "git update-ref refs/pull/1/head HEAD && git checkout -q main",
+      );
+      const onBranch = (await git("git rev-parse main")).stdout.trim();
+      const forkOnly = (await git("git rev-parse refs/pull/1/head")).stdout.trim();
+      return { path: pathToFileURL(path).href, onBranch, forkOnly };
+    }
+
+    async function check(sha: string, originPath: string): Promise<Outcome> {
+      const directory = await scratch("voiceflare-reachability-");
+      return runStep(script, directory, { SHA: sha, ORIGIN: originPath, RUNNER_TEMP: directory });
+    }
+
+    it("runs before the checkout, only when a sha is named", () => {
+      const names = stepsOf(workflow("voice.yml"), "voice").map((entry) => entry.name);
+
+      expect(names.indexOf("Check the commit is on a branch")).toBe(names.indexOf("Checkout") - 1);
+      expect(step?.lines).toContain("        if: inputs.sha != ''");
+    });
+
+    it("takes a commit on a branch", async () => {
+      const { path, onBranch } = await origin();
+      const outcome = await check(onBranch, path);
+
+      expect(outcome).toEqual({ code: 0, stdout: "", stderr: "" });
+    });
+
+    it("refuses a commit only a pull request's ref holds, as a fork's", async () => {
+      const { path, forkOnly } = await origin();
+      const outcome = await check(forkOnly, path);
+
+      expect(outcome.code).toBe(1);
+      expect(outcome.stdout).toContain("sha must be a commit on a branch of this repository");
+    });
+
+    it("refuses a commit the repository does not have", async () => {
+      const { path } = await origin();
+      const outcome = await check(fullSha, path);
+
+      expect(outcome.code).toBe(1);
+      expect(outcome.stdout).toContain("sha must be a commit on a branch of this repository");
     });
   });
 
