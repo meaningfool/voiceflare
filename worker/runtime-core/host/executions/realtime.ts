@@ -260,6 +260,8 @@ const realtimeDiagnostics = {
   "realtime.provider_event_observed": executionDiagnostic(
     "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
     executionDiagnostics["realtime.provider_event_observed"],
+    // Version 3: an error's free-text `message` left the payload.
+    3,
   ),
   "realtime.close_finished": executionDiagnostic(
     "The OpenAI call's hang-up answered.",

@@ -727,6 +727,13 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
     return [{ name }];
   });
 
+/** The version the log writes each kind at: the catalog's first, but for the kinds that moved on. */
+function expectedVersion(kind: string): number {
+  if (kind === "run.started") return 4;
+
+  return kind === "realtime.provider_event_observed" ? 3 : 2;
+}
+
 describe("Realtime · the host on workerd", () => {
   it("Realtime · a Start is accepted with OpenAI's answer, and the Run goes live once the call connected and browser audio is ready", async () => {
     const runId = "host-e0";
@@ -3629,10 +3636,11 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    // `run.started` is at version 4 since its limits name the Start's silence limit.
-    expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 4 : 2) === version)),
-    ).toEqual(new Set([true]));
+    // `run.started` is at version 4 since its limits name the Start's silence limit, and
+    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
+      new Set([true]),
+    );
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
     expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
@@ -3938,10 +3946,11 @@ describe("Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    // `run.started` is at version 4 since its limits name the Start's silence limit.
-    expect(
-      new Set(rows.map(({ kind, version }) => (kind === "run.started" ? 4 : 2) === version)),
-    ).toEqual(new Set([true]));
+    // `run.started` is at version 4 since its limits name the Start's silence limit, and
+    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
+      new Set([true]),
+    );
     expect(rows.filter(({ payload, held }) => !isDeepStrictEqual(payload, held))).toEqual([]);
     expect(
       rows

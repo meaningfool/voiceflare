@@ -22,7 +22,9 @@
  * kind, so a reader tells the two apart while both are kept. A kind whose payload changes takes
  * the next version: `run.started` was at version 3 once its Start's reasoning effort moved into
  * the execution's settings and its language and settings became required (#108), and is at
- * version 4 since its limits name the silence limit the Start set (#174).
+ * version 4 since its limits name the silence limit the Start set (#174). Realtime's
+ * `realtime.provider_event_observed` is at version 3 since an error's free-text `message` left its
+ * payload (#196).
  *
  * Piece: host
  * Implements: none
@@ -112,12 +114,16 @@ type ExecutionDiagnostic = DiagnosticDeclaration & Readonly<{ payload: Schema.To
  */
 export type ExecutionDiagnostics = Readonly<Record<string, ExecutionDiagnostic>>;
 
-/** An execution's kind at the catalog's first version, with its payload's schema. */
+/**
+ * An execution's kind with its payload's schema, at the catalog's first version or at the later one
+ * its payload moved to.
+ */
 export function executionDiagnostic<Payload extends Schema.Top>(
   about: string,
   payload: Payload,
+  version = 2,
 ): DiagnosticDeclaration & Readonly<{ payload: Payload }> {
-  return { ...declared(about), payload };
+  return { ...declared(about, version), payload };
 }
 
 /** A kind an execution's part records: one the catalog declares, or one of its own. */
