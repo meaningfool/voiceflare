@@ -50,7 +50,10 @@ const geminiLiveSettings = {
 
 /** The connection each profile carries: Realtime's offer, or none for `ws-media-v1`. */
 const connections = {
-  "realtime-v1": { exchangeId: "exchange-1", input: { sdp: "v=0\r\n" } },
+  "realtime-v1": {
+    exchangeId: "exchange-1",
+    input: { sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" },
+  },
   "ws-media-v1": { exchangeId: "exchange-1" },
 } as const;
 

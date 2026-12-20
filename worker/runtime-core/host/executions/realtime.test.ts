@@ -2,9 +2,9 @@
  * Realtime's side connection under the host's own clock: the platform calls the connection's
  * listeners outside any Effect, and what they record must still be stamped by the clock the host
  * runs with, here a `TestClock` far from the platform's. Also a Start whose offer is longer than
- * Runtime reads, which is refused before OpenAI is reached. The host runs in Node over an in-memory
- * SQLite storage (`memoryState.testing.ts`); OpenAI's call and side connection are stand-ins, and so is the application's
- * delivery.
+ * Runtime reads, or offers anything but audio, which is refused before OpenAI is reached. The host
+ * runs in Node over an in-memory SQLite storage (`memoryState.testing.ts`); OpenAI's call and side
+ * connection are stand-ins, and so is the application's delivery.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Redacted } from "effect";
@@ -69,6 +69,9 @@ function sideConnection() {
   };
 }
 
+/** A browser's offer, reduced to its session description's version and one audio section. */
+const audioOffer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+
 const startBody: HostedStartRequest = {
   runId,
   profile: "realtime-v1",
@@ -76,7 +79,7 @@ const startBody: HostedStartRequest = {
     conversation: { id: "provider-led", version: 1 },
     execution: { id: "realtime", version: 1 },
   },
-  connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
+  connection: { exchangeId: `exchange-${runId}`, input: { sdp: audioOffer } },
   // Instructions no model receives: this test never reaches a provider.
   execution: {
     agentInput: createProviderLedInput("<agent instructions>", "<finish>"),
@@ -155,10 +158,21 @@ describe("Realtime's side connection, under the host's clock", () => {
   );
 });
 
-describe("Realtime's Start, with an offer longer than Runtime reads", () => {
-  it.effect(
-    "is refused as invalid_sdp_offer and never reaches OpenAI's call creation or side connection",
-    () =>
+describe("Realtime's Start, with an offer Runtime does not read", () => {
+  it.effect.each([
+    // A session description one character past the 64 KiB Runtime reads.
+    { offer: "longer than Runtime reads", sdp: audioOffer.padEnd(65_537, "a") },
+    {
+      offer: "with a data channel beside its audio",
+      sdp: `${audioOffer}m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n`,
+    },
+    {
+      offer: "with video beside its audio",
+      sdp: `${audioOffer}m=video 9 UDP/TLS/RTP/SAVPF 96\r\n`,
+    },
+  ])(
+    "an offer $offer is refused as invalid_sdp_offer and never reaches OpenAI's call creation or side connection",
+    ({ sdp }) =>
       Effect.gen(function* () {
         const reached: string[] = [];
 
@@ -170,8 +184,8 @@ describe("Realtime's Start, with an offer longer than Runtime reads", () => {
               status: 201,
               answerSdp: "answer-sdp",
               responseContentType: "application/sdp",
-              sessionLocation: "https://provider.test/rtc_oversized",
-              sessionId: "rtc_oversized",
+              sessionLocation: "https://provider.test/rtc_refused",
+              sessionId: "rtc_refused",
               upstreamRequestId: "req_call",
             });
           },
@@ -194,11 +208,6 @@ describe("Realtime's Start, with an offer longer than Runtime reads", () => {
 
         yield* TestClock.setTime(startedAt);
         const host = yield* openHost(layer);
-
-        // A session description one character past the 64 KiB Runtime reads.
-        const sdp = "v=0\r\n".padEnd(65_537, "a");
-
-        expect(sdp).toHaveLength(65_537);
 
         const refused = yield* Effect.flip(
           host.methods.startRun({

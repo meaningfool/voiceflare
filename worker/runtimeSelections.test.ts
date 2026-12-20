@@ -716,9 +716,10 @@ it("Runtime's credentials print, log and serialize as <redacted>, each key's val
 
 // Runtime's check of a connection before any Run, as an application asks it before it creates one:
 // the setup of the first declared execution that accepts the profile and can start decodes the
-// input and answers with its fingerprint, for `realtime-v1` the SHA-256 of the SDP offer. No Run
-// starts, and no provider is reached.
-const sdpOffer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+// input and answers with its fingerprint, for `realtime-v1` the SHA-256 of the SDP offer, which
+// must offer audio alone. No Run starts, and no provider is reached.
+const sdpOffer =
+  "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 
 const realtimeConnection = (input: Readonly<{ sdp: string }>) => ({
   profile: "realtime-v1",
@@ -769,6 +770,26 @@ it.each([
     "an offer that holds no session description",
     allCredentials,
     realtimeConnection({ sdp: "no session description" }),
+    { status: 400, error: "invalid_sdp_offer" },
+  ],
+  [
+    "an offer with a data channel beside its audio",
+    allCredentials,
+    realtimeConnection({
+      sdp: `${sdpOffer}m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n`,
+    }),
+    { status: 400, error: "invalid_sdp_offer" },
+  ],
+  [
+    "an offer with video beside its audio",
+    allCredentials,
+    realtimeConnection({ sdp: `${sdpOffer}m=video 9 UDP/TLS/RTP/SAVPF 96\r\n` }),
+    { status: 400, error: "invalid_sdp_offer" },
+  ],
+  [
+    "a session description with no audio section",
+    allCredentials,
+    realtimeConnection({ sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" }),
     { status: 400, error: "invalid_sdp_offer" },
   ],
   [

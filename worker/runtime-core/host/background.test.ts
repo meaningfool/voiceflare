@@ -47,7 +47,10 @@ const startBody: HostedStartRequest = {
     conversation: { id: "provider-led", version: 1 },
     execution: { id: "realtime", version: 1 },
   },
-  connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
+  connection: {
+    exchangeId: `exchange-${runId}`,
+    input: { sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" },
+  },
   // Instructions no model receives: OpenAI's call is a stand-in.
   execution: { agentInput: createProviderLedInput("<agent instructions>", "<finish>") },
   startupExpiresAt: startedAt + 30_000,
