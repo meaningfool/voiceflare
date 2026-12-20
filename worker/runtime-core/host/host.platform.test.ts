@@ -309,7 +309,10 @@ function startBody<Input>(runId: string, selection: Selection, agentInput: Input
     runId,
     profile: "realtime-v1",
     selection,
-    connection: { exchangeId: `exchange-${runId}`, input: { sdp: "v=0\r\n" } },
+    connection: {
+      exchangeId: `exchange-${runId}`,
+      input: { sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" },
+    },
     execution: { agentInput },
     startupExpiresAt: now + 30_000,
     executionSettings: realtimeRecommendedSettings,

@@ -411,7 +411,10 @@ const lab: Application = {
   async start(variant, attempt) {
     const started = await post(variant, "http://localhost/_api/runtime/runs", {
       profile: "realtime-v1",
-      connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
+      connection: {
+        exchangeId: attempt,
+        input: { sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" },
+      },
       selection: providerLedRealtimeSelection,
       agentInput: createProviderLedInput("<agent instructions>"),
       executionSettings: realtimeRecommendedSettings,
@@ -620,7 +623,10 @@ describe("Realtime · the host delivers to Lab's real receivers", () => {
     const started = await post(variant, "http://localhost/_api/runtime/runs", {
       attemptId: attempt,
       profile: "realtime-v1",
-      connection: { exchangeId: attempt, input: { sdp: "v=0\r\n" } },
+      connection: {
+        exchangeId: attempt,
+        input: { sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" },
+      },
       selection: {
         conversation: { id: "provider-led", version: 1 },
         execution: { id: "realtime", version: 1 },

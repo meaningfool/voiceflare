@@ -141,7 +141,8 @@ export const labRun = (lab: string, runId: string) =>
  * A session description offer, as the page's peer connection makes one. The Realtime stand-in
  * answers any offer Runtime accepts, and opens no media.
  */
-const sdpOffer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+const sdpOffer =
+  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 
 /**
  * An offer the Realtime stand-in creates a call for and opens its side connection late, by its
@@ -150,7 +151,7 @@ const sdpOffer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
  * no media ready the Run stays starting until seconds after Lab's startup deadline.
  */
 export const sdpOfferLateSideConnection =
-  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=stand-in-side-connection-late\r\nt=0 0\r\n";
+  "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=stand-in-side-connection-late\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
 
 /** A Start's connection input, as Lab's page sends it: Realtime's carries the page's offer. */
 type ConnectionInput = Readonly<Record<string, string>>;

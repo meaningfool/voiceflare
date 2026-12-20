@@ -7,21 +7,33 @@ import {
 
 /**
  * The longest SDP offer Runtime reads, in characters. A browser's offer for a Realtime call, one
- * audio track and the events channel, is under 2 KB (Chromium's measured 1,656 characters);
- * the bound leaves room for other browsers and gathered candidates, and refuses a text far larger
- * before Runtime hashes it or sends it to OpenAI.
+ * audio track, is under 2 KB (Chromium's measured 1,319 characters); the bound leaves room for
+ * other browsers and gathered candidates, and refuses a text far larger before Runtime hashes it or
+ * sends it to OpenAI.
  */
 const realtimeOfferMaxLength = 65_536;
 
 /**
- * The browser's SDP offer: its text, which must hold a session description and stay within
- * `realtimeOfferMaxLength`, and nothing else.
+ * Whether a session description offers audio alone: its media lines (`m=`, in any case) hold at
+ * least one `m=audio ` section and no section of another kind, such as `application` or `video`.
+ */
+const offersAudioOnly = (sdp: string): boolean => {
+  const media = sdp.split(/\r?\n/).filter((line) => /^m=/i.test(line));
+
+  return media.length > 0 && media.every((line) => line.slice(2).startsWith("audio "));
+};
+
+/**
+ * The browser's SDP offer: its text, which must hold a session description, stay within
+ * `realtimeOfferMaxLength` and offer audio alone, and nothing else. The bound is checked first, so a
+ * text over it is refused before its lines are read.
  */
 const decodeRealtimeOffer = Schema.decodeUnknownOption(
   Schema.Struct({
     sdp: Schema.String.check(
       Schema.isMaxLength(realtimeOfferMaxLength),
       Schema.makeFilter((value) => value.includes("v=0")),
+      Schema.makeFilter(offersAudioOnly),
     ),
   }),
   { onExcessProperty: "error" },
