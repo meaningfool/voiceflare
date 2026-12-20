@@ -37,6 +37,7 @@ export function bridgedRuntimeMethods(methods: ApplicationRuntimeMethods): Bridg
   return {
     listConversationSelections: () => overTheBridge(methods.listConversationSelections()),
     checkConversationInput: (check) => overTheBridge(methods.checkConversationInput(check)),
+    checkConnection: (request) => overTheBridge(methods.checkConnection(request)),
     startRun: (start) => overTheBridge(methods.startRun(start)),
     continueConnection: (runId, connection) =>
       overTheBridge(methods.continueConnection(runId, connection)),
@@ -45,6 +46,7 @@ export function bridgedRuntimeMethods(methods: ApplicationRuntimeMethods): Bridg
       overTheBridge(methods.reportPresence(runId, mediaPresent)),
     reportMediaReady: (runId) => overTheBridge(methods.reportMediaReady(runId)),
     stopFailedStart: (runId) => overTheBridge(methods.stopFailedStart(runId)),
+    resolveStartAcceptance: (runId) => overTheBridge(methods.resolveStartAcceptance(runId)),
     openRunEvents: (runId, query) => overTheBridge(methods.openRunEvents(runId, query)),
     checkHealth: () => overTheBridge(methods.checkHealth()),
   };

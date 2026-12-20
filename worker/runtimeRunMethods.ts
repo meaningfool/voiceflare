@@ -3,8 +3,8 @@
 // (`worker/runtime-core/host/operations.ts`), which refuses with `RuntimeRefused`; a call the
 // controller did not answer is Runtime's own failure, `runtime_controller_failed`, with the
 // platform's message. A Start names no delivery target: Runtime gives it the one for its bound
-// application, from the Start's run id. Runtime's catalog, its check of a selection's input and its
-// health answer from its declaration (`worker/runtimeWorker.ts`).
+// application, from the Start's run id. Runtime's catalog, its check of a selection's input, its
+// check of a connection and its health answer from its declaration (`worker/runtimeWorker.ts`).
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
 import { Effect, Stream } from "effect";
 import {
@@ -61,6 +61,8 @@ function runMethods(
       onRun(runId, (controller) => controller.reportPresence(runId, mediaPresent)),
     reportMediaReady: (runId) => onRun(runId, (controller) => controller.reportMediaReady(runId)),
     stopFailedStart: (runId) => onRun(runId, (controller) => controller.stopFailedStart(runId)),
+    resolveStartAcceptance: (runId) =>
+      onRun(runId, (controller) => controller.resolveStartAcceptance(runId)),
     // The stream itself, unread: the Run's object writes it, and ends it when the caller cancels
     // it, the Run ends or the requested duration passes. Runtime hands it on as a web stream, so
     // the caller reads each event as it is written.
@@ -108,6 +110,7 @@ export function applicationRuntimeMethods(
     ...runMethods(controllers, operations),
     listConversationSelections: operations.listConversationSelections,
     checkConversationInput: operations.checkConversationInput,
+    checkConnection: operations.checkConnection,
     startRun: startRun(controllers),
   };
 }
