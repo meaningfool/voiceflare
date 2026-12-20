@@ -43,6 +43,16 @@ function relay(session: BrowserConversationSession, events: readonly string[]): 
   for (const event of events) session.observeOpenAiEvent(event);
 }
 
+/** Each way a session stops preparing without being disposed. */
+const waysToStopPreparing: readonly (readonly [
+  string,
+  (session: BrowserConversationSession) => void,
+])[] = [
+  ["begins ending", (session) => session.beginEnding("hard_stop")],
+  ["begins a graceful ending", (session) => session.beginEnding("graceful_agent_completion")],
+  ["stops the microphone", (session) => session.stopMicrophone()],
+];
+
 afterEach(() => {
   vi.useRealTimers();
   document.body.innerHTML = "";
@@ -62,14 +72,7 @@ describe("browser participation resource ownership", () => {
     expect(document.querySelector("audio")).toBeNull();
   });
 
-  it.each([
-    ["begins ending", (session: BrowserConversationSession) => session.beginEnding("hard_stop")],
-    [
-      "begins a graceful ending",
-      (session: BrowserConversationSession) => session.beginEnding("graceful_agent_completion"),
-    ],
-    ["stops the microphone", (session: BrowserConversationSession) => session.stopMicrophone()],
-  ])(
+  it.each(waysToStopPreparing)(
     "releases the microphone and yields no offer when it %s during permission",
     async (_name, end) => {
       const harness = sessionOn();
@@ -86,18 +89,37 @@ describe("browser participation resource ownership", () => {
     },
   );
 
-  it("yields no offer when the session begins ending while the offer is made", async () => {
-    const harness = sessionOn();
-    const offer = deferred<RTCSessionDescriptionInit>();
-    harness.peer.makeOffer = () => offer.promise;
-    const setup = harness.session.prepare();
-    await harness.peer.offerRequested.promise;
-    harness.session.beginEnding("hard_stop");
-    offer.resolve({ type: "offer", sdp: "original-offer" });
-    await expect(setup).rejects.toMatchObject({ name: "AbortError" });
-    expect(harness.stream.track.readyState).toBe("ended");
-    expect(harness.peer.closeCount).toBe(1);
-  });
+  it.each(waysToStopPreparing)(
+    "creates no peer when it %s as the microphone becomes ready",
+    async (_name, end) => {
+      const harness = sessionOn({
+        onStage: (stage) => {
+          if (stage === "microphoneReady") end(harness.session);
+        },
+      });
+      await expect(harness.session.prepare()).rejects.toMatchObject({ name: "AbortError" });
+      expect(harness.stream.track.readyState).toBe("ended");
+      expect(harness.media.peersCreated).toBe(0);
+      expect(document.querySelector("audio")).toBeNull();
+    },
+  );
+
+  it.each(waysToStopPreparing)(
+    "applies no local description when it %s while the offer is made",
+    async (_name, end) => {
+      const harness = sessionOn();
+      const offer = deferred<RTCSessionDescriptionInit>();
+      harness.peer.makeOffer = () => offer.promise;
+      const setup = harness.session.prepare();
+      await harness.peer.offerRequested.promise;
+      end(harness.session);
+      offer.resolve({ type: "offer", sdp: "original-offer" });
+      await expect(setup).rejects.toMatchObject({ name: "AbortError" });
+      expect(harness.peer.localDescriptions).toEqual([]);
+      expect(harness.stream.track.readyState).toBe("ended");
+      expect(harness.peer.closeCount).toBe(1);
+    },
+  );
 
   it("does not apply a late offer or recreate resources after setup disposal", async () => {
     const harness = sessionOn();
@@ -358,6 +380,90 @@ describe("browser participation resource ownership", () => {
     peer.moveTo("connected");
     expect(session.liveReady).toBe(true);
     expect(ready).toHaveBeenCalledOnce();
+    session.dispose();
+  });
+
+  it("keeps sending media-ready through a disconnection before Live, and goes Live once reconnected", async () => {
+    vi.useFakeTimers();
+    const ready = vi.fn();
+    const { session, peer } = sessionOn({ onReady: ready });
+    const sentWhile: RTCPeerConnectionState[] = [];
+    let accepted = false;
+    await session.prepare();
+    session.setMediaReadyTransport(async () => {
+      sentWhile.push(peer.connectionState);
+
+      return accepted;
+    });
+    peer.ready();
+    await session.applyAnswer("answer");
+    expect(sentWhile).toEqual(["connected"]);
+
+    // Two retries fall due during the disconnection: the second one is accepted.
+    peer.moveTo("disconnected");
+    await vi.advanceTimersByTimeAsync(500);
+    accepted = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sentWhile).toEqual(["connected", "disconnected", "disconnected"]);
+
+    // The Run is live, but the session waits for its connection.
+    session.setStartupDisposition("succeeded");
+    expect(session.liveReady).toBe(false);
+    expect(ready).not.toHaveBeenCalled();
+    peer.moveTo("connected");
+    expect(session.liveReady).toBe(true);
+    expect(ready).toHaveBeenCalledOnce();
+
+    // Accepted once, media-ready is not sent again.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sentWhile).toHaveLength(3);
+    session.dispose();
+  });
+
+  it("retries media-ready after a connection that dropped and recovered before Live", async () => {
+    vi.useFakeTimers();
+    const { session, peer } = sessionOn();
+    const sentWhile: RTCPeerConnectionState[] = [];
+    await session.prepare();
+    session.setMediaReadyTransport(async () => {
+      sentWhile.push(peer.connectionState);
+
+      return sentWhile.length === 3;
+    });
+    peer.ready();
+    await session.applyAnswer("answer");
+    peer.moveTo("disconnected");
+    await vi.advanceTimersByTimeAsync(500);
+    peer.moveTo("connected");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sentWhile).toEqual(["connected", "disconnected", "connected"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sentWhile).toHaveLength(3);
+    session.dispose();
+  });
+
+  it("never becomes ready again once the connection failed before Live", async () => {
+    vi.useFakeTimers();
+    const ready = vi.fn();
+    const { session, peer } = sessionOn({ onReady: ready });
+    let attempts = 0;
+    await session.prepare();
+    session.setMediaReadyTransport(async () => {
+      attempts += 1;
+
+      return false;
+    });
+    peer.ready();
+    await session.applyAnswer("answer");
+    peer.moveTo("disconnected");
+    peer.moveTo("failed");
+    peer.moveTo("connected");
+    session.setStartupDisposition("succeeded");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(attempts).toBe(1);
+    expect(session.nativeReady).toBe(false);
+    expect(session.liveReady).toBe(false);
+    expect(ready).not.toHaveBeenCalled();
     session.dispose();
   });
 
