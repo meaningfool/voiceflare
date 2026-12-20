@@ -26,7 +26,7 @@ type MicrophoneStream = Readonly<{
 
 /** The WebRTC connection that carries the call's audio. */
 type ConversationPeer = {
-  /** How the connection stands: the session is ready only once it is `connected`. */
+  /** How the connection stands now: the session goes Live only while it is `connected`. */
   readonly connectionState: RTCPeerConnectionState;
   addEventListener(
     type: "track",
@@ -64,6 +64,13 @@ const browserMediaPorts: BrowserMediaPorts = {
   },
   createPeerConnection: () => new RTCPeerConnection(),
 };
+
+/**
+ * The connection's course over the call: `connected` from its first connection, through any
+ * transient `disconnected`, which WebRTC may recover from on its own, until it fails or closes.
+ * `ended` is final: the connection never carries the call again.
+ */
+type ConnectionCourse = "connecting" | "connected" | "ended";
 
 type ConversationMedia = Readonly<{
   peer: ConversationPeer;
@@ -148,8 +155,7 @@ export class BrowserConversationSession {
   private readinessStarted = false;
   private startupPermitted = false;
   private liveNotified = false;
-  /** Whether the connection failed or closed: it never carries the call again. */
-  private connectionEnded = false;
+  private connectionCourse: ConnectionCourse = "connecting";
   /** How the session is ending, once it is: a hard stop overrides a graceful completion. */
   private ending: BrowserEndingStrategy | null = null;
   private playbackContained = false;
@@ -175,29 +181,31 @@ export class BrowserConversationSession {
     return this.lifetime.signal;
   }
 
+  /**
+   * Whether the call's media is set up: its connection connected, its answer applied and its audio
+   * attached. A transient disconnection keeps it, so `/media-ready` retries go on through one.
+   */
   get nativeReady(): boolean {
     return (
       !this.disposed &&
       this.answerApplied &&
       this.media !== null &&
       this.media.remoteAudio.srcObject !== null &&
-      this.connected
+      this.connectionCourse === "connected"
     );
   }
 
   /**
-   * Whether the connection carries the call. Before Live it must be `connected`. Once Live, a
-   * transient `disconnected`, which WebRTC may recover from on its own, keeps it: only `failed` or
-   * `closed` ends it.
+   * Whether the session is Live, or may go Live now. It goes Live only while its connection is
+   * `connected`; once Live, a transient disconnection keeps it.
    */
-  private get connected(): boolean {
-    if (this.connectionEnded || this.media === null) return false;
-
-    return this.liveNotified || this.media.peer.connectionState === "connected";
-  }
-
   get liveReady(): boolean {
-    return this.nativeReady && this.startupPermitted && this.ending === null;
+    return (
+      this.nativeReady &&
+      this.startupPermitted &&
+      this.ending === null &&
+      (this.liveNotified || this.media?.peer.connectionState === "connected")
+    );
   }
 
   /**
@@ -256,7 +264,7 @@ export class BrowserConversationSession {
 
     try {
       this.options.onStage?.("microphoneReady");
-      this.assertActive();
+      this.assertPreparing();
 
       for (const track of stream.getAudioTracks()) track.enabled = false;
       const peer = this.devices.createPeerConnection();
@@ -284,12 +292,11 @@ export class BrowserConversationSession {
 
       for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
       const offer = await peer.createOffer();
-      this.assertActive();
+      this.assertPreparing();
       await peer.setLocalDescription(offer);
-      this.assertActive();
+      this.assertPreparing();
 
       if (typeof offer.sdp !== "string") throw new Error("missing_offer");
-      this.assertPreparing();
       this.media = { peer, stream, remoteAudio, offerSdp: offer.sdp };
       this.options.onStage?.("connectionInputReady");
 
@@ -325,19 +332,21 @@ export class BrowserConversationSession {
     else this.coordinateReadiness();
   }
 
-  /** A connection that failed or closed stops readiness; one that connected may make it ready. */
+  /**
+   * A connection that failed or closed stops readiness. One that connected, for the first time or
+   * again, may make the session ready or Live. Any other state changes neither.
+   */
   private observeConnectionState(): void {
-    if (this.disposed || this.media === null) return;
+    if (this.disposed || this.media === null || this.connectionCourse === "ended") return;
     const state = this.media.peer.connectionState;
 
     if (state === "failed" || state === "closed") {
-      this.connectionEnded = true;
+      this.connectionCourse = "ended";
       this.cancelReadiness();
-
-      return;
+    } else if (state === "connected") {
+      this.connectionCourse = "connected";
+      this.coordinateReadiness();
     }
-
-    this.coordinateReadiness();
   }
 
   private coordinateReadiness(): void {
