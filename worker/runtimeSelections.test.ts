@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { inspect } from "node:util";
 import { Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
@@ -69,6 +70,8 @@ function runtimeWith(env: RuntimeCredentials, declaration = fullRuntime) {
     listConversationSelections: () => overTheBridge(operations.listConversationSelections()),
     checkConversationInput: (check: Parameters<RuntimeOperations["checkConversationInput"]>[0]) =>
       overTheBridge(operations.checkConversationInput(check)),
+    checkConnection: (request: Parameters<RuntimeOperations["checkConnection"]>[0]) =>
+      overTheBridge(operations.checkConnection(request)),
     checkHealth: () => overTheBridge(operations.checkHealth()),
   });
 }
@@ -709,4 +712,77 @@ it("Runtime's credentials print, log and serialize as <redacted>, each key's val
       Object.entries(credentials).map(([name, key]) => [name, Redacted.value(key)]),
     ),
   ).toEqual(allCredentials);
+});
+
+// Runtime's check of a connection before any Run, as an application asks it before it creates one:
+// the setup of the first declared execution that accepts the profile and can start decodes the
+// input and answers with its fingerprint, for `realtime-v1` the SHA-256 of the SDP offer. No Run
+// starts, and no provider is reached.
+const sdpOffer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+
+const realtimeConnection = (input: Readonly<{ sdp: string }>) => ({
+  profile: "realtime-v1",
+  connection: { exchangeId: "exchange-connection-check", input },
+});
+
+const wsMediaConnection = {
+  profile: "ws-media-v1",
+  connection: { exchangeId: "exchange-connection-check" },
+};
+
+it("checks a connection before any Run: a Realtime offer answers with its SHA-256, and ws-media-v1 is accepted by the first of its executions that can start", async () => {
+  expect(
+    await answer(
+      runtimeWith(allCredentials).checkConnection(realtimeConnection({ sdp: sdpOffer })),
+    ),
+  ).toEqual({
+    value: {
+      profile: "realtime-v1",
+      fingerprint: createHash("sha256").update(sdpOffer).digest("hex"),
+    },
+  });
+  // Gemini Live, declared first, lacks its key; Cascade, which accepts the same profile, holds
+  // its parts'.
+  expect(
+    await answer(
+      runtimeWith({ SONIOX_API_KEY: "soniox-test", CEREBRAS_API_KEY: "csk-test" }).checkConnection(
+        wsMediaConnection,
+      ),
+    ),
+  ).toMatchObject({ value: { profile: "ws-media-v1" } });
+});
+
+it.each([
+  [
+    "a profile no declared execution accepts",
+    allCredentials,
+    { profile: "unlisted-v1", connection: { exchangeId: "exchange-connection-check" } },
+    { status: 400, error: "connection_profile_unavailable" },
+  ],
+  [
+    "a request that is no connection exchange",
+    allCredentials,
+    { profile: "realtime-v1" },
+    { status: 400, error: "invalid_connection_request" },
+  ],
+  [
+    "an offer that holds no session description",
+    allCredentials,
+    realtimeConnection({ sdp: "no session description" }),
+    { status: 400, error: "invalid_sdp_offer" },
+  ],
+  [
+    "a Realtime offer without OpenAI's key",
+    { OPENAI_API_KEY: "" },
+    realtimeConnection({ sdp: sdpOffer }),
+    { status: 503, error: "missing_credentials:OPENAI_API_KEY" },
+  ],
+  [
+    "a ws-media-v1 exchange no execution can start, naming what the first one lacks",
+    {},
+    wsMediaConnection,
+    { status: 503, error: "missing_credentials:GEMINI_API_KEY" },
+  ],
+])("refuses the check of %s", async (_case, env, request, refused) => {
+  expect(await answer(runtimeWith(env).checkConnection(request))).toEqual({ refused });
 });

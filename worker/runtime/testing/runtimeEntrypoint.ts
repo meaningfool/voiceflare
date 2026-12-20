@@ -96,6 +96,10 @@ export function testRuntimeEntrypoint<Env extends TestRuntimeEnvironment>(
       return this.#methods().checkConversationInput(...input);
     }
 
+    checkConnection(...input: Parameters<BridgedRuntimeMethods["checkConnection"]>) {
+      return this.#methods().checkConnection(...input);
+    }
+
     startRun(...input: Parameters<BridgedRuntimeMethods["startRun"]>) {
       return this.#methods().startRun(...input);
     }
@@ -118,6 +122,10 @@ export function testRuntimeEntrypoint<Env extends TestRuntimeEnvironment>(
 
     stopFailedStart(...input: Parameters<BridgedRuntimeMethods["stopFailedStart"]>) {
       return this.#methods().stopFailedStart(...input);
+    }
+
+    resolveStartAcceptance(...input: Parameters<BridgedRuntimeMethods["resolveStartAcceptance"]>) {
+      return this.#methods().resolveStartAcceptance(...input);
     }
 
     openRunEvents(...input: Parameters<BridgedRuntimeMethods["openRunEvents"]>) {

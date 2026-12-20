@@ -1,23 +1,33 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RpcCallError } from "@alchemy.run/cloudflare/Bridge";
-import { Effect, Result } from "effect";
+import { Effect, Redacted, Result } from "effect";
 import type { HttpServerError } from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
+import type { ExecutionSelection, RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import type { RunControllerMethods } from "./runtime-core/host/operations.ts";
 import {
   checkSelectionInput,
   hostCredentialNames,
   selectionCatalog,
+  type HostCredentialValues,
 } from "./runtime-core/host/selections.ts";
-import { decodeConversationInputCheck } from "./shared/contracts/conversationSelection.ts";
+import {
+  decodeConversationInputCheck,
+  isMissingCredentialsRefusal,
+  missingCredentialsRefusal,
+} from "./shared/contracts/conversationSelection.ts";
 import { isLoopbackHostname } from "./shared/http.ts";
 import {
   RuntimeRefused,
   type ApplicationRuntimeMethods,
   type RpcClient,
 } from "./shared/contracts/runtime.ts";
+import {
+  decodeRuntimeConnectionValidationRequest,
+  type ConnectionSetup,
+  type RuntimeConnectionExchange,
+} from "./shared/contracts/runtimeConnection.ts";
 import { readRuntimeCredentials, type RuntimeKeys } from "./runtime/types.ts";
 
 const runtimeServiceName = "runtime";
@@ -31,15 +41,85 @@ export type RuntimeJurisdiction = Cloudflare.Workers.DurableObjectJurisdiction;
 /** Runtime's operations that reach no Run: they answer from the combinations it declares. */
 export type RuntimeOperations = Pick<
   ApplicationRuntimeMethods,
-  "checkHealth" | "listConversationSelections" | "checkConversationInput"
+  "checkHealth" | "listConversationSelections" | "checkConversationInput" | "checkConnection"
 >;
+
+/** A connection's refusal, as Runtime answers its check: 503 when no execution can start it. */
+const connectionRefused = (code: string) =>
+  new RuntimeRefused({ status: isMissingCredentialsRefusal(code) ? 503 : 400, error: code });
+
+/**
+ * The credentials an execution lacks to start: those of each of its parts on whose providers
+ * Runtime holds no credential, set and not empty. None when each part has a provider whose
+ * credential Runtime holds, as the catalog decides whether an execution can start.
+ */
+const lackedCredentials = (selection: ExecutionSelection, credentials: HostCredentialValues) => {
+  const holds = (name: string) => {
+    const credential = credentials[name];
+
+    return credential !== undefined && Redacted.value(credential).length > 0;
+  };
+
+  return [
+    ...new Set(
+      selection.parts
+        .filter(({ providers }) => !providers.some(({ credential }) => holds(credential)))
+        .flatMap(({ providers }) => providers.map(({ credential }) => credential)),
+    ),
+  ];
+};
+
+/**
+ * The setup that checks a connection in `profile` before any Run selects a combination: that of
+ * the first declared execution accepting the profile that can start. A profile no declared
+ * execution accepts is refused with `connection_profile_unavailable`; one whose executions all
+ * lack credentials, with `missingCredentialsRefusal` naming those the first of them lacks.
+ */
+const connectionSetupFor = (
+  declaration: RuntimeDeclaration,
+  profile: string,
+  credentials: HostCredentialValues,
+): Effect.Effect<ConnectionSetup, RuntimeRefused> => {
+  const accepting = declaration.executions.flatMap(({ selection }) => {
+    const setup = selection.connections.find((candidate) => candidate.profile === profile);
+
+    return setup === undefined
+      ? []
+      : [{ setup, lacking: lackedCredentials(selection, credentials) }];
+  });
+
+  const startable = accepting.find(({ lacking }) => lacking.length === 0);
+
+  if (startable !== undefined) return Effect.succeed(startable.setup);
+
+  const [first] = accepting;
+
+  return Effect.fail(
+    connectionRefused(
+      first === undefined
+        ? "connection_profile_unavailable"
+        : missingCredentialsRefusal(first.lacking),
+    ),
+  );
+};
+
+/**
+ * The setup's own decoding and fingerprint of a connection's input, a promise, since a setup may
+ * digest it with the platform's WebCrypto. A refusal names the setup's error.
+ */
+const validateConnection = (setup: ConnectionSetup, connection: RuntimeConnectionExchange) =>
+  Effect.tryPromise({
+    try: () => setup.validate(connection.input),
+    catch: (error) =>
+      connectionRefused(error instanceof Error ? error.message : "invalid_connection_request"),
+  });
 
 /**
  * Runtime's own operations, which its entry runs with the combinations it declares
- * (`worker/runtimeHost.ts`): its catalog, the check of a selection's input, and its health. An
- * operation that needs the providers' keys reads them through `keys`, which Runtime's Worker gives
- * with OpenAI's key read from the Secrets Store. Each argument is decoded here, as Runtime's
- * routes decoded it.
+ * (`worker/runtimeHost.ts`): its catalog, the check of a selection's input, the check of a
+ * connection, and its health. An operation that needs the providers' keys reads them through
+ * `keys`, which Runtime's Worker gives with OpenAI's key read from the Secrets Store. Each argument
+ * is decoded here, as Runtime's routes decoded it.
  */
 export function runtimeOperations(
   declaration: RuntimeDeclaration,
@@ -63,6 +143,22 @@ export function runtimeOperations(
         const refusal = checkSelectionInput(declaration, decoded.success, yield* credentials);
 
         return refusal === null ? null : yield* new RuntimeRefused({ status: 400, error: refusal });
+      }),
+    // The check of a connection before any Run: its profile's setup, then the setup's decoding of
+    // its input; no Run starts.
+    checkConnection: (request) =>
+      Effect.gen(function* () {
+        const checked = yield* Effect.try({
+          try: () => decodeRuntimeConnectionValidationRequest(request),
+          catch: () => connectionRefused("invalid_connection_request"),
+        });
+
+        const setup = yield* connectionSetupFor(declaration, checked.profile, yield* credentials);
+
+        return {
+          profile: checked.profile,
+          ...(yield* validateConnection(setup, checked.connection)),
+        };
       }),
     // Whether each combination can start is the catalog's: each part's providers, with whether
     // Runtime holds each one's credential.

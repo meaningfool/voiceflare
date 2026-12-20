@@ -18,7 +18,12 @@ import type * as Stream from "effect/Stream";
 import type { RuntimeStopEndReason } from "../runtimeControllerCallback.ts";
 import type { ConversationCatalog, ConversationInputCheck } from "./conversationSelection.ts";
 import type { RunStopAnswer } from "./runStop.ts";
-import type { RuntimeConnectionExchange, RuntimeConnectionResult } from "./runtimeConnection.ts";
+import type {
+  RuntimeConnectionExchange,
+  RuntimeConnectionResult,
+  RuntimeConnectionValidationRequest,
+  RuntimeConnectionValidationResponse,
+} from "./runtimeConnection.ts";
 import type { RpcBinding } from "./rpcBinding.ts";
 import type { RuntimeStartRequest } from "./runtimeStart.ts";
 
@@ -85,6 +90,12 @@ export type RunMethods = {
   /** Stop a Run whose start the application decided failed; acknowledged even when never accepted. */
   stopFailedStart: (runId: string) => Answer<RequiredStopAcknowledgement>;
   /**
+   * Whether Runtime accepted a Start whose answer the application did not get. With no Run
+   * accepted for the run id, the answer is final: Runtime stores a fence, so no later Start for it
+   * is accepted.
+   */
+  resolveStartAcceptance: (runId: string) => Answer<"accepted" | "not_accepted">;
+  /**
    * A Run's live events as server-sent events, open until the Run ends, the requested duration
    * passes or the caller cancels the stream.
    */
@@ -94,14 +105,22 @@ export type RunMethods = {
 };
 
 /**
- * Runtime's methods for its application: its catalog, the check of a selection's input, and a
- * Start, beside the operations on a Run.
+ * Runtime's methods for its application: its catalog, the check of a selection's input, the check
+ * of a connection, and a Start, beside the operations on a Run.
  */
 export type ApplicationRuntimeMethods = RunMethods & {
   /** The combinations Runtime declares, each with whether it can start now. */
   listConversationSelections: () => Answer<ConversationCatalog>;
   /** Check a selection's input and settings as a Start would; nothing starts. */
   checkConversationInput: (check: ConversationInputCheck) => Answer<null>;
+  /**
+   * Check a connection exchange before any Run: its profile must be one a declared execution
+   * accepts and can start, and that profile's setup decodes its input and answers with its
+   * fingerprint. Nothing starts.
+   */
+  checkConnection: (
+    request: RuntimeConnectionValidationRequest,
+  ) => Answer<RuntimeConnectionValidationResponse>;
   /**
    * Start a Run, named by its `runId`, that delivers to Runtime's one bound application; the
    * Start names no delivery target. A refusal names its acceptance.

@@ -2097,6 +2097,43 @@ describe("Realtime · a Stop's cause and the application's required stop through
   });
 });
 
+describe("Realtime · a Start's acceptance, resolved through the host", () => {
+  it("Realtime · resolving the acceptance of a Start Runtime accepted answers accepted and leaves its Run live", async () => {
+    const runId = "host-acceptance-accepted";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "accepted" });
+    expect(await state(runId)).toMatchObject({ phase: "live" });
+
+    await answer(runtime.stopRun(runId, { endReason: "participant_disconnected" }));
+    await settleEnding(runId, openai);
+  });
+
+  it("Realtime · resolving the acceptance of a run id with no Start answers not_accepted and stores the fence, so a later Start for it is refused as not accepted", async () => {
+    const runId = "host-acceptance-fenced";
+    await setClock(runId, now);
+
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({
+      value: "not_accepted",
+    });
+    expect(
+      await answer(
+        runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      ),
+    ).toEqual({
+      refused: {
+        status: 409,
+        runId,
+        exchangeId: `exchange-${runId}`,
+        acceptance: "not_accepted",
+        error: "runtime_start_not_accepted",
+      },
+    });
+    expect((await evidence(runId)).calls).toEqual([]);
+  });
+});
+
 describe("Realtime · Start refusals through the host", () => {
   it("a Start selecting a conversation or an execution Runtime does not list, or a profile no execution accepts, is refused, and nothing is created", async () => {
     const refusals = [

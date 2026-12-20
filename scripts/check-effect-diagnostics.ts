@@ -399,6 +399,15 @@ export const effectEdges: readonly EffectEdge[] = [
       "and pacing tick runs in a fiber of its own on the host's runtime.",
   },
   {
+    file: "worker/runtimeWorker.ts",
+    within: "validateConnection",
+    crossings: ["promise"],
+    reason:
+      "The check of a connection before any Run: a connection setup decodes and fingerprints " +
+      "its input in a promise, since a setup may digest it with the platform's WebCrypto " +
+      "(crypto.subtle).",
+  },
+  {
     file: "worker/runtime-core/host/alarm.ts",
     crossings: ["promise"],
     reason: "The host's alarm: the Durable Object's alarm storage is a promise API.",
