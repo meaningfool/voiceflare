@@ -1,8 +1,11 @@
 # Runtime-led direction (after M2)
 
-> **Status: not shaped or approved for implementation.** This note records the current direction
-> for after [M2](m1-m2-provider-led-core.md), nothing more. Revisit and challenge every concept
-> below after M2 lands. Nothing here is built, and no milestone before it adds hooks for it.
+> **Status: reconciled into [v1-and-next-roadmap.md](v1-and-next-roadmap.md) on 2026-12-16.**
+> Minimal v1 scope is ticketed in [#132](https://github.com/meaningfool/voiceflare/issues/132)
+> under [#134](https://github.com/meaningfool/voiceflare/issues/134), and post-v1 increments remain
+> unshaped until v1 lands. This note preserves the original broad bets and three-layer decision
+> framing from after [M2](m1-m2-provider-led-core.md). Revisit and challenge every concept below as
+> `#132` and the Next increments are shaped.
 
 The research behind it is in [`docs/research/`](../research/README.md), mainly the
 [synthesis on structuring conversation logic](../research/conversation-logic-structures-2026-12-01.md).
