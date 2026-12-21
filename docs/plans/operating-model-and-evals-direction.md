@@ -1,12 +1,12 @@
 # Operating model, ownership, evals, and observability direction (after M2)
 
-> **Status: directional alignment reached 2026-12-16; candidate workstreams unsequenced and
-> un-ticketed.** This note records what was decided, what was accepted as high-level framing, what
-> was explored without deciding, and what was declined or deferred during the 2026-12-15/16
-> operating-model and evals review. It is intended to be reconciled with
-> [runtime-led-direction.md](runtime-led-direction.md) and current GitHub `main` before creating
-> GitHub issues or committing a build order. Nothing here weakens the
-> [runtime invariants](../invariants.md).
+> **Status: directional alignment reached 2026-12-16; reconciled into
+> [v1-and-next-roadmap.md](v1-and-next-roadmap.md) with v1 ticketed under
+> [#134](https://github.com/meaningfool/voiceflare/issues/134) and independent spikes under
+> [#135](https://github.com/meaningfool/voiceflare/issues/135).** This note preserves the
+> detailed four-level review covering explicit decisions, working framing, discussed context,
+> declined and deferred alternatives, and code-level gap references verified at `30af1c0`. Nothing
+> here weakens the [runtime invariants](../invariants.md).
 >
 > **Repo revision note:** The code gaps and line references in Section 5 reflect `main` at
 > `30af1c0` (after M2 PRs `#122`, `#123`, `#124`, `#127`, and `#128` merged; `storedVersion = 11`).
