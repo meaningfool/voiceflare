@@ -317,7 +317,10 @@ type SpeechSeen = Readonly<{
   playing: readonly string[];
   /** Whether the Runtime cut an output as the speech started. */
   stopped: boolean;
-  /** The observation awaited as the speech started, as the fake says: asked, neither settled nor cancelled. */
+  /**
+   * The observation awaited as the speech started: the last the Runtime's commands asked for,
+   * which they had not cancelled and the fake had not settled.
+   */
   awaited: string | null;
   /** Whether the Runtime cancelled that observation as the speech started. */
   cancelled: boolean;
@@ -411,6 +414,30 @@ function cascadeWorld<State, Input, Timer>(
       .some((command) => command.op === "cancel_output" && command.outputId === outputId);
 
   /**
+   * The observation the Runtime awaits, by the commands it sent: the last one it asked for, unless
+   * it cancelled it since or the decision model settled it. The fake's own list lags the commands
+   * until it answers them, so it only says which one was settled: an observation asked for and
+   * cancelled between two of its answers would otherwise still read as awaited.
+   */
+  const awaitedObservation = (): string | null => {
+    const commands = sim.commands();
+    const asked = commands.findLast((command) => command.op === "observe");
+
+    if (asked?.op !== "observe") return null;
+    const { observationId } = asked;
+
+    const cancelled = commands.some(
+      (command) => command.op === "cancel_observation" && command.observationId === observationId,
+    );
+
+    const settled = cascade
+      .observations()
+      .some((observation) => observation.observationId === observationId && observation.settled);
+
+    return cancelled || settled ? null : observationId;
+  };
+
+  /**
    * The participant starts speaking, if the fake reports it, and the world keeps what it saw as
    * they did. Returns whether they were heard.
    */
@@ -419,9 +446,7 @@ function cascadeWorld<State, Input, Timer>(
     const at = phase();
     const now = sim.now();
     const sent = sim.commands().length;
-    const awaited =
-      cascade.observations().find((observation) => !observation.settled && !observation.cancelled)
-        ?.observationId ?? null;
+    const awaited = awaitedObservation();
 
     // Speech continues the commit still open until its turn ends or a fresh stream opens.
     const continued =

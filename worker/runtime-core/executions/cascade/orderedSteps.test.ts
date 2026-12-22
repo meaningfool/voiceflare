@@ -172,6 +172,35 @@ describe("gated replies and silent observations", () => {
     },
   );
 
+  it.each(["allowed", "not_allowed"] as const)(
+    "%s: an answer resumed twice has each resumption cancel the observation awaited then, the one the commit before it asked for",
+    (interruption) => {
+      const { sim, cascade } = run(interruption);
+      promptPlayed(sim, cascade);
+      answer(cascade, "<first part>");
+      const from = sim.commands().length;
+      // Nothing answers the Runtime's commands between the two resumptions.
+      cascade.speakUp("<second part>");
+      cascade.endTurn("<second part>");
+      cascade.speakUp("<third part>");
+
+      expect({
+        // Allowed, a fresh recognition stream opens at the turn's end besides.
+        observing: labels(sim, from).filter((label) => label.includes("observ")),
+        waits: observationWaits(sim),
+        phase: sim.stored().lifecycle.phase,
+      }).toStrictEqual({
+        observing: [
+          "cancel observation observation-1",
+          "observe observation-2",
+          "cancel observation observation-2",
+        ],
+        waits: [],
+        phase: "live",
+      });
+    },
+  );
+
   it("an observation unanswered for 3 s fails the Run, and a cancelled one's wait never fires", () => {
     const bounded = run();
     promptPlayed(bounded.sim, bounded.cascade);
