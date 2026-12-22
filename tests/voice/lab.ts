@@ -389,9 +389,17 @@ export function agentQuiet(state: VoiceBrowserState, quietMs: number, now: numbe
 const microphoneOn = (state: VoiceBrowserState) =>
   state.track !== null && state.track.enabled && state.track.readyState === "live";
 
-/** Waits until the agent has finished speaking and the microphone is on for an answer. */
-export async function waitForAnswerTurn(session: VoiceBrowserSession): Promise<void> {
-  await waitFor("the agent to finish and the microphone to open", 60_000, async () => {
+/**
+ * Waits until the agent has finished speaking and the microphone is on for an answer: true then.
+ * With `over`, false as soon as it says no answer turn will come, such as a Run that began its
+ * closing, whose page switches the microphone off for good.
+ */
+export async function waitForAnswerTurn(
+  session: VoiceBrowserSession,
+  over?: () => Promise<boolean>,
+): Promise<boolean> {
+  return waitFor("the agent to finish and the microphone to open", 60_000, async () => {
+    if (over !== undefined && (await over())) return false;
     const state = await session.readState();
 
     return agentQuiet(state, 800, Date.now()) && microphoneOn(state) ? true : undefined;

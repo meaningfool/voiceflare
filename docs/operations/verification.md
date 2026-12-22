@@ -776,4 +776,4 @@ and so does the workflow's `known_gaps` input. To run the known gaps alone:
 There is none today. The last one,
 [#10](https://github.com/meaningfool/voiceflare/issues/10)'s leaked-speech test, "4. Interruption
 not allowed ignores leaked speech", is in the default run since #10's fix, so the default run has
-all six scenarios.
+every scenario: the six every execution shares and, on Cascade, ordered steps' two.

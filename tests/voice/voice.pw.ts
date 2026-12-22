@@ -456,7 +456,8 @@ async function closingOrEnded(session: VoiceBrowserSession): Promise<boolean> {
  * Answers each of the agent's prompts with `clip`, at most `times` times: once the agent has
  * finished and the microphone is open, then until the agent speaks again, so that no answer
  * starts while the last one is being judged, and stops once the page shows the closing or the
- * end.
+ * end, while it waits for its turn too: the closing switches the microphone off for good, so no
+ * answer turn follows it.
  */
 async function answerEachPrompt(
   session: VoiceBrowserSession,
@@ -464,8 +465,7 @@ async function answerEachPrompt(
   times: number,
 ): Promise<void> {
   for (let answered = 0; answered < times; answered += 1) {
-    if (await closingOrEnded(session)) return;
-    await waitForAnswerTurn(session);
+    if (!(await waitForAnswerTurn(session, () => closingOrEnded(session)))) return;
     const played = await (
       await session.playWav(clip.path, {
         id: `answer-${String(answered + 1)}`,
