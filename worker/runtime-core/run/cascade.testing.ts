@@ -154,8 +154,9 @@ export interface CascadeFake {
   lose(): void;
   /**
    * The decision model settles the oldest observation it has not settled yet, cancelled or not,
-   * as `outcome` says, or each of its questions answered by `answer` when it is a function.
-   * Returns the observation it settled.
+   * as `outcome` says, or each of its questions answered by `answer` when it is a function: once
+   * the release closed the driver, it settles it with nothing sent. Returns the observation it
+   * settled.
    */
   settleObservation(
     outcome: ObservationOutcome | ((question: string) => ObservationAnswer),
@@ -488,8 +489,11 @@ export function fakeCascade(
     settleObservation(outcome) {
       const observation = observations.find((candidate) => !candidate.settled);
 
-      if (observation === undefined || closed) return null;
+      if (observation === undefined) return null;
       observation.settled = true;
+
+      // Once the release closed the driver, nothing of the observation arrives.
+      if (closed) return observation;
       const { observationId } = observation;
 
       if (typeof outcome === "function")

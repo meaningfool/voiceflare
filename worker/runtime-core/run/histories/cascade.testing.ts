@@ -300,8 +300,15 @@ export const cascadeCoverage: CascadeCoverage = {
 
 /** Speech the fake reported, as the world saw it then. */
 type SpeechSeen = Readonly<{
-  /** The commit the Runtime gives it: the next `input-<n>`. */
+  /**
+   * The commit the Runtime gives it: the next `input-<n>`, or, when it continues speech heard
+   * whose turn has not ended and no fresh recognition stream opened since, that speech's.
+   */
   commitId: string;
+  /** It continues the commit of speech heard before, which started it. */
+  continued: boolean;
+  /** Its commit is ignored: started over an output in flight while interruption is not allowed. */
+  ignored: boolean;
   phase: Phase;
   at: number;
   /** An output was in flight, as the fake says: asked for, and neither cut nor played to its end. */
@@ -378,6 +385,12 @@ function cascadeWorld<State, Input, Timer>(
   const speech: SpeechSeen[] = [];
   const calls: CallSeen[] = [];
   let commits = 0;
+
+  /**
+   * The commit of the speech heard whose turn has not ended, as the Runtime names it, with whether
+   * it is ignored and how many commands had been sent when it started; null when none is open.
+   */
+  let open: Readonly<{ commitId: string; ignored: boolean; sent: number }> | null = null;
   const phase = () => sim.run().stored.lifecycle.phase;
 
   /** The words of the reply the model owes next, its own. */
@@ -410,11 +423,31 @@ function cascadeWorld<State, Input, Timer>(
       cascade.observations().find((observation) => !observation.settled && !observation.cancelled)
         ?.observationId ?? null;
 
+    // Speech continues the commit still open until its turn ends or a fresh stream opens.
+    const continued =
+      open !== null &&
+      !sim
+        .commands()
+        .slice(open.sent)
+        .some((command) => command.op === "listen")
+        ? open
+        : null;
+
     if (!cascade.speakUp("<words>", leak)) return false;
-    commits += 1;
+
+    if (continued === null) commits += 1;
+    const commit = continued ?? {
+      commitId: `input-${String(commits)}`,
+      ignored: interruption === "not_allowed" && pending.length > 0,
+      sent,
+    };
+
+    open = commit;
     const after = sim.commands().slice(sent);
     speech.push({
-      commitId: `input-${String(commits)}`,
+      commitId: commit.commitId,
+      continued: continued !== null,
+      ignored: commit.ignored,
       phase: at,
       at: now,
       over: pending.length > 0,
@@ -461,8 +494,17 @@ function cascadeWorld<State, Input, Timer>(
     if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
     cascade.answer();
 
-    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn(answerWords());
+    if (cascade.speaking() || startSpeaking(false)) endTurn(answerWords());
     cascade.answer();
+  };
+
+  /**
+   * The recognition stream takes the participant's turn as ended, if it hears them: their speech
+   * is committed then, or was already, by the fresh stream Carry out asked for in its place.
+   */
+  const endTurn = (words: string): void => {
+    if (cascade.speaking()) open = null;
+    cascade.endTurn(words);
   };
 
   /**
@@ -513,7 +555,7 @@ function cascadeWorld<State, Input, Timer>(
     if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
     cascade.answer();
 
-    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn(answerWords());
+    if (cascade.speaking() || startSpeaking(false)) endTurn(answerWords());
     cascade.answer();
   };
 
@@ -573,7 +615,7 @@ function cascadeWorld<State, Input, Timer>(
         return;
 
       case "turn_end":
-        return cascade.endTurn(action.words ? answerWords() : "");
+        return endTurn(action.words ? answerWords() : "");
       case "failure":
         return cascade.lose();
       case "wait":
@@ -617,6 +659,7 @@ function cascadeWorld<State, Input, Timer>(
       cascade.answer();
     },
     restart(downtimeMs) {
+      open = null;
       restarts.push(sim.passes().length);
       cascade.restarted();
       sim.restart(downtimeMs);
@@ -696,6 +739,8 @@ export const cascadeInvariants = {
       const { speech, setting } = trace.observed;
       const final = trace.final;
       const overAgent = speech.filter(({ phase, over }) => phase === "live" && over);
+      // A commit is ignored or not from its speech's start: speech that continues it adds nothing.
+      const startedOverAgent = overAgent.filter(({ continued }) => !continued);
 
       if (setting === "allowed") {
         const ignored = participantEntries(final).find((entry) => entry.ignored);
@@ -724,7 +769,7 @@ export const cascadeInvariants = {
 
       if (cutForSpeech !== null) return cutForSpeech;
 
-      return firstFailure(overAgent, ({ commitId }) => {
+      return firstFailure(startedOverAgent, ({ commitId }) => {
         const leaked = `${commitId}, spoken over the agent while live with interruption not allowed`;
 
         if (participantEntry(final, commitId)?.ignored === false)
@@ -876,9 +921,7 @@ export const cascadeInvariants = {
    */
   speech_cancels_observation: {
     check: (trace) =>
-      firstFailure(trace.observed.speech, ({ commitId, phase, over, awaited, cancelled }) => {
-        const ignored = trace.observed.setting === "not_allowed" && over;
-
+      firstFailure(trace.observed.speech, ({ commitId, phase, ignored, awaited, cancelled }) => {
         if (phase !== "live" || awaited === null || ignored || cancelled) return null;
 
         return `${commitId}, which counts, started while ${awaited} was awaited, yet the Runtime did not cancel it`;
