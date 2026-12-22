@@ -33,7 +33,8 @@ export function createOpenAiLabRealtimeClient(
 ): LabRealtimeClient {
   return {
     start: (request: LabRealtimeClientStartRequest) =>
-      startLabParticipation(
+      // Realtime's Start takes no pre-built input: its builder's typed input is what it signals.
+      startLabParticipation<LabRealtimeClientStartRequest["runtimeConfig"], never>(
         options.labWorkerUrl,
         options,
         {

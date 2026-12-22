@@ -13,8 +13,10 @@ import type { Page } from "@playwright/test";
 import { Schema } from "effect";
 import type { DiagnosticRow } from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticPage.testing.ts";
+import type { ConversationSelection } from "../../worker/shared/contracts/conversationSelection.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
+import type { ConnectionPayload } from "../../worker/shared/contracts/runtimeConnection.ts";
 import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
 import {
   executions,
@@ -34,6 +36,8 @@ export function origins(): Readonly<{ lab: string; runtime: string }> {
   return { lab, runtime };
 }
 
+// Each clip names how it was made: its provenance, its voice, and the model or the rate that
+// spoke it.
 const decodeManifest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -41,6 +45,10 @@ const decodeManifest = Schema.decodeUnknownSync(
         Schema.Struct({
           id: Schema.String,
           text: Schema.String,
+          provenance: Schema.NonEmptyString,
+          voice: Schema.NonEmptyString,
+          model: Schema.optionalKey(Schema.NonEmptyString),
+          wordsPerMinute: Schema.optionalKey(Schema.Finite),
           durationSeconds: Schema.Finite,
           segments: Schema.Array(
             Schema.Struct({
@@ -55,10 +63,13 @@ const decodeManifest = Schema.decodeUnknownSync(
   ),
 );
 
-/** A recorded answer of ./audio, with the path of its WAV. */
+/**
+ * A recorded answer of ./audio, with the path of its WAV: a normal answer, a long one, or the
+ * participant asking to stop the interview early (`early-stop`).
+ */
 export async function loadClip(
-  id: "normal-answer" | "long-answer",
-): Promise<Clip & Readonly<{ path: string }>> {
+  id: "normal-answer" | "long-answer" | "early-stop",
+): Promise<Clip & Readonly<{ path: string; provenance: string; voice: string }>> {
   const manifest = decodeManifest(
     await readFile(new URL("./audio/manifest.json", import.meta.url), "utf8"),
   );
@@ -197,6 +208,42 @@ export async function prepareRun(
   const held = await farewell.inputValue();
 
   return held.trim() === "" ? null : held;
+}
+
+/**
+ * A Start of Lab's direct runner (src/apps/lab/directRunner.ts), which it reads as JSON: the
+ * combination, the input pre-built in any format the combination accepts, which Runtime checks,
+ * every execution setting, the interruption, the language, and the limits the page waits for. It
+ * names no saved prompt.
+ */
+export type DirectRunStart = Readonly<{
+  selection: ConversationSelection;
+  agentInput: ConnectionPayload;
+  executionSettings: Readonly<
+    Record<string, string | number | Readonly<Record<string, string | number>>>
+  >;
+  interruption: "allowed" | "not_allowed";
+  language: string;
+  maxDurationMs: number;
+  maximumClosingDurationMs?: number;
+}>;
+
+/**
+ * Opens Lab's direct runner on Lab's own origin, `labOrigin`, at `/?mode=direct`, and types
+ * `start` as its Start JSON: any Conversation over `ws-media-v1`, with no form editor. The runner
+ * shows the Run as Lab's page does, so `startRun`, `clickEnd` and `waitForEnded` read it alike,
+ * and the page records its timeline, as `prepareRun`'s does, for `readTimeline`. It takes Lab's
+ * origin rather than reading `origins()`, which needs Runtime's origin too, so that the Lab smoke
+ * test, whose runner gives Lab's origin alone, drives it too.
+ */
+export async function prepareDirectRun(
+  page: Page,
+  labOrigin: string,
+  start: DirectRunStart,
+): Promise<void> {
+  await page.addInitScript({ content: timelineScript });
+  await page.goto(new URL("/?mode=direct", labOrigin).toString());
+  await page.getByLabel("Start JSON").fill(JSON.stringify(start));
 }
 
 /**
