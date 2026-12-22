@@ -100,7 +100,11 @@ stops at the first failure:
    cutoff, on the fixed seed 1087, so that it gives the same answer on every run. The invariants
    every execution keeps run on Realtime, Gemini Live and Cascade alike, and the Gemini Live and
    Cascade worlds refuse, fail and answer late or in part in some histories
-   ([testing policy](testing-policy.md#the-property-based-oracle)). The
+   ([testing policy](testing-policy.md#the-property-based-oracle)). Ordered steps, which runs on
+   Cascade alone, runs in histories and tests of its own, with interruption allowed and not, so
+   that provider-led's histories stay as they were and each test stays within Vitest's 5 s: its
+   decision model answers, fails or never answers, and Cascade's own invariants hold there too,
+   with one more, that speech that counts cancels the observation awaited. The
    [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
@@ -513,10 +517,14 @@ Notes on the largest stages:
   takes about 25 s; it runs beside the other files, and its slowest case, Ending's cutoff over
   1500 histories, comes within a few seconds of Vitest's 5 s per test when the files beside it
   load the processors, even on `main`: CPU-heavy work added beside it, such as a test that starts
-  processes, is what takes it over. The stage also holds the restart test of each execution on
-  workerd (`worker/runtime-core/host/host.platform.test.ts`), and the standalone test's five plans
-  of the stack, in one process (`describeStacks`, `stack/description.ts`): each plan in a process
-  of its own cost about 15 CPU-seconds and timed out on GitHub's runner.
+  processes, is what takes it over. Ordered steps' own Cascade pairings
+  ([#205](https://github.com/meaningfool/voiceflare/issues/205)) took that file on its own from
+  30 s to 43 s in one 4-CPU session, each of their tests a case of its own, the slowest, Ending's
+  cutoff, at about 2 s; `test:run` showed no change beyond its noise, base and head run in turn:
+  71.0 and 71.8 s against 72.8 and 66.7 s. The stage also holds the restart test of each
+  execution on workerd (`worker/runtime-core/host/host.platform.test.ts`), and the standalone
+  test's five plans of the stack, in one process (`describeStacks`, `stack/description.ts`): each
+  plan in a process of its own cost about 15 CPU-seconds and timed out on GitHub's runner.
 - The stack tests are about 40% of the total. The steady files share one stage, started once, and
   run at once. The restart test, one Cascade case on a stage of its own, which it starts twice,
   takes about 23 s.
