@@ -76,6 +76,7 @@ export function fakeDesign(
       timers: FakeTimer,
       timeLimitMs: (input) => input.timeLimitMs,
       closingAllowanceMs: (input) => input.closingAllowanceMs,
+      replies: "automatic",
     },
     start: () => ({
       state: { step: 0, turns: 0, broken: false },
@@ -152,6 +153,8 @@ function answer(
       });
     case "output_ended":
     case "output_started":
+    case "output_delivery_cut":
+    case "observation_result":
       return { state, proposal: propose() };
   }
 }

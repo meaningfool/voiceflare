@@ -10,7 +10,7 @@
  * Piece: executions/realtime
  * Implements: none
  */
-import type { Execution, Performer } from "../contract/performer.ts";
+import type { Execution, ExecutionCapabilities, Performer } from "../contract/performer.ts";
 import { carryOut } from "./carryOut.ts";
 import type { RealtimeCommand, RealtimeRaw } from "./messages.ts";
 import {
@@ -23,11 +23,18 @@ import {
 } from "./state.ts";
 import { track, translate } from "./translate.ts";
 
+/** What a design may need of Realtime: OpenAI's model replies on its own, and observes nothing. */
+export const realtimeCapabilities: ExecutionCapabilities = {
+  replies: ["automatic"],
+  observe: false,
+};
+
 export function realtimeExecution(
   settings: RealtimeSettings,
 ): Execution<RealtimeRaw, RealtimeCommand> {
   return {
     name: "realtime",
+    capabilities: realtimeCapabilities,
     interruption: settings.interruption,
     resultWarnings: [...realtimeResultWarnings, closedWithPendingInput, closingLeaked],
     create: () => performerOf(initialState(settings)),
@@ -79,6 +86,8 @@ function performerOf(state: RealtimeState): Performer<RealtimeRaw, RealtimeComma
         commands: work.commands,
         clock: work.clock,
         cut: work.cut,
+        // No design that hears how much of a cut output was delivered runs on Realtime.
+        delivered: [],
         warnings: work.warnings,
       };
     },

@@ -179,6 +179,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "output_words_produced":
     case "participant_text_final":
     case "participant_words_heard":
+    // Gemini Live observes nothing: no observation is ever asked of it.
+    case "observation_result":
     case "provider_failure":
     case "usage_reported":
       return work;
@@ -235,9 +237,15 @@ function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"])
 }
 
 function applyMove(work: Work, move: SpeechMove, now: number): Work {
-  return move.kind === "cut"
-    ? cutOutput(work, move.outputId, now)
-    : withState(work, { queued: [...work.state.queued, { kind: "reply" }] });
+  switch (move.kind) {
+    case "cut":
+      return cutOutput(work, move.outputId, now);
+    case "speak":
+      return withState(work, { queued: [...work.state.queued, { kind: "reply" }] });
+    // Gemini Live does not observe, so the Run starts no design that does on it (`run/start.ts`).
+    case "observe":
+      return work;
+  }
 }
 
 function applyDirective(

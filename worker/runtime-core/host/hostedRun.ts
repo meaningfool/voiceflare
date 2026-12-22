@@ -36,7 +36,9 @@
  * catalog declares (`diagnosticCatalog.ts`). The Run's log opens with what ran (`run.started`),
  * and each pass has a record naming the provider
  * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
- * only took in a fragment of a provider message has none. Diagnostics stay in the Run's log: the
+ * only took in a fragment of a provider message has none. A turn decision the Design made in a
+ * pass goes to the log as `conversation.decision`, whether or not the pass wrote anything; it is
+ * never stored. Diagnostics stay in the Run's log: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
  * `outward.ts`), and no application is told the startup stages. Each failure the `/connection`
  * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`; a Start that
@@ -774,6 +776,12 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         const moved = conversationTransition(was, stepBefore, lifecycle, stepLabel());
 
         if (moved !== null) transition(moved.from, moved.to, at);
+
+        // The turn decision the Design made in the pass, whether or not the pass wrote anything:
+        // logged, never stored.
+        const decision = result.report.decision;
+
+        if (decision !== null) record("conversation.decision", at, decision);
 
         const failure = result.report.failure;
 

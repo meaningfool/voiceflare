@@ -73,7 +73,10 @@ import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import { geminiLiveDriver } from "../../executions/geminiLive/driver.ts";
 import type { GeminiLiveCommand, GeminiLiveRaw } from "../../executions/geminiLive/messages.ts";
-import { geminiLiveExecution } from "../../executions/geminiLive/performer.ts";
+import {
+  geminiLiveCapabilities,
+  geminiLiveExecution,
+} from "../../executions/geminiLive/performer.ts";
 import { HostBackground } from "../background.ts";
 import type {
   ExecutionSelection,
@@ -524,6 +527,7 @@ const geminiLiveSettings = {
 const geminiLiveSelection: ExecutionSelection = {
   id: executionId,
   name: "Gemini Live",
+  capabilities: geminiLiveCapabilities,
   connections: [wsMediaConnectionSetup],
   parts: [
     {

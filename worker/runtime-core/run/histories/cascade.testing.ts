@@ -26,6 +26,16 @@
  * values come from what the fake says: when each output's audio started and ended on the
  * playhead, its words, and whether an output was in flight when the participant spoke.
  *
+ * Ordered steps, whose replies are gated and which asks the decision model silently, runs in
+ * histories of its own (`orderedStepsHistories`), so provider-led's are the same as before: they
+ * make no tool call, which no ordered step offers, and the decision model answers the oldest
+ * observation it was asked (`decide`), whether the step is complete and whether the participant
+ * wants to stop, with or without a probability, all along as its history's answers say: answering,
+ * failing, or never answering, so the 3 s wait expires. When it was asked none it has not settled,
+ * the participant first answers what was said, as `call` has them do on provider-led. Its own invariants are Cascade's, and two
+ * more judge the observations: speech that counts cancels the one awaited, and each one's
+ * conversation agrees with the Record as each reply's does.
+ *
  * Piece: run (test support)
  * Implements: none
  */
@@ -33,8 +43,11 @@ import { Arbitrary, Schema } from "effect";
 import type { DesignInput } from "../../catalog.ts";
 import type { Design } from "../../designs/api/design.ts";
 import { withFarewell, withoutFarewell } from "../../designs/api/inputSamples.testing.ts";
+import { orderedSteps } from "../../designs/api/inputSamples.testing.ts";
+import { orderedStepsDesign } from "../../designs/orderedSteps/design.ts";
 import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import type { CascadeCommand, CascadePart, CascadeRaw } from "../../executions/cascade/messages.ts";
+import type { ObservationAnswer } from "../../executions/contract/events.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import type { Phase } from "../../lifecycle/phases.ts";
 import {
@@ -100,12 +113,21 @@ type CascadeAction =
    * The clock moves on by `ms`, firing what falls due: part of an output plays, so that speech or
    * a Stop can cut it between two words.
    */
-  | Readonly<{ kind: "wait"; ms: number }>;
+  | Readonly<{ kind: "wait"; ms: number }>
+  /**
+   * The decision model settles the oldest observation it was asked, as the history's answers say:
+   * whether the step is complete, whether the participant wants to stop, and with a probability
+   * of `true` or none.
+   */
+  | Readonly<{ kind: "decide"; complete: boolean; stop: boolean; probability: boolean }>;
 
 const tools: readonly ToolName[] = ["finish", "unknown_tool"];
 
-/** A reply's words: enough for a cut to fall between two of them. */
-const replyWords = "One two three four five six";
+/**
+ * A reply's words: enough for a cut to fall between two of them, the last naming its output, so
+ * that no two replies say the same.
+ */
+const replyWordsOf = (outputId: string) => `One two three four five ${outputId}`;
 
 /** How often each action is generated on Cascade, lifecycle's included, out of the total. */
 const weighted: readonly Weighted<Action<CascadeAction>>[] = [
@@ -127,8 +149,14 @@ const weighted: readonly Weighted<Action<CascadeAction>>[] = [
   [2, lifecycle.delivery],
 ];
 
+/**
+ * How the decision model answers each observation all along: with the answers a history's `decide`
+ * gives, with a failure, or never, so the observation's wait expires.
+ */
+type Observing = "answers" | "fails" | "silent";
+
 /** How Cascade's providers answer a history all along: how they misbehave, if they do. */
-type CascadeAnswers = CascadeFaults;
+type CascadeAnswers = CascadeFaults & Readonly<{ observing: Observing }>;
 
 /** The parts and codes of the provider operations the driver reports lost. */
 const lostOperations: readonly Readonly<{ part: CascadePart; code: string }>[] = [
@@ -142,28 +170,65 @@ const lostOperations: readonly Readonly<{ part: CascadePart; code: string }>[] =
 
 const roll = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })));
 
+const faults = {
+  finalization: Arbitrary.map(roll, (finalized) =>
+    finalized === 5
+      ? ("lost" as const)
+      : finalized === 4
+        ? ("empty" as const)
+        : ("settled" as const),
+  ),
+  refusesReply: Arbitrary.map(roll, (refused) => (refused >= 4 ? refused - 3 : null)),
+  lost: Arbitrary.map(roll, (operation) => pick(lostOperations, operation)),
+};
+
+const describeFaults = ({ finalization, refusesReply, lost }: CascadeFaults) =>
+  `the last answer's finalization: ${finalization}; the model refuses reply ${
+    refusesReply === null ? "none" : String(refusesReply)
+  } to the participant; a lost operation: ${lost.part}, ${lost.code}`;
+
 /**
  * Histories on Cascade: in one history in six the finalization settles nothing, and in one in six
  * it never comes back; in one in three the model refuses the first or the second reply to the
- * participant. Shrinking a roll towards zero makes the providers behave.
+ * participant. Shrinking a roll towards zero makes the providers behave. No decision model is
+ * asked in them.
  */
 export const cascadeHistories = histories<CascadeAction, CascadeAnswers>({
   actions: weighted,
+  answers: Arbitrary.map(Arbitrary.all(faults), (drawn): CascadeAnswers => ({
+    ...drawn,
+    observing: "answers",
+  })),
+  describeAnswers: describeFaults,
+});
+
+/**
+ * How often each action is generated on Cascade under ordered steps: Cascade's own but the tool
+ * call, which no ordered step offers, and the decision model's answers.
+ */
+const orderedWeighted: readonly Weighted<Action<CascadeAction>>[] = [
+  ...weighted.filter(([, make]) => make(0).kind !== "call"),
+  [
+    8,
+    (arg) => ({ kind: "decide", complete: arg % 2 === 1, stop: arg === 4, probability: arg >= 3 }),
+  ],
+];
+
+/**
+ * Histories on Cascade under ordered steps: the providers misbehave as in Cascade's own, and in
+ * one history in six the decision model fails every observation, and in one in six it never
+ * answers one.
+ */
+export const orderedStepsHistories = histories<CascadeAction, CascadeAnswers>({
+  actions: orderedWeighted,
   answers: Arbitrary.all({
-    finalization: Arbitrary.map(roll, (finalized) =>
-      finalized === 5
-        ? ("lost" as const)
-        : finalized === 4
-          ? ("empty" as const)
-          : ("settled" as const),
+    ...faults,
+    observing: Arbitrary.map(roll, (observed): Observing =>
+      observed === 5 ? "silent" : observed === 4 ? "fails" : "answers",
     ),
-    refusesReply: Arbitrary.map(roll, (refused) => (refused >= 4 ? refused - 3 : null)),
-    lost: Arbitrary.map(roll, (operation) => pick(lostOperations, operation)),
   }),
-  describeAnswers: ({ finalization, refusesReply, lost }) =>
-    `the last answer's finalization: ${finalization}; the model refuses reply ${
-      refusesReply === null ? "none" : String(refusesReply)
-    } to the participant; a lost operation: ${lost.part}, ${lost.code}`,
+  describeAnswers: (answers) =>
+    `${describeFaults(answers)}; the decision model: ${answers.observing}`,
 });
 
 /** A message's variant, as the coverage table names it. */
@@ -175,6 +240,26 @@ function variantOf(raw: CascadeRaw): string {
 
   return raw.type;
 }
+
+/** The decision model's answer to one question, as a history's `decide` gives it. */
+function answerOf(
+  decided: Extract<CascadeAction, { kind: "decide" }>,
+  question: string,
+): ObservationAnswer {
+  const value = question === "wantsToStop" ? decided.stop : decided.complete;
+
+  return decided.probability
+    ? { kind: "boolean", value, probability: value ? 0.75 : 0.25 }
+    : { kind: "boolean", value };
+}
+
+/** What the decision model answers while a history winds down: the step is complete. */
+const windingDown: Extract<CascadeAction, { kind: "decide" }> = {
+  kind: "decide",
+  complete: true,
+  stop: false,
+  probability: false,
+};
 
 /**
  * One entry per message type the Cascade driver delivers: a type added to `CascadeRaw` fails to
@@ -204,6 +289,12 @@ export const cascadeCoverage: CascadeCoverage = {
   "speech.words": { fedBy: "`play` with timestamps, and winding down" },
   "speech.ended": { fedBy: "`complete`, and winding down" },
   usage: { fedBy: "a recognition stream closing: `deafen`, a fresh `listen`, the release" },
+  "observation.completed": {
+    fedBy: "`decide` under ordered steps when the decision model answers, and winding down",
+  },
+  "observation.failed": {
+    fedBy: "`decide` under ordered steps when the decision model fails, and winding down",
+  },
   "ending.answered": { fedBy: "the driver's answer to every other Ending operation" },
 };
 
@@ -219,6 +310,10 @@ type SpeechSeen = Readonly<{
   playing: readonly string[];
   /** Whether the Runtime cut an output as the speech started. */
   stopped: boolean;
+  /** The observation awaited as the speech started, as the fake says: asked, neither settled nor cancelled. */
+  awaited: string | null;
+  /** Whether the Runtime cancelled that observation as the speech started. */
+  cancelled: boolean;
 }>;
 
 /** A tool call the model made, and the phase it found and left. */
@@ -285,6 +380,16 @@ function cascadeWorld<State, Input, Timer>(
   let commits = 0;
   const phase = () => sim.run().stored.lifecycle.phase;
 
+  /** The words of the reply the model owes next, its own. */
+  const owedWords = () =>
+    replyWordsOf(
+      cascade.outputs().find((output) => output.kind === "reply" && !output.replied)?.outputId ??
+        "none",
+    );
+
+  /** The words of the participant's turn heard last, its own: each commit says something else. */
+  const answerWords = () => `<answer ${String(commits)}>`;
+
   /** Whether the Runtime cut the output among its first `sent` commands. */
   const cut = (outputId: string, sent = sim.commands().length) =>
     sim
@@ -301,9 +406,13 @@ function cascadeWorld<State, Input, Timer>(
     const at = phase();
     const now = sim.now();
     const sent = sim.commands().length;
+    const awaited =
+      cascade.observations().find((observation) => !observation.settled && !observation.cancelled)
+        ?.observationId ?? null;
 
     if (!cascade.speakUp("<words>", leak)) return false;
     commits += 1;
+    const after = sim.commands().slice(sent);
     speech.push({
       commitId: `input-${String(commits)}`,
       phase: at,
@@ -312,13 +421,66 @@ function cascadeWorld<State, Input, Timer>(
       playing: pending
         .filter((output) => output.startsAt !== null && output.startsAt <= now)
         .map((output) => output.outputId),
-      stopped: sim
-        .commands()
-        .slice(sent)
-        .some((command) => command.op === "cancel_output"),
+      stopped: after.some((command) => command.op === "cancel_output"),
+      awaited,
+      cancelled: after.some(
+        (command) => command.op === "cancel_observation" && command.observationId === awaited,
+      ),
     });
 
     return true;
+  };
+
+  /**
+   * Brings the Run to an observation for the decision model to settle, as only an answer of the
+   * participant's does. When it was asked none it has not settled, the model answers the reply it
+   * owes with words, every output in flight plays to its end, the clock moves on past the gate's
+   * cushion, and the participant answers, heard by any recognition stream open, their turn ending
+   * with words.
+   */
+  const reachObservation = (): void => {
+    cascade.answer();
+
+    if (cascade.observations().some((observation) => !observation.settled)) return;
+
+    if (cascade.outputs().some((output) => output.kind === "reply" && !output.replied)) {
+      cascade.reply(owedWords());
+      cascade.answer();
+    }
+
+    for (const output of cascade.pending()) cascade.speak(output.outputId);
+    cascade.answer();
+
+    const quietAt = Math.max(
+      sim.now(),
+      ...cascade
+        .pending()
+        .flatMap((output) => (output.endsAt === null ? [] : [output.endsAt + longestCushionMs])),
+    );
+
+    if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
+    cascade.answer();
+
+    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn(answerWords());
+    cascade.answer();
+  };
+
+  /**
+   * The decision model settles the oldest observation it was asked, as the history's answers say:
+   * with these answers, a failure, or not at all.
+   */
+  const decide = (decided: Extract<CascadeAction, { kind: "decide" }>): void => {
+    cascade.answer();
+
+    if (answers.observing === "silent") return;
+
+    if (answers.observing === "fails") {
+      cascade.settleObservation({ kind: "fail", code: "decision_model_failed" });
+
+      return;
+    }
+
+    cascade.settleObservation((question) => answerOf(decided, question));
   };
 
   /**
@@ -335,7 +497,7 @@ function cascadeWorld<State, Input, Timer>(
     if ((owed?.request?.tools.length ?? 0) > 0) return;
 
     if (owed !== undefined) {
-      cascade.reply(replyWords);
+      cascade.reply(owedWords());
       cascade.answer();
       cascade.speak(owed.outputId);
       cascade.answer();
@@ -351,7 +513,7 @@ function cascadeWorld<State, Input, Timer>(
     if (quietAt > sim.now()) sim.advance(quietAt - sim.now());
     cascade.answer();
 
-    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn("<answer>");
+    if (cascade.speaking() || startSpeaking(false)) cascade.endTurn(answerWords());
     cascade.answer();
   };
 
@@ -362,14 +524,14 @@ function cascadeWorld<State, Input, Timer>(
       case "provider":
         return cascade.answer();
       case "model":
-        cascade.reply(action.words ? replyWords : "");
+        cascade.reply(action.words ? owedWords() : "");
 
         return;
       case "call": {
         reachTools();
         const before = phase();
         const sent = sim.commands().length;
-        const outputId = cascade.reply(replyWords, action.tool);
+        const outputId = cascade.reply(owedWords(), action.tool);
         const output = cascade.outputs().find((candidate) => candidate.outputId === outputId);
 
         if (outputId !== null && output?.called === action.tool)
@@ -411,11 +573,15 @@ function cascadeWorld<State, Input, Timer>(
         return;
 
       case "turn_end":
-        return cascade.endTurn(action.words ? "<answer>" : "");
+        return cascade.endTurn(action.words ? answerWords() : "");
       case "failure":
         return cascade.lose();
       case "wait":
         return sim.advance(action.ms);
+      case "decide":
+        reachObservation();
+
+        return decide(action);
     }
   };
 
@@ -441,13 +607,23 @@ function cascadeWorld<State, Input, Timer>(
 
       for (const output of cascade.outputs()) cascade.speak(output.outputId);
       cascade.answer();
+
+      // The decision model settles every observation still asked, as it answers all along.
+      while (
+        answers.observing !== "silent" &&
+        cascade.observations().some((observation) => !observation.settled)
+      )
+        decide(windingDown);
+      cascade.answer();
     },
     restart(downtimeMs) {
       restarts.push(sim.passes().length);
       cascade.restarted();
       sim.restart(downtimeMs);
     },
-    speaks: (command) => command.op === "respond" || command.op === "say",
+    // A decided step: speech, or a question to the decision model.
+    speaks: (command) =>
+      command.op === "respond" || command.op === "say" || command.op === "observe",
     stops: (command) => command.op === "cancel_output",
     // Cascade's providers never cut an output on their own.
     providerCuts: () => [],
@@ -638,9 +814,10 @@ export const cascadeInvariants = {
   },
 
   /**
-   * The conversation each reply asks the model with agrees with the Record: the agent's words in
-   * it are the words the Record filed for its outputs, played or cut, in order, and the
-   * participant's are its counted turns' words, in order.
+   * The conversation each reply asks the model with, and each observation asks the decision model
+   * with, agrees with the Record: the agent's words in it are the words the Record filed for its
+   * outputs, played or cut, in order, and the participant's are its counted turns' words, each
+   * turn on its own, in order.
    */
   history_agrees_with_record: {
     check: (trace) => {
@@ -655,7 +832,7 @@ export const cascadeInvariants = {
       );
 
       return firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
-        if (command.op !== "respond") return null;
+        if (command.op !== "respond" && command.op !== "observe") return null;
         const history = command.request.history;
         const said = (role: "agent" | "participant") =>
           history.filter((turn) => turn.role === role).map(({ text }) => text);
@@ -663,9 +840,11 @@ export const cascadeInvariants = {
         const agrees = (asked: readonly string[], kept: readonly string[]) =>
           asked.every((text, position) => kept[position] === text);
 
+        const asker = command.op === "respond" ? command.outputId : command.observationId;
+
         return agrees(said("agent"), agent) && agrees(said("participant"), participant)
           ? null
-          : `pass ${String(index)} at ${String(at)} ms: ${command.outputId} asked the model with a conversation the Record does not hold`;
+          : `pass ${String(index)} at ${String(at)} ms: ${asker} asked the model with a conversation the Record does not hold`;
       });
     },
   },
@@ -687,6 +866,22 @@ export const cascadeInvariants = {
               .map(({ name }) => name)
               .join(", ")} before the participant said anything`
           : null;
+      }),
+  },
+
+  /**
+   * Speech that counts while live, whatever the interruption, cancels the observation awaited at
+   * once: its answers would judge a turn the participant is still adding to. Speech the Run
+   * ignores, over the agent while interruption is not allowed, cancels nothing.
+   */
+  speech_cancels_observation: {
+    check: (trace) =>
+      firstFailure(trace.observed.speech, ({ commitId, phase, over, awaited, cancelled }) => {
+        const ignored = trace.observed.setting === "not_allowed" && over;
+
+        if (phase !== "live" || awaited === null || ignored || cancelled) return null;
+
+        return `${commitId}, which counts, started while ${awaited} was awaited, yet the Runtime did not cancel it`;
       }),
   },
 
@@ -722,8 +917,9 @@ function pairingOf<State, Input, Timer>(
 }
 
 /**
- * Every design the catalog runs on Cascade: provider-led without a farewell and with one, each
- * with interruption not allowed, and with a farewell, interruption allowed.
+ * Provider-led, as the catalog runs it on Cascade: without a farewell and with one, each with
+ * interruption not allowed, and with a farewell, interruption allowed. Ordered steps has pairings
+ * of its own (`orderedStepsPairings`).
  */
 export const cascadePairings: readonly CascadePairing[] = [
   pairingOf("Provider-led without farewell", providerLedDesign, shortened(withoutFarewell), {
@@ -738,6 +934,31 @@ export const cascadePairings: readonly CascadePairing[] = [
     "Provider-led with farewell, interruption allowed",
     providerLedDesign,
     shortened(withFarewell, 8_000),
+    { capMs: 8_000, farewell: true },
+    "allowed",
+  ),
+];
+
+/** The ordered-steps sample without its farewell. */
+const orderedWithoutFarewell: DesignInput = Object.fromEntries(
+  Object.entries(orderedSteps).filter(([key]) => key !== "farewell"),
+);
+
+/**
+ * Ordered steps, as the catalog runs it on Cascade alone, over its own histories: without a
+ * farewell, interruption not allowed, and with one, interruption allowed.
+ */
+export const orderedStepsPairings: readonly CascadePairing[] = [
+  pairingOf(
+    "Ordered steps without farewell",
+    orderedStepsDesign,
+    shortened(orderedWithoutFarewell),
+    { capMs: defaultClosingCapMs, farewell: false },
+  ),
+  pairingOf(
+    "Ordered steps with farewell, interruption allowed",
+    orderedStepsDesign,
+    shortened(orderedSteps, 8_000),
     { capMs: 8_000, farewell: true },
     "allowed",
   ),

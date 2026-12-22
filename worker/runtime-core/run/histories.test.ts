@@ -6,6 +6,8 @@ import {
   cascadeHistories,
   cascadeInvariants,
   cascadePairings,
+  orderedStepsHistories,
+  orderedStepsPairings,
   type CascadeObserved,
 } from "./histories/cascade.testing.ts";
 import { coreInvariants } from "./histories/coreInvariants.testing.ts";
@@ -103,6 +105,13 @@ it.effect.each(everyExecution)(
   "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
   ([name, , options]) =>
     holdsOver(cascadeHistories, cascadePairings, coreInvariants[name], options),
+);
+
+// Ordered steps on Cascade, in tests of their own, so that each stays within Vitest's time limit.
+it.effect.each(everyExecution)(
+  "%s · %s · Cascade · ordered steps · over generated histories with and without interruption, the invariant every execution keeps holds",
+  ([name, , options]) =>
+    holdsOver(orderedStepsHistories, orderedStepsPairings, coreInvariants[name], options),
 );
 
 // Realtime: its own invariants.
@@ -260,10 +269,18 @@ function holdsOnCascade(invariant: Invariant<CascadeObserved>) {
   return holdsOver(cascadeHistories, cascadePairings, invariant);
 }
 
-function fedOnCascade(generated = cascadeHistories) {
-  return Effect.forEach(cascadePairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
+function fedOnCascade(generated = cascadeHistories, pairings = cascadePairings) {
+  return Effect.forEach(pairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
     Effect.map((fed) => fed.flatMap((variants) => [...variants])),
   );
+}
+
+/** The variants fed over every pairing on Cascade: provider-led's histories and ordered steps'. */
+function fedOnEveryCascadePairing(generated = cascadeHistories) {
+  return Effect.all([
+    fedOnCascade(generated),
+    fedOnCascade(orderedStepsHistories, orderedStepsPairings),
+  ]).pipe(Effect.map(([providerLed, ordered]) => [...providerLed, ...ordered]));
 }
 
 it.effect(
@@ -297,10 +314,10 @@ it.effect(
 );
 
 it.effect(
-  "the histories feed every message type the Cascade driver delivers at least once, over the seeded runs on every pairing",
+  "the histories feed every message type the Cascade driver delivers at least once, over the seeded runs on every pairing, provider-led's and ordered steps'",
   () =>
     Effect.gen(function* () {
-      expect(uncovered(cascadeCoverage, yield* fedOnCascade())).toEqual({
+      expect(uncovered(cascadeCoverage, yield* fedOnEveryCascadePairing())).toEqual({
         missing: [],
         unexpected: [],
       });
@@ -311,11 +328,47 @@ it.effect(
   "Cascade histories without the action that feeds a message type leave that type unfed, which fails the coverage",
   () =>
     Effect.gen(function* () {
-      const fed = yield* fedOnCascade(historiesWithout(cascadeHistories, "call"));
+      const fed = yield* fedOnEveryCascadePairing(historiesWithout(cascadeHistories, "call"));
 
       expect(uncovered(cascadeCoverage, fed)).toEqual({
         missing: ["reply.tool_call"],
         unexpected: [],
       });
     }),
+);
+
+// Ordered steps on Cascade: Cascade's own invariants, and how observations stop being awaited.
+
+function holdsOnOrderedSteps(invariant: Invariant<CascadeObserved>) {
+  return holdsOver(orderedStepsHistories, orderedStepsPairings, invariant);
+}
+
+it.effect(
+  "interruption_enforcement · Invariant 8 · Cascade · ordered steps · over generated histories with and without interruption: allowed, speech over the agent counts and cuts every output playing; not allowed, the Runtime cuts nothing for speech, and speech over an output in flight is filed ignored and never heard by the Design",
+  () => holdsOnOrderedSteps(cascadeInvariants.interruption_enforcement),
+);
+
+it.effect(
+  "gate_opens_after_playback · Invariant 8 · Cascade · ordered steps · over generated histories, with interruption not allowed a recognition stream opens while live only once every output asked for was cut or played to its end at least the cushion before",
+  () => holdsOnOrderedSteps(cascadeInvariants.gate_opens_after_playback),
+);
+
+it.effect(
+  "cut_keeps_words_heard · Invariant 8 · Cascade · ordered steps · over generated histories, a cut output is filed with the words its speech's timestamps say played by the cut, its whole text without timestamps, and nothing before its audio started",
+  () => holdsOnOrderedSteps(cascadeInvariants.cut_keeps_words_heard),
+);
+
+it.effect(
+  "history_agrees_with_record · Cascade · ordered steps · over generated histories, the conversation each reply and each observation asks with holds the words the Record filed, the agent's and the participant's, each turn on its own, in order",
+  () => holdsOnOrderedSteps(cascadeInvariants.history_agrees_with_record),
+);
+
+it.effect(
+  "opening_offers_no_tools · Cascade · ordered steps · over generated histories, no reply is offered a tool before the participant said anything",
+  () => holdsOnOrderedSteps(cascadeInvariants.opening_offers_no_tools),
+);
+
+it.effect(
+  "speech_cancels_observation · Cascade · ordered steps · over generated histories with and without interruption, speech that counts while live cancels the observation awaited at once",
+  () => holdsOnOrderedSteps(cascadeInvariants.speech_cancels_observation),
 );

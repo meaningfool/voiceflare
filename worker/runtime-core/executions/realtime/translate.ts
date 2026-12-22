@@ -185,6 +185,7 @@ export function track(state: RealtimeState, event: DriverEvent): RealtimeState {
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
+    case "observation_result":
     case "provider_failure":
     case "tool_call":
     case "usage_reported":
@@ -601,6 +602,7 @@ function responseDone(
     outputId: output.outputId,
     step: output.step,
     text: output.transcript,
+    audioStarted: output.audio !== "none",
   };
 
   // A reply that ended with nothing to hear, as one that only calls a tool, has played: OpenAI

@@ -4,8 +4,17 @@
  * one procedure in progress as far as it can, times the outputs whose speech completed, and sets
  * the input gate.
  *
- * - Cascade owns the whole turn loop: no provider replies on its own. A counted turn's end
- *   while live asks the model for the reply, with the conversation so far.
+ * - Cascade owns the whole turn loop: no provider replies on its own. Its replies are automatic
+ *   or gated, as the design declares: automatic, a counted turn's end while live asks the model
+ *   for the reply, with the conversation so far; gated, nothing does, and only the Design's
+ *   `speak` asks for a reply.
+ * - An observation (`observe`) asks the decision model the Design's typed questions, silently,
+ *   with the view's instructions and the conversation so far, each participant turn on its own:
+ *   no output, nothing the page plays, and the recognition stream keeps hearing the participant
+ *   whatever the interruption setting. One is awaited at a time, bounded on the clock by a 3 s
+ *   `Wait` named by its id, whose expiry fails the Run. Speech that counts cancels it at once,
+ *   and so does every way out of live: the closing, Ending, and the Run's end. Its wait goes with
+ *   it, whichever way it stops being awaited, its answer included.
  * - One procedure at a time, as data: a reply or the closing lets what is in flight be
  *   heard, then asks for its output, which the page starts at once, and waits until it starts,
  *   bounded by a `Wait`: a reply with the model's first event, the farewell with its first
@@ -23,6 +32,10 @@
  *     after each turn's end, and speech over the agent cuts every output in flight at once: its
  *     reply and speech stop, the page clears it, and the Record and the conversation keep the words
  *     heard by then, by the playhead and its speech's timestamps.
+ *   - Whatever cuts an output, Carry out reports how much of it was delivered, for the Design:
+ *     whether its audio had started playing by the cut, for how long, the words heard, and whether
+ *     its speech gave word timings. An output cut before its audio started was not heard: the
+ *     Record files no cut for it when speech cut it.
  *   - Not allowed: the input gate is closed while an output is in flight or a reply is on its way,
  *     and the recognition stream with it; it opens again a cushion after the agent's output played
  *     (`GateOpen`, on the one clock), with a fresh recognition stream. Carry out cuts nothing;
@@ -43,8 +56,8 @@
  */
 import type { Directive, Farewell } from "../contract/directives.ts";
 import type { DriverEvent, ResultWarning } from "../contract/events.ts";
-import type { SpeechMove } from "../contract/moves.ts";
-import type { CarryOutInput, ClockRequest, CutOutput } from "../contract/performer.ts";
+import type { ObservationQuestions, SpeechMove } from "../contract/moves.ts";
+import type { CarryOutInput, ClockRequest, CutDelivery, CutOutput } from "../contract/performer.ts";
 import type { View } from "../contract/view.ts";
 import type { CascadeCommand } from "./messages.ts";
 import {
@@ -52,6 +65,7 @@ import {
   heardText,
   lastAnswerTimer,
   inFlight,
+  observationTimer,
   outputOf,
   playbackTimer,
   playing,
@@ -69,11 +83,15 @@ export type Work = Readonly<{
   commands: readonly CascadeCommand[];
   clock: readonly ClockRequest[];
   cut: readonly CutOutput[];
+  delivered: readonly CutDelivery[];
   warnings: readonly ResultWarning[];
 }>;
 
 /** How long an output may take to start once asked for. */
 const outputStartMs = 15_000;
+
+/** How long an observation may take to be answered: its expiry fails the Run. */
+const observationWaitMs = 3_000;
 
 /**
  * How long after the agent's output played the input gate opens again, when the participant may
@@ -93,7 +111,7 @@ const lastAnswerWaitMs = 5_000;
 const closingStep = "closing";
 
 export function carryOut(state: CascadeState, input: CarryOutInput): Work {
-  const start: Work = { state, commands: [], clock: [], cut: [], warnings: [] };
+  const start: Work = { state, commands: [], clock: [], cut: [], delivered: [], warnings: [] };
   const live = goLive(start, input.phase);
   const reacted = reactToEvent(live, input);
   const adopted = adoptView(reacted, input.view, input.phase);
@@ -104,8 +122,10 @@ export function carryOut(state: CascadeState, input: CarryOutInput): Work {
     moved,
   );
 
+  const observing = boundObservation(leaveObservation(directed, input.phase));
+
   return releaseWhenSettled(
-    setGate(timePlayback(runProcedures(directed, input.phase, input.now)), input.phase, input.now),
+    setGate(timePlayback(runProcedures(observing, input.phase, input.now)), input.phase, input.now),
     input.phase,
   );
 }
@@ -121,18 +141,24 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
   const live = input.phase === "live" && !work.state.inputClosed;
 
   switch (event.kind) {
-    case "participant_started_speaking":
+    case "participant_started_speaking": {
+      // Speech that counts, whatever the interruption, stops the observation awaited: its
+      // answers would judge a turn the participant is still adding to.
+      const resumed = live && !event.ignored ? stopObservation(work) : work;
+
       // Allowed, speech over the agent cuts every output in flight at once: one the page
       // never heard from is never recorded.
-      return live && work.state.settings.interruption === "allowed"
-        ? work.state.outputs
+      return live && resumed.state.settings.interruption === "allowed"
+        ? resumed.state.outputs
             .filter(inFlight)
             .reduce(
               (current, output) =>
-                markCut(current, output.outputId, output.startsAt === null ? null : input.now),
-              work,
+                markCut(current, output.outputId, input.now, output.startsAt !== null),
+              resumed,
             )
-        : work;
+        : resumed;
+    }
+
     case "participant_turn_ended": {
       // A commit spoken over the agent is no turn: nothing answers it.
       if (event.ignored || !live) return work;
@@ -141,6 +167,9 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
         work.state.settings.interruption === "allowed" && work.state.listening
           ? listen(work)
           : work;
+
+      // Gated, no reply starts unless the Design asks for one.
+      if (work.state.replies === "gated") return rotated;
 
       return work.state.queued.some((intent) => intent.kind === "reply")
         ? rotated
@@ -152,6 +181,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "ending_operation_outcome":
     case "execution_connected":
     case "input_gate_opened":
+    // Translate settled the observation it answers; its wait goes at the end of the pass.
+    case "observation_result":
     case "output_audio_complete":
     case "output_cut":
     case "output_ended":
@@ -176,13 +207,96 @@ function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"])
 }
 
 function applyMove(work: Work, move: SpeechMove, now: number): Work {
-  if (move.kind === "cut") {
-    const output = outputOf(work.state, move.outputId);
+  switch (move.kind) {
+    case "cut": {
+      const output = outputOf(work.state, move.outputId);
 
-    return output === null || !inFlight(output) ? work : markCut(work, move.outputId, now);
+      return output === null || !inFlight(output) ? work : markCut(work, move.outputId, now);
+    }
+
+    case "speak":
+      return withState(work, { queued: [...work.state.queued, { kind: "reply" }] });
+    case "observe":
+      return observe(work, move.observationId, move.questions, now);
   }
+}
 
-  return withState(work, { queued: [...work.state.queued, { kind: "reply" }] });
+// Observations: one awaited at a time, silent, bounded on the clock.
+
+/**
+ * The decision model is asked the questions, with the view's instructions and the conversation so
+ * far, in place of any observation still awaited, and the answer is awaited for at most 3 s. Once
+ * input closed, nothing is asked.
+ */
+function observe(
+  work: Work,
+  observationId: string,
+  questions: ObservationQuestions,
+  now: number,
+): Work {
+  const view = work.state.view;
+
+  if (view === null || work.state.inputClosed) return work;
+  const replaced = untimeObservation(stopObservation(work));
+
+  const asked = send(
+    withState(replaced, {
+      observation: { observationId, questions: Object.keys(questions) },
+      observationTimed: observationId,
+    }),
+    {
+      op: "observe",
+      observationId,
+      request: { instructions: view.instructions, history: replaced.state.history, questions },
+    },
+  );
+
+  return clock(asked, {
+    kind: "set",
+    timer: observationTimer(observationId),
+    at: now + observationWaitMs,
+  });
+}
+
+/** The observation awaited, if any, is cancelled: nothing it reports is read from then on. */
+function stopObservation(work: Work): Work {
+  const awaited = work.state.observation;
+
+  return awaited === null
+    ? work
+    : send(withState(work, { observation: null }), {
+        op: "cancel_observation",
+        observationId: awaited.observationId,
+      });
+}
+
+/** Out of live, or once input closed, no observation is awaited. */
+function leaveObservation(work: Work, phase: CarryOutInput["phase"]): Work {
+  return phase !== "live" || work.state.inputClosed ? stopObservation(work) : work;
+}
+
+/** An observation's wait leaves the clock. */
+function untimeObservation(work: Work): Work {
+  const timed = work.state.observationTimed;
+
+  return timed === null
+    ? work
+    : clock(withState(work, { observationTimed: null }), {
+        kind: "clear",
+        timerId: observationTimer(timed).id,
+      });
+}
+
+/**
+ * An observation's wait stays on the clock only while it is awaited: answered, failed or
+ * cancelled, its wait is cleared.
+ */
+function boundObservation(work: Work): Work {
+  const { observation, observationTimed } = work.state;
+
+  return observationTimed !== null && observation?.observationId !== observationTimed
+    ? untimeObservation(work)
+    : work;
 }
 
 function applyDirective(
@@ -522,11 +636,12 @@ function deafen(work: Work): Work {
 // Cuts.
 
 /**
- * The output is cut wherever it got: its reply and speech stop, the page clears it, and its timer,
- * if set, no longer fires. Cut at `now`, the Record marks it with the words heard by then, which
- * the conversation keeps too; with no time, it was never heard, and neither keeps anything.
+ * The output is cut wherever it got at `now`: its reply and speech stop, the page clears it, and
+ * its timer, if set, no longer fires. Filed, the Record marks it with the words heard by then,
+ * which the conversation keeps too; not filed, it was never heard, and neither keeps anything.
+ * Either way, how much of it was delivered goes to the Design.
  */
-function markCut(work: Work, outputId: string, now: number | null): Work {
+function markCut(work: Work, outputId: string, now: number, filed = true): Work {
   const output = outputOf(work.state, outputId);
 
   if (output === null || output.stage === "cut") return work;
@@ -537,13 +652,37 @@ function markCut(work: Work, outputId: string, now: number | null): Work {
       ? clock(cancelled, { kind: "clear", timerId: playbackTimer(outputId).id })
       : cancelled;
 
-  const text = now === null ? "" : heardText(output, now);
+  const text = filed ? heardText(output, now) : "";
   const state = withOutput(cleared.state, outputId, (current) => ({ ...current, stage: "cut" }));
 
   return {
     ...cleared,
     state: { ...state, history: withTurn(state.history, { role: "agent", text }) },
-    cut: now !== null ? [...cleared.cut, { outputId, step: output.step, text }] : cleared.cut,
+    cut: filed ? [...cleared.cut, { outputId, step: output.step, text }] : cleared.cut,
+    delivered: [...cleared.delivered, deliveryOf(output, now)],
+  };
+}
+
+/**
+ * How much of an output cut at `now` was delivered: its audio had started once the playhead
+ * reached its start; it played until the cut, or its audio's end if that came first; the words
+ * heard by then; and whether its speech gave word timings.
+ */
+function deliveryOf(output: CascadeOutput, now: number): CutDelivery {
+  const { outputId, step, startsAt } = output;
+  const hasWordTimings = output.words.length > 0;
+
+  if (startsAt === null || startsAt > now)
+    return { outputId, step, started: false, heardMs: 0, heardText: "", hasWordTimings };
+  const playedUntil = Math.min(now, output.playbackEndsAt ?? now);
+
+  return {
+    outputId,
+    step,
+    started: true,
+    heardMs: Math.max(0, playedUntil - startsAt),
+    heardText: heardText(output, now),
+    hasWordTimings,
   };
 }
 

@@ -22,6 +22,9 @@
  * - Ending's operations are the driver's own work: settling the last answer finalizes the
  *   recognition stream and answers with what it settled; the release closes every stream and the
  *   media session, which tells the page how the media ends. Stop never waits for a provider.
+ * - An observation (`observe`) has no decision model to ask yet: it fails at once, as
+ *   `decision_model_unavailable`, and no design that observes is offered on a Runtime until one
+ *   is. Cancelling one (`cancel_observation`) has nothing to stop.
  *
  * Drivers decide nothing and never sequence.
  *
@@ -652,6 +655,15 @@ export function cascadeDriver(
 
           return;
         }
+
+        case "observe":
+          return port.queue({
+            type: "observation.failed",
+            observationId: command.observationId,
+            code: "decision_model_unavailable",
+          });
+        case "cancel_observation":
+          return;
 
         case "ending":
           switch (command.operation) {

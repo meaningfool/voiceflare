@@ -1,6 +1,8 @@
 /**
  * Every event of a Run, composed here from the pieces that produce them: driver events from the
- * execution contract, and the browser's, the clock's and the Runtime's own, which run/ declares. Every event enters the inbox. The clock delivers one kind of
+ * execution contract, and the browser's, the clock's and the Runtime's own, which run/ declares,
+ * with how much of an output the execution cut was delivered, which its Carry out reports and the
+ * pass hands the Design as an event of its own. Every event enters the inbox. The clock delivers one kind of
  * event, timer fired, carrying the timer its owner set, unchanged. The browser reports its
  * presence, saying whether the participant's media is present. The route table names the
  * stages each event visits, by its route key: its kind, and for a timer its owner and, for the
@@ -10,6 +12,7 @@
  * Implements: none
  */
 import { driverEventKinds, type DriverEvent } from "../executions/contract/events.ts";
+import type { CutDelivery } from "../executions/contract/performer.ts";
 import type { PerformerTimerValue } from "../executions/contract/timers.ts";
 import type { StopCause } from "../lifecycle/endReasons.ts";
 import type { DeliveryAnswer, FiredLifecycleTimer } from "../lifecycle/lifecycle.ts";
@@ -33,12 +36,20 @@ type FiredTimer = FiredLifecycleTimer | FiredDesignTimer | FiredPerformerTimer;
 /** The one clock's one kind of event. */
 export type ClockEvent = Readonly<{ source: "clock"; kind: "timer_fired"; timer: FiredTimer }>;
 
+/**
+ * How much of an output the execution cut was delivered, as its Carry out reported it in the pass
+ * that cut it: a Design-only event, which the pass puts at the front of the inbox, ahead of what
+ * waits there, and which no Translate sees.
+ */
+export type DeliveryEvent = Readonly<{ source: "execution"; kind: "output_delivery_cut" }> &
+  CutDelivery;
+
 type RuntimeEvent =
   /** The delivery driver's answer for the attempt it names. */
   | (Readonly<{ source: "runtime"; kind: "delivery_outcome" }> & DeliveryAnswer)
   | Readonly<{ source: "runtime"; kind: "restart" }>;
 
-export type RunEvent = DriverEvent | BrowserEvent | ClockEvent | RuntimeEvent;
+export type RunEvent = DriverEvent | DeliveryEvent | BrowserEvent | ClockEvent | RuntimeEvent;
 
 /** Events that arrive from outside the Run without passing through Translate. */
 export type OutsideEvent = BrowserEvent | RuntimeEvent;
@@ -53,6 +64,7 @@ export type RouteKey =
 /** Every route key, as data, so the route table can be checked against it. */
 const routeKeys = [
   ...driverEventKinds,
+  "output_delivery_cut",
   "browser_audio_ready",
   "stop",
   "browser_presence_report",

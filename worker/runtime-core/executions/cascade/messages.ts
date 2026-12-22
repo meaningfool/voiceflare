@@ -14,12 +14,16 @@
  *   each starts and ends in its audio, and, at its end, how much audio it had and when the
  *   playhead says it ends playing.
  * - Each provider operation's usage once it settled, and a provider's operation lost.
+ * - An observation's answers, typed under the names of the questions it asked, or its failure;
+ *   Carry out may cancel it first, and then nothing it reports is read.
  * - Each Ending operation Carry out sends is answered: at once, but for settling the last answer,
  *   which waits for the recognition stream's finalization.
  *
  * Piece: executions/cascade
  * Implements: none
  */
+import type { ObservationAnswers } from "../contract/events.ts";
+import type { ObservationQuestions } from "../contract/moves.ts";
 import type { UsageReading } from "../contract/usage.ts";
 
 /** One turn of the conversation the model reads: the agent's words, or the participant's. */
@@ -30,6 +34,16 @@ export type ReplyRequest = Readonly<{
   instructions: string;
   history: readonly CascadeTurn[];
   tools: readonly Readonly<{ name: string; description: string }>[];
+}>;
+
+/**
+ * What an observation asks the decision model, silently: the instructions as written, the
+ * conversation so far, each participant turn on its own, and the typed questions, by name.
+ */
+type ObservationRequest = Readonly<{
+  instructions: string;
+  history: readonly CascadeTurn[];
+  questions: ObservationQuestions;
 }>;
 
 /** A word of an output's speech, timed from its audio's start, in milliseconds. */
@@ -53,6 +67,10 @@ export type CascadeCommand =
   | Readonly<{ op: "end_output"; outputId: string }>
   /** The output stops wherever it got: its reply and speech end, and the page clears it. */
   | Readonly<{ op: "cancel_output"; outputId: string }>
+  /** The decision model answers the questions, silently: no output, nothing the page plays. */
+  | Readonly<{ op: "observe"; observationId: string; request: ObservationRequest }>
+  /** The observation stops wherever it got, and nothing it reports is read. */
+  | Readonly<{ op: "cancel_observation"; observationId: string }>
   /** One of Ending's operations, which the driver carries out and answers. */
   | Readonly<{
       op: "ending";
@@ -120,5 +138,13 @@ export type CascadeRaw =
       key: string;
       usage: UsageReading;
     }>
+  /** The decision model answered the observation: each question's typed answer, by its name. */
+  | Readonly<{
+      type: "observation.completed";
+      observationId: string;
+      answers: ObservationAnswers;
+    }>
+  /** The observation could not be answered. */
+  | Readonly<{ type: "observation.failed"; observationId: string; code: string }>
   /** The driver carried out one of Ending's operations. */
   | Readonly<{ type: "ending.answered"; directiveId: string }>;
