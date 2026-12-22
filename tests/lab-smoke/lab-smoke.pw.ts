@@ -1,6 +1,7 @@
 import { expect, test as base } from "@playwright/test";
 import { request as httpRequest } from "node:http";
 import { watchPageErrors } from "../pageErrors.ts";
+import { prepareDirectRun, readTimeline, type DirectRunStart } from "../voice/lab.ts";
 
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
 // `alchemy dev` on a local stage, with no provider key and Gemini Live on its stand-in at Google's
@@ -13,9 +14,11 @@ import { watchPageErrors } from "../pageErrors.ts";
 // switched to their second provider, whose settings, voices in the language and key show. The page
 // shows the provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
 // from the catalog, and holds a whole Gemini Live call over `ws-media-v1` in Chromium, its audio
-// paced at real time, with its fake microphone, the settings chosen and the language. Lab serves
-// the page and its built files only to a loopback Host on its port. The stack's harness tests run
-// Realtime and Cascade Runs end to end, on their stand-ins (stack/).
+// paced at real time, with its fake microphone, the settings chosen and the language. Lab's direct
+// runner (`/?mode=direct`) holds the same call from a raw JSON Start, through the voice suite's
+// helper (../voice/lab.ts), with no form editor. Lab serves the page and its built files only to a
+// loopback Host on its port. The stack's harness tests run Realtime and Cascade Runs end to end,
+// on their stand-ins (stack/).
 
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
 
@@ -374,4 +377,115 @@ test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with t
   const run: unknown = await stored.json();
   expect(run).toMatchObject({ runId, executionModel: "gemini-4-live" });
   expect(run).not.toHaveProperty("maxOutputTokens");
+});
+
+test("Lab's direct runner holds a whole Gemini Live call over ws-media-v1 from a raw JSON Start on its stand-in: the opening plays paced, the live Conversation state shows, End silences the page at once, and Lab records the Run's terminal result", async ({
+  page,
+  baseURL,
+}) => {
+  // A Start with its input pre-built, as an automated voice test sends any Conversation's.
+  const start: DirectRunStart = {
+    selection: {
+      conversation: { id: "provider-led", version: 1 },
+      execution: { id: "gemini-live", version: 1 },
+    },
+    agentInput: {
+      contract: "provider-led-input/v1",
+      instructions: "Greet the participant, then ask how their day went.",
+      finishToolDescription: "End the interview once the participant has answered.",
+      durationMs: 60_000,
+      maximumClosingDurationMs: 45_000,
+    },
+    executionSettings: {
+      model: "gemini-4-live",
+      voice: "Kore",
+      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+      silenceDurationMs: 2_000,
+    },
+    interruption: "not_allowed",
+    language: "en",
+    maxDurationMs: 60_000,
+    maximumClosingDurationMs: 45_000,
+  };
+
+  // The agent's audio as the page receives it: each binary frame of the Run's media socket.
+  const frames: Readonly<{ at: number; bytes: number }>[] = [];
+  page.on("websocket", (socket) => {
+    if (!new URL(socket.url()).pathname.endsWith("/media")) return;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") frames.push({ at: Date.now(), bytes: payload.byteLength });
+    });
+  });
+
+  await prepareDirectRun(page, baseURL ?? "", start);
+  const surface = page.getByTestId("lab-interview");
+  await expect(surface).toHaveAttribute("data-runtime-phase", "setup");
+
+  const started = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/_api/runtime/runs",
+  );
+  await page.getByTestId("lab-start-interview").click();
+  const answered = await started;
+  expect(answered.status()).toBe(200);
+  // The Start carries the input as it was built, every setting and the language, and no saved
+  // prompt's provenance.
+  const sent: unknown = answered.request().postDataJSON();
+  expect(sent).toMatchObject({
+    profile: "ws-media-v1",
+    selection: start.selection,
+    agentInput: start.agentInput,
+    executionSettings: start.executionSettings,
+    interruption: "not_allowed",
+    language: "en",
+  });
+  expect(sent).not.toHaveProperty("promptProvenance");
+  const runId = (await answered.headerValue("X-Lab-Run-Id")) ?? "";
+  await expect(surface).toHaveAttribute("data-runtime-phase", "live", { timeout: 30_000 });
+  await expect(surface).toHaveAttribute("data-live-run-id", runId);
+
+  // Runtime's live Conversation state, as Lab's page shows it.
+  await expect(page.getByTestId("conversation-state")).toHaveText("conversation");
+
+  // The opening plays in the page, paced at real time: 60 frames of 20 ms spread over time,
+  // though the stand-in sends its 1.2 s at once (as in the call through Lab's form above).
+  const playback = page.locator("audio");
+  await expect(playback).toHaveCount(1);
+  await expect
+    .poll(
+      () =>
+        playback.evaluate((element) =>
+          "currentTime" in element ? Number(element.currentTime) : 0,
+        ),
+      { timeout: 10_000 },
+    )
+    .toBeGreaterThan(0);
+  await expect.poll(() => frames.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(60);
+  const opening = frames.slice(0, 60);
+  expect(opening.every(({ bytes }) => bytes === 960)).toBe(true);
+  expect((opening.at(-1)?.at ?? 0) - (opening[0]?.at ?? 0)).toBeGreaterThanOrEqual(500);
+
+  // End: the participant's Stop silences the page at once, and the Run ends.
+  await page.getByTestId("lab-finish-interview").click();
+  await expect(playback).toHaveCount(0);
+  await expect(surface).toHaveAttribute("data-runtime-phase", "ended", { timeout: 30_000 });
+
+  // Lab stores Runtime's terminal result: the Run completed on the participant's Stop.
+  const stored = await page.request.get(`/_api/runs/${encodeURIComponent(runId)}`);
+  expect(stored.status()).toBe(200);
+  expect(await stored.json()).toMatchObject({
+    runId,
+    executionModel: "gemini-4-live",
+    terminalResult: { runId, outcome: "completed", reason: "participant_stopped" },
+  });
+
+  // The helper had the page record its timeline, which the voice suite's checks read: the Run
+  // live with its Conversation state, then ended.
+  const shown = (await readTimeline(page)).map(({ phase, conversation }) => ({
+    phase,
+    conversation,
+  }));
+  expect(shown).toContainEqual({ phase: "live", conversation: "conversation" });
+  expect(shown).toContainEqual({ phase: "ended", conversation: null });
 });

@@ -7,11 +7,15 @@
  * media differ (`WsMediaSession`): the page honours `runtime.ending`'s strategy, so a graceful
  * completion lets the farewell already received finish playing, and the participant's Stop
  * silences the page at once, before the Stop request is sent.
+ *
+ * Its Start carries the input the selected Conversation's builder makes, or one the caller
+ * pre-built, sent as it is: opaque JSON in any input format a `ws-media-v1` combination accepts,
+ * which Runtime checks. The direct runner (`../directRunner.ts`) starts any Conversation so.
  */
 import { browserClock, withClockTimeout } from "../../../browser/browserClock";
 import { WsMediaSession, type WsMediaPorts } from "../../../browser/wsMediaSession";
 import { findLabInterviewInputBuilder } from "../data/conversationPresets";
-import type { LabInterviewClient } from "../interviewClient";
+import type { LabInterviewClient, LabOpaqueAgentInput } from "../interviewClient";
 import { startLabParticipation, type LabParticipationSeams } from "../labParticipation";
 import {
   LabStartRefused,
@@ -28,7 +32,7 @@ export type LabWsMediaClientOptions = LabParticipationSeams &
     startWsMediaRun?: typeof startWsMediaRun;
   }>;
 
-export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig>;
+export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig, LabOpaqueAgentInput>;
 
 /** Lab's client for `ws-media-v1` Runs. */
 export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsMediaClient {
@@ -36,7 +40,7 @@ export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsM
 
   return {
     start: (request) =>
-      startLabParticipation(
+      startLabParticipation<LabWsMediaClientConfig, LabOpaqueAgentInput>(
         options.labWorkerUrl,
         options,
         {
