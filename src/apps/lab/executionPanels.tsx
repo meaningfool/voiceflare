@@ -65,10 +65,12 @@ export function geminiLiveExecutionPanel(props: GeminiLiveSettingsProps): LabExe
 }
 
 /**
- * The Cascade panel, holding the settings of Cascade's three parts, each on the provider chosen
- * for it: the speech-to-text's model and turn detection, Soniox's or Gradium's, the model's
- * reasoning effort, Cerebras's or OpenAI's, and the voice, Soniox's or Gradium's, among those that
- * speak the Run's language. The shared language and interruption controls stay the page's.
+ * The Cascade panel, holding the settings of Cascade's parts, each on the provider chosen for it:
+ * the speech-to-text's model and turn detection, Soniox's or Gradium's, the model's reasoning
+ * effort, Cerebras's or OpenAI's, and the voice, Soniox's or Gradium's, among those that speak the
+ * Run's language; and, for a combination whose parts declare one, such as ordered steps', the
+ * decision model, on any provider its entry declares, with a threshold for one whose answers are
+ * probabilities. The shared language and interruption controls stay the page's.
  */
 export function cascadeExecutionPanel(props: CascadeSettingsProps): LabExecutionPanel {
   return executionPanel(<CascadeSettings {...props} />);
@@ -314,6 +316,18 @@ const LabCascadeLanguageModel = Schema.Struct({
   reasoningEffort: Schema.String,
 });
 
+/**
+ * A decision model's settings, as the Start carries them: Cerebras's and OpenAI's name the one
+ * reasoning effort they take, and a provider whose answers are probabilities, such as TypeSafe
+ * Jev, the threshold that makes one true.
+ */
+const LabCascadeDecisionModel = Schema.Struct({
+  provider: Schema.String,
+  model: Schema.String,
+  reasoningEffort: Schema.optionalKey(Schema.String),
+  threshold: Schema.optionalKey(Schema.Finite),
+});
+
 /** A text-to-speech's settings, Soniox's or Gradium's, as the Start carries them. */
 const LabCascadeSpeechOutput = Schema.Struct({
   provider: Schema.String,
@@ -335,6 +349,10 @@ const decodeLanguageModelRecommended = Schema.decodeUnknownOption(LabCascadeLang
 });
 
 const decodeSpeechOutputRecommended = Schema.decodeUnknownOption(LabCascadeSpeechOutput, {
+  onExcessProperty: "error",
+});
+
+const decodeDecisionModelRecommended = Schema.decodeUnknownOption(LabCascadeDecisionModel, {
   onExcessProperty: "error",
 });
 
@@ -378,6 +396,16 @@ type LanguageModelValues = Readonly<{
   settings: typeof LabCascadeLanguageModel.Type;
 }>;
 
+/**
+ * A decision model's panel: the settings it recommends, and, for one that takes a threshold, the
+ * threshold's bounds and the threshold as typed, which may not yet be a valid one.
+ */
+type DecisionModelValues = Readonly<{
+  provider: string;
+  settings: typeof LabCascadeDecisionModel.Type;
+  threshold: Readonly<{ bounds: LabSettingBounds; input: string }> | null;
+}>;
+
 /** A text-to-speech's panel: its model and its voices, by language when its voices depend on it. */
 type SpeechOutputValues = Readonly<{
   provider: string;
@@ -398,10 +426,14 @@ type CascadePartValues<Values extends Readonly<{ provider: string }>> = Readonly
   providers: readonly Values[];
 }>;
 
-/** The Cascade panel's values: each part's providers' panels and the provider chosen for it. */
+/**
+ * The Cascade panel's values: each part's providers' panels and the provider chosen for it, the
+ * decision model's only for a combination whose parts declare one.
+ */
 export type CascadeRunSettings = Readonly<{
   speechInput: CascadePartValues<SpeechInputValues>;
   languageModel: CascadePartValues<LanguageModelValues>;
+  decisionModel?: CascadePartValues<DecisionModelValues>;
   speechOutput: CascadePartValues<SpeechOutputValues>;
 }>;
 
@@ -414,10 +446,14 @@ type CascadeProviderEntry = Readonly<{
   languages?: ProviderLanguages;
 }>;
 
-/** Cascade's parts' providers in Runtime's catalog, in its order. */
+/**
+ * A Cascade entry's parts' providers in Runtime's catalog, in its order: the decision model's
+ * only when the entry declares that part.
+ */
 export type CascadePartSettings = Readonly<{
   speechInput: readonly CascadeProviderEntry[];
   languageModel: readonly CascadeProviderEntry[];
+  decisionModel?: readonly CascadeProviderEntry[];
   speechOutput: readonly CascadeProviderEntry[];
 }>;
 
@@ -489,6 +525,32 @@ function languageModelValues({
   });
 }
 
+/**
+ * A decision model's panel from its catalog entry, at the settings it recommends; null when Lab
+ * cannot read them, or when they name a threshold whose bounds its settings do not give.
+ */
+function decisionModelValues({
+  provider,
+  settings,
+}: CascadeProviderEntry): DecisionModelValues | null {
+  return Option.match(decodeDecisionModelRecommended(settings.recommended), {
+    onNone: () => null,
+    onSome: (recommended) => {
+      if (recommended.threshold === undefined)
+        return { provider, settings: recommended, threshold: null };
+      const bounds = settings.bounds("threshold");
+
+      return bounds === null
+        ? null
+        : {
+            provider,
+            settings: recommended,
+            threshold: { bounds, input: String(recommended.threshold) },
+          };
+    },
+  });
+}
+
 function speechOutputValues({
   provider,
   settings,
@@ -539,9 +601,13 @@ export function createCascadeRunSettings(parts: CascadePartSettings): CascadeRun
   const languageModel = partValues(parts.languageModel, languageModelValues);
   const speechOutput = partValues(parts.speechOutput, speechOutputValues);
 
-  return speechInput === null || languageModel === null || speechOutput === null
-    ? null
-    : { speechInput, languageModel, speechOutput };
+  if (speechInput === null || languageModel === null || speechOutput === null) return null;
+  const values = { speechInput, languageModel, speechOutput };
+
+  if (parts.decisionModel === undefined) return values;
+  const decisionModel = partValues(parts.decisionModel, decisionModelValues);
+
+  return decisionModel === null ? null : { ...values, decisionModel };
 }
 
 /** The chosen provider's panel of a part. */
@@ -573,15 +639,22 @@ export function cascadeChosenProviders(values: CascadeRunSettings): LabChosenPro
   return {
     speechInput: values.speechInput.chosen,
     languageModel: values.languageModel.chosen,
+    ...(values.decisionModel === undefined ? {} : { decisionModel: values.decisionModel.chosen }),
     speechOutput: values.speechOutput.chosen,
   };
 }
 
-/** The Start's settings: one group per part, its chosen provider's. */
+/**
+ * The Start's settings: one group per part, its chosen provider's, the decision model's only for
+ * a combination whose parts declare one.
+ */
 export function cascadeExecutionSettings(values: CascadeRunSettings) {
   return {
     speechInput: { ...chosenOf(values.speechInput).settings },
     languageModel: { ...chosenOf(values.languageModel).settings },
+    ...(values.decisionModel === undefined
+      ? {}
+      : { decisionModel: { ...chosenOf(values.decisionModel).settings } }),
     speechOutput: { ...chosenOf(values.speechOutput).settings },
   };
 }
@@ -644,9 +717,11 @@ export type CascadeSettingsChange = Readonly<{
   setting:
     | "speechInputProvider"
     | "languageModelProvider"
+    | "decisionModelProvider"
     | "speechOutputProvider"
     | SpeechInputSetting
     | "reasoningEffort"
+    | "decisionThreshold"
     | "voice";
   value: string;
 }>;
@@ -655,6 +730,7 @@ export type CascadeSettingsChange = Readonly<{
 const endpointSensitivityStep = 0.1;
 const maxEndpointDelayStepMs = 100;
 const turnThresholdStep = 0.05;
+const decisionThresholdStep = 0.05;
 
 /** Whether a number typed as text lies within the bounds. */
 function isNumberWithin(value: string, bounds: LabSettingBounds): boolean {
@@ -801,6 +877,19 @@ export function applyCascadeSettingsChange(
       return { ...current, speechInput: choosing(current.speechInput, change.value) };
     case "languageModelProvider":
       return { ...current, languageModel: choosing(current.languageModel, change.value) };
+    case "decisionModelProvider":
+      return current.decisionModel === undefined
+        ? current
+        : { ...current, decisionModel: choosing(current.decisionModel, change.value) };
+    case "decisionThreshold":
+      return current.decisionModel === undefined
+        ? current
+        : {
+            ...current,
+            decisionModel: withChosen(current.decisionModel, (values) =>
+              changeDecisionThreshold(values, change.value),
+            ),
+          };
     case "speechOutputProvider":
       return applyCascadeLanguage(
         { ...current, speechOutput: choosing(current.speechOutput, change.value) },
@@ -848,8 +937,37 @@ export function applyCascadeSettingsChange(
   }
 }
 
-/** Whether the Cascade panel lets a run start: the chosen speech-to-text's typed numbers are valid. */
+/**
+ * A decision model's panel after an edit of its threshold: a threshold within its bounds is taken;
+ * another is kept as typed only. A decision model with no threshold changes nothing.
+ */
+function changeDecisionThreshold(values: DecisionModelValues, value: string): DecisionModelValues {
+  if (values.threshold === null) return values;
+  const threshold = { ...values.threshold, input: value };
+
+  return isNumberWithin(value, values.threshold.bounds)
+    ? { ...values, settings: { ...values.settings, threshold: Number(value) }, threshold }
+    : { ...values, threshold };
+}
+
+/** Whether the chosen decision model's threshold, if it takes one, is valid as typed. */
+function decisionModelReady(values: CascadeRunSettings): boolean {
+  const threshold =
+    values.decisionModel === undefined ? null : chosenOf(values.decisionModel).threshold;
+
+  return threshold === null || isNumberWithin(threshold.input, threshold.bounds);
+}
+
+/**
+ * Whether the Cascade panel lets a run start: the chosen speech-to-text's typed numbers are valid,
+ * and the chosen decision model's threshold, if it takes one.
+ */
 export function cascadeSettingsReady(values: CascadeRunSettings): boolean {
+  return speechInputReady(values) && decisionModelReady(values);
+}
+
+/** Whether the chosen speech-to-text's typed numbers are valid. */
+function speechInputReady(values: CascadeRunSettings): boolean {
   const speechInput = chosenOf(values.speechInput);
 
   return speechInput.provider === "soniox"
@@ -893,6 +1011,7 @@ const providerLabels: Readonly<Record<string, string>> = {
   gradium: "Gradium",
   cerebras: "Cerebras",
   openai: "OpenAI",
+  typesafe: "TypeSafe Jev",
 };
 
 export type CascadeSettingsProps = Readonly<{
@@ -956,6 +1075,14 @@ function CascadeSettings({ values, language, disabled, onChange }: CascadeSettin
         options={selectOptions(languageModel.options.reasoningEfforts)}
         value={languageModel.settings.reasoningEffort}
       />
+      {values.decisionModel === undefined ? null : (
+        <DecisionModelSettings
+          part={values.decisionModel}
+          disabled={disabled}
+          onChange={onChange}
+          providerOptions={providerOptions(values.decisionModel)}
+        />
+      )}
       <LabSelectField
         disabled={disabled}
         label="Text-to-speech provider"
@@ -972,6 +1099,66 @@ function CascadeSettings({ values, language, disabled, onChange }: CascadeSettin
         groups={voiceGroups(speechOutput, language)}
         value={speechOutput.settings.voice}
       />
+    </>
+  );
+}
+
+/**
+ * The decision model, which judges each turn of a combination that observes, such as ordered
+ * steps: its provider, its model, and the threshold of one whose answers are probabilities.
+ */
+function DecisionModelSettings({
+  part,
+  disabled,
+  onChange,
+  providerOptions,
+}: Readonly<{
+  part: CascadePartValues<DecisionModelValues>;
+  disabled: boolean;
+  onChange: (change: CascadeSettingsChange) => void;
+  providerOptions: readonly Readonly<{ label: string; value: string }>[];
+}>) {
+  const decisionModel = chosenOf(part);
+  const { threshold } = decisionModel;
+  const thresholdValid = threshold === null || isNumberWithin(threshold.input, threshold.bounds);
+
+  return (
+    <>
+      <LabSelectField
+        disabled={disabled}
+        label="Decision model provider"
+        name="cascadeDecisionModelProvider"
+        onValueChange={(value) => onChange({ setting: "decisionModelProvider", value })}
+        options={providerOptions}
+        value={part.chosen}
+      />
+      <p className="run-setting-note">
+        {decisionModel.settings.provider}/{decisionModel.settings.model}
+      </p>
+      {threshold === null ? null : (
+        <Field className="run-setting-field">
+          <FieldLabel htmlFor="cascade-decision-threshold">Decision threshold</FieldLabel>
+          <input
+            id="cascade-decision-threshold"
+            aria-invalid={!thresholdValid}
+            className="live-number-input"
+            type="number"
+            disabled={disabled}
+            min={threshold.bounds.minimum}
+            max={threshold.bounds.maximum}
+            step={decisionThresholdStep}
+            value={threshold.input}
+            onChange={(event) =>
+              onChange({ setting: "decisionThreshold", value: event.currentTarget.value })
+            }
+          />
+          {thresholdValid ? null : (
+            <p role="alert">
+              Enter a number from {threshold.bounds.minimum} to {threshold.bounds.maximum}.
+            </p>
+          )}
+        </Field>
+      )}
     </>
   );
 }

@@ -11,6 +11,7 @@ import { addMissingKeys } from "./content/providerKeys";
 import {
   defaultFarewellFinishToolDescription,
   defaultFinishToolDescription,
+  orderedStepsStarterTexts,
 } from "./content/presets";
 import type {
   LabInterviewClient,
@@ -36,6 +37,7 @@ import type { ConversationCatalog } from "../../../worker/shared/contracts/conve
 import {
   cascadeEntry,
   geminiLiveEntry,
+  orderedStepsCascadeEntry,
   realtimeEntry,
 } from "../../../worker/shared/testing/catalogEntries.ts";
 
@@ -410,6 +412,100 @@ describe("Interview Lab status projection", () => {
       "3. Participant · step conversation",
       "4. Interview Agent · step conversation",
       "5. Participant",
+    ]);
+  });
+
+  it("badges each turn with the step it was filed under, and lists Runtime's usage by component, provider and model, the decision model's included", async () => {
+    const root = createPageRoot();
+    const observation = (
+      componentRole: string,
+      provider: string,
+      model: string,
+      measure: string,
+      unit: "token" | "character" | "audio_millisecond",
+      quantity: number,
+    ) => ({ componentRole, provider, model, measure, unit, quantity });
+
+    const interview: LabRunDetail = {
+      ...createReadableTranscriptInterview(),
+      transcriptTurnCount: 5,
+      transcript: {
+        turns: [
+          { role: "conversationAgent", text: "Which tool?", step: "opening" },
+          { role: "participant", text: "My calendar.", step: "opening" },
+          { role: "conversationAgent", text: "What did you", step: "recent_use", cut: true },
+          { role: "participant", text: "Booked a call.", step: "recent_use", ignored: false },
+          { role: "conversationAgent", text: "Goodbye.", step: "closing" },
+        ],
+      },
+      terminalResult: {
+        runId: "transcript-run",
+        liveAt: 1_700_000_001_000,
+        endedAt: 1_700_000_010_000,
+        transcriptSnapshot: { revision: 5, digest: `sha256:${"0".repeat(64)}`, turnCount: 5 },
+        transcriptCompleteness: "complete",
+        transcriptIncompleteReasons: [],
+        runtimeUsage: {
+          completeness: "incomplete",
+          observations: [
+            observation("decision_model", "cerebras", "qwen-3.8-27b", "input_text", "token", 1_240),
+            observation("decision_model", "cerebras", "qwen-3.8-27b", "output_text", "token", 18),
+            observation("language_model", "cerebras", "qwen-3.8-27b", "input_text", "token", 3_100),
+            observation("language_model", "cerebras", "qwen-3.8-27b", "output_text", "token", 96),
+            observation(
+              "speech_to_text",
+              "soniox",
+              "stt-rt-v6",
+              "input_audio",
+              "audio_millisecond",
+              41_000,
+            ),
+            observation("text_to_speech", "soniox", "tts-rt-v2", "input_text", "character", 210),
+          ],
+        },
+        runtimeVersion: null,
+        outcome: "completed",
+        reason: "agent_requested_end",
+      },
+    };
+
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore({ runs: [interview] }),
+      labRealtimeClient: null,
+      liveInterviewPrompts: createLabPromptOptions(),
+    });
+    await flushPromises();
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-transcripts-tab"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+
+    const turns = [...root.querySelectorAll(".turn-list .turn")];
+    const of = (selector: string) =>
+      turns.map((turn) => turn.querySelector(selector)?.textContent ?? null);
+
+    // Each turn's step, beside its label, which still names it in its title; the flags stay
+    // the cut reply's and the ignored words' alone.
+    expect(of(".turn-step")).toEqual(["opening", "opening", "recent_use", "recent_use", "closing"]);
+    expect(of(".turn-flag")).toEqual([null, null, "Cut", null, null]);
+    expect(turns.map((turn) => turn.querySelector(".turn-label")?.getAttribute("title"))).toEqual([
+      "1. Interview Agent · step opening",
+      "2. Participant · step opening",
+      "3. Interview Agent · step recent_use",
+      "4. Participant · step recent_use",
+      "5. Interview Agent · step closing",
+    ]);
+
+    const usage = requiredElement(root, '[aria-label="Runtime usage"]', HTMLElement);
+    expect(
+      requiredElement(usage, '[data-testid="runtime-usage-completeness"]', HTMLElement).textContent,
+    ).toBe("Incomplete: Runtime could not count every provider call.");
+    expect([...usage.querySelectorAll("li")].map(({ textContent }) => textContent)).toEqual([
+      "decision_model cerebras/qwen-3.8-27b: input_text 1,240 tokens, output_text 18 tokens",
+      "language_model cerebras/qwen-3.8-27b: input_text 3,100 tokens, output_text 96 tokens",
+      "speech_to_text soniox/stt-rt-v6: input_audio 41,000 ms of audio",
+      "text_to_speech soniox/tts-rt-v2: input_text 210 characters",
     ]);
   });
 
@@ -1872,6 +1968,518 @@ describe("Interview Lab editors and execution panels", () => {
     await flushPromises();
     const status = requiredElement(page.root, '[role="status"]', HTMLElement);
     expect(status.textContent).toContain("missing_credentials:OPENAI_API_KEY");
+  });
+
+  /** TypeSafe Jev's decision model, as its catalog entry would advertise it: a threshold to set. */
+  const typesafeJev = (held: boolean) => ({
+    provider: "typesafe",
+    credential: "TYPESAFE_API_KEY",
+    held,
+    settingsSchema: {
+      type: "object",
+      properties: {
+        provider: { type: "string", enum: ["typesafe"] },
+        model: { type: "string", enum: ["jev-latest"] },
+        threshold: { type: "number", minimum: 0, maximum: 1 },
+      },
+      required: ["provider", "model", "threshold"],
+      additionalProperties: false,
+    },
+    recommended: { provider: "typesafe", model: "jev-latest", threshold: 0.5 },
+  });
+
+  /**
+   * Ordered steps on Cascade whose decision model offers Cerebras and OpenAI, as the catalog lists
+   * them, then the TypeSafe Jev given, if any, and no other.
+   */
+  function orderedStepsEntry(
+    state: Parameters<typeof orderedStepsCascadeEntry>[0],
+    typesafe?: ReturnType<typeof typesafeJev>,
+  ) {
+    const entry = orderedStepsCascadeEntry(state);
+
+    return {
+      ...entry,
+      parts: entry.parts.map((part) =>
+        part.part === "decisionModel"
+          ? {
+              ...part,
+              providers: [
+                ...part.providers.filter(({ provider }) =>
+                  ["cerebras", "openai"].includes(provider),
+                ),
+                ...(typesafe === undefined ? [] : [typesafe]),
+              ],
+            }
+          : part,
+      ),
+    };
+  }
+
+  /** Each part's recommended settings on Soniox's and Cerebras's, as the Start carries them. */
+  const recommendedCascadeSettings = {
+    speechInput: {
+      provider: "soniox",
+      model: "stt-rt-v6",
+      endpointSensitivity: -0.3,
+      maxEndpointDelayMs: 3_000,
+      endpointLatencyAdjustmentLevel: 0,
+    },
+    languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+    speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
+  };
+
+  /** The starter's input, as the ordered-steps editor makes it, untouched. */
+  const starterInput = {
+    contract: "ordered-steps-input/v1",
+    instructions: orderedStepsStarterTexts.instructions,
+    durationMs: 300_000,
+    farewell: orderedStepsStarterTexts.farewell,
+    stepCompleteDescription: orderedStepsStarterTexts.stepCompleteDescription,
+    wantsToStopDescription: orderedStepsStarterTexts.wantsToStopDescription,
+    steps: [
+      { id: "opening", instructions: orderedStepsStarterTexts.steps.opening, maxTurns: 1 },
+      { id: "recent_use", instructions: orderedStepsStarterTexts.steps.recentUse, maxTurns: 2 },
+      { id: "friction", instructions: orderedStepsStarterTexts.steps.friction, maxTurns: 2 },
+      { id: "value", instructions: orderedStepsStarterTexts.steps.value, maxTurns: 2 },
+    ],
+  };
+
+  /** The ordered-step form as the page shows it: each step's ID and turns, in order. */
+  function shownSteps(root: HTMLElement) {
+    return [...root.querySelectorAll<HTMLElement>(".ordered-step")].map((step) => {
+      const field = (suffix: string) => {
+        const found = step.querySelector(`[id$="-${suffix}"]`);
+
+        if (!(found instanceof HTMLInputElement)) throw new Error(`Missing a step's ${suffix}`);
+
+        return found;
+      };
+
+      return {
+        id: field("id").value,
+        maxTurns: field("unbounded").checked ? "unbounded" : field("max-turns").value,
+      };
+    });
+  }
+
+  /** A step's field, by the step's place in the form and the field's name. */
+  function stepField(root: HTMLElement, place: number, suffix: string) {
+    const step = root.querySelectorAll<HTMLElement>(".ordered-step")[place - 1];
+    const field = step?.querySelector(`[id$="-${suffix}"]`);
+
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field;
+    throw new Error(`Missing step ${place}'s ${suffix}`);
+  }
+
+  /** The button a participant hears as `name`, by its accessible label. */
+  function labelledButton(root: HTMLElement, name: string): HTMLButtonElement {
+    return requiredElement(root, `button[aria-label="${name}"]`, HTMLButtonElement);
+  }
+
+  /** What the form says keeps it from starting, if anything. */
+  function formProblem(root: HTMLElement): string | null {
+    return root.querySelector('[data-testid="ordered-steps-problem"]')?.textContent ?? null;
+  }
+
+  it("offers Ordered steps · Cascade beside provider-led's, with its starter, four Cascade pickers and no saved prompt", async () => {
+    const page = await mountCombinations([
+      providerLed,
+      cascadeEntry({ soniox: true, cerebras: true }),
+      orderedStepsEntry({ soniox: true, cerebras: true }),
+    ]);
+
+    expect((await page.offered()).map(({ value }) => value)).toEqual([
+      "provider-led-realtime",
+      "provider-led-cascade",
+      "ordered-steps-cascade",
+    ]);
+    await page.choose("ordered-steps-cascade");
+
+    // Cascade's panel with its fourth part, the decision model, after the model.
+    expect(page.settingNames()).toEqual([
+      "conversationSelection",
+      "maxDurationMs",
+      "interruption",
+      "language",
+      "cascadeSpeechInputProvider",
+      "cascadeSpeechInputModel",
+      "endpointLatencyAdjustmentLevel",
+      "cascadeLanguageModelProvider",
+      "cascadeReasoningEffort",
+      "cascadeDecisionModelProvider",
+      "cascadeSpeechOutputProvider",
+      "cascadeVoice",
+    ]);
+    expect(settingShown(page.root, "cascadeDecisionModelProvider")).toBe("Cerebras");
+    expect(
+      (await settingOptions(page.root, "cascadeDecisionModelProvider")).map(({ label }) => label),
+    ).toEqual(["Cerebras", "OpenAI"]);
+    expect(page.root.querySelector("#cascade-decision-threshold")).toBeNull();
+
+    // The starter, and none of the saved prompts' controls: no picker, reload or Save As.
+    expect(textField(page.root, "#ordered-steps-instructions").value).toBe(
+      orderedStepsStarterTexts.instructions,
+    );
+    expect(textField(page.root, "#ordered-steps-step-complete").value).toBe(
+      orderedStepsStarterTexts.stepCompleteDescription,
+    );
+    expect(textField(page.root, "#ordered-steps-wants-to-stop").value).toBe(
+      orderedStepsStarterTexts.wantsToStopDescription,
+    );
+    expect(textField(page.root, "#live-farewell").value).toBe(orderedStepsStarterTexts.farewell);
+    expect(textField(page.root, '[data-testid="maximum-closing-duration"]').value).toBe("");
+    expect(shownSteps(page.root)).toEqual([
+      { id: "opening", maxTurns: "1" },
+      { id: "recent_use", maxTurns: "2" },
+      { id: "friction", maxTurns: "2" },
+      { id: "value", maxTurns: "2" },
+    ]);
+    expect(
+      ['[data-lab-run-setting="promptId"]', "#live-prompt-editor", "#live-finish-description"].map(
+        (selector) => page.root.querySelector(selector),
+      ),
+    ).toEqual([null, null, null]);
+    expect(
+      [...page.root.querySelectorAll("button")].map(({ textContent }) => textContent),
+    ).not.toContain("Save As");
+    expect(formProblem(page.root)).toBeNull();
+    expect(page.startButton().disabled).toBe(false);
+  });
+
+  it("disables Start while the ordered-step form fails ordered-steps-input/v1's check, and enables it again once it passes", async () => {
+    const page = await mountCombinations([orderedStepsEntry({ soniox: true, cerebras: true })]);
+    const startable = () => page.startButton().disabled === false;
+
+    expect(startable()).toBe(true);
+
+    // A step ID another step has.
+    await typeInto(stepField(page.root, 2, "id"), "opening");
+    expect([startable(), formProblem(page.root)]).toEqual([
+      false,
+      "Step 2's ID is already another step's: each step needs its own.",
+    ]);
+    await typeInto(stepField(page.root, 2, "id"), "recent_use");
+    expect([startable(), formProblem(page.root)]).toEqual([true, null]);
+
+    // The closing's own label.
+    await typeInto(stepField(page.root, 1, "id"), "closing");
+    expect([startable(), formProblem(page.root)]).toEqual([
+      false,
+      "Step 1 cannot take the ID closing, which names the closing.",
+    ]);
+    await typeInto(stepField(page.root, 1, "id"), "opening");
+    expect(startable()).toBe(true);
+
+    // Steps of more than one turn with no step complete description, theirs or the flow's.
+    await page.fill("#ordered-steps-step-complete", " ");
+    expect([startable(), formProblem(page.root)]).toEqual([
+      false,
+      "Step 2 may take more than one turn: it needs a step complete description, its own or the flow's.",
+    ]);
+    await typeInto(stepField(page.root, 2, "step-complete"), "Recent use told.");
+    await typeInto(stepField(page.root, 3, "step-complete"), "Friction told.");
+    expect(startable()).toBe(false);
+    // The last step, unbounded, still needs one.
+    await runInAct(() => stepField(page.root, 4, "unbounded").click());
+    expect(stepField(page.root, 4, "max-turns").disabled).toBe(true);
+    expect(formProblem(page.root)).toBe(
+      "Step 4 may take more than one turn: it needs a step complete description, its own or the flow's.",
+    );
+    await typeInto(stepField(page.root, 4, "step-complete"), "Value told.");
+    expect([startable(), formProblem(page.root)]).toEqual([true, null]);
+
+    // Max turns that are no whole number of 1 or more.
+    await typeInto(stepField(page.root, 1, "max-turns"), "0");
+    expect([startable(), formProblem(page.root)]).toEqual([
+      false,
+      "Step 1's max turns must be a whole number of 1 or more, or unbounded.",
+    ]);
+    await typeInto(stepField(page.root, 1, "max-turns"), "1");
+    expect(startable()).toBe(true);
+
+    // No step at all, then a blank one, which needs its ID and instructions.
+    for (const place of [4, 3, 2, 1])
+      await runInAct(() => labelledButton(page.root, `Remove step ${place}`).click());
+    expect([startable(), formProblem(page.root)]).toEqual([false, "Add at least one step."]);
+    await runInAct(() => buttonNamed(page.root, "Add step").click());
+    expect([startable(), formProblem(page.root)]).toEqual([false, "Step 1 needs an ID."]);
+    await typeInto(stepField(page.root, 1, "id"), "only");
+    expect([startable(), formProblem(page.root)]).toEqual([false, "Step 1 needs instructions."]);
+    await typeInto(stepField(page.root, 1, "instructions"), "Ask one question.");
+    expect([startable(), formProblem(page.root)]).toEqual([true, null]);
+
+    // An invalid closing cap; blank, Runtime's 45 s.
+    await page.fill('[data-testid="maximum-closing-duration"]', "0");
+    expect(startable()).toBe(false);
+    await page.fill('[data-testid="maximum-closing-duration"]', "");
+    expect(startable()).toBe(true);
+  });
+
+  it("edits, adds, moves and removes steps, starts with exactly the input the form makes and no saved prompt, and shows the live step", async () => {
+    const page = await mountCombinations([orderedStepsEntry({ soniox: true, cerebras: true })]);
+
+    await page.fill("#ordered-steps-instructions", "");
+    await page.fill("#ordered-steps-wants-to-stop", "");
+    await page.fill("#live-farewell", "Goodbye.");
+    await page.fill('[data-testid="maximum-closing-duration"]', "20");
+    await runInAct(() => labelledButton(page.root, "Move step 4 up").click());
+    await runInAct(() => labelledButton(page.root, "Move step 1 down").click());
+    await runInAct(() => labelledButton(page.root, "Remove step 4").click());
+    await runInAct(() => buttonNamed(page.root, "Add step").click());
+    await typeInto(stepField(page.root, 4, "id"), "wrap_up");
+    await typeInto(stepField(page.root, 4, "instructions"), "Ask if they want to add anything.");
+    await typeInto(stepField(page.root, 4, "wants-to-stop"), "Has nothing to add.");
+    expect(shownSteps(page.root)).toEqual([
+      { id: "recent_use", maxTurns: "2" },
+      { id: "opening", maxTurns: "1" },
+      { id: "value", maxTurns: "2" },
+      { id: "wrap_up", maxTurns: "1" },
+    ]);
+    // The first and last steps cannot move further.
+    expect(
+      [
+        labelledButton(page.root, "Move step 1 up"),
+        labelledButton(page.root, "Move step 4 down"),
+      ].map(({ disabled }) => disabled),
+    ).toEqual([true, true]);
+
+    await page.start();
+    const [request] = page.wsMedia.startRequests;
+
+    expect(request?.agentInput).toEqual({
+      contract: "ordered-steps-input/v1",
+      durationMs: 300_000,
+      farewell: "Goodbye.",
+      maximumClosingDurationMs: 20_000,
+      stepCompleteDescription: orderedStepsStarterTexts.stepCompleteDescription,
+      steps: [
+        { id: "recent_use", instructions: orderedStepsStarterTexts.steps.recentUse, maxTurns: 2 },
+        { id: "opening", instructions: orderedStepsStarterTexts.steps.opening, maxTurns: 1 },
+        { id: "value", instructions: orderedStepsStarterTexts.steps.value, maxTurns: 2 },
+        {
+          id: "wrap_up",
+          instructions: "Ask if they want to add anything.",
+          maxTurns: 1,
+          wantsToStopDescription: "Has nothing to add.",
+        },
+      ],
+    });
+    expect(request?.runtimeConfig).toMatchObject({
+      maxDurationMs: 300_000,
+      maximumClosingDurationMs: 20_000,
+    });
+    expect(request).not.toHaveProperty("promptProvenance");
+    // The form is locked while the Run is live.
+    expect(textField(page.root, "#ordered-steps-instructions").disabled).toBe(true);
+    expect(stepField(page.root, 1, "id").disabled).toBe(true);
+
+    // The live step, as Runtime's Conversation state names it.
+    await runInAct(() =>
+      page.wsMedia.emitStatus({
+        phase: "live",
+        label: "Live",
+        detail: "",
+        conversation: { phase: "live", step: "opening", deadlineAt: null },
+      }),
+    );
+    expect(
+      requiredElement(page.root, '[data-testid="conversation-state"]', HTMLElement).textContent,
+    ).toBe("opening");
+  });
+
+  it("switches both ways between Provider-led · Cascade and Ordered steps · Cascade, each starting with exactly its own input, settings and farewell", async () => {
+    const providerLedCascade = cascadeEntry({ soniox: true, cerebras: true, openai: true });
+    const orderedStepsCascade = orderedStepsEntry({ soniox: true, cerebras: true, openai: true });
+    const page = await mountCombinations([providerLedCascade, orderedStepsCascade]);
+    const anyFunction = readVitestAsymmetricMatcher(expect.any(Function));
+    const anySignal = readVitestAsymmetricMatcher(expect.any(AbortSignal));
+    const ended = () =>
+      runInAct(() =>
+        page.wsMedia.emitStatus({
+          phase: "ended",
+          label: "Ended",
+          detail: "Done.",
+          endStatus: "ended",
+        }),
+      );
+
+    // Provider-led · Cascade, selected first: three pickers, no farewell, and a reasoning effort of
+    // its own.
+    expect(settingShown(page.root, "conversationSelection")).toBe("Provider-led · Cascade");
+    expect(page.settingNames()).not.toContain("cascadeDecisionModelProvider");
+    expect(textField(page.root, "#live-farewell").value).toBe("");
+    await chooseSetting(page.root, "cascadeReasoningEffort", "medium");
+
+    // Ordered steps · Cascade: its own settings, the starter's farewell and an OpenAI decision.
+    await page.choose("ordered-steps-cascade");
+    expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("none");
+    expect(textField(page.root, "#live-farewell").value).toBe(orderedStepsStarterTexts.farewell);
+    await chooseSetting(page.root, "cascadeDecisionModelProvider", "openai");
+    expect(page.root.querySelector(".run-settings")?.textContent).toContain(
+      "openai/gpt-5.4-mini-2026-03-17",
+    );
+    await page.start();
+    expect(page.wsMedia.startRequests[0]).toEqual({
+      signal: anySignal,
+      runtimeConfig: {
+        selection: orderedStepsCascade.selection,
+        maxDurationMs: 300_000,
+        interruption: "not_allowed",
+        language: "en",
+        executionSettings: {
+          ...recommendedCascadeSettings,
+          decisionModel: {
+            provider: "openai",
+            model: "gpt-5.4-mini-2026-03-17",
+            reasoningEffort: "none",
+          },
+        },
+      },
+      agentInput: starterInput,
+      onRunAllocated: anyFunction,
+      onStatus: anyFunction,
+    });
+    await ended();
+
+    // Back on Provider-led · Cascade: its reasoning effort kept, no farewell, no decision model.
+    await page.choose("provider-led-cascade");
+    expect(settingShown(page.root, "cascadeReasoningEffort")).toBe("medium");
+    expect(textField(page.root, "#live-farewell").value).toBe("");
+    await page.start();
+    expect(page.wsMedia.startRequests[1]).toEqual({
+      signal: anySignal,
+      runtimeConfig: {
+        selection: providerLedCascade.selection,
+        maxDurationMs: 300_000,
+        maximumClosingDurationMs: 45_000,
+        interruption: "not_allowed",
+        language: "en",
+        executionSettings: {
+          ...recommendedCascadeSettings,
+          languageModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "medium" },
+        },
+      },
+      agentInput: {
+        contract: "provider-led-input/v1",
+        instructions: "Sample prompt",
+        finishToolDescription: defaultFinishToolDescription,
+        durationMs: 300_000,
+        maximumClosingDurationMs: 45_000,
+      },
+      promptProvenance: createInterviewPromptProvenance({
+        promptId: "sample-prompt",
+        content: "Sample prompt",
+      }),
+      onRunAllocated: anyFunction,
+      onStatus: anyFunction,
+    });
+    await ended();
+
+    // A farewell typed for Provider-led · Cascade stays its own, and Ordered steps keeps its
+    // decision model and farewell.
+    await page.fill("#live-farewell", "Bye.");
+    await page.choose("ordered-steps-cascade");
+    expect(settingShown(page.root, "cascadeDecisionModelProvider")).toBe("OpenAI");
+    expect(textField(page.root, "#live-farewell").value).toBe(orderedStepsStarterTexts.farewell);
+    await page.choose("provider-led-cascade");
+    expect(textField(page.root, "#live-farewell").value).toBe("Bye.");
+    await page.start();
+    expect(page.wsMedia.startRequests[2]?.agentInput).toMatchObject({
+      contract: "provider-led-input/v1",
+      farewell: "Bye.",
+      finishToolDescription: defaultFarewellFinishToolDescription,
+    });
+    // Its three parts' settings alone.
+    expect(
+      Object.keys(page.wsMedia.startRequests[2]?.runtimeConfig.executionSettings ?? {}),
+    ).toEqual(["speechInput", "languageModel", "speechOutput"]);
+  });
+
+  it("offers TypeSafe Jev's threshold in the Decision model picker when the catalog advertises it, and names the key each chosen part lacks", async () => {
+    const page = await mountCombinations([
+      orderedStepsEntry({ soniox: false, cerebras: false }, typesafeJev(false)),
+    ]);
+    const missingParts = () =>
+      [...page.root.querySelectorAll<HTMLElement>('[data-testid="lab-missing-keys"] li')].map(
+        (part) => part.textContent,
+      );
+
+    // Without its keys: the key of each part's chosen provider, the decision model's included.
+    expect(missingParts()).toEqual([
+      "speechInput: SONIOX_API_KEY",
+      "languageModel: CEREBRAS_API_KEY",
+      "decisionModel: CEREBRAS_API_KEY",
+      "speechOutput: SONIOX_API_KEY",
+    ]);
+    expect(
+      (await settingOptions(page.root, "cascadeDecisionModelProvider")).map(({ label }) => label),
+    ).toEqual(["Cerebras", "OpenAI", "TypeSafe Jev"]);
+    await chooseSetting(page.root, "cascadeDecisionModelProvider", "typesafe");
+    expect(missingParts()).toContain("decisionModel: TYPESAFE_API_KEY");
+    const threshold = () => textField(page.root, "#cascade-decision-threshold");
+    expect(threshold().value).toBe("0.5");
+    expect(page.startButton().disabled).toBe(true);
+  });
+
+  it("keeps the provider-led fields edited before Runtime's catalog arrives for the combination it then selects", async () => {
+    const root = createPageRoot();
+    const catalog = createGate();
+    const { runtime, startRequests } = createControllableLabRealtimeClient();
+    await mountLab({
+      appRoot: root,
+      labRunStore: createFakeLabRunStore(),
+      labRealtimeClient: runtime,
+      liveInterviewPrompts: createLabPromptOptions(),
+      labConversationStore: {
+        async list() {
+          await catalog.promise;
+
+          return { selections: [providerLed] };
+        },
+      },
+    });
+    await typeInto(textField(root, "#live-farewell"), "Goodbye.");
+    await runInAct(() => catalog.open());
+    await flushPromises();
+
+    expect(settingShown(root, "conversationSelection")).toBe("provider-led · realtime");
+    expect(textField(root, "#live-farewell").value).toBe("Goodbye.");
+    await runInAct(() =>
+      requiredElement(root, '[data-testid="lab-start-interview"]', HTMLButtonElement).click(),
+    );
+    await flushPromises();
+    expect(startRequests[0]?.runtimeConfig).toMatchObject({
+      farewell: "Goodbye.",
+      finishToolDescription: defaultFarewellFinishToolDescription,
+    });
+  });
+
+  it("starts ordered steps on TypeSafe Jev with the threshold set, which must lie from 0 to 1", async () => {
+    const entry = orderedStepsEntry({ soniox: true, cerebras: true }, typesafeJev(true));
+    const page = await mountCombinations([entry]);
+    const threshold = () => textField(page.root, "#cascade-decision-threshold");
+
+    await chooseSetting(page.root, "cascadeDecisionModelProvider", "typesafe");
+    expect(page.root.querySelector('[data-testid="lab-missing-keys"]')).toBeNull();
+    expect(page.root.querySelector(".run-settings")?.textContent).toContain("typesafe/jev-latest");
+    for (const invalid of ["1.2", "-0.1", ""]) {
+      await page.fill("#cascade-decision-threshold", invalid);
+      expect([page.startButton().disabled, threshold().getAttribute("aria-invalid")]).toEqual([
+        true,
+        "true",
+      ]);
+      expect(page.root.querySelector('[role="alert"]')?.textContent).toBe(
+        "Enter a number from 0 to 1.",
+      );
+    }
+    await page.fill("#cascade-decision-threshold", "0.7");
+    expect(page.startButton().disabled).toBe(false);
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig.executionSettings).toEqual({
+      ...recommendedCascadeSettings,
+      decisionModel: { provider: "typesafe", model: "jev-latest", threshold: 0.7 },
+    });
   });
 });
 

@@ -23,7 +23,11 @@ import { Separator } from "@/apps/lab/components/ui/separator";
 import { cn } from "@/apps/lab/lib/utils";
 import { formatOutputUsage, getOutputUsageSummary, getTurnOutputTokens } from "./lib/outputUsage";
 import type { LabRunDetail, LabRunEndReason, LabRunListItem } from "./data/labRunStore";
-import type { RuntimeTerminalResult } from "../../browser/runtimeTerminalResult";
+import type {
+  RuntimeTerminalResult,
+  RuntimeUsageAggregate,
+  RuntimeUsageObservation,
+} from "../../browser/runtimeTerminalResult";
 import {
   getInterviewTiming,
   getOrderedTranscriptTurns,
@@ -336,6 +340,10 @@ function TranscriptDetail({
         )}
       </section>
 
+      {selectedInterview.terminalResult === undefined ? null : (
+        <RuntimeUsageSummary usage={selectedInterview.terminalResult.runtimeUsage} />
+      )}
+
       <Separator className="transcript-detail-separator" />
 
       {turns.length === 0 ? (
@@ -364,6 +372,82 @@ function TranscriptDetail({
         </ol>
       )}
     </article>
+  );
+}
+
+/** How the usage section names each unit a quantity counts in. */
+const usageUnitLabels: Readonly<Record<RuntimeUsageObservation["unit"], string>> = {
+  token: "tokens",
+  character: "characters",
+  audio_millisecond: "ms of audio",
+};
+
+/** One component's usage on one provider's model: what it was used for, and its quantities. */
+type UsageGroup = Readonly<{
+  componentRole: string;
+  provider: string;
+  model: string;
+  quantities: readonly Readonly<{ measure: string; unit: string; quantity: number }>[];
+}>;
+
+/**
+ * Runtime's usage, by component, provider and model, in the order Runtime delivers it: each
+ * measure's quantity, which Runtime already summed over the Run.
+ */
+function groupRuntimeUsage(
+  observations: readonly RuntimeUsageObservation[],
+): readonly UsageGroup[] {
+  const groups = new Map<string, UsageGroup>();
+
+  for (const { componentRole, provider, model, measure, unit, quantity } of observations) {
+    const key = [componentRole, provider, model].join(":");
+    const group = groups.get(key) ?? { componentRole, provider, model, quantities: [] };
+    groups.set(key, {
+      ...group,
+      quantities: [...group.quantities, { measure, unit: usageUnitLabels[unit], quantity }],
+    });
+  }
+
+  return [...groups.values()];
+}
+
+/**
+ * The Run's usage as Runtime reported it in its result: whether it is complete, and each
+ * component's provider, model and quantities, the decision model's among them.
+ */
+function RuntimeUsageSummary({ usage }: { usage: RuntimeUsageAggregate }) {
+  const groups = groupRuntimeUsage(usage.observations);
+
+  return (
+    <section className="runtime-usage-summary" aria-label="Runtime usage">
+      <h4>Runtime usage</h4>
+      <p data-testid="runtime-usage-completeness">
+        {usage.completeness === "complete"
+          ? "Complete: Runtime counted every provider call."
+          : "Incomplete: Runtime could not count every provider call."}
+      </p>
+      {groups.length === 0 ? (
+        <p>No usage reported.</p>
+      ) : (
+        <ul className="runtime-usage-list">
+          {groups.map(({ componentRole, provider, model, quantities }) => (
+            <li key={`${componentRole}:${provider}:${model}`}>
+              <span className="runtime-usage-component">{componentRole}</span>{" "}
+              <span className="runtime-usage-model">
+                {provider}/{model}
+              </span>
+              :{" "}
+              {quantities
+                .map(
+                  ({ measure, unit, quantity }) =>
+                    `${measure} ${quantity.toLocaleString("en")} ${unit}`,
+                )
+                .join(", ")}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -428,6 +512,11 @@ function TranscriptTurn({
               <span className="turn-label" dir="auto" title={labelTitle}>
                 {label}
               </span>
+              {step === undefined ? null : (
+                <Badge className="turn-step" title={`Step ${step}`} variant="secondary">
+                  {step}
+                </Badge>
+              )}
               {flag === null ? null : (
                 <Badge className="turn-flag" title={turnFlags[flag].description} variant="outline">
                   {turnFlags[flag].label}

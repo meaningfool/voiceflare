@@ -388,6 +388,91 @@ h3 {
   line-height: 1.5;
 }
 
+/* The ordered-steps form: its shared texts, then each step in a frame of its own. */
+.ordered-steps-text {
+  width: 100%;
+  min-height: 5rem;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--lab-border);
+  border-radius: var(--lab-control-radius);
+  color: var(--lab-ink);
+  background: var(--lab-surface);
+  font-family: inherit;
+  font-size: var(--lab-type-compact);
+  line-height: 1.5;
+}
+
+.ordered-steps-text-large {
+  min-height: 14rem;
+}
+
+.ordered-steps {
+  display: grid;
+  gap: 12px;
+}
+
+.ordered-steps h3 {
+  margin: 0;
+  font-size: var(--lab-type-compact);
+}
+
+.ordered-steps > button {
+  justify-self: start;
+}
+
+.ordered-steps-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ordered-step-fields {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--lab-border);
+  border-radius: var(--lab-control-radius);
+}
+
+.ordered-step-fields legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.ordered-step-turns {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+}
+
+.ordered-step-unbounded {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.ordered-step-overrides {
+  display: grid;
+  gap: 12px;
+}
+
+.ordered-step-overrides summary {
+  cursor: pointer;
+  color: var(--lab-muted);
+}
+
+.ordered-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .muted {
   margin-bottom: 0;
   color: var(--lab-muted);
@@ -609,7 +694,34 @@ h3 {
   font-size: var(--lab-type-compact);
 }
 
+.runtime-usage-summary {
+  margin-top: 16px;
+}
+
+.runtime-usage-summary h4 {
+  margin: 0 0 8px;
+  font-size: var(--lab-type-compact);
+}
+
+.runtime-usage-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--lab-type-caption);
+}
+
+.runtime-usage-component {
+  font-weight: 600;
+}
+
+.runtime-usage-model {
+  font-family: ui-monospace, monospace;
+}
+
 .output-usage-summary p,
+.runtime-usage-summary p,
 .turn-usage {
   margin: 8px 0 0;
   color: var(--lab-muted);
@@ -693,6 +805,13 @@ h3 {
 
 .turn-flag {
   color: var(--lab-muted);
+}
+
+/* The step a turn was filed under, such as an ordered step's id. */
+.turn-step {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Ignored words are no answer: they read as set aside. */

@@ -140,8 +140,9 @@ export type LabExecutionParticipation<
   /** The live status's detail. */
   liveDetail: string;
   /**
-   * The selected Conversation's input builder; none when Lab has none for it, as for a
-   * Conversation whose input only arrives pre-built.
+   * The selected Conversation's input builder, for a client that builds its Start's input from
+   * its config, Realtime's; none for one whose Starts carry their input pre-built, as
+   * `ws-media-v1`'s do.
    */
   inputBuilder: LabInterviewInputBuilder | undefined;
   /** Opens the Run's media, which tells participation when it is live and when it is disposed. */

@@ -8,13 +8,14 @@
  * completion lets the farewell already received finish playing, and the participant's Stop
  * silences the page at once, before the Stop request is sent.
  *
- * Its Start carries the input the selected Conversation's builder makes, or one the caller
- * pre-built, sent as it is: opaque JSON in any input format a `ws-media-v1` combination accepts,
- * which Runtime checks. The direct runner (`../directRunner.ts`) starts any Conversation so.
+ * Its Start carries the input its caller pre-built, sent as it is: opaque JSON in any input format
+ * a `ws-media-v1` combination accepts, which Runtime checks. Lab's page and its direct runner share
+ * this one start path: the page builds the input with the selected Conversation's editor
+ * (`../InterviewLab.ts`), the direct runner (`../directRunner.ts`) takes it as raw JSON. A Start
+ * with no input is refused before the microphone is asked for.
  */
 import { browserClock, withClockTimeout } from "../../../browser/browserClock";
 import { WsMediaSession, type WsMediaPorts } from "../../../browser/wsMediaSession";
-import { findLabInterviewInputBuilder } from "../data/conversationPresets";
 import type { LabInterviewClient, LabOpaqueAgentInput } from "../interviewClient";
 import { startLabParticipation, type LabParticipationSeams } from "../labParticipation";
 import {
@@ -45,10 +46,8 @@ export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsM
         options,
         {
           liveDetail: "The live Interview is connected.",
-          inputBuilder:
-            request.runtimeConfig.selection === undefined
-              ? undefined
-              : findLabInterviewInputBuilder(request.runtimeConfig.selection),
+          // Every Start's input arrives pre-built.
+          inputBuilder: undefined,
           // A Start Lab or Runtime refused, whether or not Lab allocated a Run for it.
           refused: (error) => error instanceof LabStartRefused,
           endingStrategy: (announced) => announced,
