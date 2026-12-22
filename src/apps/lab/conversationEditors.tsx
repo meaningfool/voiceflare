@@ -387,7 +387,7 @@ function OrderedStepFields({
   const id = `ordered-step-${step.key}`;
 
   return (
-    <li className="ordered-step" data-step-id={step.id}>
+    <li className="ordered-step">
       <fieldset className="ordered-step-fields">
         <legend>Step {number}</legend>
         <Field className="run-setting-field">
