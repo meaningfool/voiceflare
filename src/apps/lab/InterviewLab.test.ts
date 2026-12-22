@@ -2481,6 +2481,46 @@ describe("Interview Lab editors and execution panels", () => {
       decisionModel: { provider: "typesafe", model: "jev-latest", threshold: 0.7 },
     });
   });
+
+  it("reads TypeSafe Jev as Runtime's catalog lists it: its option, its key, its threshold from 0 to 1 and its recommended settings at Start", async () => {
+    // Runtime's own entry (`catalogEntries.ts`), its three decision models untouched.
+    const withoutKey = await mountCombinations([
+      orderedStepsCascadeEntry({ soniox: true, cerebras: true }),
+    ]);
+
+    expect(
+      (await settingOptions(withoutKey.root, "cascadeDecisionModelProvider")).map(
+        ({ label }) => label,
+      ),
+    ).toEqual(["Cerebras", "OpenAI", "TypeSafe Jev"]);
+    await chooseSetting(withoutKey.root, "cascadeDecisionModelProvider", "typesafe");
+    expect(
+      [...withoutKey.root.querySelectorAll<HTMLElement>('[data-testid="lab-missing-keys"] li')].map(
+        (part) => part.textContent,
+      ),
+    ).toEqual(["decisionModel: TYPESAFE_API_KEY"]);
+    expect(withoutKey.startButton().disabled).toBe(true);
+
+    const page = await mountCombinations([
+      orderedStepsCascadeEntry({ soniox: true, cerebras: true, typesafe: true }),
+    ]);
+    const threshold = () => textField(page.root, "#cascade-decision-threshold");
+
+    // With its key, Cerebras, the first provider held, stays chosen, and takes no threshold.
+    expect(settingShown(page.root, "cascadeDecisionModelProvider")).toBe("Cerebras");
+    expect(page.root.querySelector("#cascade-decision-threshold")).toBeNull();
+    await chooseSetting(page.root, "cascadeDecisionModelProvider", "typesafe");
+    expect([
+      threshold().value,
+      threshold().getAttribute("min"),
+      threshold().getAttribute("max"),
+    ]).toEqual(["0.5", "0", "1"]);
+    await page.start();
+    expect(page.wsMedia.startRequests[0]?.runtimeConfig.executionSettings).toEqual({
+      ...recommendedCascadeSettings,
+      decisionModel: { provider: "typesafe", model: "jev-latest", threshold: 0.5 },
+    });
+  });
 });
 
 describe("Interview Lab runtime behavior contract", () => {

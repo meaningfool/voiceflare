@@ -151,8 +151,8 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
   Realtime and Cascade as missing their keys, with their settings still shown and Start disabled,
-  shows ordered steps' editor and its decision model's picker, and holds a whole Gemini Live call on a stand-in for Google, through the Lab's form and through
-  its direct runner.
+  shows ordered steps' editor and its decision model's picker, and holds a whole Gemini Live call
+  on a stand-in for Google, through the Lab's form and through its direct runner.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live,
   Cascade or all three, Cascade's with ordered steps' too. It is paid.
 
