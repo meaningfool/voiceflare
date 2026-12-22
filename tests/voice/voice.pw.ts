@@ -496,7 +496,7 @@ const orderedStepsRun = (input: (typeof orderedStepsProgression)["input"]) =>
 /** What an ordered-steps scenario judges of its Run, beside its own observations. */
 function orderedStepsObserved(
   run: Awaited<ReturnType<typeof conclude>>,
-  steps: readonly Readonly<{ id: string; sentence: string }>[],
+  steps: readonly Readonly<{ id: string; sentence: string; keyword: string }>[],
 ) {
   return {
     settled: run.settled,

@@ -68,23 +68,39 @@ type OrderedStepsInput = {
   steps: { id: string; instructions: string; maxTurns?: number | "unbounded" }[];
 };
 
-/** A scenario's ordered steps: each step's id and sentence, and the input that runs them. */
+/**
+ * A scenario's ordered steps: each step's id, its sentence and the keyword only its sentence says,
+ * and the input that runs them.
+ */
 type OrderedStepsScenario = Readonly<{
-  steps: readonly Readonly<{ id: string; sentence: string }>[];
+  steps: readonly Readonly<{ id: string; sentence: string; keyword: string }>[];
   input: OrderedStepsInput;
 }>;
 
-/** Ordered steps' steps, by id, each with the one sentence it says. */
-const talks = { id: "talks", sentence: "Welcome. What did you think of the talks?" };
-const venue = { id: "venue", sentence: "Thank you. Was the venue easy to find?" };
-const day = { id: "day", sentence: "Welcome. Please tell me about your day at the event." };
-const memory = { id: "memory", sentence: "Thank you. What will you remember most?" };
+/** Ordered steps' steps, by id, each with the one sentence it says and its keyword. */
+const talks = {
+  id: "talks",
+  sentence: "Welcome. What did you think of the talks?",
+  keyword: "talks",
+};
+const venue = { id: "venue", sentence: "Thank you. Was the venue easy to find?", keyword: "venue" };
+const day = {
+  id: "day",
+  sentence: "Welcome. Please tell me about your day at the event.",
+  keyword: "event",
+};
+const memory = {
+  id: "memory",
+  sentence: "Thank you. What will you remember most?",
+  keyword: "remember",
+};
 
 /**
  * Ordered steps' progression: the talks, on which the decision model judges whether the answer
  * gave an opinion, for up to two turns, then the venue, whose one turn finishes the conversation
- * with the farewell. Each step's sentence shares no long word with the other's, so a word of one
- * in the other's outputs is a leak.
+ * with the farewell. Each step's keyword, the talks or the venue, is in its sentence alone, so one
+ * step's keyword in the other's outputs is a leak, while words any step may say, such as thanks,
+ * are none.
  */
 export const orderedStepsProgression: OrderedStepsScenario = {
   steps: [talks, venue],

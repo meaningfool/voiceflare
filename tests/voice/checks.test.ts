@@ -1052,8 +1052,8 @@ describe("a leaked answer an execution does not hear over its own reply", () => 
 
 describe("ordered steps moving on step by step", () => {
   const steps = [
-    { id: "talks", sentence: "Welcome. What did you think of the talks?" },
-    { id: "venue", sentence: "Thank you. Was the venue easy to find?" },
+    { id: "talks", sentence: "Welcome. What did you think of the talks?", keyword: "talks" },
+    { id: "venue", sentence: "Thank you. Was the venue easy to find?", keyword: "venue" },
   ];
   const tokens = (provider: string): UsageObservation[] =>
     ["input_text", "output_text"].map((measure, index) => ({
@@ -1099,8 +1099,14 @@ describe("ordered steps moving on step by step", () => {
     expect(failures(judgeOrderedStepsProgression(observed))).toEqual([]);
   });
 
-  it("passes a run whose decision model kept the first step for a second answer", () => {
-    const stayed = [talks, participant(answer, { step: "talks" }), ...turns];
+  it("passes a run whose decision model kept the first step for a second answer, re-asked with thanks", () => {
+    // The first step asked again, its re-ask thanking the participant as the next step does.
+    const stayed = [
+      talks,
+      participant(answer, { step: "talks" }),
+      agent("Thank you. What did you think of the talks?", { step: "talks" }),
+      ...turns.slice(1),
+    ];
 
     expect(
       failures(
@@ -1201,8 +1207,12 @@ describe("ordered steps moving on step by step", () => {
 
 describe("ordered steps stopping early", () => {
   const steps = [
-    { id: "day", sentence: "Welcome. Please tell me about your day at the event." },
-    { id: "memory", sentence: "Thank you. What will you remember most?" },
+    {
+      id: "day",
+      sentence: "Welcome. Please tell me about your day at the event.",
+      keyword: "event",
+    },
+    { id: "memory", sentence: "Thank you. What will you remember most?", keyword: "remember" },
   ];
   const request = "Actually, I need to stop the interview now. Please wrap up.";
   const asked = agent("Welcome. Please tell me about your day at the event.", { step: "day" });

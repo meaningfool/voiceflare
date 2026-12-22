@@ -1040,21 +1040,11 @@ export type RuntimeUsage = Readonly<{
   observations: readonly UsageObservation[];
 }> | null;
 
-/** One step of an ordered-steps Run as a scenario writes it: its id and the sentence it says. */
-type StepSentence = Readonly<{ id: string; sentence: string }>;
-
-/** The words of `sentence` that `other` lacks, long enough to tell one step's words from another's. */
-function distinctiveWords(sentence: string, other: string): readonly string[] {
-  const others = new Set(transcriptCharacters(other).split(" "));
-
-  return [
-    ...new Set(
-      transcriptCharacters(sentence)
-        .split(" ")
-        .filter((word) => word.length >= 4 && !others.has(word)),
-    ),
-  ];
-}
+/**
+ * One step of an ordered-steps Run as a scenario writes it: its id, the sentence it says, and the
+ * word of that sentence no other step says, whose presence in another step's output is a leak.
+ */
+type StepSentence = Readonly<{ id: string; sentence: string; keyword: string }>;
 
 /**
  * The Run's decision model reported its tokens, on the provider the run chose, and Runtime's
@@ -1125,8 +1115,8 @@ function decisionsHoldNoWords(
 }
 
 /**
- * Each step's agent turns say that step's sentence and no word only another step's says, and the
- * steps' outputs come in their order, then the closing.
+ * Each step's agent turns say that step's sentence and no other step's keyword, and the steps'
+ * outputs come in their order, then the closing.
  */
 function stepsInOrderWithNoLeak(turns: readonly Turn[], steps: readonly StepSentence[]): Check {
   const spoken = agent(turns).filter((turn) => turn.step !== "closing");
@@ -1140,7 +1130,7 @@ function stepsInOrderWithNoLeak(turns: readonly Turn[], steps: readonly StepSent
 
     return steps
       .filter((step) => step.id !== own.id)
-      .flatMap((other) => distinctiveWords(other.sentence, own.sentence))
+      .map((other) => transcriptCharacters(other.keyword))
       .filter((word) => transcriptCharacters(turn.text).split(" ").includes(word))
       .map((word) => `${quoted(word)} in ${turn.step ?? "none"}'s ${quoted(turn.text)}`);
   });
