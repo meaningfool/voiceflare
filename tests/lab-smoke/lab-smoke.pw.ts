@@ -7,12 +7,15 @@ import { prepareDirectRun, readTimeline, type DirectRunStart } from "../voice/la
 // `alchemy dev` on a local stage, with no provider key and Gemini Live on its stand-in at Google's
 // edge (./run.ts). The page boots and reads Runtime's catalog through Lab: Runtime lists
 // Provider-led on Realtime, which lacks OpenAI's key, which the stage does not set, Provider-led on
-// Gemini Live, which its stand-in needs no key for, and Provider-led on Cascade, which lacks the
-// keys of each part's providers: Soniox's or Gradium's for speech, Cerebras's or OpenAI's for the
-// model. Realtime and Cascade stay selectable, so that their settings, read from the catalog, and
-// the keys their parts lack can be seen, with only Start disabled; Cascade's parts can each be
-// switched to their second provider, whose settings, voices in the language and key show. The page
-// shows the provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
+// Gemini Live, which its stand-in needs no key for, and Provider-led and Ordered steps on Cascade,
+// which lack the keys of each part's providers: Soniox's or Gradium's for speech, Cerebras's or
+// OpenAI's for the model, and, for ordered steps, a decision model's. Realtime and Cascade stay
+// selectable, so that their settings, read from the catalog, and the keys their parts lack can be
+// seen, with only Start disabled; Cascade's parts can each be switched to their second provider,
+// whose settings, voices in the language and key show. Ordered steps shows its ordered-step editor
+// and starter, a fourth Cascade picker for its decision model and no saved prompt, while
+// Provider-led on Cascade keeps its three pickers and its blank farewell. The page shows the
+// provider-led setup form, its farewell optional, and Gemini Live's settings panel, read
 // from the catalog, and holds a whole Gemini Live call over `ws-media-v1` in Chromium, its audio
 // paced at real time, with its fake microphone, the settings chosen and the language. Lab's direct
 // runner (`/?mode=direct`) holds the same call from a raw JSON Start, through the voice suite's
@@ -23,6 +26,8 @@ import { prepareDirectRun, readTimeline, type DirectRunStart } from "../voice/la
 const realtimeCombinations = [{ id: "provider-led-realtime", name: "Provider-led · Realtime" }];
 
 const cascade = { id: "provider-led-cascade", name: "Provider-led · Cascade" };
+
+const orderedSteps = { id: "ordered-steps-cascade", name: "Ordered steps · Cascade" };
 
 const geminiLive = { id: "provider-led-gemini-live", name: "Provider-led · Gemini Live" };
 
@@ -48,7 +53,7 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
   // start too, named with the key it lacks.
   await page.locator('[data-lab-run-setting="conversationSelection"]').click();
   const options = page.locator("[data-lab-setting-option]");
-  await expect(options).toHaveCount(realtimeCombinations.length + 2);
+  await expect(options).toHaveCount(realtimeCombinations.length + 3);
   await expect(page.locator(`[data-lab-setting-option="${geminiLive.id}"]`)).toHaveText(
     geminiLive.name,
   );
@@ -64,6 +69,11 @@ test("Lab boots without provider keys, lists Provider-led · Realtime as missing
     `${cascade.name} (missing SONIOX_API_KEY or GRADIUM_API_KEY; CEREBRAS_API_KEY or OPENAI_API_KEY)`,
   );
   await expect(cascadeOption).not.toHaveAttribute("data-disabled");
+
+  // Ordered steps names the keys its parts lack too, which its decision model's providers decide.
+  const orderedStepsOption = page.locator(`[data-lab-setting-option="${orderedSteps.id}"]`);
+  await expect(orderedStepsOption).toContainText(`${orderedSteps.name} (missing SONIOX_API_KEY`);
+  await expect(orderedStepsOption).not.toHaveAttribute("data-disabled");
 
   await page.keyboard.press("Escape");
 
@@ -284,6 +294,68 @@ test("Lab switches each of Provider-led · Cascade's parts to its second provide
     "speechOutput: GRADIUM_API_KEY",
   ]);
   await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
+});
+
+test("Lab sets up Ordered steps · Cascade without its keys: its ordered-step editor and starter, a fourth Cascade picker for its decision model and no saved prompt, while Provider-led · Cascade keeps three pickers and its blank farewell", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const selection = page.locator('[data-lab-run-setting="conversationSelection"]');
+  const pickers = page.locator(
+    '[data-lab-run-setting^="cascade"][data-lab-run-setting$="Provider"]',
+  );
+  const farewell = page.getByLabel("Farewell (optional)");
+  const missingParts = page.getByTestId("lab-missing-keys").getByRole("listitem");
+  /** Selects a combination, as the operator clicks the list, then the combination. */
+  const select = async ({ id, name }: Readonly<{ id: string; name: string }>) => {
+    await selection.click();
+    await page.locator(`[data-lab-setting-option="${id}"]`).click();
+    await expect(selection).toContainText(name);
+  };
+
+  await select(orderedSteps);
+
+  // Cascade's four parts, the decision model on its first provider, and the key each lacks.
+  await expect(pickers).toHaveCount(4);
+  const decisionModel = page.locator('[data-lab-run-setting="cascadeDecisionModelProvider"]');
+  await expect(decisionModel).toHaveText("Cerebras");
+  await expect(missingParts).toHaveText([
+    "speechInput: SONIOX_API_KEY",
+    "languageModel: CEREBRAS_API_KEY",
+    "decisionModel: CEREBRAS_API_KEY",
+    "speechOutput: SONIOX_API_KEY",
+  ]);
+
+  // The ordered-step editor with its starter: shared instructions, four steps and the farewell,
+  // and none of the saved prompts' controls.
+  await expect(page.locator("#ordered-steps-instructions")).toHaveValue(/^## Role/u);
+  const stepIds = page.getByLabel("ID", { exact: true });
+  await expect(stepIds).toHaveCount(4);
+  for (const [place, id] of ["opening", "recent_use", "friction", "value"].entries())
+    await expect(stepIds.nth(place)).toHaveValue(id);
+  await expect(farewell).toHaveValue(
+    "That's everything I wanted to ask. Thank you for your time, and goodbye.",
+  );
+  await expect(page.locator('[data-lab-run-setting="promptId"]')).toHaveCount(0);
+  await expect(page.locator("#live-prompt-editor")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save As" })).toHaveCount(0);
+  await expect(page.getByTestId("ordered-steps-problem")).toHaveCount(0);
+  await expect(page.getByTestId("lab-start-interview")).toBeDisabled();
+
+  // Provider-led · Cascade: three pickers, its saved prompts and no farewell of ordered steps'.
+  await select(cascade);
+  await expect(pickers).toHaveCount(3);
+  await expect(decisionModel).toHaveCount(0);
+  await expect(farewell).toHaveValue("");
+  await expect(page.locator('[data-lab-run-setting="promptId"]')).toBeVisible();
+  await expect(page.locator(".ordered-step")).toHaveCount(0);
+
+  // Back on ordered steps, its own fields are as it left them.
+  await select(orderedSteps);
+  await expect(pickers).toHaveCount(4);
+  await expect(farewell).toHaveValue(
+    "That's everything I wanted to ask. Thank you for your time, and goodbye.",
+  );
 });
 
 test("Lab holds a whole Gemini Live call over ws-media-v1 on its stand-in with the settings its panel chose: the agent's audio plays, End silences the page at once, and Lab records the Run ended on gemini-4-live", async ({
