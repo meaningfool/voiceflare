@@ -384,6 +384,32 @@ describe("Cascade's driver", () => {
     ]);
   });
 
+  it("has no decision model yet: an observation fails at once, reaching no provider, and cancelling one does nothing", () => {
+    const { driver, edge, delivered } = driven();
+
+    driver.command({
+      op: "observe",
+      observationId: "observation-1",
+      request: {
+        instructions: "<instructions>",
+        history: [],
+        questions: { stepComplete: { kind: "boolean", description: "<complete>" } },
+      },
+    });
+    driver.command({ op: "cancel_observation", observationId: "observation-1" });
+
+    expect({ delivered, requests: edge.requests }).toEqual({
+      delivered: [
+        {
+          type: "observation.failed",
+          observationId: "observation-1",
+          code: "decision_model_unavailable",
+        },
+      ],
+      requests: [],
+    });
+  });
+
   it("says the farewell straight to speech, with no model", async () => {
     const { driver, edge, attachment } = driven();
     driver.attach(attachment.socket);

@@ -14,6 +14,7 @@ import {
   providerLedDiagnostics,
 } from "../../shared/contracts/conversationRecords.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
+import { decisionSchema } from "../designs/api/decision.ts";
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const time = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -202,5 +203,7 @@ export const hostDiagnostics = {
   }),
   "runtime.tool_call_handled": toolCallHandled,
   "conversation.transition": conversationTransition,
+  /** A turn decision, as the design made it and the Run checked it (`designs/api/decision.ts`). */
+  "conversation.decision": decisionSchema,
   [closingAssessmentType]: providerLedDiagnostics[closingAssessmentType],
 };

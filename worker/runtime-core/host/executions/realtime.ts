@@ -80,7 +80,7 @@ import { readHandle } from "../../executions/realtime/handle.ts";
 import { procedureOfEventId } from "../../executions/realtime/procedures.ts";
 import type { RealtimeCommand, RealtimeRaw } from "../../executions/realtime/messages.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
-import { realtimeExecution } from "../../executions/realtime/performer.ts";
+import { realtimeCapabilities, realtimeExecution } from "../../executions/realtime/performer.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
 import type { UnclosedFragments } from "../hostDiagnostics.ts";
 import { HostBackground } from "../background.ts";
@@ -730,6 +730,7 @@ const realtimeSettings = {
 const realtimeSelection: ExecutionSelection = {
   id: "realtime",
   name: "Realtime",
+  capabilities: realtimeCapabilities,
   connections: [realtimeConnectionSetup],
   parts: [
     {

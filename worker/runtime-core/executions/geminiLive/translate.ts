@@ -102,6 +102,7 @@ export function track(state: GeminiLiveState, event: DriverEvent): GeminiLiveSta
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
+    case "observation_result":
     case "provider_failure":
     case "tool_call":
     case "usage_reported":
@@ -467,6 +468,7 @@ function turnComplete(
     outputId: output.outputId,
     step: output.step,
     text: transcriptOf(output),
+    audioStarted: output.opened && output.startsAt !== null,
   };
 
   const silent = !output.opened || raw.playbackEndsAt === null;

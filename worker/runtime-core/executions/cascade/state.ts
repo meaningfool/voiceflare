@@ -6,7 +6,8 @@
  * and, when the Run does not allow interruption, whether the input gate's cushion after the
  * agent's last output passed; the participant's speech heard and not yet committed, and the
  * commits, each with the step current then and whether it was spoken over the agent; the
- * procedure running and those waiting; Ending's operations waiting for their answer; and what
+ * procedure running and those waiting; the observation awaited, if any, and the one whose wait is
+ * on the clock; Ending's operations waiting for their answer; how replies start; and what
  * follows for the handle and Ending.
  *
  * Cascade keeps the conversation itself: no provider stores it. An output's words join it once
@@ -17,6 +18,7 @@
  */
 import type { EndingOperation, Farewell } from "../contract/directives.ts";
 import type { Interruption } from "../contract/interruption.ts";
+import type { ReplyMode } from "../contract/performer.ts";
 import type { OutputPlayback, OutputStage, PlaybackState } from "../contract/playback.ts";
 import { PerformerTimer, type PerformerTimerValue } from "../contract/timers.ts";
 import type { View } from "../contract/view.ts";
@@ -76,8 +78,13 @@ export type PendingOperation = Readonly<{
   outputId: string | null;
 }>;
 
+/** The observation the Run awaits: its id, and the names of the questions it asked. */
+type AwaitedObservation = Readonly<{ observationId: string; questions: readonly string[] }>;
+
 export type CascadeState = Readonly<{
   settings: CascadeSettings;
+  /** How replies start: automatic, at a counted turn's end, or gated, only when the Design asks. */
+  replies: ReplyMode;
   sessionId: string | null;
   view: View | null;
   wentLive: boolean;
@@ -113,12 +120,17 @@ export type CascadeState = Readonly<{
    * expiry included (`lastAnswerTimer`), or once the Run has ended.
    */
   heldRelease: Readonly<{ releaseId: string; settleId: string }> | null;
+  /** The observation awaited; null once answered, failed, cancelled or expired. */
+  observation: AwaitedObservation | null;
+  /** The observation whose `Wait` is on the clock, until Carry out clears it or it expires. */
+  observationTimed: string | null;
   ending: boolean;
 }>;
 
-export function initialState(settings: CascadeSettings): CascadeState {
+export function initialState(settings: CascadeSettings, replies: ReplyMode): CascadeState {
   return {
     settings,
+    replies,
     sessionId: null,
     view: null,
     wentLive: false,
@@ -139,6 +151,8 @@ export function initialState(settings: CascadeSettings): CascadeState {
     closingOutputId: null,
     pending: [],
     heldRelease: null,
+    observation: null,
+    observationTimed: null,
     ending: false,
   };
 }
@@ -155,7 +169,8 @@ export function restoredState(settings: CascadeSettings, stored: string | null):
   const buffered = kept?.inputBuffered === true;
 
   return {
-    ...initialState(settings),
+    // A restarted Run only ends: its fresh Performer starts no reply of its own.
+    ...initialState(settings, "gated"),
     sessionId: kept?.sessionId ?? null,
     heard: buffered ? { commitId: kept.awaitedCommit ?? restoredCommit, ignored: false } : null,
   };
@@ -261,6 +276,20 @@ export function lastAnswerTimer(directiveId: string): PerformerTimerValue {
   return {
     id: `wait:${directiveId}`,
     body: PerformerTimer.cases.Wait.make({ procedureId: directiveId, wait: lastAnswerWait }),
+  };
+}
+
+/** What an observation's `Wait` waits for: its answers. */
+export const observationWait = "observation";
+
+/**
+ * The bound on an observation, on the clock as a procedure's wait is, named by its id: its expiry
+ * is a provider failure, and Carry out clears it on every way the observation stops being awaited.
+ */
+export function observationTimer(observationId: string): PerformerTimerValue {
+  return {
+    id: `observe:${observationId}`,
+    body: PerformerTimer.cases.Wait.make({ procedureId: observationId, wait: observationWait }),
   };
 }
 

@@ -46,7 +46,8 @@ const declarations = {
   timers: noTimers,
   timeLimitMs: () => 600_000,
   closingAllowanceMs: () => 10_000,
-};
+  replies: "automatic",
+} as const;
 
 /** Each turn's end moves to the next step, without asking for anything: OpenAI replies alone. */
 const perTurnDesign: Design<number, Steps> = {

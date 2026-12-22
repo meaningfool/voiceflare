@@ -19,6 +19,12 @@
  *   only once it played uncut. Nothing from an output already cut reaches the Design or the
  *   Record.
  * - The `GateOpen` timer opens the input gate again (`input_gate_opened`).
+ * - The observation awaited is answered once (`observation_result`), with each question it asked
+ *   answered by a boolean and a probability, when one is given, finite in [0, 1]; an answer that
+ *   leaves one out, or gives another, fails the Run, as its failure and its `Wait`'s expiry do.
+ *   What an observation no longer awaited reports, as one cancelled, is read as nothing.
+ * - An output's end says whether its audio started, so one that ended with none is never taken as
+ *   heard.
  * - A procedure's `Wait` expiry is a provider failure, and so is a provider's operation lost
  *   while the Run is not ending. Once Ending runs, a lost operation settles nothing but what it
  *   took.
@@ -34,7 +40,14 @@
  * Piece: executions/cascade
  * Implements: S1
  */
-import type { DriverEvent, EndingOutcome, ResultWarning, Settlement } from "../contract/events.ts";
+import type {
+  DriverEvent,
+  EndingOutcome,
+  ObservationAnswer,
+  ObservationAnswers,
+  ResultWarning,
+  Settlement,
+} from "../contract/events.ts";
 import type { TranslateInput } from "../contract/performer.ts";
 import { advancedStage, type OutputStage } from "../contract/playback.ts";
 import { PerformerTimer } from "../contract/timers.ts";
@@ -44,6 +57,7 @@ import {
   currentStep,
   inFlight,
   lastAnswerWait,
+  observationWait,
   outputOf,
   sessionHandle,
   withOutput,
@@ -59,10 +73,13 @@ export function translate(state: CascadeState, input: TranslateInput<CascadeRaw>
   if (input.kind === "raw") return translateRaw(state, input.raw);
 
   return PerformerTimer.match(input.timer.body, {
-    Wait: ({ procedureId, wait }): Translated =>
-      wait === lastAnswerWait
-        ? lastAnswerTimedOut(state, procedureId)
-        : [state, [{ source: "driver", kind: "provider_failure", code: `${wait}_timeout` }]],
+    Wait: ({ procedureId, wait }): Translated => {
+      if (wait === lastAnswerWait) return lastAnswerTimedOut(state, procedureId);
+
+      if (wait === observationWait) return observationTimedOut(state, procedureId);
+
+      return [state, [{ source: "driver", kind: "provider_failure", code: `${wait}_timeout` }]];
+    },
     PlaybackEnd: ({ outputId }): Translated => {
       const output = outputOf(state, outputId);
 
@@ -105,6 +122,7 @@ export function track(state: CascadeState, event: DriverEvent): CascadeState {
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
+    case "observation_result":
     case "provider_failure":
     case "tool_call":
     case "usage_reported":
@@ -281,9 +299,75 @@ function translateRaw(state: CascadeState, raw: CascadeRaw): Translated {
           },
         ],
       ];
+    case "observation.completed":
+      return observationAnswered(state, raw.observationId, raw.answers);
+    case "observation.failed":
+      return state.observation?.observationId === raw.observationId
+        ? [
+            { ...state, observation: null },
+            [{ source: "driver", kind: "provider_failure", code: raw.code }],
+          ]
+        : [state, []];
     case "ending.answered":
       return answered(state, raw.directiveId);
   }
+}
+
+/**
+ * The decision model answered an observation. Awaited, it is answered: each question it asked,
+ * by its name, with a boolean and, when given, a probability of `true` finite in [0, 1]; answers
+ * that leave a question out or answer another fail the Run. No longer awaited, it is nothing.
+ */
+function observationAnswered(
+  state: CascadeState,
+  observationId: string,
+  answers: ObservationAnswers,
+): Translated {
+  const awaited = state.observation;
+
+  if (awaited?.observationId !== observationId) return [state, []];
+  const answered: CascadeState = { ...state, observation: null };
+  const names = Object.keys(answers);
+
+  const valid =
+    names.length === awaited.questions.length &&
+    awaited.questions.every((name) => {
+      const answer = answers[name];
+
+      return answer !== undefined && wellFormed(answer);
+    });
+
+  return valid
+    ? [answered, [{ source: "driver", kind: "observation_result", observationId, answers }]]
+    : [answered, [{ source: "driver", kind: "provider_failure", code: "observation_invalid" }]];
+}
+
+/** A boolean answer, with no probability or one finite in [0, 1]. */
+function wellFormed(answer: ObservationAnswer): boolean {
+  const { probability } = answer;
+
+  return (
+    answer.kind === "boolean" &&
+    typeof answer.value === "boolean" &&
+    (probability === undefined ||
+      (Number.isFinite(probability) && probability >= 0 && probability <= 1))
+  );
+}
+
+/**
+ * The observation's `Wait` expired: awaited, its answer did not come in time, a provider failure;
+ * otherwise it is nothing, the observation answered or cancelled before.
+ */
+function observationTimedOut(state: CascadeState, observationId: string): Translated {
+  const expired: CascadeState =
+    state.observationTimed === observationId ? { ...state, observationTimed: null } : state;
+
+  return expired.observation?.observationId === observationId
+    ? [
+        { ...expired, observation: null },
+        [{ source: "driver", kind: "provider_failure", code: "observation_timeout" }],
+      ]
+    : [expired, []];
 }
 
 function replyKey(output: CascadeOutput): string {
@@ -358,6 +442,7 @@ function playedOut(state: CascadeState, output: CascadeOutput): Translated {
         outputId: output.outputId,
         step: output.step,
         text,
+        audioStarted: output.startsAt !== null,
       },
       { source: "driver", kind: "output_played", outputId: output.outputId },
     ],

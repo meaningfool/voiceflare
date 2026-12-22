@@ -10,16 +10,21 @@
  * report speech after it was closed, as a late message would, whose turn never ends once Carry out
  * asked for a fresh stream. Its faults (`CascadeFaults`) make the providers misbehave as they can: a
  * finalization that settles nothing or never comes back, the model refusing a reply, and a
- * provider's operation lost on any part, with any of the codes the driver reports. As a witness it
- * keeps every reply's request, every output it spoke, when its audio started and ended on the
- * playhead, its words and whether it was cancelled, and how many recognition streams opened. Inputs
- * are the Runtime's own samples, whose wording no model receives, or placeholders.
+ * provider's operation lost on any part, with any of the codes the driver reports. Its decision
+ * model takes each observation Carry out asks for and answers it when a test says, with the
+ * answers given or a failure, as the driver would, cancelled or not: a cancelled observation's
+ * answer is still sent, late, as a provider's could be. As a witness it keeps every reply's
+ * request, every observation's request and how it went, every output it spoke, when its audio
+ * started and ended on the playhead, its words and whether it was cancelled, and how many
+ * recognition streams opened. Inputs are the Runtime's own samples, whose wording no model
+ * receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
  */
 import type { DesignInput } from "../catalog.ts";
 import type { Design } from "../designs/api/design.ts";
+import type { ObservationAnswer } from "../executions/contract/events.ts";
 import type { Interruption } from "../executions/contract/interruption.ts";
 import type {
   CascadeCommand,
@@ -100,6 +105,24 @@ export type FakeOutput = {
   spoken: boolean;
 };
 
+/** What an observation asks the decision model, as Carry out sends it. */
+type ObservationRequest = Extract<CascadeCommand, { op: "observe" }>["request"];
+
+/** One observation as the fake's decision model says it went. */
+type FakeObservation = {
+  readonly observationId: string;
+  readonly request: ObservationRequest;
+  /** Carry out cancelled it. */
+  cancelled: boolean;
+  /** The decision model answered it, or failed to. */
+  settled: boolean;
+};
+
+/** How the decision model settles an observation: these answers, or a failure. */
+type ObservationOutcome =
+  | Readonly<{ kind: "answer"; answers: Readonly<Record<string, ObservationAnswer>> }>
+  | Readonly<{ kind: "fail"; code: string }>;
+
 export interface CascadeFake {
   /** Answers every command sent since it last answered. */
   answer(): void;
@@ -130,8 +153,19 @@ export interface CascadeFake {
   /** A provider's operation is lost. */
   lose(): void;
   /**
-   * The Runtime restarted: the commands sent so far and every provider stream were lost with it,
-   * and a new driver answers what follows, with no stream open.
+   * The decision model settles the oldest observation it has not settled yet, cancelled or not,
+   * as `outcome` says, or each of its questions answered by `answer` when it is a function: once
+   * the release closed the driver, it settles it with nothing sent. Returns the observation it
+   * settled.
+   */
+  settleObservation(
+    outcome: ObservationOutcome | ((question: string) => ObservationAnswer),
+  ): FakeObservation | null;
+  /** Every observation Carry out asked for, in order. */
+  observations(): readonly FakeObservation[];
+  /**
+   * The Runtime restarted: the commands sent so far, every provider stream and every observation
+   * were lost with it, and a new driver answers what follows, with no stream open.
    */
   restarted(): void;
   outputs(): readonly FakeOutput[];
@@ -163,6 +197,7 @@ export function fakeCascade(
   let calls = 0;
   let playhead = 0;
   const outputs: FakeOutput[] = [];
+  const observations: FakeObservation[] = [];
 
   const feed = (...raws: readonly CascadeRaw[]) => {
     if (closed) return;
@@ -247,6 +282,25 @@ export function fakeCascade(
           output.cancelledAt = sim.now();
           playhead = Math.min(playhead, sim.now());
         }
+
+        return;
+      }
+
+      case "observe":
+        observations.push({
+          observationId: command.observationId,
+          request: command.request,
+          cancelled: false,
+          settled: false,
+        });
+
+        return;
+      case "cancel_observation": {
+        const observation = observations.find(
+          (candidate) => candidate.observationId === command.observationId,
+        );
+
+        if (observation !== undefined) observation.cancelled = true;
 
         return;
       }
@@ -432,11 +486,39 @@ export function fakeCascade(
     lose() {
       feed({ type: "provider.lost", ...faults.lost });
     },
+    settleObservation(outcome) {
+      const observation = observations.find((candidate) => !candidate.settled);
+
+      if (observation === undefined) return null;
+      observation.settled = true;
+
+      // Once the release closed the driver, nothing of the observation arrives.
+      if (closed) return observation;
+      const { observationId } = observation;
+
+      if (typeof outcome === "function")
+        feed({
+          type: "observation.completed",
+          observationId,
+          answers: Object.fromEntries(
+            Object.keys(observation.request.questions).map((name) => [name, outcome(name)]),
+          ),
+        });
+      else if (outcome.kind === "answer")
+        feed({ type: "observation.completed", observationId, answers: outcome.answers });
+      else feed({ type: "observation.failed", observationId, code: outcome.code });
+
+      return observation;
+    },
+    observations: () => observations,
     restarted() {
       answeredUpTo = sim.commands().length;
       listening = false;
       forwarding = false;
       heard = null;
+
+      // The observations died with the driver that asked them: nothing of theirs can arrive.
+      for (const observation of observations) observation.settled = true;
     },
     outputs: () => outputs,
     pending: () =>
@@ -476,6 +558,10 @@ export function cascadeLabel(command: CascadeCommand): string {
       return `end ${command.outputId}`;
     case "cancel_output":
       return `cancel ${command.outputId}`;
+    case "observe":
+      return `observe ${command.observationId}`;
+    case "cancel_observation":
+      return `cancel observation ${command.observationId}`;
     case "ending":
       return `ending ${command.operation}${command.outputId === null ? "" : ` ${command.outputId}`}`;
   }

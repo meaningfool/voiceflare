@@ -121,7 +121,10 @@ when one breaks. Its modules are in `worker/runtime-core/run/histories/`:
   own actions (`Action<ExecAction>`), which feed only what its drivers deliver, how its provider
   answers each history (its refusals, failures and late or partial answers, drawn once per
   history, so that no world always succeeds), its coverage table, whose variants hold the
-  histories to feeding those faults, the invariants only it has, and the designs it runs.
+  histories to feeding those faults, the invariants only it has, and the designs it runs. A design
+  that runs on one execution alone, as ordered steps on Cascade, may run in histories of its own
+  there, with the actions only it needs, such as its decision model's answers, so that the other
+  designs' histories stay as they were.
 
 Each execution brings its own module, with its world, its coverage table and its compile-time
 check of that table, and the core invariants are checked on it too. `histories.typecheck.ts` holds

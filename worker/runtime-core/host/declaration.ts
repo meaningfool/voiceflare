@@ -4,8 +4,10 @@
  * its part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
  * nothing of an execution it does not declare: the full Runtime (`worker/runtime.local.ts`) and the
  * standalone one a deploy runs (`worker/runtime.ts`) declare provider-led on Realtime, on Gemini
- * Live and on Cascade, the pairings the catalog lists. The host starts only a declared
- * combination, and the Runtime's catalog lists only those (`selections.ts`).
+ * Live and on Cascade, the pairings the catalog lists. A combination is offered only when the
+ * catalog lists it and the execution supports what its design declares it needs, its reply mode
+ * and observing (`capabilitiesOf`), as the Run checks again at Start. The host starts only a
+ * declared combination, and the Runtime's catalog lists only those (`selections.ts`).
  *
  * Piece: host
  * Implements: none
@@ -19,7 +21,8 @@ import type {
 import type { LanguageRefusal, ProviderLanguages } from "../../shared/contracts/languages.ts";
 import type { ConnectionSetup } from "../../shared/contracts/runtimeConnection.ts";
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
-import { catalogLists, type Offer } from "../catalog.ts";
+import { capabilitiesOf, catalogLists, type Offer } from "../catalog.ts";
+import type { ExecutionCapabilities } from "../executions/contract/performer.ts";
 import type { HostBackground } from "./background.ts";
 import type { ExecutionDiagnostics } from "./diagnosticCatalog.ts";
 import type { ExecutionHosting } from "./execution.ts";
@@ -69,6 +72,11 @@ export type ExecutionStartRefusal =
 export type ExecutionSelection = Readonly<{
   id: string;
   name: string;
+  /**
+   * What a design may need of it, as its execution declares it (`Execution.capabilities`): its
+   * reply modes, and whether it observes.
+   */
+  capabilities: ExecutionCapabilities;
   connections: readonly ConnectionSetup[];
   /**
    * Its parts, each with the providers it may run on, their credentials, settings and languages:
@@ -156,15 +164,28 @@ export type RuntimeDeclaration = Readonly<{
   offers: readonly Offer[];
 }>;
 
+/** Whether an execution supports what the design of this input contract declares it needs. */
+function supports(capabilities: ExecutionCapabilities, contract: string): boolean {
+  const needed = capabilitiesOf(contract);
+
+  return (
+    needed !== null &&
+    capabilities.replies.includes(needed.replies) &&
+    (!needed.observe || capabilities.observe)
+  );
+}
+
 /**
  * Declares a Runtime: each conversation it offers, by its catalog id, with the executions it runs
- * that conversation on. A pairing the catalog does not list is not offered.
+ * that conversation on. A pairing the catalog does not list, or whose execution lacks what its
+ * design declares, is not offered.
  */
 export function declareRuntime(
   offered: Partial<Readonly<Record<ConversationId, readonly HostedExecution[]>>>,
 ): RuntimeDeclaration {
   const offers = (conversation: Conversation, execution: HostedExecution) =>
     catalogLists(execution.selection.id, conversation.contract) &&
+    supports(execution.selection.capabilities, conversation.contract) &&
     (offered[conversation.id] ?? []).some(
       ({ selection }) => selection.id === execution.selection.id,
     );

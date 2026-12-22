@@ -79,7 +79,7 @@ import type { AttachmentSocket } from "../../../media/mediaSession.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import { cascadeDriver } from "../../executions/cascade/driver.ts";
 import type { CascadeCommand, CascadeRaw } from "../../executions/cascade/messages.ts";
-import { cascadeExecution } from "../../executions/cascade/performer.ts";
+import { cascadeCapabilities, cascadeExecution } from "../../executions/cascade/performer.ts";
 import type {
   ExecutionSelection,
   ExecutionStartCheck,
@@ -430,12 +430,14 @@ function cascadeHost(
         id:
           sent.op === "ending"
             ? sent.directiveId
-            : sent.op === "respond" ||
-                sent.op === "say" ||
-                sent.op === "end_output" ||
-                sent.op === "cancel_output"
-              ? sent.outputId
-              : null,
+            : sent.op === "observe" || sent.op === "cancel_observation"
+              ? sent.observationId
+              : sent.op === "respond" ||
+                  sent.op === "say" ||
+                  sent.op === "end_output" ||
+                  sent.op === "cancel_output"
+                ? sent.outputId
+                : null,
       }),
       unclosedFragments: () => [],
       sessionId: () => sessionId,
@@ -483,6 +485,7 @@ function platformPair(): Pair {
 const cascadeSelection: ExecutionSelection = {
   id: executionId,
   name: "Cascade",
+  capabilities: cascadeCapabilities,
   connections: [wsMediaConnectionSetup],
   parts: [
     {

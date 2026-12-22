@@ -1,6 +1,9 @@
 /**
- * Creating a Run, and resuming one after a restart. A design runs only with an input its strict,
- * versioned contract accepts; otherwise the start is refused. The Design is created with
+ * Creating a Run, and resuming one after a restart. A design runs only on an execution that
+ * supports what it declares, its reply mode and, when it declares it, observing; otherwise the
+ * start is refused, naming what the execution lacks, before the input is read. A design runs only
+ * with an input its strict, versioned contract accepts; otherwise the start is refused. The
+ * Performer is created with the design's reply mode. The Design is created with
  * the Run from the parsed input; its first view sets up the call, and its opening moves wait
  * until the Run goes live. A Run created from stored state after a restart has no Design,
  * no Performer and no timers: memory is lost, and the restart event, taken first from its
@@ -33,7 +36,12 @@ export type StartSpec<State, Input, Timer, Raw, Command> = Readonly<{
   now: number;
 }>;
 
-type Refusal = Readonly<{ kind: "refused"; cause: "input"; problems: readonly string[] }>;
+/** A capability a design declares that an execution may lack: a reply mode, or observing. */
+type Capability = "replies:automatic" | "replies:gated" | "observe";
+
+type Refusal =
+  | Readonly<{ kind: "refused"; cause: "input"; problems: readonly string[] }>
+  | Readonly<{ kind: "refused"; cause: "capability"; missing: readonly Capability[] }>;
 
 export type Started<Raw, Command> =
   | Refusal
@@ -49,6 +57,9 @@ export type Started<Raw, Command> =
 export function startRun<State, Input, Timer, Raw, Command>(
   spec: StartSpec<State, Input, Timer, Raw, Command>,
 ): Started<Raw, Command> {
+  const missing = missingCapabilities(spec.design, spec.execution);
+
+  if (missing.length > 0) return { kind: "refused", cause: "capability", missing };
   const parsed = decodeStrictly(spec.design.input.schema, spec.input, "input");
 
   if (Result.isFailure(parsed))
@@ -96,7 +107,7 @@ export function startRun<State, Input, Timer, Raw, Command>(
     };
   }
 
-  const setup = spec.execution.create().carryOut({
+  const setup = spec.execution.create(spec.design.declarations.replies).carryOut({
     phase: "starting",
     event: null,
     moves: [],
@@ -134,6 +145,23 @@ export function startRun<State, Input, Timer, Raw, Command>(
     recordChange: null,
     act: { commands: setup.commands, deliver: null },
   };
+}
+
+/**
+ * What the design declares that the execution does not support: its reply mode, and observing
+ * when it declares it. Empty when the execution supports it all.
+ */
+function missingCapabilities<State, Input, Timer, Raw, Command>(
+  design: Design<State, Input, Timer>,
+  execution: Execution<Raw, Command>,
+): readonly Capability[] {
+  const { replies, observe } = design.declarations;
+  const { capabilities } = execution;
+
+  return [
+    ...(capabilities.replies.includes(replies) ? [] : [`replies:${replies}` as const]),
+    ...(observe === true && !capabilities.observe ? ["observe" as const] : []),
+  ];
 }
 
 /** The Run as a restarted Runtime rebuilds it: stored state only, and the restart to handle. */
