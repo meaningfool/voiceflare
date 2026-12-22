@@ -115,8 +115,10 @@ stops at the first failure:
    after the other (`groupOrder`):
    - `steady`: Vitest's global setup (`stack/harness.globalSetup.ts`) starts the stack once, on the
      shared stage `harness-shared`, before any of these files, gives them its URLs, and destroys
-     it after the last. The three files run at once, on the same Workers, each on Runs of its own,
-     by their run ids, and none starts a Worker, so none takes a local port another freed.
+     it after the last. Its four files run three at once, the fourth, ordered steps' on Cascade
+     (`stack/orderedSteps.harness.test.ts`), once the first is done, on the same Workers, each on
+     Runs of its own, by their run ids, and none starts a Worker, so none takes a local port another
+     freed.
    - `restart`: the restart test stops and starts its own stage's Workers once the steady files are
      done, so that no other Worker takes a port its stopped Runtime freed (#1316).
 
@@ -557,8 +559,15 @@ Notes on the largest stages:
   test's five plans of the stack, in one process (`describeStacks`, `stack/description.ts`): each
   plan in a process of its own cost about 15 CPU-seconds and timed out on GitHub's runner.
 - The stack tests are about 40% of the total. The steady files share one stage, started once, and
-  run at once. The restart test, one Cascade case on a stage of its own, which it starts twice,
-  takes about 23 s.
+  run three at once. The restart test, one Cascade case on a stage of its own, which it starts
+  twice, takes about 23 s. Ordered steps on Cascade
+  ([#206](https://github.com/meaningfool/voiceflare/issues/206)) adds two stack tests, about 10 s
+  and 5 s, in a file of their own, which starts once another steady file is done and ends before
+  Cascade's: in one 4-CPU session on 2026-12-22, `test:stack` took 60.0 and 67.9 s on the
+  integration branch before it, `49fcee9`, and 66.6 and 64.3 s with it; inside Cascade's file, the
+  same tests had taken it to 74.1 and 79.0 s. Its decision models' wire test on workerd adds about
+  2 s to `test:run`, within that stage's noise (92.4 s before, 71.3 s with it, in the same session),
+  and the Lab smoke test, which it does not change, took 34.3 s before and 31.5 s with it.
 
 ### The rules
 
