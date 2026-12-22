@@ -1,10 +1,12 @@
 // `pnpm test:voice`: the paid live voice suite (./voice.pw.ts) on the executions `VOICE_EXECUTION`
 // selects (./scenarios.ts), OpenAI Realtime, `realtime`, when it names none. Cascade runs on Soniox,
-// Cerebras and Soniox unless `CASCADE_STT` (soniox or gradium), `CASCADE_LLM` (cerebras or openai)
-// or `CASCADE_TTS` (soniox or gradium) names another provider for its part, for a manual
+// Cerebras and Soniox, with Cerebras's decision model for ordered steps, unless `CASCADE_STT`
+// (soniox or gradium), `CASCADE_LLM` (cerebras or openai), `CASCADE_DECISION_MODEL` (cerebras or
+// openai) or `CASCADE_TTS` (soniox or gradium) names another provider for its part, for a manual
 // spot-check: the run binds the chosen providers' keys, and Playwright gets the choice, which the
-// page's Cascade panel then makes, with the reasoning effort `CASCADE_REASONING_EFFORT` names, if
-// any, in place of the recommended one. It builds Lab's page,
+// page's Cascade panel then makes, or ordered steps' direct Start names, with the reasoning effort
+// `CASCADE_REASONING_EFFORT` names, if any, in place of the model's recommended one. It builds
+// Lab's page,
 // then runs the stack (alchemy.run.ts) under `alchemy dev` once per Runtime the scenarios need,
 // one after the other on stages of their own, with the selected executions' provider keys, and
 // runs that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound
@@ -89,9 +91,11 @@ async function runOn(name: RuntimeName, labPort: number): Promise<number> {
         ...keyless,
         TEST_LAB_ORIGIN: stack.urls.lab,
         TEST_RUNTIME_ORIGIN: stack.urls.runtime,
-        // Cascade's providers, which the page's panel chooses.
+        // Cascade's providers, which the page's panel chooses, and the decision model ordered
+        // steps' scenarios start on.
         CASCADE_STT: cascade.speechInput,
         CASCADE_LLM: cascade.languageModel,
+        CASCADE_DECISION_MODEL: cascade.decisionModel,
         CASCADE_TTS: cascade.speechOutput,
       },
     );

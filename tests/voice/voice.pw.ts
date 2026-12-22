@@ -6,6 +6,8 @@ import {
   judgeFinish,
   judgeInterruption,
   judgeLeakDiscarded,
+  judgeOrderedStepsEarlyStop,
+  judgeOrderedStepsProgression,
   judgeStop,
   judgeStopUncommitted,
   judgeStopWhileSpeaking,
@@ -16,21 +18,27 @@ import {
 import {
   agentQuiet,
   clickEnd,
+  decisionsOf,
   gateOptionsOf,
   loadClip,
+  orderedStepsStart,
   origins,
+  prepareDirectRun,
   prepareRun,
   providerEventsOf,
   readSettlement,
   readTimeline,
   runtimeCommandsOf,
+  runtimeUsageOf,
   startRun,
   timelineMoments,
+  toolCallsOf,
   waitFor,
   waitForAgentSpeaking,
   waitForAnswerTurn,
   waitForEnded,
   writeEvidence,
+  type DirectRunStart,
   type Evidence,
   type RunPlan,
 } from "./lab.ts";
@@ -39,6 +47,8 @@ import {
   finishWithFarewellPrompt,
   longAnswerPrompt,
   longPassage,
+  orderedStepsEarlyStop,
+  orderedStepsProgression,
   passagePrompt,
   shortPassage,
   suiteFarewell,
@@ -46,8 +56,9 @@ import {
 import { watchPageErrors } from "../pageErrors.ts";
 import {
   executions,
-  scenarios,
+  scenariosOf,
   scenarioTags,
+  selectCascadeProviders,
   selectExecutions,
   type Execution,
   type ExecutionId,
@@ -55,9 +66,10 @@ import {
   type ScenarioId,
 } from "./scenarios.ts";
 
-// The live voice suite: the shared scenarios (./scenarios.ts) on each execution `VOICE_EXECUTION`
-// selects, each test a real conversation through Lab's page and Runtime, as `pnpm test:voice` runs
-// them (./run.ts). The participant's microphone plays recorded answers (./audio); each test checks
+// The live voice suite: the scenarios (./scenarios.ts) of each execution `VOICE_EXECUTION`
+// selects, the shared ones and those scoped to it, each test a real conversation through Lab's
+// page, or, for ordered steps on Cascade, Lab's direct runner, and Runtime, as `pnpm test:voice`
+// runs them (./run.ts). The participant's microphone plays recorded answers (./audio); each test checks
 // what the page heard and played and what Lab and Runtime recorded (./checks.ts), and keeps its
 // evidence: evidence.json and the page's audio.
 // A known gap's test (./scenarios.ts) runs only with VOICE_KNOWN_GAPS=1 (./playwright.config.ts).
@@ -135,6 +147,20 @@ async function begin({ session, evidence }: Context, plan: RunPlan): Promise<str
 }
 
 /**
+ * Starts `start` from Lab's direct runner, recording the page's audio from then on: a Run no form
+ * of Lab's page sets up.
+ */
+async function beginDirect({ session, evidence }: Context, start: DirectRunStart): Promise<string> {
+  evidence.start = start;
+  await prepareDirectRun(session.page, origins().lab, start);
+  await session.startRecording();
+  const runId = await startRun(session.page);
+  evidence.runId = runId;
+
+  return runId;
+}
+
+/**
  * Reads what the page, Lab and Runtime recorded of the ended Run into the evidence, and checks
  * that the Run applied the voice Gate's options exactly when its scenario runs on the Gate.
  */
@@ -160,6 +186,7 @@ async function conclude({ session, evidence, scenario: declared }: Context, runI
     timeline,
     observedUntil,
     settled: recorded.settled,
+    detail: recorded.detail,
     diagnostics: recorded.diagnostics,
   };
 }
@@ -418,6 +445,110 @@ const leakedSpeechIgnored: ScenarioRun = async (context) => {
   });
 };
 
+/** Whether the page shows the Run's closing, or its end. */
+async function closingOrEnded(session: VoiceBrowserSession): Promise<boolean> {
+  return (await readTimeline(session.page)).some(
+    (entry) => entry.farewell !== null || entry.phase === "ended",
+  );
+}
+
+/**
+ * Answers each of the agent's prompts with `clip`, at most `times` times: once the agent has
+ * finished and the microphone is open, then until the agent speaks again, so that no answer
+ * starts while the last one is being judged, and stops once the page shows the closing or the
+ * end.
+ */
+async function answerEachPrompt(
+  session: VoiceBrowserSession,
+  clip: Awaited<ReturnType<typeof loadClip>>,
+  times: number,
+): Promise<void> {
+  for (let answered = 0; answered < times; answered += 1) {
+    if (await closingOrEnded(session)) return;
+    await waitForAnswerTurn(session);
+    const played = await (
+      await session.playWav(clip.path, {
+        id: `answer-${String(answered + 1)}`,
+        requireLiveMicrophone: true,
+      })
+    ).completed;
+    const endedAt = played.endedAtUnixMs ?? Date.now();
+
+    await waitFor("the agent to speak again, or the Run to end", 60_000, async () => {
+      const state = await session.readState();
+      const last = state.incoming.lastNonzeroAtUnixMs;
+
+      return (last !== null && last > endedAt) || (await closingOrEnded(session))
+        ? true
+        : undefined;
+    });
+  }
+}
+
+/** An ordered-steps Start of `input`, on the providers the run chose, not interrupting. */
+const orderedStepsRun = (input: (typeof orderedStepsProgression)["input"]) =>
+  orderedStepsStart(input, {
+    interruption: "not_allowed",
+    maxDurationMs: input.durationMs,
+    maximumClosingDurationMs: 45_000,
+  });
+
+/** What an ordered-steps scenario judges of its Run, beside its own observations. */
+function orderedStepsObserved(
+  run: Awaited<ReturnType<typeof conclude>>,
+  steps: readonly Readonly<{ id: string; sentence: string }>[],
+) {
+  return {
+    settled: run.settled,
+    steps,
+    decisions: decisionsOf(run.diagnostics),
+    usage: runtimeUsageOf(run.detail),
+    decisionProvider: selectCascadeProviders(process.env).decisionModel,
+    toolCalls: toolCallsOf(run.diagnostics),
+    farewell: suiteFarewell,
+    announced: timelineMoments(run.timeline).announced,
+  };
+}
+
+/**
+ * 5. Ordered steps on Cascade: the agent asks about the talks, and the participant answers each
+ * of its prompts with the normal answer until the conversation moves on; the venue's one turn
+ * then finishes it with the farewell. Each step's outputs say its sentence and no word of the
+ * other's.
+ */
+const orderedStepsProgressionRun: ScenarioRun = async (context) => {
+  const { session } = context;
+  const answer = await loadClip("normal-answer");
+  const runId = await beginDirect(context, await orderedStepsRun(orderedStepsProgression.input));
+  // The talks take one or two answers, as the decision model judges the first; the venue one.
+  await answerEachPrompt(session, answer, 3);
+  await waitForEnded(session.page, 120_000);
+  const run = await conclude(context, runId);
+
+  return judgeOrderedStepsProgression({
+    ...orderedStepsObserved(run, orderedStepsProgression.steps),
+    answer: answer.text,
+  });
+};
+
+/**
+ * 5. Ordered steps on Cascade stop early: asked about their day, the participant asks to stop the
+ * interview, and the decision model's answer finishes it with the farewell before the next step.
+ */
+const orderedStepsEarlyStopRun: ScenarioRun = async (context) => {
+  const { session } = context;
+  const request = await loadClip("early-stop");
+  const runId = await beginDirect(context, await orderedStepsRun(orderedStepsEarlyStop.input));
+  await answerEachPrompt(session, request, 1);
+  await waitForEnded(session.page, 120_000);
+  const run = await conclude(context, runId);
+
+  return judgeOrderedStepsEarlyStop({
+    ...orderedStepsObserved(run, orderedStepsEarlyStop.steps),
+    request: request.text,
+  });
+};
+
 /** Each scenario's run: the compiler holds the table to the scenarios (./scenarios.ts). */
 const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "finish-with-farewell": finishWithFarewell,
@@ -426,10 +557,12 @@ const scenarioRuns: Readonly<Record<ScenarioId, ScenarioRun>> = {
   "time-limit-with-farewell": timeLimitWithFarewell,
   "interruption-allowed": interruptionAllowed,
   "leaked-speech-ignored": leakedSpeechIgnored,
+  "ordered-steps-progression": orderedStepsProgressionRun,
+  "ordered-steps-early-stop": orderedStepsEarlyStopRun,
 };
 
 for (const execution of selectExecutions(process.env.VOICE_EXECUTION))
   test.describe(executions[execution].title, () => {
-    for (const declared of scenarios)
+    for (const declared of scenariosOf(execution))
       declareScenario(execution, declared, scenarioRuns[declared.id]);
   });

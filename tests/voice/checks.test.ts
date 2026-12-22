@@ -4,15 +4,19 @@ import {
   judgeFinish,
   judgeInterruption,
   judgeLeakDiscarded,
+  judgeOrderedStepsEarlyStop,
+  judgeOrderedStepsProgression,
   judgeStop,
   judgeStopWhileSpeaking,
   judgeTimeLimit,
   pageErrorsCheck,
   type Check,
+  type Decision,
   type ProviderEvent,
   type RuntimeCommand,
   type Settlement,
   type Turn,
+  type UsageObservation,
 } from "./checks.ts";
 
 // The live suite's verdicts come from these judgments, which no keyless run reaches otherwise:
@@ -1043,5 +1047,231 @@ describe("a leaked answer an execution does not hear over its own reply", () => 
     expect(judge([agent(passage), participant(answer)])).toEqual([
       `the leaked answer counted as a turn: "${answer}"`,
     ]);
+  });
+});
+
+describe("ordered steps moving on step by step", () => {
+  const steps = [
+    { id: "talks", sentence: "Welcome. What did you think of the talks?" },
+    { id: "venue", sentence: "Thank you. Was the venue easy to find?" },
+  ];
+  const tokens = (provider: string): UsageObservation[] =>
+    ["input_text", "output_text"].map((measure, index) => ({
+      componentRole: "decision_model",
+      provider,
+      model: provider === "openai" ? "gpt-5.4-mini-2026-03-17" : "qwen-3.8-27b",
+      measure,
+      unit: "token",
+      quantity: index === 0 ? 240 : 9,
+    }));
+  const talks = agent("Welcome. What did you think of the talks?", { step: "talks" });
+  const venue = agent("Thank you. Was the venue easy to find?", { step: "venue" });
+  const closing = agent(farewell, { step: "closing" });
+  const turns = [
+    talks,
+    participant(answer, { step: "talks" }),
+    venue,
+    participant(answer, { step: "venue" }),
+    closing,
+  ];
+  const advanced: Decision = {
+    step: "talks",
+    turn: 1,
+    source: "observation",
+    observations: { stepComplete: { value: true } },
+    outcome: "advance",
+  };
+  const finished: Decision = { step: "venue", turn: 1, source: "deterministic", outcome: "finish" };
+  const decisions: Decision[] = [advanced, finished];
+  const observed = {
+    settled: settlement("agent_requested_end", turns),
+    steps,
+    decisions,
+    usage: { completeness: "complete", observations: tokens("openai") },
+    decisionProvider: "openai",
+    toolCalls: 0,
+    farewell,
+    announced: ["true"],
+    answer,
+  };
+
+  it("passes a run that went through each step on the decision model's answer and finished with the farewell", () => {
+    expect(failures(judgeOrderedStepsProgression(observed))).toEqual([]);
+  });
+
+  it("passes a run whose decision model kept the first step for a second answer", () => {
+    const stayed = [talks, participant(answer, { step: "talks" }), ...turns];
+
+    expect(
+      failures(
+        judgeOrderedStepsProgression({
+          ...observed,
+          settled: settlement("agent_requested_end", stayed),
+          decisions: [
+            {
+              step: "talks",
+              turn: 1,
+              source: "observation",
+              observations: { stepComplete: { value: false } },
+              outcome: "stay",
+            },
+            { step: "talks", turn: 2, source: "deterministic", outcome: "advance" },
+            finished,
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a step's output says a word of another step's",
+      {
+        settled: settlement("agent_requested_end", [
+          ...turns.slice(0, 2),
+          agent("Thank you for your thoughts on the talks. Was the venue easy to find?", {
+            step: "venue",
+          }),
+          ...turns.slice(3),
+        ]),
+      },
+      [
+        `words leaked across steps: "talks" in venue's "Thank you for your thoughts on the talks. Was the venue easy to find?"`,
+      ],
+    ],
+    [
+      "the agent went back to an earlier step",
+      {
+        settled: settlement("agent_requested_end", [
+          ...turns.slice(0, 3),
+          talks,
+          ...turns.slice(3),
+        ]),
+      },
+      ["the agent's outputs did not follow the steps' order: talks, venue, talks"],
+    ],
+    [
+      "the last step never spoke",
+      {
+        settled: settlement("agent_requested_end", [...turns.slice(0, 2), closing]),
+        decisions: [advanced],
+      },
+      ["no output of venue", "turn decisions: talks observation advance"],
+    ],
+    [
+      "no observation decided",
+      {
+        decisions: [
+          { step: "talks", turn: 1, source: "deterministic", outcome: "advance" },
+          finished,
+        ],
+      },
+      ["turn decisions: talks deterministic advance, venue deterministic finish"],
+    ],
+    [
+      "a reply called a tool",
+      { toolCalls: 1 },
+      ["the Run handled 1 tool call(s): a reply was offered a tool"],
+    ],
+    [
+      "the decision model's tokens are on another provider",
+      { usage: { completeness: "complete", observations: tokens("cerebras") } },
+      [
+        "expected the decision model's tokens on openai and complete usage; usage complete, decision model cerebras input_text 240, cerebras output_text 9",
+      ],
+    ],
+    [
+      "an observation's usage never settled",
+      { usage: { completeness: "incomplete", observations: tokens("openai") } },
+      [
+        "expected the decision model's tokens on openai and complete usage; usage incomplete, decision model openai input_text 240, openai output_text 9",
+      ],
+    ],
+    [
+      "a decision names a step the Run does not have",
+      { decisions: [{ ...advanced, step: "the talks were clear" }, finished] },
+      [
+        'turn decisions outside their closed record: [{"step":"the talks were clear","turn":1,"source":"observation","observations":{"stepComplete":{"value":true}},"outcome":"advance"}]',
+      ],
+    ],
+  ] as const)("fails when %s", (_case, changed, finding) => {
+    expect(failures(judgeOrderedStepsProgression({ ...observed, ...changed }))).toEqual(finding);
+  });
+});
+
+describe("ordered steps stopping early", () => {
+  const steps = [
+    { id: "day", sentence: "Welcome. Please tell me about your day at the event." },
+    { id: "memory", sentence: "Thank you. What will you remember most?" },
+  ];
+  const request = "Actually, I need to stop the interview now. Please wrap up.";
+  const asked = agent("Welcome. Please tell me about your day at the event.", { step: "day" });
+  const bye = agent(farewell, { step: "closing" });
+  const turns = [asked, participant(request, { step: "day" }), bye];
+  const stopped: Decision = {
+    step: "day",
+    turn: 1,
+    source: "observation",
+    observations: { stepComplete: { value: false }, wantsToStop: { value: true } },
+    outcome: "finish",
+  };
+  const observed = {
+    settled: settlement("agent_requested_end", turns),
+    steps,
+    decisions: [stopped],
+    usage: {
+      completeness: "complete",
+      observations: ["input_text", "output_text"].map((measure) => ({
+        componentRole: "decision_model",
+        provider: "cerebras",
+        model: "qwen-3.8-27b",
+        measure,
+        unit: "token",
+        quantity: 12,
+      })),
+    },
+    decisionProvider: "cerebras",
+    toolCalls: 0,
+    farewell,
+    announced: ["true"],
+    request,
+  };
+
+  it("passes a run that finished on the participant asking to stop, with the farewell", () => {
+    expect(failures(judgeOrderedStepsEarlyStop(observed))).toEqual([]);
+  });
+
+  it.each([
+    [
+      "the decision model did not hear the request",
+      {
+        decisions: [
+          {
+            ...stopped,
+            observations: { stepComplete: { value: false }, wantsToStop: { value: false } },
+            outcome: "stay",
+          },
+        ],
+      },
+      ["no decision finished on the participant wanting to stop: day observation stay"],
+    ],
+    [
+      "a later step spoke",
+      {
+        settled: settlement("agent_requested_end", [
+          ...turns.slice(0, 2),
+          agent("Thank you. What will you remember most?", { step: "memory" }),
+          bye,
+        ]),
+      },
+      ["later steps spoke: memory"],
+    ],
+    [
+      "the request was not heard",
+      { settled: settlement("agent_requested_end", [asked, bye]) },
+      ["no participant turn holds the answer; heard nothing"],
+    ],
+  ] as const)("fails when %s", (_case, changed, finding) => {
+    expect(failures(judgeOrderedStepsEarlyStop({ ...observed, ...changed }))).toEqual(finding);
   });
 });

@@ -52,3 +52,74 @@ After each answer, say only: "Thank you. Please go on."
 
 Passage:
 ${passage}`;
+
+/** A step's instructions: it says its sentence word for word, then waits. */
+const stepSays = (sentence: string) =>
+  `Say only: "${sentence}" Then wait for the answer. Say nothing else.`;
+
+/** An `ordered-steps-input/v1` input, as a scenario writes one. */
+type OrderedStepsInput = {
+  contract: "ordered-steps-input/v1";
+  instructions: string;
+  durationMs: number;
+  farewell: string;
+  stepCompleteDescription: string;
+  wantsToStopDescription?: string;
+  steps: { id: string; instructions: string; maxTurns?: number | "unbounded" }[];
+};
+
+/** A scenario's ordered steps: each step's id and sentence, and the input that runs them. */
+type OrderedStepsScenario = Readonly<{
+  steps: readonly Readonly<{ id: string; sentence: string }>[];
+  input: OrderedStepsInput;
+}>;
+
+/** Ordered steps' steps, by id, each with the one sentence it says. */
+const talks = { id: "talks", sentence: "Welcome. What did you think of the talks?" };
+const venue = { id: "venue", sentence: "Thank you. Was the venue easy to find?" };
+const day = { id: "day", sentence: "Welcome. Please tell me about your day at the event." };
+const memory = { id: "memory", sentence: "Thank you. What will you remember most?" };
+
+/**
+ * Ordered steps' progression: the talks, on which the decision model judges whether the answer
+ * gave an opinion, for up to two turns, then the venue, whose one turn finishes the conversation
+ * with the farewell. Each step's sentence shares no long word with the other's, so a word of one
+ * in the other's outputs is a leak.
+ */
+export const orderedStepsProgression: OrderedStepsScenario = {
+  steps: [talks, venue],
+  input: {
+    contract: "ordered-steps-input/v1",
+    instructions: preamble,
+    durationMs: 180_000,
+    farewell: suiteFarewell,
+    stepCompleteDescription:
+      "The participant answered the agent's last question with an opinion or a fact.",
+    steps: [
+      { id: talks.id, instructions: stepSays(talks.sentence), maxTurns: 2 },
+      { id: venue.id, instructions: stepSays(venue.sentence) },
+    ],
+  },
+};
+
+/**
+ * Ordered steps' early stop: the day at the event, a step with no turn limit that only a whole
+ * account completes, which the participant interrupts by asking to stop; the next step is never
+ * reached.
+ */
+export const orderedStepsEarlyStop: OrderedStepsScenario = {
+  steps: [day, memory],
+  input: {
+    contract: "ordered-steps-input/v1",
+    instructions: preamble,
+    durationMs: 180_000,
+    farewell: suiteFarewell,
+    stepCompleteDescription:
+      "The participant gave a full account of their whole day at the event, from morning to evening.",
+    wantsToStopDescription: "The participant asks to stop, end or wrap up the interview.",
+    steps: [
+      { id: day.id, instructions: stepSays(day.sentence), maxTurns: "unbounded" },
+      { id: memory.id, instructions: stepSays(memory.sentence) },
+    ],
+  },
+};

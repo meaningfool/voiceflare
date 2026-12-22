@@ -11,15 +11,29 @@ import type {
 } from "@meaningfool/browser-audio-testkit";
 import type { Page } from "@playwright/test";
 import { Schema } from "effect";
+import { decisionSchema } from "../../worker/runtime-core/designs/api/decision.ts";
 import type { DiagnosticRow } from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticPage.testing.ts";
-import type { ConversationSelection } from "../../worker/shared/contracts/conversationSelection.ts";
+import {
+  conversationCatalogSchema,
+  type ConversationSelection,
+} from "../../worker/shared/contracts/conversationSelection.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
 import type { ConnectionPayload } from "../../worker/shared/contracts/runtimeConnection.ts";
-import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
+import type {
+  Check,
+  Clip,
+  Decision,
+  ProviderEvent,
+  RuntimeCommand,
+  RuntimeUsage,
+  Settlement,
+  Turn,
+} from "./checks.ts";
 import {
   executions,
+  orderedStepsCascade,
   selectCascadeProviders,
   type Execution,
   type ExecutionId,
@@ -219,9 +233,7 @@ export async function prepareRun(
 export type DirectRunStart = Readonly<{
   selection: ConversationSelection;
   agentInput: ConnectionPayload;
-  executionSettings: Readonly<
-    Record<string, string | number | Readonly<Record<string, string | number>>>
-  >;
+  executionSettings: Readonly<Record<string, Schema.Json>>;
   interruption: "allowed" | "not_allowed";
   language: string;
   maxDurationMs: number;
@@ -244,6 +256,55 @@ export async function prepareDirectRun(
   await page.addInitScript({ content: timelineScript });
   await page.goto(new URL("/?mode=direct", labOrigin).toString());
   await page.getByLabel("Start JSON").fill(JSON.stringify(start));
+}
+
+const decodeCatalog = Schema.decodeUnknownSync(conversationCatalogSchema);
+
+/**
+ * Ordered steps' Start on Cascade, through Lab's direct runner: `input`, an
+ * `ordered-steps-input/v1` input, in English, with each of Cascade's four parts on the provider the
+ * run chose (`selectCascadeProviders`), at the settings Lab's catalog says it recommends, the model
+ * at the reasoning effort `CASCADE_REASONING_EFFORT` names, if any.
+ */
+export async function orderedStepsStart(
+  input: ConnectionPayload,
+  limits: Readonly<{
+    interruption: "allowed" | "not_allowed";
+    maxDurationMs: number;
+    maximumClosingDurationMs?: number;
+  }>,
+): Promise<DirectRunStart> {
+  const catalog = decodeCatalog(await getJson(`${origins().lab}/_api/conversation-selections`));
+  const entry = catalog.selections.find(({ id }) => id === orderedStepsCascade.id);
+
+  if (entry === undefined) throw new Error(`Lab's catalog lists no ${orderedStepsCascade.id}`);
+  const chosen = selectCascadeProviders(process.env);
+  const reasoningEffort = process.env.CASCADE_REASONING_EFFORT;
+
+  const executionSettings = Object.fromEntries(
+    entry.parts.map(({ part, providers }) => {
+      const provider = Object.entries(chosen).find(([name]) => name === part)?.[1];
+      const declared = providers.find((candidate) => candidate.provider === provider);
+
+      if (declared === undefined)
+        throw new Error(`${orderedStepsCascade.id} offers no ${String(provider)} for ${part}`);
+
+      return [
+        part,
+        part === "languageModel" && reasoningEffort !== undefined && reasoningEffort !== ""
+          ? { ...declared.recommended, reasoningEffort }
+          : declared.recommended,
+      ];
+    }),
+  );
+
+  return {
+    selection: orderedStepsCascade.selection,
+    agentInput: input,
+    executionSettings,
+    language: "en",
+    ...limits,
+  };
 }
 
 /**
@@ -446,6 +507,32 @@ async function readDiagnostics(runtime: string, runId: string): Promise<Diagnost
   }
 }
 
+const decodeDecision = Schema.decodeUnknownSync(Schema.fromJsonString(decisionSchema), {
+  onExcessProperty: "error",
+});
+
+/**
+ * The turn decisions the Run logged, in order (`conversation.decision`), each read strictly
+ * against its closed record: a field outside it fails the read.
+ */
+export function decisionsOf(rows: readonly DiagnosticRow[]): readonly Decision[] {
+  return rows.flatMap((row) =>
+    row.kind === "conversation.decision" ? [decodeDecision(row.payload)] : [],
+  );
+}
+
+/** How many tool calls the Run handled, from its diagnostic log. */
+export function toolCallsOf(rows: readonly DiagnosticRow[]): number {
+  return rows.filter((row) => row.kind === "runtime.tool_call_handled").length;
+}
+
+/** Runtime's usage account of the Run, from the result Lab stored; null when it carries none. */
+export function runtimeUsageOf(detail: typeof LabRunDetail.Type): RuntimeUsage {
+  const result = detail.terminalResult;
+
+  return result !== undefined && "runtimeUsage" in result ? result.runtimeUsage : null;
+}
+
 /** The voice Gate's test options the Run applied, from its diagnostic log; null when none. */
 export function gateOptionsOf(rows: readonly DiagnosticRow[]) {
   const row = rows.find((candidate) => candidate.kind === "gate.test_options");
@@ -564,6 +651,8 @@ export type Evidence = {
   /** The requests the page cancelled itself, which are no error, such as its closed event stream. */
   cancelledRequests: readonly string[];
   plan?: RunPlan;
+  /** The Start a scenario gave Lab's direct runner, in place of a plan for Lab's page. */
+  start?: DirectRunStart;
   runId?: string;
   /** The testkit's account of the page's microphone, playback and clips, or why it has none. */
   browser?: VoiceBrowserState | string;
