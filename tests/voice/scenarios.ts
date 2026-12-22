@@ -41,9 +41,23 @@ export const executions = {
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];
 
 /**
+ * Ordered steps on Cascade, which only Cascade offers: its catalog entry, which no Lab form edits
+ * yet, so that its scenarios start it through Lab's direct runner, from a raw JSON Start.
+ */
+export const orderedStepsCascade = {
+  id: "ordered-steps-cascade",
+  selection: {
+    conversation: { id: "ordered-steps", version: 1 },
+    execution: { id: "cascade", version: 1 },
+  },
+} as const;
+
+/**
  * Cascade's providers in the suite, each part's with the key it needs: Soniox, Cerebras and
- * Soniox by default, so that paid runs do not multiply across combinations, or, for a manual
- * spot-check, the one `CASCADE_STT`, `CASCADE_LLM` or `CASCADE_TTS` names.
+ * Soniox by default, with Cerebras's decision model for ordered steps, so that paid runs do not
+ * multiply across combinations, or, for a manual spot-check, the one `CASCADE_STT`,
+ * `CASCADE_LLM`, `CASCADE_DECISION_MODEL` or `CASCADE_TTS` names. Every Cascade run includes
+ * ordered steps' scenarios, so its decision model's key is always among its keys.
  */
 const cascadeParts = {
   speechInput: {
@@ -53,6 +67,11 @@ const cascadeParts = {
   },
   languageModel: {
     variable: "CASCADE_LLM",
+    providers: { cerebras: "CEREBRAS_API_KEY", openai: "OPENAI_API_KEY" },
+    fallback: "cerebras",
+  },
+  decisionModel: {
+    variable: "CASCADE_DECISION_MODEL",
     providers: { cerebras: "CEREBRAS_API_KEY", openai: "OPENAI_API_KEY" },
     fallback: "cerebras",
   },
@@ -77,7 +96,13 @@ type CascadePart = keyof typeof cascadeParts;
 /** The provider each of Cascade's parts runs on in the suite, by part. */
 export type CascadeProviders = Readonly<Record<CascadePart, string>>;
 
-const cascadePartNames: readonly CascadePart[] = ["speechInput", "languageModel", "speechOutput"];
+/** Cascade's parts, in the order ordered steps' catalog entry names them. */
+const cascadePartNames: readonly CascadePart[] = [
+  "speechInput",
+  "languageModel",
+  "decisionModel",
+  "speechOutput",
+];
 
 /**
  * Cascade's providers in a run: each part's default, or the one its variable names in
@@ -104,11 +129,12 @@ export function selectCascadeProviders(
   return {
     speechInput: providerOf("speechInput"),
     languageModel: providerOf("languageModel"),
+    decisionModel: providerOf("decisionModel"),
     speechOutput: providerOf("speechOutput"),
   };
 }
 
-/** The keys Cascade's providers need, each once, in its parts' order. */
+/** The keys Cascade's providers need, each once, in its parts' order, its decision model's included. */
 export function cascadeKeys(chosen: CascadeProviders): readonly RuntimeSecretName[] {
   return [
     ...new Set(
@@ -132,9 +158,13 @@ export function executionKeys(
   return keys === "cascade" ? cascadeKeys(cascade) : keys;
 }
 
-/** How a run names Cascade's providers, as its report does: `soniox/cerebras/soniox`. */
+/**
+ * How a run names Cascade's providers, as its report does: the speech-to-text's, the model's and
+ * the text-to-speech's, then the decision model's: `soniox/cerebras/soniox, decision model
+ * cerebras`.
+ */
 export const cascadeProvidersName = (chosen: CascadeProviders) =>
-  cascadePartNames.map((part) => chosen[part]).join("/");
+  `${chosen.speechInput}/${chosen.languageModel}/${chosen.speechOutput}, decision model ${chosen.decisionModel}`;
 
 export type ExecutionId = keyof typeof executions;
 
@@ -190,8 +220,11 @@ export type RuntimeName = keyof typeof runtimes;
 export const runtimeNames: readonly RuntimeName[] = ["tools", "gate"];
 
 /**
- * The scenarios every execution shares, as the suite's tests: each test's id, title and Runtime,
- * and the issue of a known gap. Farewell-free closings are left to the property-based oracle
+ * The suite's scenarios, as its tests: each test's id, title and Runtime, the executions it runs
+ * on when not every one, and the issue of a known gap. The first six run on every execution.
+ * Ordered steps' run on Cascade alone, the one execution that offers it (`ordered-steps-cascade`),
+ * through Lab's direct runner, on the ordinary Runtime: no Gate keeps a tool from its replies, and
+ * none is offered. Farewell-free closings are left to the property-based oracle
  * (worker/runtime-core/run/histories.test.ts), and the page's microphone switch-off to its unit
  * and keyless tests.
  */
@@ -222,10 +255,24 @@ export const scenarios = [
     title: "4. Interruption not allowed ignores leaked speech",
     runtime: "gate",
   },
+  {
+    id: "ordered-steps-progression",
+    title: "5. Ordered steps move on step by step, with no leaked words",
+    runtime: "tools",
+    executions: ["cascade"],
+  },
+  {
+    id: "ordered-steps-early-stop",
+    title: "5. Ordered steps stop early when the participant asks",
+    runtime: "tools",
+    executions: ["cascade"],
+  },
 ] as const satisfies readonly Readonly<{
   id: string;
   title: string;
   runtime: RuntimeName;
+  /** The executions it runs on, when not every one: outside them, it is no scenario at all. */
+  executions?: readonly ExecutionId[];
   /** The issue of a known gap: the test fails until it is fixed, so no default run includes it. */
   knownGap?: number;
 }>[];
@@ -233,6 +280,15 @@ export const scenarios = [
 export type Scenario = (typeof scenarios)[number];
 
 export type ScenarioId = Scenario["id"];
+
+/**
+ * The scenarios an execution runs, in the suite's order: every execution's, and those scoped to
+ * it. A scenario scoped elsewhere is neither run nor counted on it.
+ */
+export const scenariosOf = (execution: ExecutionId): readonly Scenario[] =>
+  scenarios.filter(
+    (scenario) => !("executions" in scenario) || scenario.executions.some((id) => id === execution),
+  );
 
 /** Whether `scenario` is a known gap, which runs only when asked for (`VOICE_KNOWN_GAPS=1`). */
 export const isKnownGap = (scenario: Scenario) => "knownGap" in scenario;
@@ -253,7 +309,10 @@ export function scenarioOfTags(
   tags: readonly string[],
 ): Readonly<{ execution: ExecutionId; scenario: Scenario }> | undefined {
   const execution = executionIds.find((id) => tags.includes(`@${id}`));
-  const scenario = scenarios.find((candidate) => tags.includes(`@${candidate.id}`));
+  const scenario =
+    execution === undefined
+      ? undefined
+      : scenariosOf(execution).find((candidate) => tags.includes(`@${candidate.id}`));
 
   return execution === undefined || scenario === undefined ? undefined : { execution, scenario };
 }

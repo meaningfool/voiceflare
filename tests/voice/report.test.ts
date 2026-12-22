@@ -117,17 +117,39 @@ describe("the report", () => {
     const notRun = () => "not selected";
     const heading = (report: string) => report.split("\n")[0];
 
+    // Cascade also runs ordered steps' two scenarios, its own.
     expect(heading(formatReport(new Map(), ["cascade"], notRun))).toBe(
-      "### Live voice suite on `cascade` (soniox/cerebras/soniox): 0 of 6 scenarios passed",
+      "### Live voice suite on `cascade` (soniox/cerebras/soniox, decision model cerebras): 0 of 8 scenarios passed",
     );
     expect(
       heading(
         formatReport(new Map(), ["cascade"], notRun, {
           speechInput: "gradium",
-          languageModel: "openai",
+          languageModel: "cerebras",
+          decisionModel: "openai",
           speechOutput: "gradium",
         }),
       ),
-    ).toBe("### Live voice suite on `cascade` (gradium/openai/gradium): 0 of 6 scenarios passed");
+    ).toBe(
+      "### Live voice suite on `cascade` (gradium/cerebras/gradium, decision model openai): 0 of 8 scenarios passed",
+    );
+  });
+
+  it("lists and counts ordered steps' scenarios on Cascade alone, never on Realtime or Gemini Live", () => {
+    const notRun = () => "not selected";
+    const rows = (execution: "realtime" | "gemini-live" | "cascade") =>
+      formatReport(new Map(), [execution], notRun)
+        .split("\n")
+        .filter((line) => line.startsWith("| 5."));
+
+    expect(rows("realtime")).toEqual([]);
+    expect(rows("gemini-live")).toEqual([]);
+    expect(rows("cascade")).toEqual([
+      "| 5. Ordered steps move on step by step, with no leaked words | not run | not selected |",
+      "| 5. Ordered steps stop early when the participant asks | not run | not selected |",
+    ]);
+    expect(formatReport(new Map(), ["gemini-live"], notRun).split("\n")[0]).toBe(
+      "### Live voice suite on `gemini-live`: 0 of 6 scenarios passed",
+    );
   });
 });

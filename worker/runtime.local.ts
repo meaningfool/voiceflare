@@ -1,9 +1,9 @@
 /**
- * The full Runtime's combinations: provider-led on Realtime, on Gemini Live and on Cascade, with
- * what a local build configures (`runtimeLocalConfiguration.ts`). The local stack runs it through
- * `worker/runtime.dev.ts`; the tests and the test compositions host it from here, with no Alchemy
- * module (`worker/runtime/testing/runtimeEntrypoint.ts`). The standalone Runtime a deploy runs
- * (`worker/runtime.ts`) imports nothing of this module.
+ * The full Runtime's combinations: provider-led on Realtime, on Gemini Live and on Cascade, and
+ * ordered steps on Cascade, with what a local build configures (`runtimeLocalConfiguration.ts`).
+ * The local stack runs it through `worker/runtime.dev.ts`; the tests and the test compositions
+ * host it from here, with no Alchemy module (`worker/runtime/testing/runtimeEntrypoint.ts`). The
+ * standalone Runtime a deploy runs (`worker/runtime.ts`) imports nothing of this module.
  */
 import { declareRuntime } from "./runtime-core/host/declaration.ts";
 import { gateLayer } from "./runtime-core/host/gate.ts";
@@ -22,14 +22,22 @@ const { realtimeStandIn, geminiLiveStandIn, cascadeStandIn, gateTestOptions } =
  * starts only with its providers' keys held, as on the providers: the local stage binds
  * placeholders for them (`stack/environment.ts`).
  */
+const cascade = hostedCascadeOn(cascadeStandIn === undefined ? {} : { connection: cascadeStandIn });
+
 const executions = [
   hostedRealtimeOn(realtimeStandIn === undefined ? {} : { driver: realtimeStandIn }),
   hostedGeminiLiveOn(geminiLiveStandIn === undefined ? {} : { connection: geminiLiveStandIn }),
-  hostedCascadeOn(cascadeStandIn === undefined ? {} : { connection: cascadeStandIn }),
+  cascade,
 ];
 
-/** The full Runtime's declaration, which tests also host with some of the host's Layers replaced. */
-export const fullRuntime = declareRuntime({ "provider-led": executions });
+/**
+ * The full Runtime's declaration: provider-led on every execution, and ordered steps on Cascade,
+ * which tests also host with some of the host's Layers replaced.
+ */
+export const fullRuntime = declareRuntime({
+  "provider-led": executions,
+  "ordered-steps": [cascade],
+});
 
 /**
  * What a local build configures of the host: the reader of the Run's log, which the local

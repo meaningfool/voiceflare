@@ -5,6 +5,8 @@
     "types": ["node"]
   },
   "include": [
+    "worker/runtime-core/designs/api/decision.ts",
+    "worker/runtime-core/designs/api/strict.ts",
     "worker/runtime-core/host/diagnosticPage.ts",
     "worker/runtime-core/host/diagnosticPage.testing.ts",
     "worker/shared/contracts/conversationSelection.ts",

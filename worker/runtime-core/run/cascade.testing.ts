@@ -11,9 +11,9 @@
  * asked for a fresh stream. Its faults (`CascadeFaults`) make the providers misbehave as they can: a
  * finalization that settles nothing or never comes back, the model refusing a reply, and a
  * provider's operation lost on any part, with any of the codes the driver reports. Its decision
- * model takes each observation Carry out asks for and answers it when a test says, with the
- * answers given or a failure, as the driver would, cancelled or not: a cancelled observation's
- * answer is still sent, late, as a provider's could be. As a witness it keeps every reply's
+ * model takes each observation Carry out asks for, reports it started, and answers it when a
+ * test says, with the answers given or a failure, as the driver would, cancelled or not: a
+ * cancelled observation's answer is still sent, late, as a provider's could be. As a witness it keeps every reply's
  * request, every observation's request and how it went, every output it spoke, when its audio
  * started and ended on the playhead, its words and whether it was cancelled, and how many
  * recognition streams opened. Inputs are the Runtime's own samples, whose wording no model
@@ -293,6 +293,8 @@ export function fakeCascade(
           cancelled: false,
           settled: false,
         });
+        // The decision model was asked: its usage will settle under the observation's id.
+        feed({ type: "observation.started", observationId: command.observationId });
 
         return;
       case "cancel_observation": {

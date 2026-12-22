@@ -14,8 +14,9 @@
  *   each starts and ends in its audio, and, at its end, how much audio it had and when the
  *   playhead says it ends playing.
  * - Each provider operation's usage once it settled, and a provider's operation lost.
- * - An observation's answers, typed under the names of the questions it asked, or its failure;
- *   Carry out may cancel it first, and then nothing it reports is read.
+ * - An observation's start, which will report the decision model's usage, its answers, typed under
+ *   the names of the questions it asked, or its failure; Carry out may cancel it first, and then
+ *   nothing it reports is read but its usage, which settles once whichever way it stops.
  * - Each Ending operation Carry out sends is answered: at once, but for settling the last answer,
  *   which waits for the recognition stream's finalization.
  *
@@ -84,7 +85,10 @@ export type CascadeCommand =
       outputId: string | null;
     }>;
 
-/** The part of Cascade a lost operation was: the recognition, the model or the speech. */
+/**
+ * The part of Cascade a lost operation was: the recognition, the model or the speech. An
+ * observation the decision model could not answer is its failure (`observation.failed`).
+ */
 export type CascadePart = "speech_input" | "language_model" | "speech_output";
 
 export type CascadeRaw =
@@ -131,13 +135,18 @@ export type CascadeRaw =
       playbackEndsAt: number | null;
       usage: UsageReading;
     }>
-  /** An operation's usage once it settled: a recognition stream, or a reply or speech cut short. */
+  /**
+   * An operation's usage once it settled: a recognition stream, a reply or speech cut short, or an
+   * observation, answered or not.
+   */
   | Readonly<{
       type: "usage";
-      componentRole: "speech_to_text" | "language_model" | "text_to_speech";
+      componentRole: "speech_to_text" | "language_model" | "decision_model" | "text_to_speech";
       key: string;
       usage: UsageReading;
     }>
+  /** The decision model was asked the observation: its usage will settle under its id. */
+  | Readonly<{ type: "observation.started"; observationId: string }>
   /** The decision model answered the observation: each question's typed answer, by its name. */
   | Readonly<{
       type: "observation.completed";

@@ -9,7 +9,8 @@
 // see and how Runtime opened the providers, never the order of Runtime's internal passes. A Run on each part's second provider, Gradium's speech and OpenAI's model, goes
 // the same way. A Stop ends a live Run; settings Cascade does not take, and a voice that does not
 // speak the Start's language, are refused before any Run; and a Run whose page never attaches
-// fails at Lab's startup deadline.
+// fails at Lab's startup deadline. Ordered steps on Cascade have a file of their own
+// (stack/orderedSteps.harness.test.ts).
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect } from "vitest";
@@ -18,6 +19,7 @@ import { attachmentProtocols } from "../worker/shared/contracts/runtimeConnectio
 import {
   attachMedia,
   attachmentTokenOf,
+  controls,
   labMediaUrl,
   upgradeAnswer,
   cascadeSettings,
@@ -27,7 +29,7 @@ import {
   jsonBody,
   labRun,
   postJson,
-  request,
+  records,
   runState,
   startCascadeRun,
   until,
@@ -54,28 +56,6 @@ const Reply = Schema.Struct({
 });
 
 const Refusal = Schema.Struct({ error: Schema.String });
-
-/** Runtime's records of a Run, each payload as JSON text. */
-const Diagnostics = Schema.Struct({
-  records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
-});
-
-/** Runtime's records of the Run, by kind, each payload decoded as JSON. */
-const records = (runtime: string, runId: string) =>
-  Effect.gen(function* () {
-    const read = yield* request(`${runtime}/_runtime/controllers/${runId}/diagnostics`);
-    const { records: all } = yield* jsonBody(Diagnostics)(read.body);
-
-    return yield* Effect.forEach(all, ({ kind, payload }) =>
-      Effect.map(jsonBody(Schema.Json)(payload), (decoded) => ({ kind, payload: decoded })),
-    );
-  }).pipe(Effect.orDie);
-
-/** The control messages' types, in order. */
-const controls = (heard: Heard) =>
-  heard.messages.flatMap(({ data }) =>
-    typeof data === "string" ? [/"type":"([^"]+)"/u.exec(data)?.[1] ?? data] : [],
-  );
 
 /** When each of the first output's audio frames arrived, in ms, from the page's clock. */
 const firstOutputFrames = (heard: Heard) => {

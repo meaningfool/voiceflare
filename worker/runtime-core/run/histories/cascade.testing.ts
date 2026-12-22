@@ -289,6 +289,7 @@ export const cascadeCoverage: CascadeCoverage = {
   "speech.words": { fedBy: "`play` with timestamps, and winding down" },
   "speech.ended": { fedBy: "`complete`, and winding down" },
   usage: { fedBy: "a recognition stream closing: `deafen`, a fresh `listen`, the release" },
+  "observation.started": { fedBy: "`decide` under ordered steps, as the decision model is asked" },
   "observation.completed": {
     fedBy: "`decide` under ordered steps when the decision model answers, and winding down",
   },

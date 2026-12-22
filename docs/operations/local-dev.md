@@ -22,8 +22,9 @@ nothing to approve. It checks every download against the lockfile's `integrity`.
 Real interviews need a provider's key: OpenAI's, `OPENAI_API_KEY`, for Realtime, Google AI
 Studio's, `GEMINI_API_KEY`, for Gemini Live, on its paid tier, since the free tier may use the input
 it receives, and, for Cascade, the key of each of its parts' chosen providers: its speech input and
-output run on Soniox, `SONIOX_API_KEY`, or Gradium, `GRADIUM_API_KEY`, and its language model on
-Cerebras, `CEREBRAS_API_KEY`, or OpenAI, `OPENAI_API_KEY`. These are the provider keys Runtime
+output run on Soniox, `SONIOX_API_KEY`, or Gradium, `GRADIUM_API_KEY`, and its language model, and
+for ordered steps its decision model, each on Cerebras, `CEREBRAS_API_KEY`, or OpenAI,
+`OPENAI_API_KEY`. These are the provider keys Runtime
 reads: it reads the keys its declared executions name, which `runtimeSecretNames` in
 `stack/environment.ts` lists.
 
@@ -96,8 +97,9 @@ through GitHub's REST API. A Gemini Live or Cascade interview carries its audio 
 through Runtime, which paces the agent's audio to the page at real time and needs no UDP, so such a
 session can make one, and can run the live voice suite on `gemini-live` with `GEMINI_API_KEY`, or on
 `cascade` with `SONIOX_API_KEY` and `CEREBRAS_API_KEY`, or the keys of the providers a manual
-spot-check chooses (`CASCADE_STT`, `CASCADE_LLM`, `CASCADE_TTS`), in its environment: it is still
-paid, and runs only with the maintainer's approval. The keyless checks run there as anywhere else.
+spot-check chooses (`CASCADE_STT`, `CASCADE_LLM`, `CASCADE_DECISION_MODEL`, `CASCADE_TTS`), in its
+environment: it is still paid, and runs only with the maintainer's approval. The keyless checks run
+there as anywhere else.
 
 ## Local state and resetting `.alchemy/`
 

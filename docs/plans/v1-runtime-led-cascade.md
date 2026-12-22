@@ -397,6 +397,14 @@ from `languageModel`:
   timeout and retries only unbilled transient errors once after `150 ms` while remaining deadline
   within Cascade's outer `3,000 ms` in-memory Performer `Wait` timer permits, leaving `450 ms` of
   slack. Malformed JSON and timeouts fail immediately without retrying.
+  - **Update 2026-12-22, after the live run with OpenAI deciding
+    ([#206](https://github.com/meaningfool/voiceflare/issues/206)):** the per-attempt `1,200 ms`
+    cap became a bound on the whole observation. OpenAI `gpt-5.4-mini-2026-03-17` had not answered
+    the first observation within `1,200 ms` in two live Runs, each of which then failed. The
+    observation keeps `2,550 ms` inside the unchanged `3,000 ms` `Wait`, and each attempt may take
+    whatever is left of them, a timeout still final. The one retry after `150 ms` still needs
+    `1,200 ms` left once it waited: `1,200 ms` is now the least a retry must have, not every
+    attempt's cap. This amends the same rule in Slice 3 below.
 - Usage accounting: Translate emits `expected` for `decision_model:<observationId>` when `observe`
   starts, and the driver settles that exact key once with `{ status: "valid", ... }` on success or
   `{ status: "invalid" }` on barge-in abort, timeout, Stop, failure, or shutdown, matching

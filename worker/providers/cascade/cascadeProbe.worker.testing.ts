@@ -10,14 +10,20 @@
 //   `cancel`, cancelled after its first piece.
 // - `llm`: one reply, with the conversation and a tool, collected or failed; or, with `opening`,
 //   the opening's, with no conversation and no tool.
+// - `observe`: one observation, whether the step is complete and whether the participant wants to
+//   stop, after two of the participant's turns, asked through the decision models' retry policy as
+//   the driver asks it: its answers or its failure, and each retry.
 //
 // Each runs on the part's first provider, Soniox's or Cerebras's, or on the one `provider`
 // names, at the settings it recommends, by a deadline 5 s away unless `deadlineMs` says otherwise.
 import { Effect, Redacted, Stream } from "effect";
 import { cascadeConnector, CascadeConnector } from "./connection.ts";
+import { withObservationRetry } from "./decisionModel.ts";
 import {
+  cerebrasDecisionRecommended,
   cerebrasRecommended,
   gradiumSpeechInputRecommended,
+  openaiDecisionRecommended,
   openaiRecommended,
   sonioxSpeechInputRecommended,
   sonioxSpeechOutputRecommended,
@@ -166,6 +172,41 @@ async function reply(params: ProbeParams, opening: boolean): Promise<Response> {
   return Response.json(outcome);
 }
 
+async function observe(params: ProbeParams): Promise<Response> {
+  const cascade = await connection();
+  const askedAgain: unknown[] = [];
+
+  const outcome = await Effect.runPromise(
+    withObservationRetry(
+      cascade.observe({
+        apiKey: keyOf(params.scenario),
+        settings:
+          params.provider === "openai" ? openaiDecisionRecommended : cerebrasDecisionRecommended,
+        request: {
+          instructions: "<step instructions>",
+          history: [
+            { role: "agent", text: "Quel est votre outil préféré ?" },
+            { role: "participant", text: "Euh." },
+            { role: "participant", text: "Mon marteau." },
+          ],
+          questions: {
+            stepComplete: { kind: "boolean", description: "<complete>" },
+            wantsToStop: { kind: "boolean", description: "<stop>" },
+          },
+        },
+      }),
+      (failed, waitMs) => askedAgain.push({ code: failed.code, waitMs }),
+    ).pipe(
+      Effect.map((answered) => ({ answered, askedAgain })),
+      Effect.catchTag("DecisionModelFailed", ({ code, transient }) =>
+        Effect.succeed({ failed: code, transient, askedAgain }),
+      ),
+    ),
+  );
+
+  return Response.json(outcome);
+}
+
 export default {
   async fetch(request) {
     const query = new URL(request.url).searchParams;
@@ -182,6 +223,8 @@ export default {
         return await speak(params, query.get("cancel") === "yes");
       case "llm":
         return await reply(params, query.get("opening") === "yes");
+      case "observe":
+        return await observe(params);
       default:
         return new Response("no such probe", { status: 400 });
     }

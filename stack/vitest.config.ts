@@ -25,7 +25,8 @@ const plugins = [
 export default defineConfig({
   test: {
     root,
-    // The three steady files at once, whatever the machine's processors: they wait on the stage.
+    // Three steady files at once, whatever the machine's processors: they wait on the stage. The
+    // fourth, ordered steps', starts once the first is done, and ends well before Cascade's.
     maxWorkers: 3,
     projects: [
       {

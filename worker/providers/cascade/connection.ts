@@ -1,10 +1,16 @@
 /**
- * Cascade's connection: its three parts' providers as one service, which a Run's driver reaches
- * them through, each operation on the provider its settings name. The real one
- * (`cascadeConnector`) opens Soniox's and Gradium's speech-to-text and text-to-speech WebSockets
- * with the platform's `fetch`, and streams Cerebras's and OpenAI's replies with Effect's fetch
- * client over the same transport; the stand-in the stack's harness tests build Runtime with
- * answers in memory, whichever providers the settings name (`testing/standIn.ts`).
+ * Cascade's connection: its parts' providers as one service, which a Run's driver reaches them
+ * through, each operation on the provider its settings name. The real one (`cascadeConnector`)
+ * opens Soniox's and Gradium's speech-to-text and text-to-speech WebSockets with the platform's
+ * `fetch`, streams Cerebras's and OpenAI's replies, and asks Cerebras's and OpenAI's decision model
+ * its observations, with Effect's fetch client over the same transport; the stand-in the stack's
+ * harness tests build Runtime with answers in memory, whichever providers the settings name
+ * (`testing/standIn.ts`).
+ *
+ * An observation (`observe`) is apart from a reply (`respond`): it never streams and never offers
+ * a tool, and answers the questions it is asked, each a boolean, with the decision model's tokens.
+ * Each call is one attempt; the driver asks again as `withObservationRetry` says
+ * (`decisionModel.ts`).
  *
  * Piece: providers/cascade
  * Implements: none
@@ -13,6 +19,12 @@
 import { Context, Effect, Layer, Redacted, type Stream } from "effect";
 import { providerHttpClient, providerHttpClientOver } from "../providerHttpClient.ts";
 import { cerebrasReply } from "./cerebrasChatCompletions.ts";
+import { cerebrasObserve } from "./cerebrasObservation.ts";
+import type {
+  DecisionModelAnswered,
+  DecisionModelFailed,
+  DecisionModelRequest,
+} from "./decisionModel.ts";
 import { openGradiumRecognition } from "./gradiumSpeechInput.ts";
 import { openGradiumSynthesis } from "./gradiumSpeechOutput.ts";
 import type {
@@ -20,8 +32,10 @@ import type {
   LanguageModelFailed,
   LanguageModelRequest,
 } from "./languageModel.ts";
+import { openaiObserve } from "./openaiObservation.ts";
 import { openaiReply } from "./openaiResponses.ts";
 import type {
+  DecisionModelSettings,
   LanguageModelSettings,
   SpeechInputSettings,
   SpeechOutputSettings,
@@ -65,6 +79,16 @@ export type CascadeConnection = Readonly<{
       request: LanguageModelRequest;
     }>,
   ): Stream.Stream<LanguageModelEvent, LanguageModelFailed>;
+  /**
+   * Asks the decision model one observation's questions, once: interrupting it aborts the request.
+   */
+  observe(
+    input: Readonly<{
+      apiKey: Redacted.Redacted<string>;
+      settings: DecisionModelSettings;
+      request: DecisionModelRequest;
+    }>,
+  ): Effect.Effect<DecisionModelAnswered, DecisionModelFailed>;
 }>;
 
 /** Cascade's connection as a service: the providers', or the stand-in's. */
@@ -76,7 +100,8 @@ export type CascadeConnectorLayer = Layer.Layer<CascadeConnector>;
 
 /**
  * Soniox, Gradium, Cerebras and OpenAI over `transport`, the platform's `fetch` unless a caller
- * injects one: each operation goes to the provider its settings name.
+ * injects one: each operation goes to the provider its settings name, an observation to the
+ * decision model's.
  */
 export function cascadeConnector(transport: typeof fetch = fetch): CascadeConnectorLayer {
   return Layer.effect(
@@ -95,6 +120,10 @@ export function cascadeConnector(transport: typeof fetch = fetch): CascadeConnec
           settings.provider === "cerebras"
             ? cerebrasReply(client, { ...input, settings })
             : openaiReply(client, { ...input, settings }),
+        observe: ({ settings, ...input }) =>
+          settings.provider === "cerebras"
+            ? cerebrasObserve(client, { ...input, settings })
+            : openaiObserve(client, { ...input, settings }),
       }),
     ),
   ).pipe(Layer.provide(providerHttpClientOver(transport)));

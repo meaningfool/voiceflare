@@ -1,20 +1,26 @@
 /**
  * Cascade's part of the host: a Start with the `ws-media-v1` profile prepares Cascade's settings,
- * one provider for each of its three parts, and answers with the formats the page sends and plays
- * once the Run exists. The page then attaches its media WebSocket (`/attachment`), once, to the
- * Run's media session (`worker/media/mediaSession.ts`); the driver carries the participant's audio
- * to the speech-to-text's recognition, the model's replies through the text-to-speech to the page,
- * and turns everything else its providers say into the inbox's messages
- * (`executions/cascade/driver.ts`).
+ * one provider for each of its parts, three for a conversation that does not observe, such as
+ * provider-led, four for one that does, such as ordered steps, whose fourth is its decision model,
+ * and answers with the formats the page sends and plays once the Run exists. The page then
+ * attaches its media WebSocket (`/attachment`), once, to the Run's media session
+ * (`worker/media/mediaSession.ts`); the driver carries the participant's audio to the
+ * speech-to-text's recognition, the model's replies through the text-to-speech to the page, asks
+ * the decision model its observations, and turns everything else its providers say into the
+ * inbox's messages (`executions/cascade/driver.ts`).
  *
  * - The Start's execution settings name each part's provider and every one of its settings:
- *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, and Soniox's or Gradium's
- *   text-to-speech (`providers/cascade/settings.ts`). Settings Cascade does not take, or a Start
- *   that leaves one out, are refused before any provider work, as is a language either speech
- *   part's provider does not support, and a voice that does not speak the language
- *   (`unsupported_voice:<voice>:<language>`); each takes the Start's language whatever its case,
- *   as it names it.
- * - A Run needs the keys of the providers its settings name, and only those.
+ *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, Cerebras's or OpenAI's
+ *   decision model when the conversation observes, and Soniox's or Gradium's text-to-speech
+ *   (`providers/cascade/settings.ts`). Which parts a Start takes follows its conversation's design
+ *   (`capabilitiesOf`), at Start, in the catalog's input check and on a restart alike: a decision
+ *   model is refused for a conversation that does not observe, and required for one that does.
+ *   Settings Cascade does not take, or a Start that leaves one out, are refused before any
+ *   provider work, as is a language either speech part's provider does not support, and a voice
+ *   that does not speak the language (`unsupported_voice:<voice>:<language>`); each takes the
+ *   Start's language whatever its case, as it names it.
+ * - A Run needs the keys of the providers its settings name, and only those: a decision model on
+ *   OpenAI beside a model on Cerebras needs both keys, and one on the model's provider no other.
  * - The interruption setting is Cascade's own to enforce: its input gate, not a provider, keeps
  *   speech over the agent out of the conversation (`executions/cascade/carryOut.ts`).
  * - Cascade's streams die with the object, so the part stores no call: a restart has nothing to
@@ -40,7 +46,11 @@ import { cascadeDiagnostics } from "../../../providers/cascade/diagnostics.ts";
 import {
   cascadeExecutionSettingsSchema,
   cascadeModelSummary,
+  cascadeObservingRecommendedSettings,
+  cascadeObservingSettingsSchema,
   cascadeRecommendedSettings,
+  cerebrasDecisionRecommended,
+  cerebrasDecisionSettingsSchema,
   cerebrasRecommended,
   cerebrasSettingsSchema,
   decodeCascadeExecutionSettings,
@@ -50,6 +60,8 @@ import {
   gradiumSpeechOutputLanguages,
   gradiumSpeechOutputRecommended,
   gradiumSpeechOutputSettingsSchema,
+  openaiDecisionRecommended,
+  openaiDecisionSettingsSchema,
   openaiRecommended,
   openaiSettingsSchema,
   sonioxLanguages,
@@ -62,6 +74,7 @@ import {
   type SpeechOutputSettings,
 } from "../../../providers/cascade/settings.ts";
 import {
+  cascadeObservingUsageDeclarations,
   cascadeResultWarnings,
   cascadeUsageDeclarations,
   credentialOf,
@@ -76,11 +89,13 @@ import {
 import { wsMediaFormats } from "../../../shared/contracts/wsMedia.ts";
 import type { GateTestOptions } from "../../../shared/contracts/gateTestOptions.ts";
 import type { AttachmentSocket } from "../../../media/mediaSession.ts";
+import { capabilitiesOf, inputContractOf, type DesignCapabilities } from "../../catalog.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import { cascadeDriver } from "../../executions/cascade/driver.ts";
 import type { CascadeCommand, CascadeRaw } from "../../executions/cascade/messages.ts";
 import { cascadeCapabilities, cascadeExecution } from "../../executions/cascade/performer.ts";
 import type {
+  ExecutionOffer,
   ExecutionSelection,
   ExecutionStartCheck,
   ExecutionStartRefusal,
@@ -105,9 +120,13 @@ import { throughCascadeGate } from "./cascadeGate.ts";
 /** Cascade's catalog id. */
 const executionId = "cascade";
 
-/** A Run's prepared settings, as its Start keeps them: every part's, and the providers' language. */
+/**
+ * A Run's prepared settings, as its Start keeps them: every part's, the decision model's when its
+ * conversation observes, and the providers' language.
+ */
 const CascadePrepared = Schema.Struct({
   ...cascadeExecutionSettingsSchema.fields,
+  decisionModel: Schema.optionalKey(cascadeObservingSettingsSchema.fields.decisionModel),
   language: Schema.NonEmptyString,
 });
 
@@ -124,14 +143,22 @@ const speechOutputLanguages = (settings: SpeechOutputSettings) =>
   settings.provider === "soniox" ? sonioxLanguages : gradiumSpeechOutputLanguages;
 
 /**
+ * Whether a conversation of this input contract observes, so that its Start takes a decision
+ * model: as its design declares, from the catalog.
+ */
+const observesOn = (contract: string) => capabilitiesOf(contract)?.observe === true;
+
+/**
  * Cascade's check of a Start's settings and language, at Start and in the catalog's input check
- * alike: every setting of every part, a language both speech parts' providers support, whatever
- * its case, and a voice that speaks it.
+ * alike: every setting of every part its conversation takes, the decision model's when it
+ * observes, a language both speech parts' providers support, whatever its case, and a voice that
+ * speaks it.
  */
 function readStart(
   start: Pick<ExecutionStartCheck, "executionSettings" | "language">,
+  observes: boolean,
 ): Result.Result<CascadePrepared, ExecutionStartRefusal> {
-  const chosen = decodeCascadeExecutionSettings(start.executionSettings);
+  const chosen = decodeCascadeExecutionSettings(start.executionSettings, observes);
 
   if (chosen === null) return Result.fail("invalid_execution_settings");
 
@@ -155,6 +182,9 @@ function credentialsOf(settings: CascadeExecutionSettings): readonly string[] {
     ...new Set([
       credentialOf(settings.speechInput.provider),
       credentialOf(settings.languageModel.provider),
+      ...(settings.decisionModel === undefined
+        ? []
+        : [credentialOf(settings.decisionModel.provider)]),
       credentialOf(settings.speechOutput.provider),
     ]),
   ];
@@ -209,15 +239,23 @@ const acceptsConnectionInput = (input: Schema.Json | undefined) =>
 const refuse = (failure: StartFailure["failure"]) =>
   Effect.fail<StartFailure>({ failure, acceptance: "not_accepted" });
 
-function executionOf(interruption: Interruption) {
-  return withDeclaredUsage(cascadeExecution({ interruption }), cascadeUsageDeclarations);
+/**
+ * The execution a Run runs on, its usage checked against what its conversation's combination
+ * declares: the decision model's too when it observes.
+ */
+function executionOf(interruption: Interruption, observes: boolean) {
+  return withDeclaredUsage(
+    cascadeExecution({ interruption }),
+    observes ? cascadeObservingUsageDeclarations : cascadeUsageDeclarations,
+  );
 }
 
 /** The diagnostic kinds Cascade's part records beside the host's (`diagnosticCatalog.ts`). */
 const ownDiagnostics = {
   "cascade.session_opened": executionDiagnostic(
-    "The Run's providers, as its Start chose them, and its language.",
+    "The Run's providers, as its Start chose them, its decision model's only when its conversation observes, and its language.",
     cascadeDiagnostics["cascade.session_opened"],
+    3,
   ),
   "cascade.recognition_opened": executionDiagnostic(
     "A recognition stream opened, and how much of the page's audio it held while it opened.",
@@ -228,12 +266,14 @@ const ownDiagnostics = {
     cascadeDiagnostics["cascade.recognition_closed"],
   ),
   "cascade.provider_lost": executionDiagnostic(
-    "A provider's operation could not start, or ended without the Run asking: its part, output, code, and why in Runtime's own words, never the provider's.",
+    "A provider's operation could not start, or ended without the Run asking: its part, the decision model's among them, its output or observation, code, and why in Runtime's own words, never the provider's.",
     cascadeDiagnostics["cascade.provider_lost"],
+    3,
   ),
   "cascade.model_retry": executionDiagnostic(
-    "The model's provider refused a reply's attempt for capacity, asked again after the wait.",
+    "A model's provider refused an attempt and was asked again after the wait: a reply's, refused for capacity, or an observation's, refused for a passing reason.",
     cascadeDiagnostics["cascade.model_retry"],
+    3,
   ),
   "cascade.output_audio": executionDiagnostic(
     "One output's speech, once it ended: its audio, the frames the page got and the words timed.",
@@ -299,10 +339,23 @@ function cascadeHost(
           context.record("cascade.recognition_opened", clockNow(), { stream, bufferedMs }),
         observeRecognitionClosed: (stream, audioMs) =>
           context.record("cascade.recognition_closed", clockNow(), { stream, audioMs }),
-        observeLost: (part, outputId, code, reason) =>
-          context.record("cascade.provider_lost", clockNow(), { part, outputId, code, reason }),
-        observeRetry: (outputId, refusal, attempt, waitMs) =>
-          context.record("cascade.model_retry", clockNow(), { outputId, refusal, attempt, waitMs }),
+        observeLost: (part, operation, code, reason) =>
+          context.record("cascade.provider_lost", clockNow(), {
+            part,
+            outputId: operation.outputId,
+            observationId: operation.observationId,
+            code,
+            reason,
+          }),
+        observeRetry: (part, operation, refusal, attempt, waitMs) =>
+          context.record("cascade.model_retry", clockNow(), {
+            part,
+            outputId: operation.outputId,
+            observationId: operation.observationId,
+            refusal,
+            attempt,
+            waitMs,
+          }),
         observeOutputAudio: (outputId, audioMs, chunkCount, words) =>
           context.record("cascade.output_audio", clockNow(), {
             outputId,
@@ -329,7 +382,8 @@ function cascadeHost(
 
           if (request.profile !== wsMediaConnectionProfile)
             return yield* refuse(new RequestConflict({ code: "connection_profile_unavailable" }));
-          const read = readStart(request);
+          const observes = observesOn(inputContractOf(request.selection.conversation));
+          const read = readStart(request, observes);
 
           if (Result.isFailure(read))
             return yield* refuse(new RequestInvalid({ code: read.failure }));
@@ -345,10 +399,10 @@ function cascadeHost(
 
           return {
             settings: read.success,
-            execution: executionOf(interruptionOf(request)),
+            execution: executionOf(interruptionOf(request), observes),
           };
         }),
-      executionOf: (kept) => executionOf(kept.interruption),
+      executionOf: (kept) => executionOf(kept.interruption, observesOn(kept.contract)),
       connect: (kept) =>
         Effect.gen(function* () {
           const now = Effect.clockWith((clock) => clock.currentTimeMillis);
@@ -370,6 +424,8 @@ function cascadeHost(
             keys: {
               speechInput: key(settings.speechInput.provider),
               languageModel: key(settings.languageModel.provider),
+              decisionModel:
+                settings.decisionModel === undefined ? null : key(settings.decisionModel.provider),
               speechOutput: key(settings.speechOutput.provider),
             },
             settings,
@@ -378,10 +434,14 @@ function cascadeHost(
           yield* context.startup({ stage: "providerCreated", at: yield* now });
           sessionId = `cascade-${kept.runId}`;
           attachmentToken = makeAttachmentToken();
+          const { decisionModel } = settings;
           context.record("cascade.session_opened", yield* now, {
             speechInput: `${settings.speechInput.provider}/${settings.speechInput.model}`,
             languageModel: `${settings.languageModel.provider}/${settings.languageModel.model}`,
             reasoningEffort: settings.languageModel.reasoningEffort,
+            ...(decisionModel === undefined
+              ? {}
+              : { decisionModel: `${decisionModel.provider}/${decisionModel.model}` }),
             speechOutput: `${settings.speechOutput.provider}/${settings.speechOutput.model}`,
             voice: settings.speechOutput.voice,
             language: settings.language,
@@ -416,7 +476,10 @@ function cascadeHost(
             },
       command: (sent) => Effect.sync(() => driver.command(throughCascadeGate(sent, gateOptions))),
       providerMessage: (raw) =>
-        raw.type === "session.ready" || raw.type === "ending.answered" || raw.type === "usage"
+        raw.type === "session.ready" ||
+        raw.type === "ending.answered" ||
+        raw.type === "usage" ||
+        raw.type === "observation.started"
           ? null
           : {
               eventId: null,
@@ -476,81 +539,131 @@ function platformPair(): Pair {
   return [pair[0], pair[1]];
 }
 
+/** Cascade's speech-to-text, on Soniox or Gradium. */
+const speechInputPart = {
+  part: "speechInput",
+  providers: [
+    {
+      provider: "soniox",
+      credential: credentialOf("soniox"),
+      settingsSchema: settingsJsonSchema(sonioxSpeechInputSettingsSchema),
+      recommended: sonioxSpeechInputRecommended,
+      languages: sonioxLanguages,
+    },
+    {
+      provider: "gradium",
+      credential: credentialOf("gradium"),
+      settingsSchema: settingsJsonSchema(gradiumSpeechInputSettingsSchema),
+      recommended: gradiumSpeechInputRecommended,
+      languages: gradiumSpeechInputLanguages,
+    },
+  ],
+} as const satisfies ExecutionOffer["parts"][number];
+
+/** Cascade's model, which writes the agent's replies, on Cerebras or OpenAI. */
+const languageModelPart = {
+  part: "languageModel",
+  providers: [
+    {
+      provider: "cerebras",
+      credential: credentialOf("cerebras"),
+      settingsSchema: settingsJsonSchema(cerebrasSettingsSchema),
+      recommended: cerebrasRecommended,
+    },
+    {
+      provider: "openai",
+      credential: credentialOf("openai"),
+      settingsSchema: settingsJsonSchema(openaiSettingsSchema),
+      recommended: openaiRecommended,
+    },
+  ],
+} as const satisfies ExecutionOffer["parts"][number];
+
 /**
- * Cascade's entry in the Runtime's catalog: three parts, each on one of its providers, each
- * provider with its own settings, its key, the settings it recommends and the languages it hears
- * or speaks; the Start's whole settings are one group per part. Each part's first provider is the
- * one the whole recommended settings name.
+ * Cascade's decision model, which answers a conversation's observations, on Cerebras or OpenAI,
+ * each with settings of its own, apart from the model's: Cerebras's first.
+ */
+const decisionModelPart = {
+  part: "decisionModel",
+  providers: [
+    {
+      provider: "cerebras",
+      credential: credentialOf("cerebras"),
+      settingsSchema: settingsJsonSchema(cerebrasDecisionSettingsSchema),
+      recommended: cerebrasDecisionRecommended,
+    },
+    {
+      provider: "openai",
+      credential: credentialOf("openai"),
+      settingsSchema: settingsJsonSchema(openaiDecisionSettingsSchema),
+      recommended: openaiDecisionRecommended,
+    },
+  ],
+} as const satisfies ExecutionOffer["parts"][number];
+
+/** Cascade's text-to-speech, on Soniox or Gradium. */
+const speechOutputPart = {
+  part: "speechOutput",
+  providers: [
+    {
+      provider: "soniox",
+      credential: credentialOf("soniox"),
+      settingsSchema: settingsJsonSchema(sonioxSpeechOutputSettingsSchema),
+      recommended: sonioxSpeechOutputRecommended,
+      languages: sonioxLanguages,
+    },
+    {
+      provider: "gradium",
+      credential: credentialOf("gradium"),
+      settingsSchema: settingsJsonSchema(gradiumSpeechOutputSettingsSchema),
+      recommended: gradiumSpeechOutputRecommended,
+      languages: gradiumSpeechOutputLanguages,
+    },
+  ],
+} as const satisfies ExecutionOffer["parts"][number];
+
+/**
+ * What Cascade offers a conversation that does not observe, such as provider-led: three parts,
+ * each on one of its providers, each provider with its own settings, its key, the settings it
+ * recommends and the languages it hears or speaks; the Start's whole settings are one group per
+ * part. Each part's first provider is the one the whole recommended settings name.
+ */
+const cascadeOffer: ExecutionOffer = {
+  parts: [speechInputPart, languageModelPart, speechOutputPart],
+  settings: {
+    schema: settingsJsonSchema(cascadeExecutionSettingsSchema),
+    recommended: cascadeRecommendedSettings,
+  },
+  usage: cascadeUsageDeclarations,
+  check: (start) => Result.map(readStart(start, false), credentialsOf),
+};
+
+/**
+ * What Cascade offers a conversation that observes, such as ordered steps: the same parts and the
+ * decision model, fourth after the model in the parts' order, required whether or not a Start's
+ * input ever asks it anything, and its token usage.
+ */
+const cascadeObservingOffer: ExecutionOffer = {
+  parts: [speechInputPart, languageModelPart, decisionModelPart, speechOutputPart],
+  settings: {
+    schema: settingsJsonSchema(cascadeObservingSettingsSchema),
+    recommended: cascadeObservingRecommendedSettings,
+  },
+  usage: cascadeObservingUsageDeclarations,
+  check: (start) => Result.map(readStart(start, true), credentialsOf),
+};
+
+/**
+ * Cascade's entry in the Runtime's catalog: what it offers depends on whether the design
+ * observes.
  */
 const cascadeSelection: ExecutionSelection = {
   id: executionId,
   name: "Cascade",
   capabilities: cascadeCapabilities,
   connections: [wsMediaConnectionSetup],
-  parts: [
-    {
-      part: "speechInput",
-      providers: [
-        {
-          provider: "soniox",
-          credential: credentialOf("soniox"),
-          settingsSchema: settingsJsonSchema(sonioxSpeechInputSettingsSchema),
-          recommended: sonioxSpeechInputRecommended,
-          languages: sonioxLanguages,
-        },
-        {
-          provider: "gradium",
-          credential: credentialOf("gradium"),
-          settingsSchema: settingsJsonSchema(gradiumSpeechInputSettingsSchema),
-          recommended: gradiumSpeechInputRecommended,
-          languages: gradiumSpeechInputLanguages,
-        },
-      ],
-    },
-    {
-      part: "languageModel",
-      providers: [
-        {
-          provider: "cerebras",
-          credential: credentialOf("cerebras"),
-          settingsSchema: settingsJsonSchema(cerebrasSettingsSchema),
-          recommended: cerebrasRecommended,
-        },
-        {
-          provider: "openai",
-          credential: credentialOf("openai"),
-          settingsSchema: settingsJsonSchema(openaiSettingsSchema),
-          recommended: openaiRecommended,
-        },
-      ],
-    },
-    {
-      part: "speechOutput",
-      providers: [
-        {
-          provider: "soniox",
-          credential: credentialOf("soniox"),
-          settingsSchema: settingsJsonSchema(sonioxSpeechOutputSettingsSchema),
-          recommended: sonioxSpeechOutputRecommended,
-          languages: sonioxLanguages,
-        },
-        {
-          provider: "gradium",
-          credential: credentialOf("gradium"),
-          settingsSchema: settingsJsonSchema(gradiumSpeechOutputSettingsSchema),
-          recommended: gradiumSpeechOutputRecommended,
-          languages: gradiumSpeechOutputLanguages,
-        },
-      ],
-    },
-  ],
-  settings: {
-    schema: settingsJsonSchema(cascadeExecutionSettingsSchema),
-    recommended: cascadeRecommendedSettings,
-  },
-  usage: cascadeUsageDeclarations,
   warnings: cascadeResultWarnings,
-  check: (start) => Result.map(readStart(start), credentialsOf),
+  offer: (needs: DesignCapabilities) => (needs.observe ? cascadeObservingOffer : cascadeOffer),
 };
 
 /**

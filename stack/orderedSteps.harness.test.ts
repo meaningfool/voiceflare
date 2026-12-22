@@ -1,0 +1,244 @@
+// Ordered steps on Cascade over `ws-media-v1`, on the harness's shared stage, which runs the stack
+// as `alchemy dev` runs it (stack/harness.globalSetup.ts), on the stand-in at Cascade's providers'
+// edge (stack/harness.setup.ts), which hears the turns its script names and whose decision model
+// answers from the participant's words: a Run moves through its steps by its rule and its decision
+// model's answers, with no tool offered to any reply, and stops early when the participant asks,
+// each turn's decision logged and the decision model's tokens in Lab's result. A file of its own, so
+// that it runs alongside Cascade's provider-led tests (stack/cascade.harness.test.ts).
+import * as Effect from "effect/Effect";
+import { expect } from "vitest";
+import { LabRunDetail } from "../worker/shared/contracts/labApi.ts";
+import {
+  attachMedia,
+  attachmentTokenOf,
+  cascadeSettings,
+  controls,
+  jsonBody,
+  labRun,
+  postJson,
+  records,
+  request,
+  sharedStageUrls,
+  test,
+  until,
+} from "./harness.ts";
+
+const urls = sharedStageUrls;
+
+/** The stand-in's marker: its model calls `finish` with any reply offered it. */
+const finishMarker = "[stand-in:finish]";
+
+/** Lab's whole record of a Run, its transcript and Runtime's result among it. */
+const labDetail = (lab: string, runId: string) =>
+  Effect.flatMap(request(`${lab}/_api/runs/${runId}`), (answer) =>
+    jsonBody(LabRunDetail)(answer.body),
+  ).pipe(Effect.orDie);
+
+/**
+ * Starts an ordered-steps Run on Cascade through Lab over `ws-media-v1`, with Cascade's settings
+ * and Cerebras's decision model, in English, with the stand-in's script of the turns it hears in
+ * its shared instructions, and a `finish` marker that would end the Run on any reply offered a
+ * tool.
+ */
+const startOrderedSteps = (
+  lab: string,
+  heard: readonly string[],
+  input: Readonly<{ steps: readonly object[]; wantsToStopDescription?: string }>,
+) =>
+  Effect.gen(function* () {
+    const attemptId = crypto.randomUUID();
+
+    const started = yield* postJson(`${lab}/_api/runtime/runs`, {
+      attemptId,
+      profile: "ws-media-v1",
+      connection: { exchangeId: attemptId },
+      selection: {
+        conversation: { id: "ordered-steps", version: 1 },
+        execution: { id: "cascade", version: 1 },
+      },
+      agentInput: {
+        contract: "ordered-steps-input/v1",
+        instructions: `<shared instructions> [stand-in:turns=${heard.join("|")}] ${finishMarker}`,
+        durationMs: 60_000,
+        farewell: "Thank you, goodbye.",
+        stepCompleteDescription: "<step complete>",
+        ...input,
+      },
+      executionSettings: {
+        ...cascadeSettings,
+        decisionModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+      },
+      language: "en",
+    });
+
+    return { started, runId: started.headers.get("X-Lab-Run-Id") ?? "" };
+  });
+
+/** Runs an ordered-steps Run to its end, attached and ready as the page is: what Lab and Runtime kept. */
+const converse = (
+  urls: Readonly<{ lab: string; runtime: string }>,
+  heard: readonly string[],
+  input: Parameters<typeof startOrderedSteps>[2],
+) =>
+  Effect.gen(function* () {
+    const { lab, runtime } = urls;
+    const { started, runId } = yield* startOrderedSteps(lab, heard, input);
+
+    expect(started.status).toBe(200);
+    const page = yield* attachMedia(lab, runId, yield* attachmentTokenOf(started));
+    yield* postJson(`${lab}/_api/runtime/runs/${runId}/media-ready`, { runId });
+    yield* until(
+      labRun(lab, runId),
+      (labRecord) => labRecord?.terminalResult !== undefined,
+      "40 seconds",
+    );
+    const detail = yield* labDetail(lab, runId);
+    const kept = yield* records(runtime, runId);
+
+    return {
+      page,
+      detail,
+      kept,
+      decisions: kept.flatMap(({ kind, payload }) =>
+        kind === "conversation.decision" ? [payload] : [],
+      ),
+    };
+  });
+
+/** Each transcript turn's role, step and words. */
+const turnsOf = (detail: typeof LabRunDetail.Type) =>
+  detail.transcript.turns.map((turn) => [turn.role, "step" in turn ? turn.step : null, turn.text]);
+
+test(
+  "an ordered-steps Run on Cascade's stand-in goes through its steps, on its rules and its decision model's answers, offers no reply a tool, and logs each turn's decision and the decision model's tokens",
+  Effect.gen(function* () {
+    const { page, detail, kept, decisions } = yield* converse(
+      yield* urls,
+      ["A first answer.", "Not finished yet.", "Now I am done.", "A last answer."],
+      {
+        steps: [
+          { id: "intro", instructions: "<intro>" },
+          { id: "details", instructions: "<details>", maxTurns: 3 },
+          { id: "wrap", instructions: "<wrap>" },
+        ],
+      },
+    );
+
+    // The last step at its turn limit finishes with the farewell: no reply called `finish`, which
+    // the stand-in's model would on any reply offered it.
+    expect(detail.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "agent_requested_end",
+    });
+    expect(kept.filter(({ kind }) => kind === "runtime.tool_call_handled")).toEqual([]);
+    expect(decisions).toEqual([
+      { step: "intro", turn: 1, source: "deterministic", outcome: "advance" },
+      {
+        step: "details",
+        turn: 1,
+        source: "observation",
+        observations: { stepComplete: { value: false } },
+        outcome: "stay",
+      },
+      {
+        step: "details",
+        turn: 2,
+        source: "observation",
+        observations: { stepComplete: { value: true } },
+        outcome: "advance",
+      },
+      { step: "wrap", turn: 1, source: "deterministic", outcome: "finish" },
+    ]);
+    // Each step's prompt, each answer under its step, and the farewell.
+    expect(turnsOf(detail)).toEqual([
+      ["conversationAgent", "intro", "Hello from the Cascade stand-in."],
+      ["participant", "intro", "A first answer."],
+      ["conversationAgent", "details", "Thank you for your answer."],
+      ["participant", "details", "Not finished yet."],
+      ["conversationAgent", "details", "Thank you for your answer."],
+      ["participant", "details", "Now I am done."],
+      ["conversationAgent", "wrap", "Thank you for your answer."],
+      ["participant", "wrap", "A last answer."],
+      ["conversationAgent", "closing", "Thank you, goodbye."],
+    ]);
+    expect(controls(page).at(-1)).toBe("media.ending");
+
+    // Two observations, each one's tokens on Cerebras's decision model, and every usage settled.
+    const usage =
+      detail.terminalResult !== undefined && "runtimeUsage" in detail.terminalResult
+        ? detail.terminalResult.runtimeUsage
+        : null;
+    expect({
+      completeness: usage?.completeness,
+      decisionModel: usage?.observations.filter(
+        ({ componentRole }) => componentRole === "decision_model",
+      ),
+    }).toEqual({
+      completeness: "complete",
+      decisionModel: [
+        {
+          componentRole: "decision_model",
+          provider: "cerebras",
+          model: "qwen-3.8-27b",
+          measure: "input_text",
+          unit: "token",
+          quantity: 40,
+        },
+        {
+          componentRole: "decision_model",
+          provider: "cerebras",
+          model: "qwen-3.8-27b",
+          measure: "output_text",
+          unit: "token",
+          quantity: 8,
+        },
+      ],
+    });
+    expect(kept.find(({ kind }) => kind === "cascade.session_opened")?.payload).toEqual({
+      speechInput: "soniox/stt-rt-v6",
+      languageModel: "cerebras/qwen-3.8-27b",
+      reasoningEffort: "low",
+      decisionModel: "cerebras/qwen-3.8-27b",
+      speechOutput: "soniox/tts-rt-v2",
+      voice: "Manon",
+      language: "en",
+    });
+    expect(detail.executionModel).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · cerebras/qwen-3.8-27b · soniox/tts-rt-v2",
+    );
+  }),
+  60_000,
+);
+
+test(
+  "an ordered-steps Run on Cascade's stand-in stops early when the participant asks to, on its decision model's answer, and closes with its farewell",
+  Effect.gen(function* () {
+    const { detail, decisions } = yield* converse(yield* urls, ["Please stop the interview now."], {
+      wantsToStopDescription: "<wants to stop>",
+      steps: [
+        { id: "questions", instructions: "<questions>", maxTurns: "unbounded" },
+        { id: "never", instructions: "<never reached>" },
+      ],
+    });
+
+    expect(detail.terminalResult).toMatchObject({
+      outcome: "completed",
+      reason: "agent_requested_end",
+    });
+    expect(decisions).toEqual([
+      {
+        step: "questions",
+        turn: 1,
+        source: "observation",
+        observations: { stepComplete: { value: false }, wantsToStop: { value: true } },
+        outcome: "finish",
+      },
+    ]);
+    expect(turnsOf(detail)).toEqual([
+      ["conversationAgent", "questions", "Hello from the Cascade stand-in."],
+      ["participant", "questions", "Please stop the interview now."],
+      ["conversationAgent", "closing", "Thank you, goodbye."],
+    ]);
+  }),
+  60_000,
+);

@@ -81,6 +81,18 @@ The Lab's "Conversation and execution" list has three combinations, one per exec
 
   Each part starts on its first provider whose key Runtime holds.
 
+Runtime also offers **Ordered steps · Cascade** (`ordered-steps-input/v1`), on Cascade alone: Runtime
+leads the conversation through the Start's steps in order, deciding itself when each is done, and
+the model only speaks when Runtime asks, each reply offered no tool, so no word written for one step
+reaches the participant once the conversation moved on. When a turn needs judgment, a fourth part,
+the decision model, answers silently whether the step is complete and, when the Start allows it,
+whether the participant wants to stop: Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's
+`gpt-5.4-mini`, each at the reasoning effort `none`, with settings of their own and the key of the
+provider chosen, which may differ from the model's. Its decision model's tokens count in the
+result's usage, and each turn's decision is logged without the participant's words. Lab's form does
+not offer it yet: Lab's direct runner (`/?mode=direct`) starts it from a raw JSON Start, as the live
+voice suite does. Provider-led · Cascade keeps its three parts, and refuses a decision model.
+
 Each panel offers what Runtime's catalog says its execution takes, and starts from the settings it
 recommends; the Language list offers the languages its providers support, English and French for
 each, and Cascade's voice list the voices that speak the language chosen. Every Start names all of
@@ -118,7 +130,7 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   and holds a whole Gemini Live call on a stand-in for Google, through the Lab's form and through
   its direct runner.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live,
-  Cascade or all three. It is paid.
+  Cascade or all three, Cascade's with ordered steps' too. It is paid.
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
 runs only with the maintainer's approval: in the session itself for Gemini Live and Cascade, which
