@@ -79,6 +79,7 @@ import {
 } from "../../executions/geminiLive/performer.ts";
 import { HostBackground } from "../background.ts";
 import type {
+  ExecutionOffer,
   ExecutionSelection,
   ExecutionStartCheck,
   ExecutionStartRefusal,
@@ -520,15 +521,11 @@ const geminiLiveSettings = {
 };
 
 /**
- * Gemini Live's entry in the Runtime's catalog: one part, the model, on Google's API, whose
+ * What Gemini Live offers in the Runtime's catalog: one part, the model, on Google's API, whose
  * settings are the Start's whole. It refuses a conversation one Gemini session cannot carry as
  * the input it is.
  */
-const geminiLiveSelection: ExecutionSelection = {
-  id: executionId,
-  name: "Gemini Live",
-  capabilities: geminiLiveCapabilities,
-  connections: [wsMediaConnectionSetup],
+const geminiLiveOffer: ExecutionOffer = {
   parts: [
     {
       part: "model",
@@ -545,13 +542,25 @@ const geminiLiveSelection: ExecutionSelection = {
   ],
   settings: geminiLiveSettings,
   usage: geminiLiveUsageDeclarations,
-  warnings: geminiLiveResultWarnings,
   check: (start) =>
     Result.flatMap(readStart(start), () =>
       fitsOneSession(start.agentInput)
         ? Result.succeed(geminiLiveCredentials)
         : Result.fail("invalid_conversation_input"),
     ),
+};
+
+/**
+ * Gemini Live's entry: it offers the one design it supports, provider-led, the same whatever it
+ * needs.
+ */
+const geminiLiveSelection: ExecutionSelection = {
+  id: executionId,
+  name: "Gemini Live",
+  capabilities: geminiLiveCapabilities,
+  connections: [wsMediaConnectionSetup],
+  warnings: geminiLiveResultWarnings,
+  offer: () => geminiLiveOffer,
 };
 
 /**

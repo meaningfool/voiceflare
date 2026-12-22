@@ -9,7 +9,9 @@
  * execution (`capabilitiesOf`).
  *
  * Listing a design here does not offer it: a Runtime's entry declares the combinations it offers
- * (`host/declaration.ts`), and none offers ordered steps yet.
+ * (`host/declaration.ts`), as voiceflare's both offer ordered steps on Cascade. Which parts, settings
+ * and usage an execution offers a design follow what the design declares it needs: its input
+ * contract's capabilities (`capabilitiesOf`), which the host reads for every combination.
  *
  * Piece: catalog
  * Implements: none
@@ -74,6 +76,14 @@ const catalog: readonly CatalogEntry[] = [
 const inputSchemas: ReadonlyMap<string, Schema.Decoder<unknown>> = new Map(
   catalog.map(({ contract, schema }) => [contract, schema]),
 );
+
+/**
+ * The input contract a Start's conversation names: its id and version, such as
+ * `ordered-steps-input/v1`.
+ */
+export function inputContractOf(conversation: Readonly<{ id: string; version: number }>): string {
+  return `${conversation.id}-input/v${String(conversation.version)}`;
+}
 
 /** What the design of this input contract declares it needs of an execution; null for none. */
 export function capabilitiesOf(contract: string): DesignCapabilities | null {

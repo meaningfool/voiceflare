@@ -34,8 +34,9 @@
  *   failed. A finalization that does not come within its wait (`last_answer`) fails the settlement,
  *   timed out, and the release Carry out held for it goes.
  * - Usage: each reply will report its usage, which its end settles with the model's account,
- *   naming its output and output tokens; the recognition streams and speech report theirs as they
- *   settle.
+ *   naming its output and output tokens; each observation will report its decision model's, once
+ *   the decision model was asked it, whether it is still awaited or not, which the driver settles
+ *   once, answered or not; the recognition streams and speech report theirs as they settle.
  *
  * Piece: executions/cascade
  * Implements: S1
@@ -294,6 +295,24 @@ function translateRaw(state: CascadeState, raw: CascadeRaw): Translated {
                 { componentRole: raw.componentRole, key: raw.key, pendingKey: null },
                 raw.usage,
               ),
+            ],
+            output: null,
+          },
+        ],
+      ];
+    case "observation.started":
+      return [
+        state,
+        [
+          {
+            source: "driver",
+            kind: "usage_reported",
+            usage: [
+              {
+                status: "expected",
+                componentRole: "decision_model",
+                key: `decision_model:${raw.observationId}`,
+              },
             ],
             output: null,
           },

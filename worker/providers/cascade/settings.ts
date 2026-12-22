@@ -22,6 +22,11 @@
  *     which also set how many tokens a reply may take (`cerebrasWire.ts`).
  *   - OpenAI Responses: its model, `gpt-5.4-mini-2026-03-17`, and the reasoning efforts it takes,
  *     with no output cap (`openaiResponsesWire.ts`).
+ * - `decisionModel`, only for a conversation that observes, such as ordered steps, on one of two
+ *   providers, each with its own settings, apart from `languageModel`'s: Cerebras's `qwen-3.8-27b`
+ *   or OpenAI's `gpt-5.4-mini-2026-03-17`, each at the one reasoning effort v1 takes, `none`
+ *   (`decisionModel.ts`). A conversation that does not observe, such as provider-led, takes no
+ *   `decisionModel` and refuses one.
  * - `speechOutput`, on one of two providers:
  *   - Soniox real-time text-to-speech: its model, `tts-rt-v2`, and its voice; every voice speaks
  *     each language.
@@ -132,6 +137,29 @@ export const openaiSettingsSchema = Schema.Struct({
 
 export type OpenaiSettings = typeof openaiSettingsSchema.Type;
 
+/**
+ * The one reasoning effort a decision model takes in v1: none, so that it answers within the
+ * turn's wait. A later effort is an addition the schema can take without breaking a Start.
+ */
+const decisionReasoningEffort = "none";
+
+export const cerebrasDecisionSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("cerebras"),
+  model: Schema.Literal(cerebrasModel),
+  reasoningEffort: Schema.Literal(decisionReasoningEffort),
+});
+
+export type CerebrasDecisionSettings = typeof cerebrasDecisionSettingsSchema.Type;
+
+/** OpenAI's decision model: `gpt-5.4-mini` takes no `minimal`, which v1 does not offer anyway. */
+export const openaiDecisionSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("openai"),
+  model: Schema.Literal(openaiModel),
+  reasoningEffort: Schema.Literal(decisionReasoningEffort),
+});
+
+export type OpenaiDecisionSettings = typeof openaiDecisionSettingsSchema.Type;
+
 export const sonioxSpeechOutputSettingsSchema = Schema.Struct({
   provider: Schema.Literal("soniox"),
   model: Schema.Literal(sonioxSpeechOutputModel),
@@ -160,6 +188,13 @@ const languageModelSettingsSchema = Schema.Union([cerebrasSettingsSchema, openai
 
 export type LanguageModelSettings = typeof languageModelSettingsSchema.Type;
 
+const decisionModelSettingsSchema = Schema.Union([
+  cerebrasDecisionSettingsSchema,
+  openaiDecisionSettingsSchema,
+]);
+
+export type DecisionModelSettings = typeof decisionModelSettingsSchema.Type;
+
 const speechOutputSettingsSchema = Schema.Union([
   sonioxSpeechOutputSettingsSchema,
   gradiumSpeechOutputSettingsSchema,
@@ -167,14 +202,30 @@ const speechOutputSettingsSchema = Schema.Union([
 
 export type SpeechOutputSettings = typeof speechOutputSettingsSchema.Type;
 
-/** The Start's whole settings: one group per part, each on one of the part's providers. */
+/**
+ * The Start's whole settings for a conversation that does not observe: one group per part, each on
+ * one of the part's providers.
+ */
 export const cascadeExecutionSettingsSchema = Schema.Struct({
   speechInput: speechInputSettingsSchema,
   languageModel: languageModelSettingsSchema,
   speechOutput: speechOutputSettingsSchema,
 });
 
-export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type;
+/**
+ * The Start's whole settings for a conversation that observes: the same groups, and the decision
+ * model's, in the parts' order.
+ */
+export const cascadeObservingSettingsSchema = Schema.Struct({
+  speechInput: speechInputSettingsSchema,
+  languageModel: languageModelSettingsSchema,
+  decisionModel: decisionModelSettingsSchema,
+  speechOutput: speechOutputSettingsSchema,
+});
+
+/** A Run's settings: the decision model's only when its conversation observes. */
+export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Type &
+  Readonly<{ decisionModel?: DecisionModelSettings }>;
 
 /**
  * Soniox speech-to-text's recommended settings, a starting point for an interview, whose
@@ -236,6 +287,20 @@ export const openaiRecommended: OpenaiSettings = Object.freeze({
   reasoningEffort: "none",
 });
 
+/** Cerebras's recommended decision model: `qwen-3.8-27b`, with no reasoning. */
+export const cerebrasDecisionRecommended: CerebrasDecisionSettings = Object.freeze({
+  provider: "cerebras",
+  model: "qwen-3.8-27b",
+  reasoningEffort: "none",
+});
+
+/** OpenAI's recommended decision model: `gpt-5.4-mini`, with no reasoning. */
+export const openaiDecisionRecommended: OpenaiDecisionSettings = Object.freeze({
+  provider: "openai",
+  model: "gpt-5.4-mini-2026-03-17",
+  reasoningEffort: "none",
+});
+
 /** Gradium text-to-speech's recommended settings: Everly, the English voice. */
 export const gradiumSpeechOutputRecommended: GradiumSpeechOutputSettings = Object.freeze({
   provider: "gradium",
@@ -247,11 +312,25 @@ export const gradiumSpeechOutputRecommended: GradiumSpeechOutputSettings = Objec
  * The Start's recommended settings: Soniox, Cerebras and Soniox, each part's first provider, at
  * the settings each recommends.
  */
-export const cascadeRecommendedSettings: CascadeExecutionSettings = Object.freeze({
-  speechInput: sonioxSpeechInputRecommended,
-  languageModel: cerebrasRecommended,
-  speechOutput: sonioxSpeechOutputRecommended,
-});
+export const cascadeRecommendedSettings: typeof cascadeExecutionSettingsSchema.Type = Object.freeze(
+  {
+    speechInput: sonioxSpeechInputRecommended,
+    languageModel: cerebrasRecommended,
+    speechOutput: sonioxSpeechOutputRecommended,
+  },
+);
+
+/**
+ * The recommended settings of a conversation that observes: the same, with Cerebras's decision
+ * model, the first.
+ */
+export const cascadeObservingRecommendedSettings: typeof cascadeObservingSettingsSchema.Type =
+  Object.freeze({
+    speechInput: sonioxSpeechInputRecommended,
+    languageModel: cerebrasRecommended,
+    decisionModel: cerebrasDecisionRecommended,
+    speechOutput: sonioxSpeechOutputRecommended,
+  });
 
 /**
  * The languages Soniox hears and speaks for a Run: English and French, as Soniox names them.
@@ -276,30 +355,46 @@ export const gradiumSpeechOutputLanguages: ProviderLanguages = Object.freeze({
 
 /**
  * A start request's settings arrive as JSON, and are read from their JSON text: inherited fields
- * are not settings, and any field Cascade does not declare is refused.
+ * are not settings, and any field Cascade does not declare is refused, a decision model's included
+ * when the conversation does not observe.
  */
 const decodeRequested = Schema.decodeUnknownOption(
   Schema.fromJsonString(cascadeExecutionSettingsSchema),
   { onExcessProperty: "error" },
 );
 
+const decodeObserving = Schema.decodeUnknownOption(
+  Schema.fromJsonString(cascadeObservingSettingsSchema),
+  { onExcessProperty: "error" },
+);
+
 /**
  * The settings a Run uses: the request's, or `null` when it leaves a group or a setting out, names
- * a provider, a field or a value Cascade does not take.
+ * a provider, a field or a value Cascade does not take. A conversation that observes needs the
+ * decision model's group; any other refuses one.
  */
 export function decodeCascadeExecutionSettings(
   requested: Schema.Json,
+  observes: boolean,
 ): CascadeExecutionSettings | null {
-  return Option.getOrNull(decodeRequested(JSON.stringify(requested)));
+  const text = JSON.stringify(requested);
+
+  return Option.getOrNull(observes ? decodeObserving(text) : decodeRequested(text));
 }
 
 /**
- * The three parts' providers and models, as the Run's summary names them, such as
- * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2` or
- * `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`.
+ * The parts' providers and models, as the Run's summary names them, in the parts' order, such as
+ * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`,
+ * `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`, or, with a decision model,
+ * `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · openai/gpt-5.4-mini-2026-03-17 · soniox/tts-rt-v2`.
  */
 export function cascadeModelSummary(settings: CascadeExecutionSettings): string {
-  return [settings.speechInput, settings.languageModel, settings.speechOutput]
+  return [
+    settings.speechInput,
+    settings.languageModel,
+    ...(settings.decisionModel === undefined ? [] : [settings.decisionModel]),
+    settings.speechOutput,
+  ]
     .map(({ provider, model }) => `${provider}/${model}`)
     .join(" · ");
 }

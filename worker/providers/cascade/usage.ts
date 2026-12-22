@@ -6,6 +6,8 @@
  *   Gradium.
  * - The language model reports each reply's input and output tokens, as Cerebras or OpenAI
  *   accounts them at the reply's end.
+ * - The decision model, which only a conversation that observes has, reports each observation's
+ *   input and output tokens, as Cerebras or OpenAI accounts them in its answer.
  * - Text-to-speech reports the text each output was given and the audio it made, on Soniox or
  *   Gradium.
  *
@@ -44,6 +46,10 @@ const componentMeasures = Object.freeze({
     { measure: "input_text", unit: "token" },
     { measure: "output_text", unit: "token" },
   ],
+  decision_model: [
+    { measure: "input_text", unit: "token" },
+    { measure: "output_text", unit: "token" },
+  ],
   text_to_speech: [
     { measure: "input_text", unit: "character" },
     { measure: "output_audio", unit: "audio_millisecond" },
@@ -60,22 +66,42 @@ const componentProviders: Readonly<Record<CascadeComponent, readonly CascadeProv
   Object.freeze({
     speech_to_text: ["soniox", "gradium"],
     language_model: ["cerebras", "openai"],
+    decision_model: ["cerebras", "openai"],
     text_to_speech: ["soniox", "gradium"],
   });
 
-/** What a Cascade Run may report: each component's measures on each of its providers. */
-export const cascadeUsageDeclarations: readonly UsageDeclaration[] = Object.freeze(
-  (["speech_to_text", "language_model", "text_to_speech"] as const).flatMap((component) =>
-    componentProviders[component].flatMap((provider) =>
-      componentMeasures[component].map(({ measure, unit }) => ({
-        componentRole: component,
-        provider,
-        measure,
-        unit,
-      })),
+/** What a Run may report on these components: each one's measures on each of its providers. */
+const declarationsOf = (components: readonly CascadeComponent[]): readonly UsageDeclaration[] =>
+  Object.freeze(
+    components.flatMap((component) =>
+      componentProviders[component].flatMap((provider) =>
+        componentMeasures[component].map(({ measure, unit }) => ({
+          componentRole: component,
+          provider,
+          measure,
+          unit,
+        })),
+      ),
     ),
-  ),
-);
+  );
+
+/** What a Cascade Run whose conversation does not observe may report: its three parts' usage. */
+export const cascadeUsageDeclarations = declarationsOf([
+  "speech_to_text",
+  "language_model",
+  "text_to_speech",
+]);
+
+/**
+ * What a Cascade Run whose conversation observes may report: its four parts' usage, the decision
+ * model's after the language model's, as the parts are ordered.
+ */
+export const cascadeObservingUsageDeclarations = declarationsOf([
+  "speech_to_text",
+  "language_model",
+  "decision_model",
+  "text_to_speech",
+]);
 
 /**
  * Cascade's result warnings: speech after Ending closed input may leave the final answer

@@ -22,7 +22,12 @@ import { selectionCatalog } from "./runtime-core/host/selections.ts";
 import { providerLedRealtimeSelection } from "./shared/contracts/conversationSelection.ts";
 import type { RuntimeRefused } from "./shared/contracts/runtime.ts";
 import type { RuntimeStartExecution } from "./shared/contracts/runtimeStart.ts";
-import { cascadeEntry, geminiLiveEntry, realtimeEntry } from "./shared/testing/catalogEntries.ts";
+import {
+  cascadeEntry,
+  geminiLiveEntry,
+  orderedStepsCascadeEntry,
+  realtimeEntry,
+} from "./shared/testing/catalogEntries.ts";
 
 /**
  * The Runtime worker's catalog, served before any Run: the combinations it lists with their
@@ -99,14 +104,75 @@ async function discover(env: RuntimeCredentials = allCredentials) {
 // Runtime's catalog, written out (`worker/shared/testing/catalogEntries.ts`): each entry's
 // parts, its providers' settings as strict JSON Schemas, the settings they recommend and their
 // languages, and the Start's settings whole. Lab's page tests read the same entries.
-it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade without native acquisition", async () => {
+it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade, and ordered steps on Cascade alone, without native acquisition", async () => {
+  const held = { soniox: true, cerebras: true, gradium: true, openai: true };
+
   expect(await discover()).toEqual({
     selections: [
       realtimeEntry({ held: true }),
       geminiLiveEntry({ held: true }),
-      cascadeEntry({ soniox: true, cerebras: true, gradium: true, openai: true }),
+      cascadeEntry(held),
+      orderedStepsCascadeEntry(held),
     ],
   });
+});
+
+// Ordered steps observes, so Cascade offers it a fourth part, its decision model, and provider-led
+// keeps three: each combination's parts are its own.
+it("offers ordered steps on Cascade four parts, the decision model fourth after the model, and provider-led three, never ordered steps on Realtime or Gemini Live", async () => {
+  const { selections } = await discover();
+
+  expect(
+    selections.map(({ id, inputContract, connectionProfiles, parts }) => [
+      id,
+      inputContract,
+      connectionProfiles,
+      parts.map(({ part }) => part),
+    ]),
+  ).toEqual([
+    ["provider-led-realtime", "provider-led-input/v1", ["realtime-v1"], ["model"]],
+    ["provider-led-gemini-live", "provider-led-input/v1", ["ws-media-v1"], ["model"]],
+    [
+      "provider-led-cascade",
+      "provider-led-input/v1",
+      ["ws-media-v1"],
+      ["speechInput", "languageModel", "speechOutput"],
+    ],
+    [
+      "ordered-steps-cascade",
+      "ordered-steps-input/v1",
+      ["ws-media-v1"],
+      ["speechInput", "languageModel", "decisionModel", "speechOutput"],
+    ],
+  ]);
+
+  const orderedSteps = selections.find(({ id }) => id === "ordered-steps-cascade");
+  expect(
+    orderedSteps?.parts
+      .find(({ part }) => part === "decisionModel")
+      ?.providers.map(({ provider, recommended }) => [provider, recommended]),
+  ).toEqual([
+    ["cerebras", { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" }],
+    ["openai", { provider: "openai", model: "gpt-5.4-mini-2026-03-17", reasoningEffort: "none" }],
+  ]);
+  expect(
+    orderedSteps?.usage.filter(({ componentRole }) => componentRole === "decision_model"),
+  ).toEqual(
+    ["cerebras", "openai"].flatMap((provider) =>
+      ["input_text", "output_text"].map((measure) => ({
+        componentRole: "decision_model",
+        provider,
+        measure,
+        unit: "token",
+      })),
+    ),
+  );
+  expect(
+    selections
+      .filter(({ id }) => id !== "ordered-steps-cascade")
+      .flatMap(({ usage }) => usage)
+      .filter(({ componentRole }) => componentRole === "decision_model"),
+  ).toEqual([]);
 });
 
 // Each listed combination starts as Runtime starts it: its selection resolves to a valid
@@ -117,28 +183,34 @@ it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade
 // credential it declares, and a part needs one provider's, on the stand-ins too. The catalog
 // lists every part whatever Runtime holds, and names each key Runtime holds, never its value.
 const cascadeParts = ["speechInput", "languageModel", "speechOutput"];
+const orderedStepsParts = ["speechInput", "languageModel", "decisionModel", "speechOutput"];
 
 it.each([
-  [{}, [["model"], ["model"], cascadeParts]],
-  [{ OPENAI_API_KEY: "" }, [["model"], ["model"], cascadeParts]],
-  [{ GEMINI_API_KEY: "AIza-test" }, [["model"], [], cascadeParts]],
-  [{ SONIOX_API_KEY: "soniox-test" }, [["model"], ["model"], ["languageModel"]]],
-  // OpenAI's key serves Realtime and Cascade's model; Gradium's both of its speech parts.
-  [{ OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gd-test" }, [[], ["model"], []]],
-  [allCredentials, [[], [], []]],
+  [{}, [["model"], ["model"], cascadeParts, orderedStepsParts]],
+  [{ OPENAI_API_KEY: "" }, [["model"], ["model"], cascadeParts, orderedStepsParts]],
+  [{ GEMINI_API_KEY: "AIza-test" }, [["model"], [], cascadeParts, orderedStepsParts]],
+  [
+    { SONIOX_API_KEY: "soniox-test" },
+    [["model"], ["model"], ["languageModel"], ["languageModel", "decisionModel"]],
+  ],
+  // OpenAI's key serves Realtime and Cascade's models; Gradium's both of its speech parts.
+  [{ OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gd-test" }, [[], ["model"], [], []]],
+  [allCredentials, [[], [], [], []]],
 ])("reports which combinations can start with credentials %j", async (env, unservedParts) => {
   const catalog = await discover(env);
   const holds = (name: string) =>
     Object.entries(env).some(([key, value]) => key === name && value !== "");
+  const cascadeHeld = {
+    soniox: holds("SONIOX_API_KEY"),
+    cerebras: holds("CEREBRAS_API_KEY"),
+    gradium: holds("GRADIUM_API_KEY"),
+    openai: holds("OPENAI_API_KEY"),
+  };
   expect(catalog.selections).toEqual([
     realtimeEntry({ held: holds("OPENAI_API_KEY") }),
     geminiLiveEntry({ held: holds("GEMINI_API_KEY") }),
-    cascadeEntry({
-      soniox: holds("SONIOX_API_KEY"),
-      cerebras: holds("CEREBRAS_API_KEY"),
-      gradium: holds("GRADIUM_API_KEY"),
-      openai: holds("OPENAI_API_KEY"),
-    }),
+    cascadeEntry(cascadeHeld),
+    orderedStepsCascadeEntry(cascadeHeld),
   ]);
 
   const unserved = catalog.selections.map(({ parts }) =>
@@ -155,18 +227,21 @@ it.each([
 // same credentials as on the providers: the local stage binds placeholders for them
 // (`stack/environment.ts`).
 it("reports and checks every combination on the stand-ins by the credentials Runtime holds, as on the providers", async () => {
+  const cascadeOnStandIn = hostedCascadeOn({ connection: cascadeStandIn });
   const onStandIns = declareRuntime({
     "provider-led": [
       hostedRealtimeOn({ driver: realtimeStandInDriver }),
       hostedGeminiLiveOn({ connection: geminiLiveStandIn }),
-      hostedCascadeOn({ connection: cascadeStandIn }),
+      cascadeOnStandIn,
     ],
+    "ordered-steps": [cascadeOnStandIn],
   });
 
   expect(selectionCatalog(onStandIns, {}).selections).toEqual([
     realtimeEntry({ held: false }),
     geminiLiveEntry({ held: false }),
     cascadeEntry({ soniox: false, cerebras: false }),
+    orderedStepsCascadeEntry({ soniox: false, cerebras: false }),
   ]);
   expect(selectionCatalog(onStandIns, held(allCredentials)).selections).toEqual(
     selectionCatalog(fullRuntime, held(allCredentials)).selections,
@@ -174,23 +249,21 @@ it("reports and checks every combination on the stand-ins by the credentials Run
 
   const checkWith = (credentials: RuntimeCredentials) =>
     Promise.all(
-      entries.map(({ selection, inputContract }) =>
+      entries.map(({ id, selection, inputContract }) =>
         answer(
           runtimeWith(credentials, onStandIns).checkConversationInput({
             selection,
             agentInput: conversationInputSamples[inputContract],
-            ...checkOf(selection),
+            executionSettings: caseOf(id).accepted,
+            language: "en",
           }),
         ),
       ),
     );
 
   expect(await checkWith({})).toEqual(
-    entries.map(({ selection }) => ({
-      refused: {
-        status: 400,
-        error: `missing_credentials:${caseOf(selection.execution.id).keys.join(",")}`,
-      },
+    entries.map(({ id }) => ({
+      refused: { status: 400, error: `missing_credentials:${caseOf(id).keys.join(",")}` },
     })),
   );
   expect(await checkWith(allCredentials)).toEqual(entries.map(() => ({ value: null })));
@@ -203,10 +276,14 @@ const { selections: entries } = await Effect.runPromise(
 
 it.each(entries)(
   "lists catalog entry $id with its conversation's records, each warning and usage entry once",
-  ({ selection, usage, warnings }) => {
-    // Its conversation is provider-led, the one whose records Lab and the voice suite
-    // read.
-    expect(selection.conversation).toEqual(providerLedRealtimeSelection.conversation);
+  ({ id, selection, usage, warnings }) => {
+    // Its conversation is provider-led, the one whose records Lab and the voice suite read, or
+    // ordered steps, on Cascade alone, both at their first version.
+    expect(selection.conversation).toEqual(
+      id === "ordered-steps-cascade"
+        ? { id: "ordered-steps", version: 1 }
+        : providerLedRealtimeSelection.conversation,
+    );
     expect(new Set(warnings).size).toBe(warnings.length);
     expect(usage.length).toBeGreaterThan(0);
     expect(new Set(usage.map((declaration) => JSON.stringify(declaration))).size).toBe(
@@ -229,18 +306,26 @@ async function checkInput(
   return answer(runtimeWith(env).checkConversationInput(body));
 }
 
-/** The settings each execution recommends, as its catalog entry publishes them. */
-const recommendedOf = (execution: string) => {
-  const entry = entries.find(({ selection }) => selection.execution.id === execution);
+/** A selection as its catalog entry names it: `<conversation>-<execution>`. */
+type Named = Readonly<{
+  conversation: Readonly<{ id: string }>;
+  execution: Readonly<{ id: string }>;
+}>;
 
-  if (entry === undefined) throw new Error(`no catalog entry for ${execution}`);
+const entryIdOf = (selection: Named) => `${selection.conversation.id}-${selection.execution.id}`;
+
+/** The settings each combination recommends, as its catalog entry publishes them. */
+const recommendedOf = (selection: Named) => {
+  const entry = entries.find(({ id }) => id === entryIdOf(selection));
+
+  if (entry === undefined) throw new Error(`no catalog entry for ${entryIdOf(selection)}`);
 
   return entry.executionSettings.recommended;
 };
 
-/** A check of a selection's input with its execution's recommended settings, in English. */
-const checkOf = (selection: Readonly<{ execution: Readonly<{ id: string }> }>) => ({
-  executionSettings: recommendedOf(selection.execution.id),
+/** A check of a selection's input with its combination's recommended settings, in English. */
+const checkOf = (selection: Named) => ({
+  executionSettings: recommendedOf(selection),
   language: "en",
 });
 
@@ -341,14 +426,23 @@ const labCascadeSettings = {
   speechOutput: { provider: "soniox", model: "tts-rt-v2", voice: "Manon" },
 };
 
-/** Each execution's settings as an application sends them, those it refuses, and its keys. */
+// Ordered steps on Cascade takes the same parts' settings and its decision model's.
+const labOrderedStepsSettings = {
+  ...labCascadeSettings,
+  decisionModel: { provider: "openai", model: "gpt-5.4-mini-2026-03-17", reasoningEffort: "none" },
+};
+
+/**
+ * Each combination's settings as an application sends them, those it refuses, and its keys, by
+ * its catalog entry's id.
+ */
 const executionCases: Readonly<
   Record<
     string,
     Readonly<{ accepted: object; refused: readonly object[]; keys: readonly string[] }>
   >
 > = {
-  realtime: {
+  "provider-led-realtime": {
     accepted: labRealtimeSettings,
     refused: [
       { ...labRealtimeSettings, speed: 2 },
@@ -358,7 +452,7 @@ const executionCases: Readonly<
     ],
     keys: ["OPENAI_API_KEY"],
   },
-  "gemini-live": {
+  "provider-led-gemini-live": {
     accepted: labGeminiLiveSettings,
     refused: [
       labRealtimeSettings,
@@ -371,10 +465,12 @@ const executionCases: Readonly<
     ],
     keys: ["GEMINI_API_KEY"],
   },
-  cascade: {
+  "provider-led-cascade": {
     accepted: labCascadeSettings,
     refused: [
       labGeminiLiveSettings,
+      // Provider-led does not observe: it takes no decision model.
+      labOrderedStepsSettings,
       { ...labCascadeSettings, extra: true },
       {
         ...labCascadeSettings,
@@ -399,12 +495,38 @@ const executionCases: Readonly<
     ],
     keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY"],
   },
+  "ordered-steps-cascade": {
+    accepted: labOrderedStepsSettings,
+    refused: [
+      // Ordered steps observes: it needs a decision model, whether its input asks it or not.
+      labCascadeSettings,
+      { ...labOrderedStepsSettings, extra: true },
+      {
+        ...labOrderedStepsSettings,
+        decisionModel: { ...labOrderedStepsSettings.decisionModel, reasoningEffort: "low" },
+      },
+      {
+        ...labOrderedStepsSettings,
+        decisionModel: { ...labOrderedStepsSettings.decisionModel, reasoningEffort: "minimal" },
+      },
+      {
+        ...labOrderedStepsSettings,
+        decisionModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "medium" },
+      },
+      {
+        ...labOrderedStepsSettings,
+        decisionModel: { provider: "gradium", model: "default", reasoningEffort: "none" },
+      },
+    ],
+    // Cerebras speaks and OpenAI decides: each chosen provider's key, each once.
+    keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY", "OPENAI_API_KEY"],
+  },
 };
 
-const caseOf = (execution: string) => {
-  const found = executionCases[execution];
+const caseOf = (entryId: string) => {
+  const found = executionCases[entryId];
 
-  if (found === undefined) throw new Error(`no settings case for ${execution}`);
+  if (found === undefined) throw new Error(`no settings case for ${entryId}`);
 
   return found;
 };
@@ -415,7 +537,7 @@ it.each(entries)(
     const agentInput = conversationInputSamples[inputContract];
     const accepted = { value: null };
     const refused = { refused: { status: 400, error: "invalid_execution_settings" } };
-    const settings = caseOf(selection.execution.id);
+    const settings = caseOf(entryIdOf(selection));
     const check = (choices: Readonly<{ executionSettings?: object }>) =>
       checkInput({ selection, agentInput, ...choices, language: "en" });
 
@@ -485,8 +607,9 @@ it.each(entries)(
   "refuses catalog entry $id when Runtime lacks its provider's key, as at start",
   async ({ selection, inputContract }) => {
     const agentInput = conversationInputSamples[inputContract];
-    const { keys } = caseOf(selection.execution.id);
-    const body = { selection, agentInput, ...checkOf(selection) };
+    const { keys } = caseOf(entryIdOf(selection));
+    const executionSettings = caseOf(entryIdOf(selection)).accepted;
+    const body = { selection, agentInput, executionSettings, language: "en" };
 
     for (const key of keys)
       expect(await checkInput(body, { ...allCredentials, [key]: "" })).toEqual({
@@ -676,6 +799,19 @@ it("refuses a selection Runtime does not list, and a malformed check", async () 
     expect(await checkInput({ selection, agentInput, ...choices })).toEqual({
       refused: { status: 400, error: "conversation_selection_unavailable" },
     });
+
+  // Ordered steps runs on Cascade alone: Realtime and Gemini Live reply on their own.
+  for (const execution of ["realtime", "gemini-live"])
+    expect(
+      await checkInput({
+        selection: {
+          conversation: { id: "ordered-steps", version: 1 },
+          execution: { id: execution, version: 1 },
+        },
+        agentInput: conversationInputSamples["ordered-steps-input/v1"],
+        ...choices,
+      }),
+    ).toEqual({ refused: { status: 400, error: "conversation_selection_unavailable" } });
 
   for (const body of [
     { agentInput, ...choices },

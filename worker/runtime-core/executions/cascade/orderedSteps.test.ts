@@ -18,6 +18,7 @@ import {
   type CascadeFake,
   type CascadeSimulation,
 } from "../../run/cascade.testing.ts";
+import { sealUsage } from "../../record/usage.ts";
 import type { ObservationAnswer } from "../contract/events.ts";
 import type { Interruption } from "../contract/interruption.ts";
 
@@ -385,5 +386,124 @@ describe("what the Design hears of a cut output", () => {
       ],
       cut: true,
     });
+  });
+});
+
+describe("the decision model's usage", () => {
+  /** The decision model's tokens for an observation, as the driver settles them. */
+  const tokens = (observationId: string) =>
+    ({
+      type: "usage",
+      componentRole: "decision_model",
+      key: `decision_model:${observationId}`,
+      usage: {
+        status: "valid",
+        observations: [
+          {
+            componentRole: "decision_model",
+            provider: "cerebras",
+            model: "qwen-3.8-27b",
+            measure: "input_text",
+            unit: "token",
+            quantity: 180,
+          },
+        ],
+      },
+    }) as const;
+
+  const usageOf = (sim: CascadeSimulation) => sim.stored().record.usage;
+
+  it("is expected from the observation's start, under its id, and settled by its answer's tokens: the result's usage is complete", () => {
+    const { sim, cascade } = run("not_allowed");
+    promptPlayed(sim, cascade);
+    answer(cascade);
+    const asked = usageOf(sim).pending;
+    sim.raw(tokens("observation-1"));
+    cascade.settleObservation({ kind: "answer", answers: { wantsToStop: no } });
+    cascade.answer();
+
+    expect({
+      asked,
+      pending: usageOf(sim).pending,
+      sealed: sealUsage(usageOf(sim)),
+    }).toStrictEqual({
+      asked: [{ componentRole: "decision_model", key: "decision_model:observation-1" }],
+      pending: [],
+      sealed: {
+        completeness: "complete",
+        observations: tokens("observation-1").usage.observations,
+      },
+    });
+  });
+
+  it.each(["not_allowed", "allowed"] as const)(
+    "%s: is unknown once speech that counts cancels the observation, as the driver settles it when it aborts the request: the result's usage is incomplete",
+    (interruption) => {
+      const { sim, cascade } = run(interruption);
+      promptPlayed(sim, cascade);
+      answer(cascade);
+      cascade.speakUp("<more>");
+      cascade.answer();
+      const cancelled = labels(sim).includes("cancel observation observation-1");
+      sim.raw({
+        type: "usage",
+        componentRole: "decision_model",
+        key: "decision_model:observation-1",
+        usage: { status: "invalid" },
+      });
+
+      expect({
+        cancelled,
+        pending: usageOf(sim).pending,
+        completeness: sealUsage(usageOf(sim)).completeness,
+      }).toStrictEqual({ cancelled: true, pending: [], completeness: "incomplete" });
+    },
+  );
+
+  it("is none for a purely deterministic input: one turn a step and no early stop ask the decision model nothing", () => {
+    const deterministic: DesignInput = {
+      contract: "ordered-steps-input/v1",
+      durationMs: 60_000,
+      farewell: sampleFarewell,
+      steps: [
+        { id: "first", instructions: "Sample first instructions." },
+        { id: "second", instructions: "Sample second instructions." },
+      ],
+    };
+    const { sim, cascade } = run("not_allowed", deterministic);
+    promptPlayed(sim, cascade);
+    answer(cascade);
+    cascade.reply("Second question?");
+    cascade.answer();
+    cascade.speak("reply-2");
+    cascade.answer();
+    sim.advance(2 * wordMs + gateCushionMs);
+    cascade.answer();
+    answer(cascade);
+
+    expect({
+      observations: cascade.observations(),
+      observe: labels(sim).filter((label) => label.startsWith("observe")),
+      decisions: decisions(sim).map(({ source, outcome }) => [source, outcome]),
+      decisionModel: [...usageOf(sim).pending, ...usageOf(sim).observations].filter(
+        ({ componentRole }) => componentRole === "decision_model",
+      ),
+    }).toStrictEqual({
+      observations: [],
+      observe: [],
+      decisions: [
+        ["deterministic", "advance"],
+        ["deterministic", "finish"],
+      ],
+      decisionModel: [],
+    });
+  });
+
+  it("stays expected, so incomplete, for an observation whose driver never settled it, as after a restart", () => {
+    const { sim, cascade } = run("not_allowed");
+    promptPlayed(sim, cascade);
+    answer(cascade);
+
+    expect(sealUsage(usageOf(sim)).completeness).toBe("incomplete");
   });
 });

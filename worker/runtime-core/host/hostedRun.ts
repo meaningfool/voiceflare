@@ -73,6 +73,7 @@ import {
   retryWait,
   type LifecycleState,
 } from "../lifecycle/lifecycle.ts";
+import { inputContractOf } from "../catalog.ts";
 import { beforeEnded, type Phase } from "../lifecycle/phases.ts";
 import { nextDueAt } from "../run/clock.ts";
 import type { OutsideEvent } from "../run/events.ts";
@@ -1281,7 +1282,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
         const at = yield* now;
         const { conversation } = request.selection;
-        const contract = `${conversation.id}-input/v${String(conversation.version)}`;
+        const contract = inputContractOf(conversation);
 
         const started = catalog.start(
           prepared.execution,
