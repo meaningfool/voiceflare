@@ -231,15 +231,17 @@ export type DirectRunStart = Readonly<{
 /**
  * Opens Lab's direct runner on Lab's own origin, `labOrigin`, at `/?mode=direct`, and types
  * `start` as its Start JSON: any Conversation over `ws-media-v1`, with no form editor. The runner
- * shows the Run as Lab's page does, so `startRun`, `clickEnd`, `waitForEnded` and the timeline
- * read it alike. It takes Lab's origin rather than reading `origins()`, which needs Runtime's
- * origin too, so that the Lab smoke test, whose runner gives Lab's origin alone, drives it too.
+ * shows the Run as Lab's page does, so `startRun`, `clickEnd` and `waitForEnded` read it alike,
+ * and the page records its timeline, as `prepareRun`'s does, for `readTimeline`. It takes Lab's
+ * origin rather than reading `origins()`, which needs Runtime's origin too, so that the Lab smoke
+ * test, whose runner gives Lab's origin alone, drives it too.
  */
 export async function prepareDirectRun(
   page: Page,
   labOrigin: string,
   start: DirectRunStart,
 ): Promise<void> {
+  await page.addInitScript({ content: timelineScript });
   await page.goto(new URL("/?mode=direct", labOrigin).toString());
   await page.getByLabel("Start JSON").fill(JSON.stringify(start));
 }

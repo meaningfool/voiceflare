@@ -1,7 +1,7 @@
 import { expect, test as base } from "@playwright/test";
 import { request as httpRequest } from "node:http";
 import { watchPageErrors } from "../pageErrors.ts";
-import { prepareDirectRun, type DirectRunStart } from "../voice/lab.ts";
+import { prepareDirectRun, readTimeline, type DirectRunStart } from "../voice/lab.ts";
 
 // The Lab smoke test: Lab's page, Lab's Worker and Runtime as `pnpm dev` runs them, under
 // `alchemy dev` on a local stage, with no provider key and Gemini Live on its stand-in at Google's
@@ -479,4 +479,13 @@ test("Lab's direct runner holds a whole Gemini Live call over ws-media-v1 from a
     executionModel: "gemini-4-live",
     terminalResult: { runId, outcome: "completed", reason: "participant_stopped" },
   });
+
+  // The helper had the page record its timeline, which the voice suite's checks read: the Run
+  // live with its Conversation state, then ended.
+  const shown = (await readTimeline(page)).map(({ phase, conversation }) => ({
+    phase,
+    conversation,
+  }));
+  expect(shown).toContainEqual({ phase: "live", conversation: "conversation" });
+  expect(shown).toContainEqual({ phase: "ended", conversation: null });
 });
