@@ -110,7 +110,8 @@ function formatExecution(
 
 /**
  * Key-shaped text: OpenAI's API keys and ephemeral client secrets, Google's API keys, Soniox's API
- * keys, Cerebras's and Gradium's.
+ * keys, Cerebras's, Gradium's and TypeSafe's, whose keys start `apikey_`, then two runs of letters
+ * and digits joined by `_`.
  */
 const keyShapes = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
@@ -119,6 +120,7 @@ const keyShapes = [
   /\bsnx_[A-Za-z0-9._-]{16,}/g,
   /\bcsk-[A-Za-z0-9]{16,}/g,
   /\bgd_[A-Za-z0-9._-]{16,}/g,
+  /\bapikey_[A-Za-z0-9]{16,}_[A-Za-z0-9]{16,}/g,
 ];
 
 /** `text` with every secret in `secrets`, and anything shaped like a key, replaced. */

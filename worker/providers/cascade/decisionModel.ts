@@ -2,20 +2,25 @@
  * What Cascade's decision model is asked and answers, whichever provider runs it: one
  * observation's request, the active step's instructions as the caller wrote them, the
  * conversation so far and the typed questions, by name, each with the caller's description; and
- * its answer, a boolean per question, with the provider's account of its tokens. It never streams
- * and never calls a tool. Cerebras's and OpenAI's adapters each write their own request from it and
- * read their own answer (`cerebrasObservation.ts`, `openaiObservation.ts`), with what both share
- * here:
+ * its answer, a boolean per question, with the probability of true when the provider gives one,
+ * and the provider's account of its tokens. It never streams and never calls a tool. Each
+ * provider's adapter writes its own request from it and reads its own answer
+ * (`cerebrasObservation.ts`, `openaiObservation.ts`, `typesafeObservation.ts`), with what they
+ * share here:
  *
- * - The answer is strict JSON, one boolean per question, against one of three static JSON Schemas,
- *   for `stepComplete`, `wantsToStop` or both, each with every key required and no other allowed:
- *   the questions' descriptions go in the request's messages, so a schema never changes with the
- *   step and OpenAI compiles each once. Any other set of questions is refused before any request.
- * - The request's first message frames the evaluation, the one text the Runtime writes itself,
+ * - Every adapter sends the conversation with each run of the participant's consecutive turns
+ *   joined with `\n` into one, as the Run keeps them apart (`joinedTurns`).
+ * - Cerebras's and OpenAI's language models answer in strict JSON, one boolean per question,
+ *   against one of three static JSON Schemas, for `stepComplete`, `wantsToStop` or both, each with
+ *   every key required and no other allowed: the questions' descriptions go in the request's
+ *   messages, so a schema never changes with the step and OpenAI compiles each once. Any other set
+ *   of questions is refused before any request to them.
+ * - Their request's first message frames the evaluation, the one text the Runtime writes itself,
  *   internal and never spoken: the caller's instructions and descriptions follow it as written, in
  *   whatever language they are. The conversation follows as the provider's turns, the agent's as
- *   the assistant's and the participant's as the user's, each run of the participant's consecutive
- *   turns joined with `\n` into one, as the Run keeps them apart.
+ *   the assistant's and the participant's as the user's. TypeSafe's Jev, a classifier, takes the
+ *   caller's instructions and descriptions with no framing, and answers each question with the
+ *   probability that it is true.
  * - One attempt is one HTTP request. A failure says whether the provider billed nothing and may
  *   answer a second time: a `429`, a `5xx` or a connection that failed, which is passing, against
  *   a `400`, a `422`, an answer that does not read, one cut at its token cap, a refusal, or a
@@ -137,21 +142,32 @@ export function evaluationFraming(request: DecisionModelRequest, format: AnswerF
 export type DecisionTurn = Readonly<{ role: "assistant" | "user"; content: string }>;
 
 /**
- * The conversation as a provider's messages, each run of the participant's consecutive turns
- * joined with `\n` into one; the Run's own conversation stays as it is. With no participant turn,
- * an empty one follows, as a request needs one.
+ * The conversation as every decision model is sent it: each run of the participant's consecutive
+ * turns joined with `\n` into one; the Run's own conversation stays as it is.
  */
-export function decisionTurns(history: readonly ConversationTurn[]): readonly DecisionTurn[] {
-  const turns: DecisionTurn[] = [];
+export function joinedTurns(history: readonly ConversationTurn[]): readonly ConversationTurn[] {
+  const turns: ConversationTurn[] = [];
 
   for (const turn of history) {
-    const role = turn.role === "agent" ? "assistant" : "user";
     const last = turns.at(-1);
 
-    if (role === "user" && last?.role === "user")
-      turns[turns.length - 1] = { role, content: `${last.content}\n${turn.text}` };
-    else turns.push({ role, content: turn.text });
+    if (turn.role === "participant" && last?.role === "participant")
+      turns[turns.length - 1] = { role: "participant", text: `${last.text}\n${turn.text}` };
+    else turns.push({ role: turn.role, text: turn.text });
   }
+
+  return turns;
+}
+
+/**
+ * The conversation as a language model's messages, its participant's turns joined
+ * (`joinedTurns`). With no participant turn, an empty one follows, as a request needs one.
+ */
+export function decisionTurns(history: readonly ConversationTurn[]): readonly DecisionTurn[] {
+  const turns = joinedTurns(history).map(({ role, text }): DecisionTurn => ({
+    role: role === "agent" ? "assistant" : "user",
+    content: text,
+  }));
 
   return turns.some(({ role }) => role === "user")
     ? turns

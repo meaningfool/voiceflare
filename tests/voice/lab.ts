@@ -35,6 +35,7 @@ import {
   executions,
   orderedStepsCascade,
   selectCascadeProviders,
+  selectDecisionThreshold,
   type Execution,
   type ExecutionId,
 } from "./scenarios.ts";
@@ -264,7 +265,9 @@ const decodeCatalog = Schema.decodeUnknownSync(conversationCatalogSchema);
  * Ordered steps' Start on Cascade, through Lab's direct runner: `input`, an
  * `ordered-steps-input/v1` input, in English, with each of Cascade's four parts on the provider the
  * run chose (`selectCascadeProviders`), at the settings Lab's catalog says it recommends, the model
- * at the reasoning effort `CASCADE_REASONING_EFFORT` names, if any.
+ * at the reasoning effort `CASCADE_REASONING_EFFORT` names, if any, and TypeSafe's Jev, when it
+ * decides, at the threshold `CASCADE_DECISION_THRESHOLD` names, if any
+ * (`selectDecisionThreshold`).
  */
 export async function orderedStepsStart(
   input: ConnectionPayload,
@@ -280,6 +283,7 @@ export async function orderedStepsStart(
   if (entry === undefined) throw new Error(`Lab's catalog lists no ${orderedStepsCascade.id}`);
   const chosen = selectCascadeProviders(process.env);
   const reasoningEffort = process.env.CASCADE_REASONING_EFFORT;
+  const threshold = selectDecisionThreshold(process.env, chosen);
 
   const executionSettings = Object.fromEntries(
     entry.parts.map(({ part, providers }) => {
@@ -293,7 +297,9 @@ export async function orderedStepsStart(
         part,
         part === "languageModel" && reasoningEffort !== undefined && reasoningEffort !== ""
           ? { ...declared.recommended, reasoningEffort }
-          : declared.recommended,
+          : part === "decisionModel" && threshold !== null
+            ? { ...declared.recommended, threshold }
+            : declared.recommended,
       ];
     }),
   );

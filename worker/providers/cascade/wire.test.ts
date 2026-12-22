@@ -17,6 +17,7 @@ import {
   openaiRecommended,
   sonioxSpeechInputRecommended,
   sonioxSpeechOutputRecommended,
+  typesafeDecisionRecommended,
 } from "./settings.ts";
 import {
   readRecognitionMessage,
@@ -400,6 +401,30 @@ describe("Cascade's execution settings", () => {
     expect(decodeCascadeExecutionSettings(cascadeRecommendedSettings, true)).toBeNull();
   });
 
+  it("takes TypeSafe's Jev as the decision model at any threshold from 0 to 1, recommending 0.5, and names it among the parts", () => {
+    const jev = { ...cascadeRecommendedSettings, decisionModel: typesafeDecisionRecommended };
+
+    expect(typesafeDecisionRecommended).toEqual({
+      provider: "typesafe",
+      model: "jev-latest",
+      threshold: 0.5,
+    });
+
+    for (const threshold of [0, 0.25, 0.5, 0.875, 1]) {
+      const settings = {
+        ...cascadeRecommendedSettings,
+        decisionModel: { ...typesafeDecisionRecommended, threshold },
+      };
+
+      expect(decodeCascadeExecutionSettings(settings, true)).toEqual(settings);
+    }
+
+    expect(cascadeModelSummary(jev)).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · typesafe/jev-latest · soniox/tts-rt-v2",
+    );
+    expect(decodeCascadeExecutionSettings(jev, false)).toBeNull();
+  });
+
   it.each([
     ["Cerebras at low", { ...cerebrasDecisionRecommended, reasoningEffort: "low" }],
     ["OpenAI at minimal", { ...openaiDecisionRecommended, reasoningEffort: "minimal" }],
@@ -407,6 +432,16 @@ describe("Cascade's execution settings", () => {
     ["no reasoning effort", { provider: "cerebras", model: "qwen-3.8-27b" }],
     ["an output cap", { ...cerebrasDecisionRecommended, maxCompletionTokens: 64 }],
     ["Gradium", { provider: "gradium", model: "default", reasoningEffort: "none" }],
+    ["TypeSafe with no threshold", { provider: "typesafe", model: "jev-latest" }],
+    ["TypeSafe below 0", { ...typesafeDecisionRecommended, threshold: -0.1 }],
+    ["TypeSafe past 1", { ...typesafeDecisionRecommended, threshold: 1.5 }],
+    ["TypeSafe with a threshold as text", { ...typesafeDecisionRecommended, threshold: "0.5" }],
+    ["TypeSafe's preview model", { ...typesafeDecisionRecommended, model: "jev-preview" }],
+    [
+      "TypeSafe with a reasoning effort",
+      { ...typesafeDecisionRecommended, reasoningEffort: "none" },
+    ],
+    ["Cerebras with a threshold", { ...cerebrasDecisionRecommended, threshold: 0.5 }],
   ])("refuses a decision model %s", (_case, decisionModel) => {
     expect(
       decodeCascadeExecutionSettings({ ...cascadeRecommendedSettings, decisionModel }, true),

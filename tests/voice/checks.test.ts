@@ -1329,3 +1329,117 @@ describe("ordered steps stopping early", () => {
     expect(failures(judgeOrderedStepsEarlyStop({ ...observed, ...changed }))).toEqual(finding);
   });
 });
+
+describe("ordered steps decided by TypeSafe's Jev", () => {
+  const steps = [
+    {
+      id: "day",
+      sentence: "Welcome. Please tell me about your day at the event.",
+      keyword: "event",
+    },
+    { id: "memory", sentence: "Thank you. What will you remember most?", keyword: "remember" },
+  ];
+  const request = "Actually, I need to stop the interview now. Please wrap up.";
+  const turns = [
+    agent("Welcome. Please tell me about your day at the event.", { step: "day" }),
+    participant(request, { step: "day" }),
+    agent(farewell, { step: "closing" }),
+  ];
+  // Jev's probability of true is logged with each value, true or false.
+  const stopped: Decision = {
+    step: "day",
+    turn: 1,
+    source: "observation",
+    observations: {
+      stepComplete: { value: false, probability: 0.12 },
+      wantsToStop: { value: true, probability: 0.97 },
+    },
+    outcome: "finish",
+  };
+  // TypeSafe bills no output token: an account of none leaves Runtime's usage without one.
+  const jevTokens = (quantity: number): UsageObservation[] => [
+    {
+      componentRole: "decision_model",
+      provider: "typesafe",
+      model: "jev-latest",
+      measure: "input_text",
+      unit: "token",
+      quantity,
+    },
+  ];
+  const observed = {
+    settled: settlement("agent_requested_end", turns),
+    steps,
+    decisions: [stopped],
+    usage: { completeness: "complete", observations: jevTokens(180) },
+    decisionProvider: "typesafe",
+    toolCalls: 0,
+    farewell,
+    announced: ["true"],
+    request,
+  };
+
+  it("passes a run whose every observed value logged its probability of true, with Jev's input tokens and no output token", () => {
+    const checks = judgeOrderedStepsEarlyStop(observed);
+
+    expect(failures(checks)).toEqual([]);
+    expect(checks.map(({ finding }) => finding)).toContain(
+      "each observed value logged its probability of true: day turn 1 stepComplete false at 0.12, day turn 1 wantsToStop true at 0.97",
+    );
+  });
+
+  it.each([
+    [
+      "an observed value was logged without its probability",
+      {
+        decisions: [
+          {
+            ...stopped,
+            observations: {
+              stepComplete: { value: false },
+              wantsToStop: { value: true, probability: 0.97 },
+            },
+          },
+        ],
+      },
+      ["observed values logged without their probability of true: day turn 1 stepComplete"],
+    ],
+    [
+      "Jev's input tokens were not accounted",
+      { usage: { completeness: "complete", observations: [] } },
+      [
+        "expected the decision model's tokens on typesafe and complete usage; usage complete, decision model none",
+      ],
+    ],
+  ] as const)("fails when %s", (_case, changed, finding) => {
+    expect(failures(judgeOrderedStepsEarlyStop({ ...observed, ...changed }))).toEqual(finding);
+  });
+
+  it("requires a probability on Jev alone: the language models' decisions log none", () => {
+    expect(
+      failures(
+        judgeOrderedStepsEarlyStop({
+          ...observed,
+          decisions: [
+            {
+              ...stopped,
+              observations: { stepComplete: { value: false }, wantsToStop: { value: true } },
+            },
+          ],
+          usage: {
+            completeness: "complete",
+            observations: ["input_text", "output_text"].map((measure) => ({
+              componentRole: "decision_model",
+              provider: "cerebras",
+              model: "qwen-3.8-27b",
+              measure,
+              unit: "token",
+              quantity: 12,
+            })),
+          },
+          decisionProvider: "cerebras",
+        }),
+      ),
+    ).toEqual([]);
+  });
+});

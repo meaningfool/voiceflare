@@ -198,8 +198,8 @@ export function geminiLiveEntry(state: EntryState): CatalogEntry {
 }
 
 /** Each provider's input and output tokens, as a Cascade model reports them. */
-const modelTokens = (componentRole: string) =>
-  ["cerebras", "openai"].flatMap((provider) => [
+const modelTokens = (componentRole: string, providers: readonly string[]) =>
+  providers.flatMap((provider) => [
     { componentRole, provider, measure: "input_text", unit: "token" as const },
     { componentRole, provider, measure: "output_text", unit: "token" as const },
   ]);
@@ -216,8 +216,8 @@ const cascadeUsageOf = (observes: boolean): CatalogEntry["usage"] => [
     measure: "input_audio",
     unit: "audio_millisecond" as const,
   })),
-  ...modelTokens("language_model"),
-  ...(observes ? modelTokens("decision_model") : []),
+  ...modelTokens("language_model", ["cerebras", "openai"]),
+  ...(observes ? modelTokens("decision_model", ["cerebras", "openai", "typesafe"]) : []),
   ...["soniox", "gradium"].flatMap((provider) => [
     {
       componentRole: "text_to_speech",
@@ -587,25 +587,40 @@ const openaiDecisionRecommended = {
   reasoningEffort: "none",
 };
 
+/** TypeSafe's Jev: its model and the probability from which an answer is true, no effort. */
+const typesafeDecisionSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["typesafe"] },
+    model: { type: "string", enum: ["jev-latest"] },
+    threshold: { type: "number", minimum: 0, maximum: 1 },
+  },
+  required: ["provider", "model", "threshold"],
+  additionalProperties: false,
+};
+
+const typesafeDecisionRecommended = { provider: "typesafe", model: "jev-latest", threshold: 0.5 };
+
 /** Gradium speaks English with Everly and French with Manon. */
 const gradiumVoicesByLanguage = {
   supported: ["en", "fr"],
   voicesByLanguage: { en: ["Everly"], fr: ["Manon"] },
 };
 
-/** Whether Runtime holds Soniox's, Cerebras's, Gradium's and OpenAI's keys. */
+/** Whether Runtime holds Soniox's, Cerebras's, Gradium's, OpenAI's and TypeSafe's keys. */
 export type CascadeEntryState = Readonly<{
   soniox: boolean;
   cerebras: boolean;
   gradium?: boolean;
   openai?: boolean;
+  typesafe?: boolean;
 }>;
 
 /** Cascade's entry, for a conversation that observes or not. */
 function cascadeEntryOf(
   conversation: Readonly<{ id: string; name: string; contract: string }>,
   observes: boolean,
-  { soniox, cerebras, gradium = false, openai = false }: CascadeEntryState,
+  { soniox, cerebras, gradium = false, openai = false, typesafe = false }: CascadeEntryState,
 ): CatalogEntry {
   const decisionModel = {
     part: "decisionModel",
@@ -623,6 +638,13 @@ function cascadeEntryOf(
         held: openai,
         settingsSchema: openaiDecisionSchema,
         recommended: openaiDecisionRecommended,
+      },
+      {
+        provider: "typesafe",
+        credential: "TYPESAFE_API_KEY",
+        held: typesafe,
+        settingsSchema: typesafeDecisionSchema,
+        recommended: typesafeDecisionRecommended,
       },
     ],
   };
@@ -710,7 +732,11 @@ function cascadeEntryOf(
           speechInput: { anyOf: [sonioxSpeechInputSchema, gradiumSpeechInputSchema] },
           languageModel: { anyOf: [cerebrasSchema, openaiSchema] },
           ...(observes
-            ? { decisionModel: { anyOf: [cerebrasDecisionSchema, openaiDecisionSchema] } }
+            ? {
+                decisionModel: {
+                  anyOf: [cerebrasDecisionSchema, openaiDecisionSchema, typesafeDecisionSchema],
+                },
+              }
             : {}),
           speechOutput: { anyOf: [sonioxSpeechOutputSchema, gradiumSpeechOutputSchema] },
         },
@@ -746,7 +772,8 @@ export function cascadeEntry(state: CascadeEntryState): CatalogEntry {
 
 /**
  * Ordered steps on Cascade, as the catalog lists it: four parts, the decision model fourth after
- * the model, on Cerebras or OpenAI, Cerebras's first, and its tokens among the usage.
+ * the model, on Cerebras, OpenAI or TypeSafe's Jev, Cerebras's first, and its tokens among the
+ * usage.
  */
 export function orderedStepsCascadeEntry(state: CascadeEntryState): CatalogEntry {
   return cascadeEntryOf(

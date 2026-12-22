@@ -43,6 +43,7 @@ type RuntimeCredentials = Readonly<{
   SONIOX_API_KEY?: string;
   CEREBRAS_API_KEY?: string;
   GRADIUM_API_KEY?: string;
+  TYPESAFE_API_KEY?: string;
 }>;
 
 /** The credentials as Runtime holds them, each `Redacted`. */
@@ -88,6 +89,7 @@ const allCredentials = {
   SONIOX_API_KEY: "soniox-test",
   CEREBRAS_API_KEY: "csk-test",
   GRADIUM_API_KEY: "gd-test",
+  TYPESAFE_API_KEY: "typesafe-test",
 };
 
 /** Runtime's catalog over RPC, which Runtime answers at once, as its own operation lists it. */
@@ -105,7 +107,7 @@ async function discover(env: RuntimeCredentials = allCredentials) {
 // parts, its providers' settings as strict JSON Schemas, the settings they recommend and their
 // languages, and the Start's settings whole. Lab's page tests read the same entries.
 it("discovers the provider-led combinations on Realtime, Gemini Live and Cascade, and ordered steps on Cascade alone, without native acquisition", async () => {
-  const held = { soniox: true, cerebras: true, gradium: true, openai: true };
+  const held = { soniox: true, cerebras: true, gradium: true, openai: true, typesafe: true };
 
   expect(await discover()).toEqual({
     selections: [
@@ -154,11 +156,17 @@ it("offers ordered steps on Cascade four parts, the decision model fourth after 
   ).toEqual([
     ["cerebras", { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" }],
     ["openai", { provider: "openai", model: "gpt-5.4-mini-2026-03-17", reasoningEffort: "none" }],
+    ["typesafe", { provider: "typesafe", model: "jev-latest", threshold: 0.5 }],
   ]);
+  // Cerebras's decision model stays the one the whole recommended settings name, so that a
+  // Runtime without TypeSafe's key recommends a decision model it can start.
+  expect(orderedSteps?.executionSettings.recommended).toMatchObject({
+    decisionModel: { provider: "cerebras" },
+  });
   expect(
     orderedSteps?.usage.filter(({ componentRole }) => componentRole === "decision_model"),
   ).toEqual(
-    ["cerebras", "openai"].flatMap((provider) =>
+    ["cerebras", "openai", "typesafe"].flatMap((provider) =>
       ["input_text", "output_text"].map((measure) => ({
         componentRole: "decision_model",
         provider,
@@ -195,6 +203,11 @@ it.each([
   ],
   // OpenAI's key serves Realtime and Cascade's models; Gradium's both of its speech parts.
   [{ OPENAI_API_KEY: "sk-test", GRADIUM_API_KEY: "gd-test" }, [[], ["model"], [], []]],
+  // TypeSafe's key serves ordered steps' decision model, and no other part.
+  [
+    { SONIOX_API_KEY: "soniox-test", TYPESAFE_API_KEY: "typesafe-test" },
+    [["model"], ["model"], ["languageModel"], ["languageModel"]],
+  ],
   [allCredentials, [[], [], [], []]],
 ])("reports which combinations can start with credentials %j", async (env, unservedParts) => {
   const catalog = await discover(env);
@@ -205,6 +218,7 @@ it.each([
     cerebras: holds("CEREBRAS_API_KEY"),
     gradium: holds("GRADIUM_API_KEY"),
     openai: holds("OPENAI_API_KEY"),
+    typesafe: holds("TYPESAFE_API_KEY"),
   };
   expect(catalog.selections).toEqual([
     realtimeEntry({ held: holds("OPENAI_API_KEY") }),
@@ -220,7 +234,9 @@ it.each([
   );
 
   expect(unserved).toEqual(unservedParts);
-  expect(JSON.stringify(catalog)).not.toMatch(/sk-test|AIza-test|soniox-test|csk-test|gd-test/);
+  expect(JSON.stringify(catalog)).not.toMatch(
+    /sk-test|AIza-test|soniox-test|csk-test|gd-test|typesafe-test/,
+  );
 });
 
 // A local build's stand-ins read no key, but Runtime reports and checks their combinations by the
@@ -517,6 +533,10 @@ const executionCases: Readonly<
         ...labOrderedStepsSettings,
         decisionModel: { provider: "gradium", model: "default", reasoningEffort: "none" },
       },
+      {
+        ...labOrderedStepsSettings,
+        decisionModel: { provider: "typesafe", model: "jev-latest", threshold: 1.01 },
+      },
     ],
     // Cerebras speaks and OpenAI decides: each chosen provider's key, each once.
     keys: ["SONIOX_API_KEY", "CEREBRAS_API_KEY", "OPENAI_API_KEY"],
@@ -740,6 +760,74 @@ it("checks Cascade's settings on each part's second provider, and needs only the
   ).toEqual({ refused: { status: 400, error: "missing_credentials:GRADIUM_API_KEY" } });
 });
 
+// TypeSafe's Jev decides ordered steps with its own settings, a threshold rather than a reasoning
+// effort, and needs TypeSafe's key, which a Runtime without it lacks for Jev alone.
+it("checks ordered steps' decision model on TypeSafe's Jev, its threshold from 0 to 1, and refuses it without TypeSafe's key while Cerebras's still starts", async () => {
+  const selection = {
+    conversation: { id: "ordered-steps", version: 1 },
+    execution: { id: "cascade", version: 1 },
+  };
+  const agentInput = conversationInputSamples["ordered-steps-input/v1"];
+  const jev = { provider: "typesafe", model: "jev-latest", threshold: 0.5 };
+  const check = (
+    decisionModel: Readonly<{
+      provider: string;
+      model: string;
+      threshold?: number | string;
+      reasoningEffort?: string;
+    }>,
+    env: RuntimeCredentials = allCredentials,
+  ) =>
+    checkInput(
+      {
+        selection,
+        agentInput,
+        executionSettings: { ...labCascadeSettings, decisionModel },
+        language: "en",
+      },
+      env,
+    );
+
+  for (const threshold of [0, 0.5, 0.9, 1])
+    expect(await check({ ...jev, threshold })).toEqual({ value: null });
+
+  for (const decisionModel of [
+    { ...jev, threshold: -0.01 },
+    { ...jev, threshold: 1.01 },
+    { ...jev, threshold: "0.5" },
+    { provider: "typesafe", model: "jev-latest" },
+    { ...jev, model: "jev-preview" },
+    { ...jev, reasoningEffort: "none" },
+    { provider: "typesafe", model: "jev-latest", reasoningEffort: "none" },
+  ])
+    expect(await check(decisionModel)).toEqual({
+      refused: { status: 400, error: "invalid_execution_settings" },
+    });
+
+  // Without TypeSafe's key, Jev is refused for that key alone, and Cerebras's decision model, the
+  // one the catalog recommends, still starts.
+  const withoutTypesafe = { ...allCredentials, TYPESAFE_API_KEY: "" };
+  expect(await check(jev, withoutTypesafe)).toEqual({
+    refused: { status: 400, error: "missing_credentials:TYPESAFE_API_KEY" },
+  });
+  expect(
+    await check(
+      { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+      withoutTypesafe,
+    ),
+  ).toEqual({ value: null });
+  expect(await check(jev, { SONIOX_API_KEY: "soniox-test", CEREBRAS_API_KEY: "csk-test" })).toEqual(
+    { refused: { status: 400, error: "missing_credentials:TYPESAFE_API_KEY" } },
+  );
+  expect(
+    await check(jev, {
+      SONIOX_API_KEY: "soniox-test",
+      CEREBRAS_API_KEY: "csk-test",
+      TYPESAFE_API_KEY: "typesafe-test",
+    }),
+  ).toEqual({ value: null });
+});
+
 it("refuses a Gemini Live conversation that would not fit one Gemini session, before any socket", async () => {
   const selection = geminiLiveSelection;
   const choices = checkOf(selection);
@@ -831,6 +919,7 @@ it("Runtime's credentials print, log and serialize as <redacted>, each key's val
     "SONIOX_API_KEY",
     "CEREBRAS_API_KEY",
     "GRADIUM_API_KEY",
+    "TYPESAFE_API_KEY",
   ]);
   const keys = Object.values(allCredentials);
 

@@ -29,7 +29,7 @@ describe("the evidence of a run", () => {
     );
     await writeFile(
       join(folder, "cascade.log"),
-      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op, Cerebras key csk-0123456789abcdefghij0123 and Gradium key gd_0123456789abcdefGHIJ_kl-m.n refused",
+      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op, Cerebras key csk-0123456789abcdefghij0123, Gradium key gd_0123456789abcdefGHIJ_kl-m.n and TypeSafe key apikey_0123456789abcdefGHIJ_0123456789abcdef0123 refused",
     );
     await writeFile(join(nested, "capture.webm"), key);
 
@@ -42,7 +42,7 @@ describe("the evidence of a run", () => {
       "client secret [redacted] and Google key [redacted] in a finding",
     );
     expect(await readFile(join(folder, "cascade.log"), "utf8")).toBe(
-      "Soniox key [redacted], Cerebras key [redacted] and Gradium key [redacted] refused",
+      "Soniox key [redacted], Cerebras key [redacted], Gradium key [redacted] and TypeSafe key [redacted] refused",
     );
     expect(await readFile(join(nested, "capture.webm"), "utf8")).toBe(key);
   });

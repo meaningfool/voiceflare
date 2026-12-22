@@ -54,7 +54,7 @@ describe("saved provider keys", () => {
     );
   });
 
-  it("asks for OpenAI's, Google's, Soniox's, Cerebras's and Gradium's keys and leaves a provider's key it does not read on disk, unread", () => {
+  it("asks for OpenAI's, Google's, Soniox's, Cerebras's, Gradium's and TypeSafe's keys and leaves a provider's key it does not read on disk, unread", () => {
     const root = project();
     writeFileSync(join(root, devVarsFile), "PHONIC_API_KEY=ph-1\nSONIOX_API_KEY=soniox-1\n");
 
@@ -64,6 +64,7 @@ describe("saved provider keys", () => {
       "SONIOX_API_KEY",
       "CEREBRAS_API_KEY",
       "GRADIUM_API_KEY",
+      "TYPESAFE_API_KEY",
     ]);
     expect(savedKeys(readDevVars(root), providerKeyNames)).toEqual(
       new Map([["SONIOX_API_KEY", "soniox-1"]]),

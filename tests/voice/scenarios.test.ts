@@ -8,6 +8,7 @@ import {
   scenariosOf,
   scenarioTags,
   selectCascadeProviders,
+  selectDecisionThreshold,
   selectExecutions,
 } from "./scenarios.ts";
 
@@ -86,7 +87,7 @@ describe("Cascade's providers", () => {
     ["CASCADE_STT", "openai", "soniox, gradium"],
     ["CASCADE_LLM", "Gradium", "cerebras, openai"],
     ["CASCADE_TTS", "toString", "soniox, gradium"],
-    ["CASCADE_DECISION_MODEL", "typesafe", "cerebras, openai"],
+    ["CASCADE_DECISION_MODEL", "jev", "cerebras, openai, typesafe"],
   ])("refuses %s=%s, naming the providers there are", (variable, named, there) => {
     expect(() => selectCascadeProviders({ [variable]: named })).toThrow(
       `${variable} names no provider: "${named}". Name one of ${there}.`,
@@ -116,9 +117,56 @@ describe("Cascade's providers", () => {
       "OPENAI_API_KEY",
     ]);
     expect(cascadeProvidersName(mixed)).toBe("soniox/cerebras/soniox, decision model openai");
+    // TypeSafe's Jev decides: its key binds beside the speaking parts', and only then.
+    const jev = selectCascadeProviders({ CASCADE_DECISION_MODEL: "typesafe" });
+    expect(jev).toEqual({
+      speechInput: "soniox",
+      languageModel: "cerebras",
+      decisionModel: "typesafe",
+      speechOutput: "soniox",
+    });
+    expect(executionKeys("cascade", jev)).toEqual([
+      "SONIOX_API_KEY",
+      "CEREBRAS_API_KEY",
+      "TYPESAFE_API_KEY",
+    ]);
+    expect(cascadeProvidersName(jev)).toBe("soniox/cerebras/soniox, decision model typesafe");
     // The other executions keep their own.
     expect(executionKeys("realtime", spotCheck)).toEqual(["OPENAI_API_KEY"]);
     expect(executionKeys("gemini-live", spotCheck)).toEqual(["GEMINI_API_KEY"]);
+  });
+});
+
+describe("TypeSafe's threshold", () => {
+  const jev = selectCascadeProviders({ CASCADE_DECISION_MODEL: "typesafe" });
+
+  it("is the catalog's recommended one unless CASCADE_DECISION_THRESHOLD names another, from 0 to 1", () => {
+    expect(selectDecisionThreshold({}, jev)).toBeNull();
+    expect(selectDecisionThreshold({ CASCADE_DECISION_THRESHOLD: "" }, jev)).toBeNull();
+
+    for (const [named, threshold] of [
+      ["0", 0],
+      ["0.35", 0.35],
+      ["1", 1],
+    ] as const)
+      expect(selectDecisionThreshold({ CASCADE_DECISION_THRESHOLD: named }, jev)).toBe(threshold);
+  });
+
+  it.each(["-0.1", "1.5", "half", " ", "NaN", "Infinity"])(
+    "refuses CASCADE_DECISION_THRESHOLD=%s before anything starts",
+    (named) => {
+      expect(() => selectDecisionThreshold({ CASCADE_DECISION_THRESHOLD: named }, jev)).toThrow(
+        `CASCADE_DECISION_THRESHOLD names no threshold: "${named}". Name a number from 0 to 1.`,
+      );
+    },
+  );
+
+  it("is refused for a decision model that takes none, which does not need TypeSafe's key", () => {
+    expect(() =>
+      selectDecisionThreshold({ CASCADE_DECISION_THRESHOLD: "0.6" }, selectCascadeProviders({})),
+    ).toThrow(
+      "CASCADE_DECISION_THRESHOLD sets TypeSafe's threshold, but the decision model is cerebras. Set CASCADE_DECISION_MODEL=typesafe, or unset CASCADE_DECISION_THRESHOLD.",
+    );
   });
 });
 

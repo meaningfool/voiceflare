@@ -1057,8 +1057,17 @@ export type RuntimeUsage = Readonly<{
 type StepSentence = Readonly<{ id: string; sentence: string; keyword: string }>;
 
 /**
+ * The decision models that answer each question with its probability of true, which every
+ * decision they make logs: TypeSafe's Jev, a classifier. TypeSafe bills no output token, so its
+ * account of them may be 0, which Runtime's usage leaves out.
+ */
+const probabilisticDecisionModels: ReadonlySet<string> = new Set(["typesafe"]);
+
+/**
  * The Run's decision model reported its tokens, on the provider the run chose, and Runtime's
- * usage account is complete: every observation's usage settled.
+ * usage account is complete: every observation's usage settled. Its input tokens are always
+ * counted; its output tokens too, except on a provider that may account none
+ * (`probabilisticDecisionModels`).
  */
 function decisionModelUsage(usage: RuntimeUsage, provider: string): Check {
   if (usage === null) return { ok: false, finding: "Runtime's result carries no usage" };
@@ -1071,7 +1080,7 @@ function decisionModelUsage(usage: RuntimeUsage, provider: string): Check {
   const ok =
     usage.completeness === "complete" &&
     tokens("input_text") > 0 &&
-    tokens("output_text") > 0 &&
+    (tokens("output_text") > 0 || probabilisticDecisionModels.has(provider)) &&
     decided.every((entry) => entry.provider === provider);
 
   return {
@@ -1081,6 +1090,44 @@ function decisionModelUsage(usage: RuntimeUsage, provider: string): Check {
       : `expected the decision model's tokens on ${provider} and complete usage; usage ${usage.completeness}, decision model ${decided.map((entry) => `${entry.provider} ${entry.measure} ${entry.quantity}`).join(", ") || "none"}`,
   };
 }
+
+/**
+ * On a decision model that gives each answer's probability of true, every value an observation
+ * decided on was logged with it, finite from 0 to 1, whether the value is true or false.
+ */
+function probabilitiesLogged(decisions: readonly Decision[]): Check {
+  const observed = decisions.flatMap((decision) =>
+    decision.source === "observation"
+      ? Object.entries(decision.observations ?? {}).map(([name, value]) => ({
+          name: `${decision.step} turn ${decision.turn} ${name}`,
+          value,
+        }))
+      : [],
+  );
+  const without = observed.filter(
+    ({ value }) =>
+      value.probability === undefined ||
+      !Number.isFinite(value.probability) ||
+      value.probability < 0 ||
+      value.probability > 1,
+  );
+
+  if (observed.length === 0) return { ok: false, finding: "no observed value logged" };
+
+  return without.length === 0
+    ? {
+        ok: true,
+        finding: `each observed value logged its probability of true: ${observed.map(({ name, value }) => `${name} ${String(value.value)} at ${String(value.probability)}`).join(", ")}`,
+      }
+    : {
+        ok: false,
+        finding: `observed values logged without their probability of true: ${without.map(({ name }) => name).join(", ")}`,
+      };
+}
+
+/** The checks only a decision model that gives probabilities has: each one logged. */
+const probabilityChecks = (decisions: readonly Decision[], provider: string): Check[] =>
+  probabilisticDecisionModels.has(provider) ? [probabilitiesLogged(decisions)] : [];
 
 /** No reply was offered a tool: the Run handled no tool call. */
 function noToolCalled(toolCalls: number): Check {
@@ -1197,7 +1244,8 @@ type OrderedStepsObserved = Readonly<{
  * 5. Ordered steps moved on step by step: each answer counted under its step, the decision model
  * asked at least once and its answer moving a step on, the last step finishing with the farewell,
  * no word of a step in another's outputs, no reply offered a tool, every decision logged without
- * words, and the decision model's tokens accounted.
+ * words, on TypeSafe's Jev each observed value with its probability of true, and the decision
+ * model's tokens accounted.
  */
 export function judgeOrderedStepsProgression(
   observed: OrderedStepsObserved & Readonly<{ answer: string }>,
@@ -1221,6 +1269,7 @@ export function judgeOrderedStepsProgression(
       finding: `turn decisions: ${decisions.map((decision) => `${decision.step} ${decision.source} ${decision.outcome}`).join(", ") || "none"}`,
     },
     decisionsHoldNoWords(decisions, steps),
+    ...probabilityChecks(decisions, observed.decisionProvider),
     noToolCalled(observed.toolCalls),
     decisionModelUsage(observed.usage, observed.decisionProvider),
     farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
@@ -1230,7 +1279,8 @@ export function judgeOrderedStepsProgression(
 /**
  * 5. Ordered steps stopped early: the participant's request to stop counted, the decision model
  * answered that they want to stop and the conversation finished on that answer, with the farewell,
- * before any later step spoke.
+ * before any later step spoke; on TypeSafe's Jev, each observed value logged with its probability
+ * of true.
  */
 export function judgeOrderedStepsEarlyStop(
   observed: OrderedStepsObserved & Readonly<{ request: string }>,
@@ -1260,6 +1310,7 @@ export function judgeOrderedStepsEarlyStop(
       ? { ok: true, finding: `stopped on ${first.id}, no later step spoken` }
       : { ok: false, finding: `later steps spoke: ${later.map((step) => step.id).join(", ")}` },
     decisionsHoldNoWords(decisions, steps),
+    ...probabilityChecks(decisions, observed.decisionProvider),
     noToolCalled(observed.toolCalls),
     decisionModelUsage(observed.usage, observed.decisionProvider),
     farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),

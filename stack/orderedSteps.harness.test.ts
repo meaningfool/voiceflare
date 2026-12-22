@@ -2,9 +2,10 @@
 // as `alchemy dev` runs it (stack/harness.globalSetup.ts), on the stand-in at Cascade's providers'
 // edge (stack/harness.setup.ts), which hears the turns its script names and whose decision model
 // answers from the participant's words: a Run moves through its steps by its rule and its decision
-// model's answers, with no tool offered to any reply, and stops early when the participant asks,
-// each turn's decision logged and the decision model's tokens in Lab's result. A file of its own, so
-// that it runs alongside Cascade's provider-led tests (stack/cascade.harness.test.ts).
+// model's answers, on Cerebras, with no tool offered to any reply, and stops early when the
+// participant asks, on TypeSafe's Jev, each turn's decision logged, Jev's with its probabilities of
+// true, and the decision model's tokens in Lab's result. A file of its own, so that it runs
+// alongside Cascade's provider-led tests (stack/cascade.harness.test.ts).
 import * as Effect from "effect/Effect";
 import { expect } from "vitest";
 import { LabRunDetail } from "../worker/shared/contracts/labApi.ts";
@@ -34,16 +35,34 @@ const labDetail = (lab: string, runId: string) =>
     jsonBody(LabRunDetail)(answer.body),
   ).pipe(Effect.orDie);
 
+/** A decision model's settings, as a Start names them. */
+type DecisionModelSettings = Readonly<{
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+  threshold?: number;
+}>;
+
+/** Cerebras's decision model, as a Start names it. */
+const cerebrasDecisionModel = {
+  provider: "cerebras",
+  model: "qwen-3.8-27b",
+  reasoningEffort: "none",
+};
+
+/** TypeSafe's Jev, as a Start names it, at the threshold the catalog recommends. */
+const typesafeDecisionModel = { provider: "typesafe", model: "jev-latest", threshold: 0.5 };
+
 /**
  * Starts an ordered-steps Run on Cascade through Lab over `ws-media-v1`, with Cascade's settings
- * and Cerebras's decision model, in English, with the stand-in's script of the turns it hears in
- * its shared instructions, and a `finish` marker that would end the Run on any reply offered a
- * tool.
+ * and `decisionModel`, in English, with the stand-in's script of the turns it hears in its shared
+ * instructions, and a `finish` marker that would end the Run on any reply offered a tool.
  */
 const startOrderedSteps = (
   lab: string,
   heard: readonly string[],
   input: Readonly<{ steps: readonly object[]; wantsToStopDescription?: string }>,
+  decisionModel: DecisionModelSettings,
 ) =>
   Effect.gen(function* () {
     const attemptId = crypto.randomUUID();
@@ -64,10 +83,7 @@ const startOrderedSteps = (
         stepCompleteDescription: "<step complete>",
         ...input,
       },
-      executionSettings: {
-        ...cascadeSettings,
-        decisionModel: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
-      },
+      executionSettings: { ...cascadeSettings, decisionModel },
       language: "en",
     });
 
@@ -79,10 +95,11 @@ const converse = (
   urls: Readonly<{ lab: string; runtime: string }>,
   heard: readonly string[],
   input: Parameters<typeof startOrderedSteps>[2],
+  decisionModel: DecisionModelSettings = cerebrasDecisionModel,
 ) =>
   Effect.gen(function* () {
     const { lab, runtime } = urls;
-    const { started, runId } = yield* startOrderedSteps(lab, heard, input);
+    const { started, runId } = yield* startOrderedSteps(lab, heard, input, decisionModel);
 
     expect(started.status).toBe(200);
     const page = yield* attachMedia(lab, runId, yield* attachmentTokenOf(started));
@@ -104,6 +121,21 @@ const converse = (
       ),
     };
   });
+
+/** The decision model's usage in Lab's result, and whether the whole account is complete. */
+const decisionUsageOf = (detail: typeof LabRunDetail.Type) => {
+  const usage =
+    detail.terminalResult !== undefined && "runtimeUsage" in detail.terminalResult
+      ? detail.terminalResult.runtimeUsage
+      : null;
+
+  return {
+    completeness: usage?.completeness,
+    decisionModel: usage?.observations.filter(
+      ({ componentRole }) => componentRole === "decision_model",
+    ),
+  };
+};
 
 /** Each transcript turn's role, step and words. */
 const turnsOf = (detail: typeof LabRunDetail.Type) =>
@@ -164,16 +196,7 @@ test(
     expect(controls(page).at(-1)).toBe("media.ending");
 
     // Two observations, each one's tokens on Cerebras's decision model, and every usage settled.
-    const usage =
-      detail.terminalResult !== undefined && "runtimeUsage" in detail.terminalResult
-        ? detail.terminalResult.runtimeUsage
-        : null;
-    expect({
-      completeness: usage?.completeness,
-      decisionModel: usage?.observations.filter(
-        ({ componentRole }) => componentRole === "decision_model",
-      ),
-    }).toEqual({
+    expect(decisionUsageOf(detail)).toEqual({
       completeness: "complete",
       decisionModel: [
         {
@@ -211,26 +234,36 @@ test(
 );
 
 test(
-  "an ordered-steps Run on Cascade's stand-in stops early when the participant asks to, on its decision model's answer, and closes with its farewell",
+  "an ordered-steps Run on Cascade's stand-in stops early when the participant asks to, on TypeSafe's Jev's answer at its threshold, logs each probability of true and Jev's tokens, and closes with its farewell",
   Effect.gen(function* () {
-    const { detail, decisions } = yield* converse(yield* urls, ["Please stop the interview now."], {
-      wantsToStopDescription: "<wants to stop>",
-      steps: [
-        { id: "questions", instructions: "<questions>", maxTurns: "unbounded" },
-        { id: "never", instructions: "<never reached>" },
-      ],
-    });
+    const { detail, kept, decisions } = yield* converse(
+      yield* urls,
+      ["Please stop the interview now."],
+      {
+        wantsToStopDescription: "<wants to stop>",
+        steps: [
+          { id: "questions", instructions: "<questions>", maxTurns: "unbounded" },
+          { id: "never", instructions: "<never reached>" },
+        ],
+      },
+      typesafeDecisionModel,
+    );
 
     expect(detail.terminalResult).toMatchObject({
       outcome: "completed",
       reason: "agent_requested_end",
     });
+    // Jev's probabilities of true, 0.125 and 0.875, logged beside the values its threshold made of
+    // them, the false one's too.
     expect(decisions).toEqual([
       {
         step: "questions",
         turn: 1,
         source: "observation",
-        observations: { stepComplete: { value: false }, wantsToStop: { value: true } },
+        observations: {
+          stepComplete: { value: false, probability: 0.125 },
+          wantsToStop: { value: true, probability: 0.875 },
+        },
         outcome: "finish",
       },
     ]);
@@ -239,6 +272,34 @@ test(
       ["participant", "questions", "Please stop the interview now."],
       ["conversationAgent", "closing", "Thank you, goodbye."],
     ]);
+    // One observation, its tokens on TypeSafe's Jev, and every usage settled.
+    expect(decisionUsageOf(detail)).toEqual({
+      completeness: "complete",
+      decisionModel: [
+        {
+          componentRole: "decision_model",
+          provider: "typesafe",
+          model: "jev-latest",
+          measure: "input_text",
+          unit: "token",
+          quantity: 20,
+        },
+        {
+          componentRole: "decision_model",
+          provider: "typesafe",
+          model: "jev-latest",
+          measure: "output_text",
+          unit: "token",
+          quantity: 4,
+        },
+      ],
+    });
+    expect(kept.find(({ kind }) => kind === "cascade.session_opened")?.payload).toMatchObject({
+      decisionModel: "typesafe/jev-latest",
+    });
+    expect(detail.executionModel).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · typesafe/jev-latest · soniox/tts-rt-v2",
+    );
   }),
   60_000,
 );
