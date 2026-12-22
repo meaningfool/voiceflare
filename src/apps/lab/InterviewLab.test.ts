@@ -17,6 +17,7 @@ import type {
   LabInterviewConfig,
   LabInterviewStartRequest,
   LabInterviewStatus,
+  LabOpaqueAgentInput,
 } from "./interviewClient";
 import type {
   LabRealtimeClient,
@@ -1118,10 +1119,10 @@ describe("Interview Lab editors and execution panels", () => {
   async function mountCombinations(selections: ConversationCatalog["selections"] = combinations) {
     const root = createPageRoot();
     const realtime = createControllableLabRealtimeClient();
-    const wsMedia =
-      createControllableLabRealtimeClient<
-        Parameters<LabWsMediaClient["start"]>[0]["runtimeConfig"]
-      >();
+    const wsMedia = createControllableLabRealtimeClient<
+      Parameters<LabWsMediaClient["start"]>[0]["runtimeConfig"],
+      LabOpaqueAgentInput
+    >();
     await mountLab({
       appRoot: root,
       labRunStore: createFakeLabRunStore(),
@@ -2598,8 +2599,9 @@ function buttonNamed(root: ParentNode, name: string): HTMLButtonElement {
 
 function createControllableLabRealtimeClient<
   Config extends LabInterviewConfig = LabRealtimeClientStartRequest["runtimeConfig"],
+  AgentInput extends LabOpaqueAgentInput = never,
 >() {
-  let statusListener: LabInterviewStartRequest<Config>["onStatus"];
+  let statusListener: LabInterviewStartRequest<Config, AgentInput>["onStatus"];
 
   let currentStatus: LabInterviewStatus = {
     phase: "setup",
@@ -2607,9 +2609,9 @@ function createControllableLabRealtimeClient<
     detail: "Start a local Interview when you are ready.",
   };
 
-  const startRequests: LabInterviewStartRequest<Config>[] = [];
+  const startRequests: LabInterviewStartRequest<Config, AgentInput>[] = [];
 
-  const runtime: LabInterviewClient<Config> = {
+  const runtime: LabInterviewClient<Config, AgentInput> = {
     async start(request) {
       startRequests.push(request);
       statusListener = request.onStatus;

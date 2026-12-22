@@ -115,7 +115,8 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
   Realtime and Cascade as missing their keys, with their settings still shown and Start disabled,
-  and holds a whole Gemini Live call on a stand-in for Google.
+  and holds a whole Gemini Live call on a stand-in for Google, through the Lab's form and through
+  its direct runner.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live,
   Cascade or all three. It is paid.
 
@@ -152,7 +153,9 @@ suite runs.
   (`realtime-v1`) and `WsMediaSession` for Gemini Live and Cascade (`ws-media-v1`), whose timers
   run on a clock the page can give it.
 - `src/apps/lab/`: the Lab page, whose Realtime and `ws-media-v1` clients share one loop
-  (`src/apps/lab/labParticipation.ts`) for the Run's start, events, presence, Ending and outcome.
+  (`src/apps/lab/labParticipation.ts`) for the Run's start, events, presence, Ending and outcome,
+  and its direct runner at `/?mode=direct` (`src/apps/lab/directRunner.ts`), which starts a
+  `ws-media-v1` Run from a raw JSON Start, with no form, for automated voice tests.
 
 ## Documentation
 

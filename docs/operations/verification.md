@@ -387,6 +387,12 @@ keep from starting, and checks that:
   reaches the page as 20 ms frames paced at real time though the stand-in sends it at once, the
   agent's audio plays in the page's playback element, End removes that playback at once, the Run ends, and Lab records it on
   `gemini-4-live` with no output cap;
+- the same call from Lab's direct runner, `/?mode=direct` (`src/apps/lab/directRunner.ts`), which
+  starts a `ws-media-v1` Run from a raw JSON Start, with no form editor, through Lab's own
+  `ws-media-v1` client, and which the voice suite's helper `prepareDirectRun` (`tests/voice/lab.ts`)
+  drives: the Start carries its input as it was built and no saved prompt's provenance, the Run
+  goes live with its Conversation state shown, the opening plays paced at real time, End silences
+  the page at once, and Lab stores Runtime's terminal result, completed on the participant's Stop;
 - the page reports no error: no uncaught exception, no console error, no response with an error
   status and no failed request (`tests/pageErrors.ts`). A request the page cancels itself, such as
   an event stream it closes, is no error.
@@ -502,6 +508,10 @@ the budget counts:
 | **Total**            | **~155 s** |
 
 On the same machine the Lab smoke test took about 27 s, its page's build and its stage included.
+Its second Gemini Live call, through Lab's direct runner
+([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
+session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
+it.
 This session was slower than the one that measured `17bdc41` at about 130 s (46 s in `test:run`,
 53 s in `test:stack`): on it, `ac3909e`, before the standalone test planned its stages in one
 process, took 65 to 75 s in `test:run` over three runs, and `ecce9f6` 55 to 65 s over four. The
@@ -634,7 +644,13 @@ the Lab smoke test, the page must report no error during a test, even when its R
 each error goes into the test's finding and its evidence with its source: the location of a
 console error, and the method, URL and status of a response or failed request. The
 agent's instructions are the suite's own (`tests/voice/prompts.ts`); the recorded answers
-(`tests/voice/audio/`) are synthetic speech.
+(`tests/voice/audio/`) are synthetic speech: macOS `say`'s Samantha for the normal and the long
+answer, and Soniox's text-to-speech (`tts-rt-v2`, its voice Grace) for the participant's request to
+stop the interview early (`early-stop`), each with its provenance in `manifest.json`.
+`tests/voice/clips.test.ts`, in `pnpm check`, reads each WAV and checks its format, its duration
+and its segments against the manifest. Besides Lab's form (`prepareRun`), a scenario can start any
+Conversation over `ws-media-v1` from a raw JSON Start through Lab's direct runner
+(`prepareDirectRun`), as the Lab smoke test does; no scenario does yet.
 
 Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`; each test is also
 tagged with its execution, such as `@realtime`. The run writes `test-results/voice/report.md`,
