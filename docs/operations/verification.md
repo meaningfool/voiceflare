@@ -402,7 +402,9 @@ keep from starting, and checks that:
 - the catalog lists Provider-led · Realtime, as `(missing OPENAI_API_KEY)` and still selectable,
   Provider-led · Cascade, as
   `(missing SONIOX_API_KEY or GRADIUM_API_KEY; CEREBRAS_API_KEY or OPENAI_API_KEY)`, one key for
-  each part, and still selectable,
+  each part, and still selectable, Ordered steps · Cascade, named with the keys its parts lack,
+  its decision model's among them, which the test does not spell out, so that a decision model's
+  provider added later changes no test, and still selectable,
   and Provider-led · Gemini Live, which the page selects;
 - Provider-led · Realtime, selected, shows its settings from Runtime's catalog, at the values it
   recommends, every reasoning effort its models take, `none` included, and the languages its
@@ -416,6 +418,11 @@ keep from starting, and checks that:
   and Gradium's voices, Everly alone in English and Manon alone in French, the voice switching
   with the language; the languages both Gradium parts support; the key each chosen provider lacks;
   and keeps Start disabled;
+- Ordered steps · Cascade, selected, shows a fourth Cascade picker, its decision model's provider,
+  Cerebras first, the key each of its four parts lacks, its ordered-step editor filled with Lab's
+  starter, its four steps and its farewell, none of the saved prompts' controls, and keeps Start
+  disabled; Provider-led · Cascade, selected next, shows its three pickers, its saved prompts and
+  its blank farewell, and Ordered steps, selected again, its own farewell still;
 - the page shows the provider-led setup form, its instructions editable and filled from the Lab's
   prompt library, its farewell optional and blank;
 - Lab serves the page and its built files under `/assets/` only to a loopback `Host` on its port,
@@ -552,7 +559,8 @@ On the same machine the Lab smoke test took about 27 s, its page's build and its
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
-it.
+it. Ordered steps' editor and pickers ([#208](https://github.com/meaningfool/voiceflare/issues/208))
+add one test of about 1.2 s, its page held without a call.
 This session was slower than the one that measured `17bdc41` at about 130 s (46 s in `test:run`,
 53 s in `test:stack`): on it, `ac3909e`, before the standalone test planned its stages in one
 process, took 65 to 75 s in `test:run` over three runs, and `ecce9f6` 55 to 65 s over four. The

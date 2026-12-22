@@ -5,6 +5,7 @@ import { readVitestAsymmetricMatcher } from "@/test/asymmetricMatcher";
 import { FakeWsMedia } from "../../../browser/testing/fakeWsMedia";
 import { ManualClock } from "../../../browser/testing/manualClock";
 import type { RuntimeEnding } from "../../../../worker/shared/contracts/runtimeEnding.ts";
+import { providerLedInputBuilder } from "../data/conversationPresets";
 import type { LabRunDetail } from "../data/labRunStore";
 import type { LabInterviewSession, LabInterviewStartRequest } from "../interviewClient";
 import {
@@ -21,10 +22,10 @@ const labWorkerUrl = "http://lab.test";
 
 const startedAt = 1_700_000_000_000;
 
+/** The page's config for a Gemini Live Run: its limits and choices, its fields in its input. */
 const geminiLiveConfig: LabWsMediaClientConfig = {
-  instructions: "Selected Lab prompt",
-  finishToolDescription: "Finish description.",
   maxDurationMs: 5 * 60 * 1000,
+  maximumClosingDurationMs: 45_000,
   interruption: "not_allowed",
   language: "fr",
   selection: {
@@ -39,9 +40,19 @@ const geminiLiveConfig: LabWsMediaClientConfig = {
   },
 };
 
+/** The input Lab's page builds for it, with its provider-led editor. */
+const geminiLiveInput = providerLedInputBuilder.build({
+  instructions: "Selected Lab prompt",
+  finishToolDescription: "Finish description.",
+  maxDurationMs: 5 * 60 * 1000,
+});
+
+/** The page's Start: the input it built, which the client sends as it is. */
+const geminiLiveStart = { runtimeConfig: geminiLiveConfig, agentInput: geminiLiveInput };
+
 /**
- * A Start whose input the caller pre-built, for a Conversation Lab has no builder for: no
- * instructions, its limits named explicitly.
+ * A Start whose input the caller pre-built, for a Conversation Lab has no editor for: its limits
+ * named explicitly.
  */
 const prebuiltConfig: LabWsMediaClientConfig = {
   maxDurationMs: 120_000,
@@ -286,7 +297,11 @@ async function live(
   request: Partial<LabInterviewStartRequest<LabWsMediaClientConfig>> = {},
 ) {
   const h = harness();
-  const session = await h.client.start({ ...request, runtimeConfig: config });
+  const session = await h.client.start({
+    agentInput: geminiLiveInput,
+    ...request,
+    runtimeConfig: config,
+  });
   await h.time.advanceAsync(0);
   expect(session.getStatus().phase).toBe("live");
 
@@ -303,7 +318,7 @@ function standing(h: ReturnType<typeof harness>, session: LabInterviewSession) {
 }
 
 describe("Lab's ws-media-v1 client", () => {
-  it("starts the Run through Lab with the ws-media-v1 profile and every setting, then attaches the page's media to it", async () => {
+  it("starts the Run through Lab with the ws-media-v1 profile, the input the page built and every setting, then attaches the page's media to it", async () => {
     const h = harness();
     const lab = createFetchRecorder(acceptedStart);
 
@@ -312,7 +327,7 @@ describe("Lab's ws-media-v1 client", () => {
       startWsMediaRun: (input) => startWsMediaRun({ ...input, fetchImpl: lab.fetchImpl }),
     });
 
-    const session = await client.start({ runtimeConfig: geminiLiveConfig });
+    const session = await client.start(geminiLiveStart);
     const runId = session.handle.runId;
     const sent = await sentRequest(lab.calls[0]);
 
@@ -389,10 +404,7 @@ describe("Lab's ws-media-v1 client", () => {
 
   it("sends a pre-built null input as it is, building none from the config", async () => {
     const h = harness();
-    const session = await h.client.start({
-      runtimeConfig: { ...geminiLiveConfig, instructions: undefined },
-      agentInput: null,
-    });
+    const session = await h.client.start({ runtimeConfig: geminiLiveConfig, agentInput: null });
 
     expect(h.lab.starts.map((start) => start.agentInput)).toEqual([null]);
     await session.cancel();
@@ -435,7 +447,7 @@ describe("Lab's ws-media-v1 client", () => {
   it("keeps setup until Lab confirms the start, though its media is attached", async () => {
     const h = harness();
     h.lab.answerStartup = async () => h.lab.verdict("pending");
-    const session = await h.client.start({ runtimeConfig: geminiLiveConfig });
+    const session = await h.client.start(geminiLiveStart);
 
     await h.time.advanceAsync(2_000);
     expect(session.getStatus().phase).toBe("setup");
@@ -449,23 +461,25 @@ describe("Lab's ws-media-v1 client", () => {
 
   it.each([
     [
-      "a Conversation Lab has no input for",
-      { selection: undefined },
+      // The client builds no input of its own: Lab's page builds it with its editor.
+      "a Start with no input, though Lab has an editor for its Conversation",
+      { runtimeConfig: geminiLiveConfig },
       "conversation_selection_unavailable",
     ],
     [
-      "a Conversation Lab has no builder for, with no pre-built input",
-      { selection: prebuiltConfig.selection },
+      "a Start with no input for a Conversation Lab has no editor for",
+      { runtimeConfig: prebuiltConfig },
       "conversation_selection_unavailable",
     ],
-    ["an invalid duration", { maxDurationMs: 0 }, "invalid_lab_duration"],
-    ["blank instructions", { instructions: " " }, "blank_raw_instructions"],
-  ])("rejects %s before requesting the microphone or starting", async (_, change, code) => {
+    [
+      "an invalid duration",
+      { ...geminiLiveStart, runtimeConfig: { ...geminiLiveConfig, maxDurationMs: 0 } },
+      "invalid_lab_duration",
+    ],
+  ])("rejects %s before requesting the microphone or starting", async (_, start, code) => {
     const h = harness();
 
-    await expect(
-      h.client.start({ runtimeConfig: { ...geminiLiveConfig, ...change } }),
-    ).rejects.toThrow(code);
+    await expect(h.client.start(start)).rejects.toThrow(code);
     expect(h.media.microphoneRequests).toBe(0);
     expect(h.lab.starts).toEqual([]);
     expect(h.lab.outcomeReads).toEqual([]);
@@ -479,7 +493,7 @@ describe("Lab's ws-media-v1 client", () => {
       throw new LabStartRefused("unsupported_language");
     };
 
-    await expect(h.client.start({ runtimeConfig: geminiLiveConfig })).rejects.toMatchObject({
+    await expect(h.client.start(geminiLiveStart)).rejects.toMatchObject({
       name: "LabStartRefused",
       code: "unsupported_language",
     });
@@ -502,9 +516,9 @@ describe("Lab's ws-media-v1 client", () => {
       throw new LabStartRefused("unsupported_language");
     };
 
-    await expect(
-      h.client.start({ runtimeConfig: geminiLiveConfig, signal: page.signal }),
-    ).rejects.toMatchObject({ name: "LabStartRefused" });
+    await expect(h.client.start({ ...geminiLiveStart, signal: page.signal })).rejects.toMatchObject(
+      { name: "LabStartRefused" },
+    );
     page.abort();
     await h.time.advanceAsync(60_000);
 
@@ -522,7 +536,7 @@ describe("Lab's ws-media-v1 client", () => {
       });
     };
 
-    const session = await h.client.start({ runtimeConfig: geminiLiveConfig });
+    const session = await h.client.start(geminiLiveStart);
 
     expect(session.handle.runId).toBe(h.lab.runId);
     expect(session.getStatus()).toMatchObject({ phase: "ending", label: "Resolving Interview" });
@@ -672,7 +686,7 @@ describe("Lab's ws-media-v1 client", () => {
   it("ends a Run whose start Lab never confirms at the 35 s startup bound", async () => {
     const h = harness();
     h.lab.answerStartup = async () => h.lab.verdict("pending");
-    const session = await h.client.start({ runtimeConfig: geminiLiveConfig });
+    const session = await h.client.start(geminiLiveStart);
 
     await h.time.advanceAsync(34_999);
     expect(session.getStatus().phase).toBe("setup");
@@ -689,7 +703,7 @@ describe("Lab's ws-media-v1 client", () => {
   it("asks Runtime to stop a Run whose application start failed, and reads its outcome", async () => {
     const h = harness();
     h.lab.answerStartup = async () => h.lab.verdict("failed", true);
-    const session = await h.client.start({ runtimeConfig: geminiLiveConfig });
+    const session = await h.client.start(geminiLiveStart);
 
     await h.time.advanceAsync(0);
     expect(session.getStatus()).toMatchObject({ phase: "ending", label: "Resolving Interview" });

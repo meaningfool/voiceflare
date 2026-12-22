@@ -28,7 +28,7 @@ export type LabLanguage = string;
  * fields: its limits, `maxDurationMs` and `maximumClosingDurationMs`, are what the page waits for.
  */
 export type LabInterviewConfig = {
-  /** The agent's instructions, which the selected Conversation's input builder requires. */
+  /** The agent's instructions, which the provider-led input builder requires. */
   instructions?: string | undefined;
   finishToolDescription?: string | undefined;
   /** The closing's farewell; blank or absent, the closing speaks none. */
@@ -59,8 +59,10 @@ export type LabInterviewStartRequest<
   signal?: AbortSignal;
   runtimeConfig: Config;
   /**
-   * The Start's input as the caller built it, sent as it is in place of the one the selected
-   * Conversation's builder makes from `runtimeConfig`, which then needs no instructions.
+   * The Start's input as the caller built it, sent as it is, and then `runtimeConfig` needs no
+   * instructions. A `ws-media-v1` client's Start always carries one: Lab's page builds it with the
+   * selected Conversation's editor, the direct runner takes it as raw JSON. A client that takes
+   * none, Realtime's, builds its input from `runtimeConfig` with the Conversation's builder.
    */
   agentInput?: AgentInput | undefined;
   /** The saved prompt the Start's instructions came from, when the page started from one. */

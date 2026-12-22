@@ -17,6 +17,7 @@
     "lab.ts",
     "labWorker.ts",
     "lab/**/*.ts",
+    "labOrderedSteps.test.ts",
     "labRealtime.test.ts",
     "runtimeSelections.test.ts",
     "runtime.ts",
