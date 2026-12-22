@@ -61,6 +61,7 @@ const settlement = (
     endedAt: 90_000,
   },
   warnings: [],
+  liveFailures: [],
   turns,
   ...more,
 });
@@ -219,6 +220,17 @@ describe("a normal finish", () => {
       "no result from Runtime",
       { result: null },
       "expected agent_requested_end, settled as Lab ended/agent_requested_end, result none/none, transcript unknown, warnings none",
+    ],
+    [
+      "a Run Runtime failed, naming each failure it heard live",
+      {
+        labOutcome: "failed",
+        labEndReason: "runtime_failed",
+        result:
+          result === null ? null : { ...result, outcome: "interrupted", reason: "runtime_failed" },
+        liveFailures: ["decision_model_timeout", "soniox_stream_lost (4001)"],
+      },
+      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: decision_model_timeout, soniox_stream_lost (4001)",
     ],
   ])("fails a Run that did not settle cleanly, on that alone: %s", (_case, more, finding) => {
     const turns = [question, participant(answer), agent("Thank you. Goodbye.")];
@@ -1202,6 +1214,38 @@ describe("ordered steps moving on step by step", () => {
     ],
   ] as const)("fails when %s", (_case, changed, finding) => {
     expect(failures(judgeOrderedStepsProgression({ ...observed, ...changed }))).toEqual(finding);
+  });
+
+  it("reports a Run that failed at its first observation by what Runtime recorded: its failure, as Runtime heard it, and what it never did", () => {
+    // As two live Runs failed when the decision model did not answer in time: no decision, no
+    // decision-model token, no later step and no farewell.
+    const failed = judgeOrderedStepsProgression({
+      ...observed,
+      settled: settlement("runtime_failed", turns.slice(0, 2), {
+        labOutcome: "failed",
+        result: {
+          outcome: "interrupted",
+          reason: "runtime_failed",
+          transcriptCompleteness: "complete",
+          incompleteReasons: [],
+          liveAt: 1_000,
+          endedAt: 9_000,
+        },
+        liveFailures: ["decision_model_timeout"],
+      }),
+      decisions: [],
+      usage: { completeness: "incomplete", observations: [] },
+      announced: [],
+    });
+
+    expect(failures(failed)).toEqual([
+      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: decision_model_timeout",
+      "no output of venue",
+      "turn decisions: none",
+      "no turn decision logged",
+      "expected the decision model's tokens on openai and complete usage; usage incomplete, decision model none",
+      `no closing output says "${farewell}"; closing said nothing`,
+    ]);
   });
 });
 

@@ -34,6 +34,12 @@ export type Settlement = Readonly<{
   }> | null;
   /** The warnings on Runtime's completion of the Run; null when it reported none. */
   warnings: readonly string[] | null;
+  /**
+   * The failures Runtime heard while the Run was live (`runtime.live_degraded`), such as a
+   * provider's timeout that failed the Run: each its error text, with the provider's code when it
+   * names one.
+   */
+  liveFailures: readonly string[];
   turns: readonly Turn[];
 }>;
 
@@ -174,6 +180,10 @@ const agent = (turns: readonly Turn[]) => turns.filter((turn) => turn.role === "
 const counted = (turns: readonly Turn[]) =>
   turns.filter((turn) => turn.role === "participant" && !turn.ignored);
 
+/** The failures Runtime heard live, for a settlement's finding that says why a Run went wrong. */
+const heardLive = ({ liveFailures }: Settlement) =>
+  liveFailures.length === 0 ? "" : `, failures heard live: ${liveFailures.join(", ")}`;
+
 /**
  * A clean settlement: Lab stored the Run as ended for `reason`, Runtime's result is completed for
  * it with a complete transcript, and Runtime's completion carries no warning.
@@ -204,7 +214,7 @@ function settledCleanly(settled: Settlement, reason: EndReason): Check {
       `expected ${reason}, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, ` +
       `result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, ` +
       `transcript ${result?.transcriptCompleteness ?? "unknown"}${incomplete}, ` +
-      `warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+      `warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}${heardLive(settled)}`,
   };
 }
 
@@ -863,7 +873,7 @@ function stoppedByParticipant(settled: Settlement, allowed: readonly string[]): 
     ok,
     finding: ok
       ? `settled as participant_stopped: completed, ${warnings?.join(", ") || "no warning"}`
-      : `expected participant_stopped, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+      : `expected participant_stopped, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}${heardLive(settled)}`,
   };
 }
 

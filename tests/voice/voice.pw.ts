@@ -17,6 +17,7 @@ import {
 } from "./checks.ts";
 import {
   agentQuiet,
+  answerTurnsOver,
   clickEnd,
   decisionsOf,
   gateOptionsOf,
@@ -37,6 +38,7 @@ import {
   waitForAgentSpeaking,
   waitForAnswerTurn,
   waitForEnded,
+  waitForOver,
   writeEvidence,
   type DirectRunStart,
   type Evidence,
@@ -445,19 +447,17 @@ const leakedSpeechIgnored: ScenarioRun = async (context) => {
   });
 };
 
-/** Whether the page shows the Run's closing, or its end. */
-async function closingOrEnded(session: VoiceBrowserSession): Promise<boolean> {
-  return (await readTimeline(session.page)).some(
-    (entry) => entry.farewell !== null || entry.phase === "ended",
-  );
+/** Whether the page shows the Run's closing, its end or its failure: no answer turn follows. */
+async function noAnswerTurnLeft(session: VoiceBrowserSession): Promise<boolean> {
+  return answerTurnsOver(await readTimeline(session.page));
 }
 
 /**
  * Answers each of the agent's prompts with `clip`, at most `times` times: once the agent has
  * finished and the microphone is open, then until the agent speaks again, so that no answer
- * starts while the last one is being judged, and stops once the page shows the closing or the
- * end, while it waits for its turn too: the closing switches the microphone off for good, so no
- * answer turn follows it.
+ * starts while the last one is being judged, and stops once the page shows the closing, the end
+ * or the Run's failure, while it waits for its turn too: the closing switches the microphone off
+ * for good, and a failed Run asks nothing more, so no answer turn follows either.
  */
 async function answerEachPrompt(
   session: VoiceBrowserSession,
@@ -465,7 +465,7 @@ async function answerEachPrompt(
   times: number,
 ): Promise<void> {
   for (let answered = 0; answered < times; answered += 1) {
-    if (!(await waitForAnswerTurn(session, () => closingOrEnded(session)))) return;
+    if (!(await waitForAnswerTurn(session, () => noAnswerTurnLeft(session)))) return;
     const played = await (
       await session.playWav(clip.path, {
         id: `answer-${String(answered + 1)}`,
@@ -478,7 +478,7 @@ async function answerEachPrompt(
       const state = await session.readState();
       const last = state.incoming.lastNonzeroAtUnixMs;
 
-      return (last !== null && last > endedAt) || (await closingOrEnded(session))
+      return (last !== null && last > endedAt) || (await noAnswerTurnLeft(session))
         ? true
         : undefined;
     });
@@ -522,7 +522,8 @@ const orderedStepsProgressionRun: ScenarioRun = async (context) => {
   const runId = await beginDirect(context, await orderedStepsRun(orderedStepsProgression.input));
   // The talks take one or two answers, as the decision model judges the first; the venue one.
   await answerEachPrompt(session, answer, 3);
-  await waitForEnded(session.page, 120_000);
+  // A Run that failed is judged on its record too, which says why it failed.
+  await waitForOver(session.page, 120_000);
   const run = await conclude(context, runId);
 
   return judgeOrderedStepsProgression({
@@ -540,7 +541,7 @@ const orderedStepsEarlyStopRun: ScenarioRun = async (context) => {
   const request = await loadClip("early-stop");
   const runId = await beginDirect(context, await orderedStepsRun(orderedStepsEarlyStop.input));
   await answerEachPrompt(session, request, 1);
-  await waitForEnded(session.page, 120_000);
+  await waitForOver(session.page, 120_000);
   const run = await conclude(context, runId);
 
   return judgeOrderedStepsEarlyStop({

@@ -308,19 +308,25 @@ export async function orderedStepsStart(
 }
 
 /**
- * Waits until Lab shows the Run in `phase`, within `timeoutMs`; fails at once if Lab shows it
+ * Waits until Lab shows the Run in `phase`, or failed, within `timeoutMs`; answers whether it
  * failed.
  */
-async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
-  const surface = page.getByTestId("lab-interview");
-
+async function reachPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
   await page
     .locator(
       `[data-testid="lab-interview"]:is([data-runtime-phase="${phase}"], [data-runtime-phase="failed"])`,
     )
     .waitFor({ timeout: timeoutMs });
 
-  if ((await surface.getAttribute("data-runtime-phase")) === "failed")
+  return (await page.getByTestId("lab-interview").getAttribute("data-runtime-phase")) === "failed";
+}
+
+/**
+ * Waits until Lab shows the Run in `phase`, within `timeoutMs`; fails at once if Lab shows it
+ * failed.
+ */
+async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
+  if (await reachPhase(page, phase, timeoutMs))
     throw new Error(
       `Lab shows the Run failed: ${await page.getByRole("status").first().innerText()}`,
     );
@@ -340,6 +346,14 @@ export async function startRun(page: Page): Promise<string> {
 /** Waits until Lab shows the Run ended, within `timeoutMs`. */
 export function waitForEnded(page: Page, timeoutMs: number): Promise<void> {
   return waitForPhase(page, "ended", timeoutMs);
+}
+
+/**
+ * Waits until Lab shows the Run over, ended or failed, within `timeoutMs`, for a scenario that
+ * judges a failed Run by its record too, which says why it failed.
+ */
+export async function waitForOver(page: Page, timeoutMs: number): Promise<void> {
+  await reachPhase(page, "ended", timeoutMs);
 }
 
 /** Clicks End, the participant's Stop: when the click started and when it returned. */
@@ -435,6 +449,16 @@ const decodeTimeline = Schema.decodeUnknownSync(Schema.Array(TimelineEntry));
 /** The phases and Conversation states the page showed, in order, with their times. */
 export async function readTimeline(page: Page): Promise<readonly TimelineEntry[]> {
   return decodeTimeline(await page.evaluate("globalThis.__voiceTimeline ?? []"));
+}
+
+/**
+ * Whether the page showed that no answer turn will come: the Run's closing, which switches the
+ * microphone off for good, its end, or its failure.
+ */
+export function answerTurnsOver(timeline: readonly TimelineEntry[]): boolean {
+  return timeline.some(
+    (entry) => entry.farewell !== null || entry.phase === "ended" || entry.phase === "failed",
+  );
 }
 
 /** When the page first showed the Run live, and its closing. */
@@ -574,6 +598,26 @@ export function providerEventsOf(rows: readonly DiagnosticRow[]): ProviderEvent[
     });
 }
 
+const decodeLiveFailure = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ errorText: Schema.String, code: Schema.optional(Schema.String) }),
+  ),
+);
+
+/**
+ * The failures Runtime heard while the Run was live, in order (`runtime.live_degraded`), each its
+ * error text, with the provider's code when it names another.
+ */
+export function liveFailuresOf(rows: readonly DiagnosticRow[]): readonly string[] {
+  return rows
+    .filter((row) => row.kind === "runtime.live_degraded")
+    .map((row) => {
+      const { errorText, code } = decodeLiveFailure(row.payload);
+
+      return code === undefined || code === errorText ? errorText : `${errorText} (${code})`;
+    });
+}
+
 const decodeRunPassCommands = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -641,6 +685,7 @@ export async function readSettlement(runId: string) {
               endedAt: result.endedAt,
             },
     warnings: completion.warnings,
+    liveFailures: liveFailuresOf(diagnostics),
     turns,
   };
 

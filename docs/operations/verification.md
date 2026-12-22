@@ -686,7 +686,10 @@ each selected execution, and two more a fifth, on Cascade alone:
      want to, and the conversation finishes with the farewell before its next step speaks.
 
    Both check each turn's decision as Runtime logged it (`conversation.decision`), read strictly
-   against its closed record, which has no place for a word.
+   against its closed record, which has no place for a word. Both stop answering as soon as the
+   page shows the closing, the end or the Run's failure, and then read the Run's record even when
+   it failed, so that a Run Runtime failed mid-step is judged on what Runtime recorded rather than
+   timing out while it waits for the agent.
 
 On Gemini Live, Stop in the middle of a long answer never waits for Gemini to commit the turn: its
 check is the microphone off with the click, no agent audio after it, and a truthful final input,
@@ -706,7 +709,9 @@ agent's finish or at the time limit, to the property-based oracle
 `not_allowed` to the unit and keyless tests.
 
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
-result is completed with a complete transcript, and Runtime's completion carries no warning. As in
+result is completed with a complete transcript, and Runtime's completion carries no warning. When
+a Run does not, its finding names each failure Runtime heard while it was live
+(`runtime.live_degraded`), such as a decision model's `decision_model_timeout`. As in
 the Lab smoke test, the page must report no error during a test, even when its Run still ends;
 each error goes into the test's finding and its evidence with its source: the location of a
 console error, and the method, URL and status of a response or failed request. The
