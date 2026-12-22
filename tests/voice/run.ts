@@ -1,12 +1,13 @@
 // `pnpm test:voice`: the paid live voice suite (./voice.pw.ts) on the executions `VOICE_EXECUTION`
 // selects (./scenarios.ts), OpenAI Realtime, `realtime`, when it names none. Cascade runs on Soniox,
 // Cerebras and Soniox, with Cerebras's decision model for ordered steps, unless `CASCADE_STT`
-// (soniox or gradium), `CASCADE_LLM` (cerebras or openai), `CASCADE_DECISION_MODEL` (cerebras or
-// openai) or `CASCADE_TTS` (soniox or gradium) names another provider for its part, for a manual
-// spot-check: the run binds the chosen providers' keys, and Playwright gets the choice, which the
-// page's Cascade panel then makes, or ordered steps' direct Start names, with the reasoning effort
-// `CASCADE_REASONING_EFFORT` names, if any, in place of the model's recommended one. It builds
-// Lab's page,
+// (soniox or gradium), `CASCADE_LLM` (cerebras or openai), `CASCADE_DECISION_MODEL` (cerebras,
+// openai or typesafe) or `CASCADE_TTS` (soniox or gradium) names another provider for its part, for
+// a manual spot-check: the run binds the chosen providers' keys, and Playwright gets the choice,
+// which the page's Cascade panel then makes, or ordered steps' direct Start names, with the
+// reasoning effort `CASCADE_REASONING_EFFORT` names, if any, in place of the model's recommended
+// one, and, on TypeSafe's Jev, the threshold `CASCADE_DECISION_THRESHOLD` names, if any, in place
+// of its recommended 0.5. It builds Lab's page,
 // then runs the stack (alchemy.run.ts) under `alchemy dev` once per Runtime the scenarios need,
 // one after the other on stages of their own, with the selected executions' provider keys, and
 // runs that Runtime's scenarios in the browser audio testkit's Chromium. WebRTC needs outbound
@@ -29,6 +30,7 @@ import {
   runtimes,
   scenarios,
   selectCascadeProviders,
+  selectDecisionThreshold,
   selectExecutions,
   type RuntimeName,
 } from "./scenarios.ts";
@@ -42,6 +44,10 @@ const selected = selectExecutions(process.env.VOICE_EXECUTION);
 
 /** Cascade's providers in the run; an unknown name fails before anything starts. */
 const cascade = selectCascadeProviders(process.env);
+
+// A threshold that is no number from 0 to 1, or one for a decision model other than TypeSafe's Jev,
+// fails before anything starts; Playwright reads it again from the same environment.
+selectDecisionThreshold(process.env, cascade);
 
 /** The provider keys the selected executions name, Cascade's those of its providers. */
 const keyNames = [...new Set(selected.flatMap((execution) => executionKeys(execution, cascade)))];

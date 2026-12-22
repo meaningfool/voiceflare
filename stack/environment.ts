@@ -17,6 +17,7 @@ export const runtimeSecretNames = [
   "SONIOX_API_KEY",
   "CEREBRAS_API_KEY",
   "GRADIUM_API_KEY",
+  "TYPESAFE_API_KEY",
 ] as const;
 
 type RuntimeSecretName = (typeof runtimeSecretNames)[number];
@@ -34,7 +35,13 @@ type StandInOption = (typeof standInOptions)[number];
 const standInKeys: Readonly<Record<StandInOption, readonly RuntimeSecretName[]>> = {
   realtimeStandIn: ["OPENAI_API_KEY"],
   geminiLiveStandIn: ["GEMINI_API_KEY"],
-  cascadeStandIn: ["SONIOX_API_KEY", "CEREBRAS_API_KEY", "GRADIUM_API_KEY", "OPENAI_API_KEY"],
+  cascadeStandIn: [
+    "SONIOX_API_KEY",
+    "CEREBRAS_API_KEY",
+    "GRADIUM_API_KEY",
+    "OPENAI_API_KEY",
+    "TYPESAFE_API_KEY",
+  ],
 };
 
 /** A placeholder provider key: not empty, so Runtime holds it, and no provider's real key. */

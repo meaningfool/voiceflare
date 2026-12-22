@@ -1,8 +1,8 @@
-// Soniox's, Gradium's, Cerebras's and OpenAI's endpoints on workerd, as their wires answer, for
-// Cascade's provider adapter tests (`providerAdapters.*.platform.test.ts`). Each request names its
-// scenario in its key (`Authorization: Bearer probe-key-<scenario>`, or Gradium's
-// `x-api-key: probe-key-<scenario>`); what each endpoint received is kept under it and read back
-// at `/evidence?scenario=<scenario>`:
+// Soniox's, Gradium's, Cerebras's, OpenAI's and TypeSafe's endpoints on workerd, as their wires
+// answer, for Cascade's provider adapter tests (`providerAdapters.*.platform.test.ts`). Each
+// request names its scenario in its key (`Authorization: Bearer probe-key-<scenario>`, or
+// Gradium's `x-api-key: probe-key-<scenario>`); what each endpoint received is kept under it and
+// read back at `/evidence?scenario=<scenario>`:
 //
 // - `/transcribe-websocket`, Soniox's speech-to-text: it reads the configuration, then the audio
 //   frames, hears what Soniox would hear so far after the first and the turn's end after the
@@ -27,6 +27,11 @@
 //   as the scenario says; for an `observe-openai` scenario, it answers an observation as one JSON
 //   response, incomplete, refused in its output, rate-limited once, or refused, as the scenario
 //   says.
+// - `/v1/systemone`, TypeSafe's System One: for an `observe-typesafe` scenario, it answers an
+//   observation as one System One response, each question's probability of true as a `noul`
+//   under a resolved model's name, or leaves a question out, gives a probability past 1, accounts
+//   no tokens, is busy once or twice, busy late, rate-limited once, or refuses it with a `400` or
+//   a `422`, as the scenario says.
 //
 // An observation's scenario may also take its time to answer, on the clock of the observation's
 // 2,550 ms (`decisionModel.ts`): `-slow` answers after 1,500 ms, past the 1,200 ms an attempt
@@ -252,6 +257,50 @@ const observationDelayMs = (scenario: string) =>
 
 /** The answer an observation's scenarios give: the step is complete, and nobody wants to stop. */
 const observed = '{"stepComplete":true,"wantsToStop":false}';
+
+/** A `noul` answer: the probability that the question is true. */
+const noul = (probability: number) => ({ type: "noul", noul: probability });
+
+/** TypeSafe's answer to an observation, as one System One response. */
+function systemOne(scenario: string): Response {
+  const attempt = (attempts.get(scenario) ?? 0) + 1;
+  attempts.set(scenario, attempt);
+
+  if (scenario === "observe-typesafe-refused")
+    return Response.json({ detail: "Unknown model: jev-latest" }, { status: 400 });
+
+  if (scenario === "observe-typesafe-invalid")
+    return Response.json(
+      { detail: [{ loc: ["body", "questions"], msg: "Field required", type: "missing" }] },
+      { status: 422 },
+    );
+
+  if (scenario === "observe-typesafe-limited" && attempt === 1)
+    return Response.json({ detail: "Too many requests" }, { status: 429 });
+
+  if (
+    scenario === "observe-typesafe-busy-twice" ||
+    scenario === "observe-typesafe-busy-late" ||
+    (scenario === "observe-typesafe-busy" && attempt === 1)
+  )
+    return Response.json({ detail: "Service unavailable" }, { status: 503 });
+
+  const answers =
+    scenario === "observe-typesafe-unanswered"
+      ? { stepComplete: noul(0.75) }
+      : scenario === "observe-typesafe-improbable"
+        ? { stepComplete: noul(1.5), wantsToStop: noul(0.25) }
+        : { stepComplete: noul(0.75), wantsToStop: noul(0.25) };
+
+  return Response.json({
+    // The model that answered, by its own name rather than the alias asked.
+    model: "jev-2026-12-01",
+    answers,
+    ...(scenario === "observe-typesafe-unaccounted"
+      ? {}
+      : { usage: { input_tokens: 140, output_tokens: 2 } }),
+  });
+}
 
 /** Cerebras's answer to an observation, as one JSON completion. */
 function cerebrasObservation(scenario: string, attempt: number): Response {
@@ -624,6 +673,8 @@ export default {
     if (url.pathname === "/api/speech/tts") return gradiumSynthesis(scenario);
 
     if (url.pathname === "/v1/responses") return response(scenario);
+
+    if (url.pathname === "/v1/systemone") return systemOne(scenario);
 
     return new Response("not found", { status: 404 });
   },

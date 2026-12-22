@@ -22,11 +22,17 @@
  *     which also set how many tokens a reply may take (`cerebrasWire.ts`).
  *   - OpenAI Responses: its model, `gpt-5.4-mini-2026-03-17`, and the reasoning efforts it takes,
  *     with no output cap (`openaiResponsesWire.ts`).
- * - `decisionModel`, only for a conversation that observes, such as ordered steps, on one of two
- *   providers, each with its own settings, apart from `languageModel`'s: Cerebras's `qwen-3.8-27b`
- *   or OpenAI's `gpt-5.4-mini-2026-03-17`, each at the one reasoning effort v1 takes, `none`
- *   (`decisionModel.ts`). A conversation that does not observe, such as provider-led, takes no
- *   `decisionModel` and refuses one.
+ * - `decisionModel`, only for a conversation that observes, such as ordered steps, on one of three
+ *   providers, each with its own settings, apart from `languageModel`'s (`decisionModel.ts`):
+ *   - Cerebras's `qwen-3.8-27b` or OpenAI's `gpt-5.4-mini-2026-03-17`, each at the one reasoning
+ *     effort v1 takes, `none`.
+ *   - TypeSafe's Jev, `jev-latest`, a classifier that answers each question with the probability
+ *     that it is true, and its `threshold`, 0 to 1, the probability at which Cascade takes the
+ *     answer as true, as it keeps Gradium's `turnThreshold` (`typesafeObservation.ts`). It takes no
+ *     reasoning effort.
+ *
+ *   A conversation that does not observe, such as provider-led, takes no `decisionModel` and
+ *   refuses one.
  * - `speechOutput`, on one of two providers:
  *   - Soniox real-time text-to-speech: its model, `tts-rt-v2`, and its voice; every voice speaks
  *     each language.
@@ -70,6 +76,9 @@ const gradiumDelaysInFrames = Object.freeze([7, 8, 10, 12, 14, 16, 20, 24, 36, 4
 
 /** The horizons, in seconds, at which Gradium reports the probability that the speaker stopped. */
 const gradiumTurnHorizons = Object.freeze([0.5, 1, 2, 3] as const);
+
+/** TypeSafe's Jev, by the alias that names its latest model. */
+const typesafeModel = "jev-latest";
 
 /** The one OpenAI Responses model Cascade runs on. */
 const openaiModel = "gpt-5.4-mini-2026-03-17";
@@ -160,6 +169,18 @@ export const openaiDecisionSettingsSchema = Schema.Struct({
 
 export type OpenaiDecisionSettings = typeof openaiDecisionSettingsSchema.Type;
 
+/**
+ * TypeSafe's Jev as the decision model: its model and the probability at which an answer counts
+ * as true. Jev takes no reasoning effort.
+ */
+export const typesafeDecisionModelSettingsSchema = Schema.Struct({
+  provider: Schema.Literal("typesafe"),
+  model: Schema.Literal(typesafeModel),
+  threshold: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+});
+
+export type TypesafeDecisionSettings = typeof typesafeDecisionModelSettingsSchema.Type;
+
 export const sonioxSpeechOutputSettingsSchema = Schema.Struct({
   provider: Schema.Literal("soniox"),
   model: Schema.Literal(sonioxSpeechOutputModel),
@@ -191,6 +212,7 @@ export type LanguageModelSettings = typeof languageModelSettingsSchema.Type;
 const decisionModelSettingsSchema = Schema.Union([
   cerebrasDecisionSettingsSchema,
   openaiDecisionSettingsSchema,
+  typesafeDecisionModelSettingsSchema,
 ]);
 
 export type DecisionModelSettings = typeof decisionModelSettingsSchema.Type;
@@ -299,6 +321,16 @@ export const openaiDecisionRecommended: OpenaiDecisionSettings = Object.freeze({
   provider: "openai",
   model: "gpt-5.4-mini-2026-03-17",
   reasoningEffort: "none",
+});
+
+/**
+ * TypeSafe's recommended decision model: Jev's latest, an answer counting as true from a
+ * probability of 0.5, as likely true as not. A caller tunes the threshold to its questions.
+ */
+export const typesafeDecisionRecommended: TypesafeDecisionSettings = Object.freeze({
+  provider: "typesafe",
+  model: "jev-latest",
+  threshold: 0.5,
 });
 
 /** Gradium text-to-speech's recommended settings: Everly, the English voice. */

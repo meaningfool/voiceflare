@@ -23,8 +23,8 @@
  * - Ending's operations are the driver's own work: settling the last answer finalizes the
  *   recognition stream and answers with what it settled; the release closes every stream and the
  *   media session, which tells the page how the media ends. Stop never waits for a provider.
- * - An observation (`observe`) asks the Run's decision model, Cerebras or OpenAI, silently, with
- *   no stream and no tool, through the one retry policy decision models share
+ * - An observation (`observe`) asks the Run's decision model, Cerebras, OpenAI or TypeSafe's Jev,
+ *   silently, with no stream and no tool, through the one retry policy decision models share
  *   (`withObservationRetry`): one is in flight at a time, in the driver's one slot. It reports its
  *   start, which will report usage under `decision_model:<observationId>`, then its answers or its
  *   failure. Its usage settles exactly once: with the decision model's tokens when it answers, and

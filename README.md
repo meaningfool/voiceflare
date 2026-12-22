@@ -23,7 +23,8 @@ This is a first version. The engine's core will be replaced in a later version.
 - A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, a Google
   AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live, or, for Cascade, one key for
   each of its parts' chosen providers: Soniox's, `SONIOX_API_KEY`, or Gradium's, `GRADIUM_API_KEY`,
-  for its speech, and Cerebras's, `CEREBRAS_API_KEY`, or OpenAI's for its model. Without them, the
+  for its speech, and Cerebras's, `CEREBRAS_API_KEY`, or OpenAI's for its model, and, for ordered
+  steps' decision model, Cerebras's, OpenAI's or TypeSafe's, `TYPESAFE_API_KEY`. Without them, the
   Lab runs, but it cannot start an interview on that provider.
 
 Every interview calls its provider with your key, at your account's prices. Google AI Studio's free
@@ -39,11 +40,11 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`
-and `GRADIUM_API_KEY` if it has not saved them yet; press Enter to skip one. Then it
-starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
-and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
-address. Ctrl-C stops it.
+`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`,
+`GRADIUM_API_KEY` and `TYPESAFE_API_KEY` if it has not saved them yet; press Enter to skip one.
+Then it starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is
+deployed and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`,
+open that address. Ctrl-C stops it.
 
 [Local development](docs/operations/local-dev.md) covers the keys in `.dev.vars` and `pnpm keys`,
 the local stages, and starting again with an empty Lab.
@@ -87,8 +88,10 @@ the model only speaks when Runtime asks, each reply offered no tool, so no word 
 reaches the participant once the conversation moved on. When a turn needs judgment, a fourth part,
 the decision model, answers silently whether the step is complete and, when the Start allows it,
 whether the participant wants to stop: Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's
-`gpt-5.4-mini`, each at the reasoning effort `none`, with settings of their own and the key of the
-provider chosen, which may differ from the model's. Its decision model's tokens count in the
+`gpt-5.4-mini`, each at the reasoning effort `none`, or TypeSafe's Jev (`jev-latest`), a classifier
+that gives each answer's probability of being true, which counts as true from its `threshold`
+(0.5 recommended), each with settings of their own and the key of the provider chosen, which may
+differ from the model's. Its decision model's tokens count in the
 result's usage, and each turn's decision is logged without the participant's words. Lab's form does
 not offer it yet: Lab's direct runner (`/?mode=direct`) starts it from a raw JSON Start, as the live
 voice suite does. Provider-led · Cascade keeps its three parts, and refuses a decision model.

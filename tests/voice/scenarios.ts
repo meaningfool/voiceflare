@@ -56,8 +56,9 @@ export const orderedStepsCascade = {
  * Cascade's providers in the suite, each part's with the key it needs: Soniox, Cerebras and
  * Soniox by default, with Cerebras's decision model for ordered steps, so that paid runs do not
  * multiply across combinations, or, for a manual spot-check, the one `CASCADE_STT`,
- * `CASCADE_LLM`, `CASCADE_DECISION_MODEL` or `CASCADE_TTS` names. Every Cascade run includes
- * ordered steps' scenarios, so its decision model's key is always among its keys.
+ * `CASCADE_LLM`, `CASCADE_DECISION_MODEL` or `CASCADE_TTS` names, the decision model on
+ * Cerebras, OpenAI or TypeSafe's Jev. Every Cascade run includes ordered steps' scenarios, so its
+ * decision model's key is always among its keys, TypeSafe's only when it decides.
  */
 const cascadeParts = {
   speechInput: {
@@ -72,7 +73,11 @@ const cascadeParts = {
   },
   decisionModel: {
     variable: "CASCADE_DECISION_MODEL",
-    providers: { cerebras: "CEREBRAS_API_KEY", openai: "OPENAI_API_KEY" },
+    providers: {
+      cerebras: "CEREBRAS_API_KEY",
+      openai: "OPENAI_API_KEY",
+      typesafe: "TYPESAFE_API_KEY",
+    },
     fallback: "cerebras",
   },
   speechOutput: {
@@ -132,6 +137,37 @@ export function selectCascadeProviders(
     decisionModel: providerOf("decisionModel"),
     speechOutput: providerOf("speechOutput"),
   };
+}
+
+/** The variable that sets TypeSafe's threshold, when its Jev decides. */
+const thresholdVariable = "CASCADE_DECISION_THRESHOLD";
+
+/**
+ * The threshold TypeSafe's Jev decides at in a run: the one `CASCADE_DECISION_THRESHOLD` names, a
+ * number from 0 to 1, or null when it is unset or empty, for the 0.5 the catalog recommends. It
+ * sets Jev's threshold alone: naming one for another decision model, or naming anything but such a
+ * number, fails before anything starts.
+ */
+export function selectDecisionThreshold(
+  environment: Readonly<Partial<Record<string, string>>>,
+  chosen: CascadeProviders,
+): number | null {
+  const named = environment[thresholdVariable];
+
+  if (named === undefined || named === "") return null;
+
+  if (chosen.decisionModel !== "typesafe")
+    throw new Error(
+      `${thresholdVariable} sets TypeSafe's threshold, but the decision model is ${chosen.decisionModel}. Set CASCADE_DECISION_MODEL=typesafe, or unset ${thresholdVariable}.`,
+    );
+  const threshold = Number(named);
+
+  if (named.trim() === "" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1)
+    throw new Error(
+      `${thresholdVariable} names no threshold: "${named}". Name a number from 0 to 1.`,
+    );
+
+  return threshold;
 }
 
 /** The keys Cascade's providers need, each once, in its parts' order, its decision model's included. */
