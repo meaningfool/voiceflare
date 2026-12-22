@@ -10,17 +10,20 @@
  * inbox's messages (`executions/cascade/driver.ts`).
  *
  * - The Start's execution settings name each part's provider and every one of its settings:
- *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, Cerebras's or OpenAI's
- *   decision model when the conversation observes, and Soniox's or Gradium's text-to-speech
- *   (`providers/cascade/settings.ts`). Which parts a Start takes follows its conversation's design
- *   (`capabilitiesOf`), at Start, in the catalog's input check and on a restart alike: a decision
- *   model is refused for a conversation that does not observe, and required for one that does.
+ *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, Cerebras's, OpenAI's or
+ *   TypeSafe's decision model when the conversation observes, and Soniox's or Gradium's
+ *   text-to-speech (`providers/cascade/settings.ts`). Which parts a Start takes follows its
+ *   conversation's design (`capabilitiesOf`), at Start, in the catalog's input check and on a
+ *   restart alike: a decision model is refused for a conversation that does not observe, and
+ *   required for one that does.
  *   Settings Cascade does not take, or a Start that leaves one out, are refused before any
  *   provider work, as is a language either speech part's provider does not support, and a voice
  *   that does not speak the language (`unsupported_voice:<voice>:<language>`); each takes the
  *   Start's language whatever its case, as it names it.
  * - A Run needs the keys of the providers its settings name, and only those: a decision model on
- *   OpenAI beside a model on Cerebras needs both keys, and one on the model's provider no other.
+ *   OpenAI beside a model on Cerebras needs both keys, and one on the model's provider no other;
+ *   TypeSafe's Jev needs TypeSafe's key, which no other part takes, so a Runtime without it still
+ *   starts ordered steps on Cerebras's or OpenAI's decision model.
  * - The interruption setting is Cascade's own to enforce: its input gate, not a provider, keeps
  *   speech over the agent out of the conversation (`executions/cascade/carryOut.ts`).
  * - Cascade's streams die with the object, so the part stores no call: a restart has nothing to
@@ -69,6 +72,8 @@ import {
   sonioxSpeechInputSettingsSchema,
   sonioxSpeechOutputRecommended,
   sonioxSpeechOutputSettingsSchema,
+  typesafeDecisionModelSettingsSchema,
+  typesafeDecisionRecommended,
   type CascadeExecutionSettings,
   type SpeechInputSettings,
   type SpeechOutputSettings,
@@ -580,8 +585,10 @@ const languageModelPart = {
 } as const satisfies ExecutionOffer["parts"][number];
 
 /**
- * Cascade's decision model, which answers a conversation's observations, on Cerebras or OpenAI,
- * each with settings of its own, apart from the model's: Cerebras's first.
+ * Cascade's decision model, which answers a conversation's observations, on Cerebras, OpenAI or
+ * TypeSafe's Jev, each with settings of its own, apart from the model's: Cerebras's first, which
+ * the whole recommended settings name, so that a Runtime without TypeSafe's key recommends a
+ * decision model it can start.
  */
 const decisionModelPart = {
   part: "decisionModel",
@@ -597,6 +604,12 @@ const decisionModelPart = {
       credential: credentialOf("openai"),
       settingsSchema: settingsJsonSchema(openaiDecisionSettingsSchema),
       recommended: openaiDecisionRecommended,
+    },
+    {
+      provider: "typesafe",
+      credential: credentialOf("typesafe"),
+      settingsSchema: settingsJsonSchema(typesafeDecisionModelSettingsSchema),
+      recommended: typesafeDecisionRecommended,
     },
   ],
 } as const satisfies ExecutionOffer["parts"][number];

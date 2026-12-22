@@ -20,8 +20,10 @@
  *   may, so the opening, which Runtime offers no tools, never calls it.
  * - The decision model answers each observation, after a round trip, from the participant's last
  *   turn alone: `stepComplete` is true when it holds "done", and `wantsToStop` when it holds
- *   "stop", whatever their case; any other question is false. Each answer reports a few tokens on
- *   the decision model's settings.
+ *   "stop", whatever their case; any other question is false. On TypeSafe's Jev, as Jev answers,
+ *   each question also has its probability of true, 0.875 when the word is there and 0.125 when it
+ *   is not, and is true when that reaches the settings' threshold. Each answer reports a few tokens
+ *   on the decision model's settings.
  * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox and
  *   Gradium do, with each word's timestamps, then ends.
  *
@@ -33,6 +35,7 @@
 import { Effect, Layer, Stream } from "effect";
 import { CascadeConnector, type CascadeConnectorLayer } from "../connection.ts";
 import type { DecisionModelAnswered, DecisionModelRequest } from "../decisionModel.ts";
+import type { DecisionModelSettings } from "../settings.ts";
 import type { LanguageModelEvent } from "../languageModel.ts";
 import type {
   RecognitionLink,
@@ -210,21 +213,29 @@ function reply(
 
 /**
  * The decision model's answers to an observation: each question from the participant's last turn,
- * `stepComplete` true when it holds "done" and `wantsToStop` when it holds "stop".
+ * `stepComplete` true when it holds "done" and `wantsToStop` when it holds "stop"; on TypeSafe's
+ * Jev, with its probability of true, the answer true when it reaches the threshold.
  */
-function decide(request: DecisionModelRequest): DecisionModelAnswered["answers"] {
+function decide(
+  request: DecisionModelRequest,
+  settings: DecisionModelSettings,
+): DecisionModelAnswered["answers"] {
   const last = request.history.findLast((turn) => turn.role === "participant")?.text ?? "";
   const said = (word: string) => last.toLowerCase().includes(word);
 
   return Object.fromEntries(
-    Object.keys(request.questions).map((name) => [
-      name,
-      {
-        kind: "boolean" as const,
-        value:
-          (name === "stepComplete" && said("done")) || (name === "wantsToStop" && said("stop")),
-      },
-    ]),
+    Object.keys(request.questions).map((name) => {
+      const value =
+        (name === "stepComplete" && said("done")) || (name === "wantsToStop" && said("stop"));
+
+      if (settings.provider !== "typesafe") return [name, { kind: "boolean" as const, value }];
+      const probability = value ? 0.875 : 0.125;
+
+      return [
+        name,
+        { kind: "boolean" as const, value: probability >= settings.threshold, probability },
+      ];
+    }),
   );
 }
 
@@ -268,7 +279,7 @@ export const cascadeStandIn: CascadeConnectorLayer = Layer.effect(
         Effect.andThen(
           Effect.sleep(30),
           Effect.succeed({
-            answers: decide(request),
+            answers: decide(request, settings),
             usage: { model: settings.model, inputTokens: 20, outputTokens: 4 },
           }),
         ),

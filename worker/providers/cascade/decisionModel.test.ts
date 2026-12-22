@@ -13,6 +13,7 @@ import {
   decisionTurns,
   DecisionModelFailed,
   evaluationFraming,
+  joinedTurns,
   readAnswers,
   transientStatus,
   withObservationRetry,
@@ -101,13 +102,24 @@ describe("the decision model's request", () => {
       { role: "assistant", content: "Autre chose ?" },
       { role: "user", content: "Non." },
     ]);
+    // TypeSafe's Jev takes the same turns, the agent's and the participant's by those names.
+    expect(joinedTurns(history)).toEqual([
+      { role: "agent", text: "Bonjour." },
+      { role: "participant", text: "Bonjour.\nJe réfléchis.\nUn marteau." },
+      { role: "agent", text: "Merci." },
+      { role: "agent", text: "Autre chose ?" },
+      { role: "participant", text: "Non." },
+    ]);
     expect(history).toEqual(kept);
   });
 
-  it("ends with an empty participant turn when the participant said nothing yet", () => {
+  it("ends with an empty participant turn for a language model when the participant said nothing yet, and adds none for TypeSafe's Jev", () => {
     expect(decisionTurns([{ role: "agent", text: "Bonjour." }])).toEqual([
       { role: "assistant", content: "Bonjour." },
       { role: "user", content: "" },
+    ]);
+    expect(joinedTurns([{ role: "agent", text: "Bonjour." }])).toEqual([
+      { role: "agent", text: "Bonjour." },
     ]);
   });
 });

@@ -114,6 +114,7 @@ test(
             [
               ["cerebras", true],
               ["openai", true],
+              ["typesafe", true],
             ],
           ],
           [

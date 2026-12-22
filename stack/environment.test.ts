@@ -127,7 +127,13 @@ test("a stage binds a placeholder for each key of the stand-ins it selects, and 
         localStageEnvironment({}, "/checkout", { realtimeStandIn: false, cascadeStandIn: true }),
       ),
     ).sort(),
-  ).toEqual(["CEREBRAS_API_KEY", "GRADIUM_API_KEY", "OPENAI_API_KEY", "SONIOX_API_KEY"]);
+  ).toEqual([
+    "CEREBRAS_API_KEY",
+    "GRADIUM_API_KEY",
+    "OPENAI_API_KEY",
+    "SONIOX_API_KEY",
+    "TYPESAFE_API_KEY",
+  ]);
 });
 
 test("a real key the caller passes stays as it is on a stand-in's stage", () => {

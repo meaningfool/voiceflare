@@ -7,7 +7,7 @@
  * - The language model reports each reply's input and output tokens, as Cerebras or OpenAI
  *   accounts them at the reply's end.
  * - The decision model, which only a conversation that observes has, reports each observation's
- *   input and output tokens, as Cerebras or OpenAI accounts them in its answer.
+ *   input and output tokens, as Cerebras, OpenAI or TypeSafe accounts them in its answer.
  * - Text-to-speech reports the text each output was given and the audio it made, on Soniox or
  *   Gradium.
  *
@@ -21,13 +21,15 @@ import type {
 
 /**
  * Each provider's key: Soniox's and Gradium's for speech-to-text and text-to-speech alike,
- * Cerebras's and OpenAI's for the language model.
+ * Cerebras's and OpenAI's for the language model and the decision model, and TypeSafe's for the
+ * decision model alone.
  */
 const providerCredentials = Object.freeze({
   soniox: "SONIOX_API_KEY",
   gradium: "GRADIUM_API_KEY",
   cerebras: "CEREBRAS_API_KEY",
   openai: "OPENAI_API_KEY",
+  typesafe: "TYPESAFE_API_KEY",
 } as const);
 
 export type CascadeProvider = keyof typeof providerCredentials;
@@ -66,7 +68,7 @@ const componentProviders: Readonly<Record<CascadeComponent, readonly CascadeProv
   Object.freeze({
     speech_to_text: ["soniox", "gradium"],
     language_model: ["cerebras", "openai"],
-    decision_model: ["cerebras", "openai"],
+    decision_model: ["cerebras", "openai", "typesafe"],
     text_to_speech: ["soniox", "gradium"],
   });
 

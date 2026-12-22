@@ -1,11 +1,16 @@
-// Cascade's decision model, Cerebras's Chat Completions and OpenAI Responses, on workerd against
-// their wires, asked through the retry policy the driver asks with: one request per attempt, not
-// streamed, with the key, the evaluation's framing and the step's instructions and descriptions
-// first, the conversation with the participant's turns joined, the static strict schema, `none`
-// for the reasoning effort and a cap of 128 tokens, no tool, nothing stored at OpenAI, and never
-// Cerebras's `reasoning_format`; the answers with their tokens; one retry after a `429` or a `5xx`
-// and none after a second; the failures that end an observation for good; and the observation's
-// 2,550 ms, which bound its attempts together rather than each by 1,200 ms.
+// Cascade's decision model, Cerebras's Chat Completions, OpenAI Responses and TypeSafe's System One,
+// on workerd against their wires, asked through the retry policy the driver asks with: one request
+// per attempt, not streamed, with the key; for the language models, the evaluation's framing and
+// the step's instructions and descriptions first, the conversation with the participant's turns
+// joined, the static strict schema, `none` for the reasoning effort and a cap of 128 tokens, no
+// tool, nothing stored at OpenAI, and never Cerebras's `reasoning_format`; for TypeSafe's Jev, the
+// step's instructions and the conversation, its participant's turns joined, as the state, and
+// each question as a `noul` one with the caller's description, with no framing; the answers with
+// their tokens, Jev's each true from the threshold with its probability of true kept, and the
+// model that answered; one retry after a `429` or a `5xx` and none after a second; the failures
+// that end an observation for good; and the observation's 2,550 ms, which bound its attempts
+// together: each attempt may take what is left of them, and a passing failure is asked again,
+// after 150 ms, only while 1,200 ms would still be left.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { providersPlatform, type ProvidersPlatform } from "./testing/providersPlatform.ts";
 
@@ -94,8 +99,40 @@ const openaiRequest = (scenario: string) => ({
   },
 });
 
-const observe = (scenario: string, provider: string) =>
-  platform.probe({ probe: "observe", scenario, provider });
+/** What a scenario's observation sent TypeSafe, its key naming the scenario. */
+const typesafeRequest = (scenario: string) => ({
+  path: "/v1/systemone",
+  method: "POST",
+  authorization: `Bearer probe-key-${scenario}`,
+  apiKey: null,
+  upgrade: null,
+  accept: "application/json",
+  body: {
+    model: "jev-latest",
+    state: {
+      stepInstructions: "<step instructions>",
+      conversation: [
+        { role: "agent", text: "Quel est votre outil préféré ?" },
+        { role: "participant", text: "Euh.\nMon marteau." },
+      ],
+    },
+    questions: {
+      stepComplete: { type: "noul", instructions: "<complete>" },
+      wantsToStop: { type: "noul", instructions: "<stop>" },
+    },
+  },
+});
+
+/** TypeSafe's tokens, under the name of the model that answered rather than the alias asked. */
+const typesafeUsage = { model: "jev-2026-12-01", inputTokens: 140, outputTokens: 2 };
+
+const observe = (scenario: string, provider: string, threshold?: number) =>
+  platform.probe({
+    probe: "observe",
+    scenario,
+    provider,
+    ...(threshold === undefined ? {} : { threshold: String(threshold) }),
+  });
 
 describe("Cerebras's decision model on workerd", () => {
   it("answers an observation as strict JSON, with its tokens, from the one request it sends", async () => {
@@ -174,16 +211,105 @@ describe("OpenAI's decision model on workerd", () => {
   });
 });
 
+describe("TypeSafe's Jev as the decision model on workerd", () => {
+  // Jev says the step is complete with a probability of 0.75, and that the participant wants to
+  // stop with 0.25.
+  it.each([
+    {
+      scenario: "observe-typesafe",
+      threshold: 0.5,
+      stepComplete: true,
+      wantsToStop: false,
+    },
+    {
+      scenario: "observe-typesafe-strict",
+      threshold: 0.8,
+      stepComplete: false,
+      wantsToStop: false,
+    },
+    {
+      scenario: "observe-typesafe-lenient",
+      threshold: 0.25,
+      stepComplete: true,
+      wantsToStop: true,
+    },
+  ])(
+    "answers each question true from the threshold $threshold, keeping its probability of true, with the model that answered and its tokens, from the one request it sends with the caller's texts and no framing",
+    async ({ scenario, threshold, stepComplete, wantsToStop }) => {
+      expect(await observe(scenario, "typesafe", threshold)).toEqual({
+        answered: {
+          answers: {
+            stepComplete: { kind: "boolean", value: stepComplete, probability: 0.75 },
+            wantsToStop: { kind: "boolean", value: wantsToStop, probability: 0.25 },
+          },
+          usage: typesafeUsage,
+        },
+        askedAgain: [],
+      });
+      expect(await platform.received(scenario)).toEqual([typesafeRequest(scenario)]);
+    },
+  );
+
+  it.each([
+    { scenario: "observe-typesafe-busy", code: "typesafe_http_503" },
+    { scenario: "observe-typesafe-limited", code: "typesafe_http_429" },
+  ])(
+    "asks once more after $code, which TypeSafe did not bill, 150 ms later",
+    async ({ scenario, code }) => {
+      expect(await observe(scenario, "typesafe")).toMatchObject({
+        answered: { usage: typesafeUsage },
+        askedAgain: [{ code, waitMs: 150 }],
+      });
+      expect(await platform.received(scenario)).toEqual([
+        typesafeRequest(scenario),
+        typesafeRequest(scenario),
+      ]);
+    },
+  );
+
+  it("fails on a second 5xx, asking no third time", async () => {
+    expect(await observe("observe-typesafe-busy-twice", "typesafe")).toEqual({
+      failed: "typesafe_http_503",
+      transient: true,
+      askedAgain: [{ code: "typesafe_http_503", waitMs: 150 }],
+    });
+    expect(await platform.received("observe-typesafe-busy-twice")).toEqual([
+      typesafeRequest("observe-typesafe-busy-twice"),
+      typesafeRequest("observe-typesafe-busy-twice"),
+    ]);
+  });
+
+  it.each([
+    { scenario: "observe-typesafe-refused", failed: "typesafe_http_400" },
+    { scenario: "observe-typesafe-invalid", failed: "typesafe_http_422" },
+    // An answer that leaves a question out, gives a probability past 1, or accounts no tokens.
+    { scenario: "observe-typesafe-unanswered", failed: "typesafe_observation_malformed" },
+    { scenario: "observe-typesafe-improbable", failed: "typesafe_observation_malformed" },
+    { scenario: "observe-typesafe-unaccounted", failed: "typesafe_observation_malformed" },
+  ])("fails an observation for good on $scenario, asking once", async ({ scenario, failed }) => {
+    expect(await observe(scenario, "typesafe")).toEqual({
+      failed,
+      transient: false,
+      askedAgain: [],
+    });
+    expect(await platform.received(scenario)).toEqual([typesafeRequest(scenario)]);
+  });
+});
+
 describe("the decision models' observation budget on workerd", () => {
-  // The three observations wait on the providers' clock at once, so the test takes the longest.
+  // The observations wait on the providers' clock at once, so the test takes the longest of them.
+  // TypeSafe's Jev asks through the same policy as the language models.
   it("waits past 1,200 ms for an answer, fails one past 2,550 ms as timed out, and asks no second time once too little is left", async () => {
-    const [slow, overrun, late] = await Promise.all([
+    const [slow, overrun, late, typesafeSlow, typesafeOverrun, typesafeLate] = await Promise.all([
       observe("observe-openai-slow", "openai"),
       observe("observe-cerebras-overrun", "cerebras"),
       observe("observe-cerebras-busy-late", "cerebras"),
+      observe("observe-typesafe-slow", "typesafe"),
+      observe("observe-typesafe-overrun", "typesafe"),
+      observe("observe-typesafe-busy-late", "typesafe"),
     ]);
 
-    expect({ slow, overrun, late }).toEqual({
+    expect({ slow, overrun, late, typesafeSlow, typesafeOverrun, typesafeLate }).toEqual({
       slow: {
         answered: {
           answers,
@@ -193,15 +319,34 @@ describe("the decision models' observation budget on workerd", () => {
       },
       overrun: { failed: "decision_model_timeout", transient: false, askedAgain: [] },
       late: { failed: "cerebras_http_503", transient: true, askedAgain: [] },
+      typesafeSlow: {
+        answered: {
+          answers: {
+            stepComplete: { kind: "boolean", value: true, probability: 0.75 },
+            wantsToStop: { kind: "boolean", value: false, probability: 0.25 },
+          },
+          usage: typesafeUsage,
+        },
+        askedAgain: [],
+      },
+      typesafeOverrun: { failed: "decision_model_timeout", transient: false, askedAgain: [] },
+      // 1,400 ms in, waiting 150 ms would leave less than the 1,200 ms a second attempt needs.
+      typesafeLate: { failed: "typesafe_http_503", transient: true, askedAgain: [] },
     });
     expect([
       await platform.received("observe-openai-slow"),
       await platform.received("observe-cerebras-overrun"),
       await platform.received("observe-cerebras-busy-late"),
+      await platform.received("observe-typesafe-slow"),
+      await platform.received("observe-typesafe-overrun"),
+      await platform.received("observe-typesafe-busy-late"),
     ]).toEqual([
       [openaiRequest("observe-openai-slow")],
       [cerebrasRequest("observe-cerebras-overrun")],
       [cerebrasRequest("observe-cerebras-busy-late")],
+      [typesafeRequest("observe-typesafe-slow")],
+      [typesafeRequest("observe-typesafe-overrun")],
+      [typesafeRequest("observe-typesafe-busy-late")],
     ]);
   });
 });

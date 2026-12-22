@@ -12,7 +12,8 @@
 //   the opening's, with no conversation and no tool.
 // - `observe`: one observation, whether the step is complete and whether the participant wants to
 //   stop, after two of the participant's turns, asked through the decision models' retry policy as
-//   the driver asks it: its answers or its failure, and each retry.
+//   the driver asks it: its answers or its failure, and each retry. On TypeSafe's Jev, at the
+//   `threshold` the probe names, 0.5 unless it names one.
 //
 // Each runs on the part's first provider, Soniox's or Cerebras's, or on the one `provider`
 // names, at the settings it recommends, by a deadline 5 s away unless `deadlineMs` says otherwise.
@@ -27,6 +28,8 @@ import {
   openaiRecommended,
   sonioxSpeechInputRecommended,
   sonioxSpeechOutputRecommended,
+  typesafeDecisionRecommended,
+  type DecisionModelSettings,
   type LanguageModelSettings,
   type SpeechInputSettings,
   type SpeechOutputSettings,
@@ -42,8 +45,16 @@ const connection = () =>
 /** A stream's loss, as its listener was told it: its code and reason. */
 type Loss = Readonly<{ code: string; reason: string }>;
 
-/** What a probe was asked: its scenario, the part's provider and the opening's deadline. */
-type ProbeParams = Readonly<{ scenario: string; provider: string; deadlineMs: number }>;
+/**
+ * What a probe was asked: its scenario, the part's provider, the opening's deadline and, for
+ * TypeSafe's decision model, its threshold.
+ */
+type ProbeParams = Readonly<{
+  scenario: string;
+  provider: string;
+  deadlineMs: number;
+  threshold: number;
+}>;
 
 const deadline = (params: ProbeParams) => Date.now() + params.deadlineMs;
 
@@ -172,6 +183,14 @@ async function reply(params: ProbeParams, opening: boolean): Promise<Response> {
   return Response.json(outcome);
 }
 
+/** The decision model `provider` names, at the settings it recommends, TypeSafe's at a threshold. */
+const decisionModelOf = (params: ProbeParams): DecisionModelSettings =>
+  params.provider === "typesafe"
+    ? { ...typesafeDecisionRecommended, threshold: params.threshold }
+    : params.provider === "openai"
+      ? openaiDecisionRecommended
+      : cerebrasDecisionRecommended;
+
 async function observe(params: ProbeParams): Promise<Response> {
   const cascade = await connection();
   const askedAgain: unknown[] = [];
@@ -180,8 +199,7 @@ async function observe(params: ProbeParams): Promise<Response> {
     withObservationRetry(
       cascade.observe({
         apiKey: keyOf(params.scenario),
-        settings:
-          params.provider === "openai" ? openaiDecisionRecommended : cerebrasDecisionRecommended,
+        settings: decisionModelOf(params),
         request: {
           instructions: "<step instructions>",
           history: [
@@ -214,6 +232,7 @@ export default {
       scenario: query.get("scenario") ?? "",
       provider: query.get("provider") ?? "",
       deadlineMs: Number(query.get("deadlineMs") ?? 5_000),
+      threshold: Number(query.get("threshold") ?? 0.5),
     };
 
     switch (query.get("probe") ?? "") {
