@@ -1,8 +1,9 @@
 /**
  * What every decision model shares: the three static answer schemas, the evaluation's framing,
  * the conversation with the participant's runs joined, the answer's strict reading, and the one
- * retry policy, on the test's clock: 1,200 ms an attempt, one retry after 150 ms for a passing
- * failure only, and nothing left running once interrupted.
+ * retry policy, on the test's clock: 2,550 ms for the observation, each attempt bounded by what is
+ * left of them, one retry after 150 ms for a passing failure only, when 1,200 ms are still left
+ * then, and nothing left running once interrupted.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Effect, Exit, Fiber } from "effect";
@@ -154,12 +155,12 @@ const passing = new DecisionModelFailed({ code: "cerebras_http_503", transient: 
 const final = new DecisionModelFailed({ code: "cerebras_http_400", transient: false });
 
 /**
- * An attempt that answers `outcomes` in turn, each after `takesMs` on the clock, recording when
- * each started and whether it was interrupted.
+ * An attempt that answers `outcomes` in turn, each after its own time on the clock in `takesMs`,
+ * 100 ms when it names none, recording when each started and whether it was interrupted.
  */
 function attempts(
   outcomes: readonly (DecisionModelAnswered | DecisionModelFailed)[],
-  takesMs = 100,
+  takesMs: readonly number[] = [],
 ) {
   const started: number[] = [];
   const interrupted: number[] = [];
@@ -169,7 +170,7 @@ function attempts(
     started.push(at);
     const outcome = outcomes[started.length - 1];
 
-    yield* Effect.sleep(takesMs).pipe(
+    yield* Effect.sleep(takesMs[started.length - 1] ?? 100).pipe(
       Effect.onInterrupt(() => Effect.sync(() => interrupted.push(at))),
     );
 
@@ -251,12 +252,32 @@ describe("the decision models' retry policy", () => {
   );
 
   it.effect(
-    "fails an attempt that takes 1,200 ms as timed out, interrupting it, and never asks again",
+    "waits for a slow answer as long as the observation's 2,550 ms allow, not 1,200 ms",
     () =>
       Effect.gen(function* () {
-        const { attempt, started, interrupted } = attempts([answered, answered], 5_000);
+        const { attempt, started, interrupted } = attempts([answered], [2_549]);
         const fiber = yield* Effect.forkChild(withObservationRetry(attempt, () => undefined));
-        yield* TestClock.adjust(1_199);
+        yield* TestClock.adjust(2_548);
+        const before = fiber.pollUnsafe();
+        yield* TestClock.adjust(1);
+        const exit = yield* Fiber.await(fiber);
+
+        expect({ before, exit, started, interrupted }).toEqual({
+          before: undefined,
+          exit: Exit.succeed(answered),
+          started: [0],
+          interrupted: [],
+        });
+      }),
+  );
+
+  it.effect(
+    "fails an observation still unanswered at 2,550 ms as timed out, interrupting its attempt, and never asks again",
+    () =>
+      Effect.gen(function* () {
+        const { attempt, started, interrupted } = attempts([answered, answered], [5_000]);
+        const fiber = yield* Effect.forkChild(withObservationRetry(attempt, () => undefined));
+        yield* TestClock.adjust(2_549);
         const before = fiber.pollUnsafe();
         yield* TestClock.adjust(1);
         const exit = yield* Fiber.await(fiber);
@@ -268,6 +289,75 @@ describe("the decision models' retry policy", () => {
           ),
           started: [0],
           interrupted: [0],
+        });
+      }),
+  );
+
+  it.effect(
+    "gives the second attempt what is left of the 2,550 ms, past 1,200 ms, and times it out at their end",
+    () =>
+      Effect.gen(function* () {
+        // A passing failure at 100 ms: the second attempt starts at 250 ms and may take 2,300 ms.
+        const slow = attempts([passing, answered], [100, 2_299]);
+        const slowExit = yield* runFor(
+          withObservationRetry(slow.attempt, () => undefined),
+          5_000,
+        );
+        const late = attempts([passing, answered], [100, 5_000]);
+        const lateFiber = yield* Effect.forkChild(
+          withObservationRetry(late.attempt, () => undefined),
+        );
+        yield* TestClock.adjust(2_549);
+        const before = lateFiber.pollUnsafe();
+        yield* TestClock.adjust(1);
+        const lateExit = yield* Fiber.await(lateFiber);
+
+        expect({
+          slow: [slowExit, slow.started],
+          late: [before, lateExit, late.started, late.interrupted],
+        }).toEqual({
+          slow: [Exit.succeed(answered), [0, 250]],
+          late: [
+            undefined,
+            Exit.fail(
+              new DecisionModelFailed({ code: "decision_model_timeout", transient: false }),
+            ),
+            [5_000, 5_250],
+            [5_250],
+          ],
+        });
+      }),
+  );
+
+  it.effect(
+    "asks again after a passing failure only when 1,200 ms of the 2,550 are still left once it waited",
+    () =>
+      Effect.gen(function* () {
+        // At 1,200 ms, the second attempt starts at 1,350 ms with 1,200 ms left: it is asked.
+        const inTime = attempts([passing, answered], [1_200]);
+        const inTimeRetries: unknown[] = [];
+        const inTimeExit = yield* runFor(
+          withObservationRetry(inTime.attempt, (failed, waitMs) =>
+            inTimeRetries.push([failed.code, waitMs]),
+          ),
+          5_000,
+        );
+        // A millisecond later, it would have 1,199 ms: the passing failure fails the observation.
+        const tooLate = attempts([passing, answered], [1_201]);
+        const tooLateRetries: unknown[] = [];
+        const tooLateExit = yield* runFor(
+          withObservationRetry(tooLate.attempt, (failed, waitMs) =>
+            tooLateRetries.push([failed.code, waitMs]),
+          ),
+          5_000,
+        );
+
+        expect({
+          inTime: [inTimeExit, inTime.started, inTimeRetries],
+          tooLate: [tooLateExit, tooLate.started, tooLateRetries],
+        }).toEqual({
+          inTime: [Exit.succeed(answered), [0, 1_350], [["cerebras_http_503", 150]]],
+          tooLate: [Exit.fail(passing), [5_000], []],
         });
       }),
   );

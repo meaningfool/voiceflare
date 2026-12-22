@@ -14,8 +14,8 @@
 //   socket at the text's end instead, with a reason in its own words that repeats the key.
 // - `/v1/chat/completions`, Cerebras's Chat Completions: it streams a reply as server-sent events,
 //   or refuses it, as the scenario says; for an `observe-cerebras` scenario, it answers an
-//   observation as one JSON completion, cut, malformed, busy once or twice, or refused, as the
-//   scenario says.
+//   observation as one JSON completion, cut, malformed, busy once or twice, busy late, or refused,
+//   as the scenario says.
 // - `/api/speech/asr`, Gradium's speech-to-text: it reads the setup and answers `ready`, then the
 //   audio, each frame in a message of its own; after the first it sends final words and a step
 //   that says the speaker goes on, after the second three steps that say they stopped; it answers
@@ -27,6 +27,11 @@
 //   as the scenario says; for an `observe-openai` scenario, it answers an observation as one JSON
 //   response, incomplete, refused in its output, rate-limited once, or refused, as the scenario
 //   says.
+//
+// An observation's scenario may also take its time to answer, on the clock of the observation's
+// 2,550 ms (`decisionModel.ts`): `-slow` answers after 1,500 ms, past the 1,200 ms an attempt
+// once had; `-late` after 1,400 ms, which leaves a second attempt less than 1,200 ms; and
+// `-overrun` after 3,000 ms, past the observation's end.
 /** What an endpoint received: a request, a message, a frame of audio, or a stream's end. */
 type Received =
   | Readonly<{
@@ -233,6 +238,18 @@ const chunk = (delta: Delta, finishReason?: string) =>
 /** How many requests each scenario received, so that a retry can be answered otherwise. */
 const attempts = new Map<string, number>();
 
+/** How long an observation's scenario waits before it answers, by the ending of its name. */
+const observationDelays: readonly (readonly [string, number])[] = [
+  ["-slow", 1_500],
+  ["-late", 1_400],
+  ["-overrun", 3_000],
+];
+
+const observationDelayMs = (scenario: string) =>
+  scenario.startsWith("observe-")
+    ? (observationDelays.find(([ending]) => scenario.endsWith(ending))?.[1] ?? 0)
+    : 0;
+
 /** The answer an observation's scenarios give: the step is complete, and nobody wants to stop. */
 const observed = '{"stepComplete":true,"wantsToStop":false}';
 
@@ -243,6 +260,7 @@ function cerebrasObservation(scenario: string, attempt: number): Response {
 
   if (
     scenario === "observe-cerebras-busy-twice" ||
+    scenario === "observe-cerebras-busy-late" ||
     (scenario === "observe-cerebras-busy" && attempt === 1)
   )
     return Response.json({ code: "service_unavailable" }, { status: 503 });
@@ -590,6 +608,10 @@ export default {
       accept: request.headers.get("Accept"),
       body: body === null ? null : parsed(body),
     });
+
+    const delayMs = observationDelayMs(scenario);
+
+    if (delayMs > 0) await scheduler.wait(delayMs);
 
     if (url.pathname === "/transcribe-websocket") return recognition(scenario);
 

@@ -213,9 +213,12 @@ stops at the first failure:
    the evaluation's framing, the step's instructions and the questions' descriptions first, the
    participant's consecutive turns joined, one of the three static strict JSON Schemas, the
    reasoning effort `none` and a cap of 128 tokens, no tool and nothing stored at OpenAI; the
-   answers with their tokens; one retry after a `429` or a `5xx`, none after a second; and a cut,
-   malformed, refused or rejected answer failing the observation for good, asked once. The retry
-   policy's timing, 1,200 ms an attempt and 150 ms before the one retry, and its abort are checked
+   answers with their tokens; one retry after a `429` or a `5xx`, none after a second; a cut,
+   malformed, refused or rejected answer failing the observation for good, asked once; and the
+   observation's 2,550 ms bounding its attempts together: an answer after 1,500 ms read, one after
+   3,000 ms failed as a timeout, asked once, and a `5xx` after 1,400 ms not asked again. The retry
+   policy's timing, 2,550 ms for the observation, each attempt bounded by what is left of them,
+   150 ms before the one retry, which needs 1,200 ms left once it waited, and its abort are checked
    on the test clock (`decisionModel.test.ts`), and the driver's one observation in flight, its
    usage settled once, and aborted by a cancel, a replacement or the release, in memory
    (`executions/cascade/driver.test.ts`). Gemini Live's connection itself is checked the same
@@ -567,7 +570,10 @@ Notes on the largest stages:
   integration branch before it, `49fcee9`, and 66.6 and 64.3 s with it; inside Cascade's file, the
   same tests had taken it to 74.1 and 79.0 s. Its decision models' wire test on workerd adds about
   2 s to `test:run`, within that stage's noise (92.4 s before, 71.3 s with it, in the same session),
-  and the Lab smoke test, which it does not change, took 34.3 s before and 31.5 s with it.
+  and the Lab smoke test, which it does not change, took 34.3 s before and 31.5 s with it. Its case
+  of the observation's 2,550 ms, three observations waiting on the fake providers' clock at once,
+  takes about 2.6 s more in that file, which runs beside the others: in one 4-CPU session on
+  2026-12-22, `test:run` took 58.6 s on `5cbf81d`, before it, and 59.1 and 60.5 s with it.
 
 ### The rules
 

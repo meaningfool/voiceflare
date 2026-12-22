@@ -4,7 +4,8 @@
 // first, the conversation with the participant's turns joined, the static strict schema, `none`
 // for the reasoning effort and a cap of 128 tokens, no tool, nothing stored at OpenAI, and never
 // Cerebras's `reasoning_format`; the answers with their tokens; one retry after a `429` or a `5xx`
-// and none after a second; and the failures that end an observation for good.
+// and none after a second; the failures that end an observation for good; and the observation's
+// 2,550 ms, which bound its attempts together rather than each by 1,200 ms.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { providersPlatform, type ProvidersPlatform } from "./testing/providersPlatform.ts";
 
@@ -170,5 +171,37 @@ describe("OpenAI's decision model on workerd", () => {
   ])("fails an observation for good on $failed, asking once", async ({ scenario, failed }) => {
     expect(await observe(scenario, "openai")).toEqual({ failed, transient: false, askedAgain: [] });
     expect(await platform.received(scenario)).toEqual([openaiRequest(scenario)]);
+  });
+});
+
+describe("the decision models' observation budget on workerd", () => {
+  // The three observations wait on the providers' clock at once, so the test takes the longest.
+  it("waits past 1,200 ms for an answer, fails one past 2,550 ms as timed out, and asks no second time once too little is left", async () => {
+    const [slow, overrun, late] = await Promise.all([
+      observe("observe-openai-slow", "openai"),
+      observe("observe-cerebras-overrun", "cerebras"),
+      observe("observe-cerebras-busy-late", "cerebras"),
+    ]);
+
+    expect({ slow, overrun, late }).toEqual({
+      slow: {
+        answered: {
+          answers,
+          usage: { model: "gpt-5.4-mini-2026-03-17", inputTokens: 230, outputTokens: 12 },
+        },
+        askedAgain: [],
+      },
+      overrun: { failed: "decision_model_timeout", transient: false, askedAgain: [] },
+      late: { failed: "cerebras_http_503", transient: true, askedAgain: [] },
+    });
+    expect([
+      await platform.received("observe-openai-slow"),
+      await platform.received("observe-cerebras-overrun"),
+      await platform.received("observe-cerebras-busy-late"),
+    ]).toEqual([
+      [openaiRequest("observe-openai-slow")],
+      [cerebrasRequest("observe-cerebras-overrun")],
+      [cerebrasRequest("observe-cerebras-busy-late")],
+    ]);
   });
 });
