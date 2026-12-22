@@ -34,6 +34,8 @@ export function origins(): Readonly<{ lab: string; runtime: string }> {
   return { lab, runtime };
 }
 
+// Each clip names how it was made: its provenance, its voice, and the model or the rate that
+// spoke it.
 const decodeManifest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -41,6 +43,10 @@ const decodeManifest = Schema.decodeUnknownSync(
         Schema.Struct({
           id: Schema.String,
           text: Schema.String,
+          provenance: Schema.NonEmptyString,
+          voice: Schema.NonEmptyString,
+          model: Schema.optionalKey(Schema.NonEmptyString),
+          wordsPerMinute: Schema.optionalKey(Schema.Finite),
           durationSeconds: Schema.Finite,
           segments: Schema.Array(
             Schema.Struct({
@@ -55,10 +61,13 @@ const decodeManifest = Schema.decodeUnknownSync(
   ),
 );
 
-/** A recorded answer of ./audio, with the path of its WAV. */
+/**
+ * A recorded answer of ./audio, with the path of its WAV: a normal answer, a long one, or the
+ * participant asking to stop the interview early (`early-stop`).
+ */
 export async function loadClip(
-  id: "normal-answer" | "long-answer",
-): Promise<Clip & Readonly<{ path: string }>> {
+  id: "normal-answer" | "long-answer" | "early-stop",
+): Promise<Clip & Readonly<{ path: string; provenance: string; voice: string }>> {
   const manifest = decodeManifest(
     await readFile(new URL("./audio/manifest.json", import.meta.url), "utf8"),
   );
