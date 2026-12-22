@@ -9,9 +9,9 @@
  * execution (`capabilitiesOf`).
  *
  * Listing a design here does not offer it: a Runtime's entry declares the combinations it offers
- * (`host/declaration.ts`), as voiceflare's both offer ordered steps on Cascade. Which parts, settings
- * and usage an execution offers a design follow what the design declares it needs: its input
- * contract's capabilities (`capabilitiesOf`), which the host reads for every combination.
+ * (`host/declaration.ts`), as voiceflare's both offer ordered steps on Cascade. Which parts,
+ * settings and usage an execution offers a design follow what the design declares it needs: its
+ * input contract's capabilities (`capabilitiesOf`), which the host reads for every combination.
  *
  * Piece: catalog
  * Implements: none

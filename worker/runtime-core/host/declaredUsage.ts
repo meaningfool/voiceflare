@@ -1,11 +1,11 @@
 /**
- * The usage declarations check: an execution's usage reports keep only the entries
- * its providers declare for the Run's combination, such as Cascade's decision model's tokens for
- * ordered steps alone (`ExecutionOffer.usage`), and a report that carried any other entry marks the
- * Run's usage as possibly incomplete. The core does not model provider declarations, so the host applies
- * the check to every usage event its execution's Translate reports, before the Record files it.
- * The checked execution is the same execution otherwise: its capabilities, and the reply mode a
- * new Run's Performer is created with, pass through unchanged.
+ * The usage declarations check: an execution's usage reports keep only the entries its providers
+ * declare for the Run's combination, such as Cascade's decision model's tokens for ordered steps
+ * alone (`ExecutionOffer.usage`), and a report that carried any other entry marks the Run's usage
+ * as possibly incomplete. The core does not model provider declarations, so the host applies the
+ * check to every usage event its execution's Translate reports, before the Record files it. The
+ * checked execution is the same execution otherwise: its capabilities, and the reply mode a new
+ * Run's Performer is created with, pass through unchanged.
  *
  * Piece: host
  * Implements: none

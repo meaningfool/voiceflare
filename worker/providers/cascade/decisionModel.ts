@@ -17,14 +17,14 @@
  *   the assistant's and the participant's as the user's, each run of the participant's consecutive
  *   turns joined with `\n` into one, as the Run keeps them apart.
  * - One attempt is one HTTP request. A failure says whether the provider billed nothing and may
- *   answer a second time: a `429`, a `5xx` or a connection that failed, which is passing, against a
- *   `400`, a `422`, an answer that does not read, one cut at its token cap, a refusal, or a timeout,
- *   which is final.
+ *   answer a second time: a `429`, a `5xx` or a connection that failed, which is passing, against
+ *   a `400`, a `422`, an answer that does not read, one cut at its token cap, a refusal, or a
+ *   timeout, which is final.
  * - The driver asks through `withObservationRetry`, the one retry policy every decision model
- *   shares: each attempt has 1,200 ms, and a passing failure is asked again once, after 150 ms, when
- *   a whole second attempt still fits in the 2,550 ms that leave 450 ms of Cascade's 3,000 ms wait
- *   for the observation (`executions/cascade/carryOut.ts`). Interrupting it aborts the request in
- *   flight, or the wait before the next.
+ *   shares: each attempt has 1,200 ms, and a passing failure is asked again once, after 150 ms,
+ *   when a whole second attempt still fits in the 2,550 ms that leave 450 ms of Cascade's
+ *   3,000 ms wait for the observation (`executions/cascade/carryOut.ts`). Interrupting it aborts
+ *   the request in flight, or the wait before the next.
  *
  * Piece: providers/cascade
  * Implements: none

@@ -2,22 +2,23 @@
  * Cascade's part of the host: a Start with the `ws-media-v1` profile prepares Cascade's settings,
  * one provider for each of its parts, three for a conversation that does not observe, such as
  * provider-led, four for one that does, such as ordered steps, whose fourth is its decision model,
- * and answers with the formats the page sends and plays once the Run exists. The page then attaches its media WebSocket (`/attachment`), once, to the
- * Run's media session (`worker/media/mediaSession.ts`); the driver carries the participant's audio
- * to the speech-to-text's recognition, the model's replies through the text-to-speech to the page,
- * and turns everything else its providers say into the inbox's messages
- * (`executions/cascade/driver.ts`).
+ * and answers with the formats the page sends and plays once the Run exists. The page then
+ * attaches its media WebSocket (`/attachment`), once, to the Run's media session
+ * (`worker/media/mediaSession.ts`); the driver carries the participant's audio to the
+ * speech-to-text's recognition, the model's replies through the text-to-speech to the page, asks
+ * the decision model its observations, and turns everything else its providers say into the
+ * inbox's messages (`executions/cascade/driver.ts`).
  *
  * - The Start's execution settings name each part's provider and every one of its settings:
  *   Soniox's or Gradium's speech-to-text, Cerebras's or OpenAI's model, Cerebras's or OpenAI's
  *   decision model when the conversation observes, and Soniox's or Gradium's text-to-speech
  *   (`providers/cascade/settings.ts`). Which parts a Start takes follows its conversation's design
  *   (`capabilitiesOf`), at Start, in the catalog's input check and on a restart alike: a decision
- *   model is refused for a conversation that does not observe, and required for one that does. Settings Cascade does not take, or a Start
- *   that leaves one out, are refused before any provider work, as is a language either speech
- *   part's provider does not support, and a voice that does not speak the language
- *   (`unsupported_voice:<voice>:<language>`); each takes the Start's language whatever its case,
- *   as it names it.
+ *   model is refused for a conversation that does not observe, and required for one that does.
+ *   Settings Cascade does not take, or a Start that leaves one out, are refused before any
+ *   provider work, as is a language either speech part's provider does not support, and a voice
+ *   that does not speak the language (`unsupported_voice:<voice>:<language>`); each takes the
+ *   Start's language whatever its case, as it names it.
  * - A Run needs the keys of the providers its settings name, and only those: a decision model on
  *   OpenAI beside a model on Cerebras needs both keys, and one on the model's provider no other.
  * - The interruption setting is Cascade's own to enforce: its input gate, not a provider, keeps

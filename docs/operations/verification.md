@@ -137,8 +137,14 @@ stops at the first failure:
    `media.ending` comes before the attachment closes, and Lab records the three parts' models,
    `soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · soniox/tts-rt-v2`, with no output cap; the same
    Run on each part's second provider, Gradium's speech and OpenAI Responses' model, which Lab
-   records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; a Stop ending
-   a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
+   records as `gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default`; ordered steps
+   on Cascade, which Lab's catalog lists with a fourth part, its decision model: a Run on the
+   stand-in's script of turns goes through its steps, its first moving on by its rule, its second
+   staying on its decision model's first answer and moving on on its second, its last finishing
+   with the farewell, no reply offered a tool, each turn's decision logged as
+   `conversation.decision` and the decision model's tokens in Lab's result, whose usage is
+   complete; and a Run whose participant asks to stop finishing on its decision model's answer,
+   with the farewell; a Stop ending a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
    Cascade Run whose page never attaches failing at Lab's startup deadline; a Run's media
    attaching only with its own token and the Lab's origin, through the Lab and at Runtime's own
@@ -182,10 +188,14 @@ stops at the first failure:
 
    The Cascade stand-in sits at its providers' edge alone, whichever provider each part's settings
    name (`worker/providers/cascade/testing/standIn.ts`): recognition hears one built-in turn, once per
-   Run, after 400 ms of the page's audio, and answers a finalization at once; the model opens with
+   Run, after 400 ms of the page's audio, or, opt-in, when a reply's instructions hold
+   `[stand-in:turns=<first>|<second>|…]`, those turns in order, one per stream, so that
+   provider-led's tests keep their one turn; it answers a finalization at once; the model opens with
    a greeting and answers each turn, calling `finish` with any reply whose request offers it when
    the instructions hold `[stand-in:finish]`, so it would end the Run on its opening if Runtime
-   offered the opening any tools; speech says each word as 200 ms of a quiet tone,
+   offered the opening any tools; the decision model answers each observation from the
+   participant's last turn alone, the step complete when it says "done" and wanting to stop when it
+   says "stop", with a few tokens; speech says each word as 200 ms of a quiet tone,
    faster than real time as Soniox sends it, with each word's timestamps. Only the harness selects
    it, through the build constant `LOCAL_CASCADE_STAND_IN`; `pnpm dev`, the Lab smoke test and the
    live voice suite never do. Cascade's adapters themselves are checked against Soniox's,
@@ -195,7 +205,18 @@ stops at the first failure:
    frames in a message of its own, the turn ended at the flush Cascade's turn rule sent and a
    finalization's flush, Gradium's text-to-speech sent in whole words with each word it spoke timed
    from `start_s` and `stop_s`, and OpenAI's request with literal instructions, no tool on the
-   opening, no output cap and nothing stored. Gemini Live's connection itself is checked the same
+   opening, no output cap and nothing stored. The decision models, Cerebras's and OpenAI's, are
+   checked the same way, through the retry policy the driver asks with
+   (`providerAdapters.decisionModel.platform.test.ts`): one request per attempt, not streamed, with
+   the evaluation's framing, the step's instructions and the questions' descriptions first, the
+   participant's consecutive turns joined, one of the three static strict JSON Schemas, the
+   reasoning effort `none` and a cap of 128 tokens, no tool and nothing stored at OpenAI; the
+   answers with their tokens; one retry after a `429` or a `5xx`, none after a second; and a cut,
+   malformed, refused or rejected answer failing the observation for good, asked once. The retry
+   policy's timing, 1,200 ms an attempt and 150 ms before the one retry, and its abort are checked
+   on the test clock (`decisionModel.test.ts`), and the driver's one observation in flight, its
+   usage settled once, and aborted by a cancel, a replacement or the release, in memory
+   (`executions/cascade/driver.test.ts`). Gemini Live's connection itself is checked the same
    way against Google's wire (`worker/providers/geminiLive/connection.platform.test.ts`), with a
    fake Google Worker in its place: the upgrade with `Upgrade: websocket` and the key in
    `x-goog-api-key`, never in the URL; Gemini's binary frames read as its JSON, which the socket's
@@ -571,26 +592,30 @@ It runs on the executions `VOICE_EXECUTION` selects, from the suite's execution 
 (`tests/voice/scenarios.ts`): `realtime`, Provider-led · Realtime on OpenAI Realtime, the default
 when `VOICE_EXECUTION` is unset or empty; `gemini-live`, Provider-led · Gemini Live on
 `models/gemini-4-live`; `cascade`, Provider-led · Cascade on Soniox, Cerebras and Soniox, at the
-settings its catalog entry recommends; or `all`, the three. Any other name fails before anything
-starts. Every scenario runs on each selected execution, and the run binds only the provider keys
-the selected executions name.
+settings its catalog entry recommends, and Ordered steps · Cascade on the same providers with
+Cerebras's decision model; or `all`, the three. Any other name fails before anything starts. Every
+shared scenario runs on each selected execution, ordered steps' on Cascade alone, and the run binds
+only the provider keys the selected executions name.
 
-Cascade stays on Soniox, Cerebras and Soniox by default, so that paid runs do not multiply across
-its providers' combinations. For a manual spot-check, `CASCADE_STT` (`soniox` or `gradium`),
-`CASCADE_LLM` (`cerebras` or `openai`) and `CASCADE_TTS` (`soniox` or `gradium`) each choose
-another provider for its part, which the page's Cascade panel then chooses, at the settings it
-recommends, and `CASCADE_REASONING_EFFORT` another reasoning effort for the model, one the
-provider takes; any other provider's name fails before anything starts. The report names the
-providers Cascade ran on, such as `cascade` (gradium/openai/gradium):
+Cascade stays on Soniox, Cerebras and Soniox by default, deciding on Cerebras, so that paid runs
+do not multiply across its providers' combinations. For a manual spot-check, `CASCADE_STT`
+(`soniox` or `gradium`), `CASCADE_LLM` (`cerebras` or `openai`), `CASCADE_DECISION_MODEL`
+(`cerebras` or `openai`) and `CASCADE_TTS` (`soniox` or `gradium`) each choose another provider for
+its part, which the page's Cascade panel then chooses, or ordered steps' direct Start names, at the
+settings it recommends, and `CASCADE_REASONING_EFFORT` another reasoning effort for the model, one
+the provider takes; any other provider's name fails before anything starts. The report names the
+providers Cascade ran on, its decision model's included, such as `cascade` (gradium/openai/gradium,
+decision model cerebras):
 
 ```bash
 CASCADE_STT=gradium CASCADE_LLM=openai CASCADE_TTS=gradium VOICE_EXECUTION=cascade pnpm test:voice
+CASCADE_LLM=cerebras CASCADE_DECISION_MODEL=openai VOICE_EXECUTION=cascade pnpm test:voice
 ```
 
 `realtime` needs `OPENAI_API_KEY`, `gemini-live` needs `GEMINI_API_KEY`, on Google AI Studio's
-paid tier, and `cascade` the keys of its chosen providers, `SONIOX_API_KEY` and `CEREBRAS_API_KEY`
-by default, `GRADIUM_API_KEY` for Gradium and `OPENAI_API_KEY` for OpenAI, each from the
-environment or else from `.dev.vars`; Realtime also needs outbound UDP for WebRTC. Only the stack
+paid tier, and `cascade` the keys of its chosen providers, its decision model's included,
+`SONIOX_API_KEY` and `CEREBRAS_API_KEY` by default, `GRADIUM_API_KEY` for Gradium and
+`OPENAI_API_KEY` for OpenAI, each from the environment or else from `.dev.vars`; Realtime also needs outbound UDP for WebRTC. Only the stack
 gets the keys; Playwright and the browser run without them.
 
 Where a run happens depends on the execution's transport. An execution over `ws-media-v1`,
@@ -602,9 +627,10 @@ It never goes through GitHub Actions. Realtime alone cannot run in a cloud sessi
 UDP: it goes through the [Voice workflow](#the-voice-workflow).
 
 The runner builds the Lab page and runs the stack twice, one stage after the other: an ordinary
-Runtime for the normal finish, which needs the model's `finish`, then a Runtime built with the
-voice Gate's no-tools option, so that no model decision ends the other scenarios. Six scenarios
-cover four behaviors, on each selected execution:
+Runtime for the normal finish, which needs the model's `finish`, and for ordered steps, whose
+replies no Gate needs to keep from a tool, then a Runtime built with the voice Gate's no-tools
+option, so that no model decision ends the other scenarios. Six scenarios cover four behaviors, on
+each selected execution, and two more a fifth, on Cascade alone:
 
 1. Normal finish after one answer, with a farewell, which is spoken word for word.
 2. The participant presses End:
@@ -628,6 +654,24 @@ cover four behaviors, on each selected execution:
    `NO_INTERRUPTION` discards speech over its own reply, and Cascade closes its speech-to-text
    while its reply is in flight: on either, Runtime cuts nothing, the reply plays through, not cut,
    and the answer counts as no turn.
+
+5. Ordered steps on Cascade, started from a raw JSON Start through Lab's direct runner
+   (`prepareDirectRun`), with interruption not allowed, each step's instructions asking for one
+   sentence word for word (`tests/voice/prompts.ts`). Neither scenario runs on Realtime or Gemini
+   Live, nor counts in their report:
+   - Ordered steps move on step by step, with no leaked words: the agent asks about the talks, a
+     step the decision model judges for up to two turns, then about the venue, whose one turn
+     finishes the conversation with the farewell; the participant answers each prompt with the
+     normal answer. Each step's outputs say its sentence and no word only the other's says, the
+     steps come in order, the decision model decided at least one turn and a step moved on,
+     the last step finished the conversation, no reply was offered a tool, and Runtime's result
+     counts the decision model's tokens on the provider chosen, its usage complete.
+   - Ordered steps stop early when the participant asks: asked about their day, in a step with no
+     turn limit, the participant asks to stop (`early-stop`), the decision model answers that they
+     want to, and the conversation finishes with the farewell before its next step speaks.
+
+   Both check each turn's decision as Runtime logged it (`conversation.decision`), read strictly
+   against its closed record, which has no place for a word.
 
 On Gemini Live, Stop in the middle of a long answer never waits for Gemini to commit the turn: its
 check is the microphone off with the click, no agent audio after it, and a truthful final input,
@@ -658,7 +702,8 @@ stop the interview early (`early-stop`), each with its provenance in `manifest.j
 `tests/voice/clips.test.ts`, in `pnpm check`, reads each WAV and checks its format, its duration
 and its segments against the manifest. Besides Lab's form (`prepareRun`), a scenario can start any
 Conversation over `ws-media-v1` from a raw JSON Start through Lab's direct runner
-(`prepareDirectRun`), as the Lab smoke test does; no scenario does yet.
+(`prepareDirectRun`), as the Lab smoke test does and ordered steps' scenarios do, with the settings
+Lab's catalog recommends for the providers the run chose (`orderedStepsStart`).
 
 Arguments go to Playwright, as in `pnpm test:voice --grep @stop-mid-speech`; each test is also
 tagged with its execution, such as `@realtime`. The run writes `test-results/voice/report.md`,

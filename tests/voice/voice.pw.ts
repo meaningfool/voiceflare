@@ -69,9 +69,9 @@ import {
 // The live voice suite: the scenarios (./scenarios.ts) of each execution `VOICE_EXECUTION`
 // selects, the shared ones and those scoped to it, each test a real conversation through Lab's
 // page, or, for ordered steps on Cascade, Lab's direct runner, and Runtime, as `pnpm test:voice`
-// runs them (./run.ts). The participant's microphone plays recorded answers (./audio); each test checks
-// what the page heard and played and what Lab and Runtime recorded (./checks.ts), and keeps its
-// evidence: evidence.json and the page's audio.
+// runs them (./run.ts). The participant's microphone plays recorded answers (./audio); each test
+// checks what the page heard and played and what Lab and Runtime recorded (./checks.ts), and keeps
+// its evidence: evidence.json and the page's audio.
 // A known gap's test (./scenarios.ts) runs only with VOICE_KNOWN_GAPS=1 (./playwright.config.ts).
 
 test.use({ voiceBrowserOptions: { origin: origins().lab, captureInput: "microphone" } });
