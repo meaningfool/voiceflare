@@ -359,3 +359,25 @@ export const upgradeAnswer = (url: string, protocols: readonly string[], origin?
         socket.once("error", reject);
       }),
   );
+
+/** Runtime's records of a Run, each payload as JSON text. */
+const Diagnostics = Schema.Struct({
+  records: Schema.Array(Schema.Struct({ kind: Schema.String, payload: Schema.String })),
+});
+
+/** Runtime's records of the Run, by kind, each payload decoded as JSON. */
+export const records = (runtime: string, runId: string) =>
+  Effect.gen(function* () {
+    const read = yield* request(`${runtime}/_runtime/controllers/${runId}/diagnostics`);
+    const { records: all } = yield* jsonBody(Diagnostics)(read.body);
+
+    return yield* Effect.forEach(all, ({ kind, payload }) =>
+      Effect.map(jsonBody(Schema.Json)(payload), (decoded) => ({ kind, payload: decoded })),
+    );
+  }).pipe(Effect.orDie);
+
+/** The control messages' types, in order. */
+export const controls = (heard: Heard) =>
+  heard.messages.flatMap(({ data }) =>
+    typeof data === "string" ? [/"type":"([^"]+)"/u.exec(data)?.[1] ?? data] : [],
+  );
