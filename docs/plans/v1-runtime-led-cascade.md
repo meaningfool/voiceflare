@@ -426,6 +426,13 @@ from `languageModel`:
       `provider-led` are unchanged. This amends the observation's history in Slice 2 below, whose
       oracle check now holds `respond` to the whole Record and `observe` to the active step's part
       of it.
+    - **Known limit: an unbounded step stays uncapped.** A step with `maxTurns: "unbounded"` keeps
+      sending the decision model every turn of the step, however long the step runs. Within such a
+      step, the decision model's input grows with each exchange: its tokens, its latency and, on
+      TypeSafe's Jev, its distance to the long-context limit. A long enough step could miss the
+      Run's `3,000 ms` `Wait` and end the Run as `runtime_failed`. The maintainer chose to leave it
+      uncapped for now, because unbounded steps are meant for short clarifications. A cap, such as
+      the last N turns of the step, can be added later if real calls show long unbounded steps.
 - Usage accounting: Translate emits `expected` for `decision_model:<observationId>` when `observe`
   starts, and the driver settles that exact key once with `{ status: "valid", ... }` on success or
   `{ status: "invalid" }` on barge-in abort, timeout, Stop, failure, or shutdown, matching

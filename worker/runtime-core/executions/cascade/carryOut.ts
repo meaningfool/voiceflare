@@ -243,6 +243,14 @@ function applyMove(work: Work, move: SpeechMove, now: number): Work {
  * The decision model is asked the questions, with the view's instructions and the active step's
  * conversation, in place of any observation still awaited, and the answer is awaited for at most
  * 3 s, the one bound on it. Once input closed, nothing is asked.
+ *
+ * Known limit: the active step's conversation is sent whole, with no cap on its turns. On a step
+ * whose `maxTurns` is `unbounded`, the request therefore grows with each exchange, in tokens and
+ * in the time the decision model takes, and, on TypeSafe's Jev, towards its long-context limit: a
+ * step that runs long enough could have an answer miss the 3 s wait, which ends the Run as
+ * `runtime_failed`. The maintainer left it uncapped (2026-12-24), since unbounded steps are meant
+ * for short clarifications; a cap, such as the step's last N turns, can come later if real calls
+ * show long unbounded steps.
  */
 function observe(
   work: Work,
