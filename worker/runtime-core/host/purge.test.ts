@@ -1,7 +1,9 @@
 /**
- * The purge of an object's storage (`hostRun.ts`, `alarm.ts`), through a real host in Node over an
- * in-memory storage (`memoryState.testing.ts`): when it is scheduled, what holds it back and what
- * is left after it. OpenAI is the Realtime test driver at its edge, and the application a stand-in
+ * What an object keeps once its Run's delivery settled, and for how long, through a real host in
+ * Node over an in-memory storage (`memoryState.testing.ts`): the marker that it settled
+ * (`hostedRun.ts`), which no later life of the object tells of the Run past, and the purge of its
+ * storage (`hostRun.ts`, `alarm.ts`), when it is scheduled, what holds it back and what is left
+ * after it. OpenAI is the Realtime test driver at its edge, and the application a stand-in
  * at the delivery transport. Time is a `TestClock` the test moves itself, and the object's alarm
  * fires only when the test fires it. The purge over workerd's storage is `host.platform.test.ts`'s.
  */
@@ -120,6 +122,44 @@ const heldBy = (state: Memory) => ({
 
 const nothing = { tables: [], alarm: null };
 
+/** When the Run's terminal delivery settled, as its object marked it: one time, or none. */
+const settledAt = (state: Memory) =>
+  heldBy(state).tables.includes("run_settled")
+    ? state.storage.sql
+        .exec("SELECT settled_at FROM run_settled")
+        .toArray()
+        .map(({ settled_at }) => settled_at)
+    : [];
+
+/** An application that records each result it is sent, and answers it as `answers` says. */
+function receiving(answers: RuntimeDelivery["deliver"] = storingDelivery().deliver) {
+  const results: unknown[] = [];
+  const delivery: RuntimeDelivery = {
+    ...storingDelivery(),
+    deliver: (target, callback, delivered) => {
+      if (callback === "completeRun") results.push(delivered);
+
+      return answers(target, callback, delivered);
+    },
+  };
+
+  return { results, delivery };
+}
+
+/** An application that refuses each delivery with this status. */
+const refusing =
+  (status: number): RuntimeDelivery["deliver"] =>
+  () =>
+    Effect.fail(new ApplicationRefused({ status }));
+
+/** Gives the name of a table the object lacks to another's index, so that creating it fails. */
+function refuseTable(state: Memory, table: string) {
+  state.storage.sql.exec("CREATE TABLE other (value TEXT)");
+  state.storage.sql.exec(`CREATE INDEX ${table} ON other (value)`);
+
+  return () => state.storage.sql.exec(`DROP INDEX ${table}`);
+}
+
 /** Waits until none of the tasks the object retains still runs. */
 const settled = (state: Memory) => Effect.promise(() => state.retained.settledTo(0));
 
@@ -134,6 +174,9 @@ const afterRun = (options: Options = {}) =>
 
     return { state, host };
   });
+
+/** An object whose Run ended at `startedAt`, its result's delivery still to settle. */
+const undelivered = () => afterRun({ delivery: receiving(refusing(503)).delivery });
 
 /** Moves the clock to `at` and fires the object's alarm. */
 const alarmAt = (state: Memory, host: Effect.Success<ReturnType<typeof hostOver>>, at: number) =>
@@ -226,6 +269,8 @@ describe("When an object's purge is scheduled", () => {
         }
 
         expect(kept.map(({ alarm }) => alarm)).toEqual([null, null, null]);
+        // The Run's delivery is marked settled all the same.
+        expect(settledAt(ran.state)).toEqual([startedAt]);
         expect(kept[1]?.tables).toEqual(["run_fence"]);
         expect(kept[2]?.tables).toEqual(["diagnostic_log"]);
         expect([ran.state, fenced, refused].map(heldBy)).toEqual(kept);
@@ -247,17 +292,22 @@ describe("When an object's purge is scheduled", () => {
 
         for (let attempt = 0; attempt < 4; attempt += 1) {
           const { tables, alarm } = heldBy(state);
-          alarms.push({ at: (alarm ?? 0) - startedAt, scheduled: tables.includes("run_purge") });
+          alarms.push({
+            at: (alarm ?? 0) - startedAt,
+            scheduled: tables.includes("run_purge"),
+            settled: tables.includes("run_settled"),
+          });
           yield* alarmAt(state, host, alarm ?? 0);
         }
 
         // The retries' own schedule: the next would fall 30 s after the result froze.
         expect(alarms).toEqual([
-          { at: 2_000, scheduled: false },
-          { at: 6_000, scheduled: false },
-          { at: 14_000, scheduled: false },
-          { at: 22_000, scheduled: false },
+          { at: 2_000, scheduled: false, settled: false },
+          { at: 6_000, scheduled: false, settled: false },
+          { at: 14_000, scheduled: false, settled: false },
+          { at: 22_000, scheduled: false, settled: false },
         ]);
+        expect(settledAt(state)).toEqual([startedAt + 22_000]);
         expect(heldBy(state).alarm).toBe(startedAt + 22_000 + ttlMs);
       }),
   );
@@ -308,11 +358,10 @@ describe("When an object's purge is scheduled", () => {
   );
 
   it.effect(
-    "Realtime · a failed Run whose object was lost while it delivered its result wakes at the delivery's cutoff, and is then scheduled",
+    "Realtime · a failed Run whose object was lost while it delivered its result wakes at the delivery's cutoff, when its delivery expires with nothing more sent, and is then scheduled",
     () =>
       Effect.gen(function* () {
-        const { state } = yield* afterRun();
-        state.storage.sql.exec("DROP TABLE run_purge");
+        const { state } = yield* undelivered();
         state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
 
         // The attempt never ends in this life of the object.
@@ -332,13 +381,16 @@ describe("When an object's purge is scheduled", () => {
 
         const cutoff = startedAt + 30_000;
         yield* TestClock.setTime(cutoff);
-        const woken = yield* hostOver(state);
+        const { results, delivery } = receiving();
+        const woken = yield* hostOver(state, { delivery });
         yield* state.alarm.fire(woken.wake);
 
         expect({ alarm: lost.alarm, scheduled: lost.tables.includes("run_purge") }).toEqual({
           alarm: cutoff,
           scheduled: false,
         });
+        expect(results).toEqual([]);
+        expect(settledAt(state)).toEqual([cutoff]);
         expect(heldBy(state).alarm).toBe(cutoff + ttlMs);
       }),
   );
@@ -404,6 +456,110 @@ describe("When an object's purge is scheduled", () => {
           alarm: startedAt + hour + ttlMs,
         });
       }).pipe(Effect.provide(Logger.layer([]))),
+  );
+});
+
+describe("What an object keeps of a delivery that settled", () => {
+  it.effect.each([
+    { settled: "stored", status: null },
+    { settled: "refused for good", status: 409 },
+  ])(
+    "Realtime · a result $settled is marked settled, and one lost since is not sent in its place",
+    ({ status }) =>
+      Effect.gen(function* () {
+        const { state } = yield* afterRun(
+          status === null ? {} : { delivery: receiving(refusing(status)).delivery },
+        );
+        const marked = settledAt(state);
+
+        yield* TestClock.setTime(startedAt + 1_000);
+        state.storage.sql.exec("UPDATE run_start SET row = '{'");
+        const { results, delivery } = receiving();
+        const woken = yield* hostOver(state, { delivery });
+        yield* settled(state);
+
+        expect(marked).toEqual([startedAt]);
+        expect((yield* woken.methods.readState(runId))?.completion?.outcome).toBe("failed");
+        expect(results).toEqual([]);
+        // The purge its delivery scheduled stands.
+        expect(heldBy(state).alarm).toBe(startedAt + ttlMs);
+      }),
+  );
+
+  it.effect(
+    "Realtime · a marker the storage refuses resets the object, as any pass's write does, and its next life stores it",
+    () =>
+      Effect.gen(function* () {
+        const memory = memoryHostState();
+        const aborted: unknown[] = [];
+        const state = { ...memory, abort: (reason?: string) => void aborted.push(reason) };
+        const allow = refuseTable(state, "run_settled");
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state);
+        yield* host.methods.startRun(startBody);
+        yield* settled(state);
+        const refused = { aborted: [...aborted], marked: settledAt(state) };
+
+        allow();
+        const { results, delivery } = receiving();
+        yield* hostOver(state, { delivery });
+        yield* settled(state);
+
+        expect(refused).toEqual({ aborted: ["run_write_failed"], marked: [] });
+        expect(aborted).toEqual(refused.aborted);
+        expect(settledAt(state)).toEqual([startedAt]);
+        expect(results).toEqual([]);
+        expect(heldBy(state).alarm).toBe(startedAt + ttlMs);
+      }),
+  );
+
+  it.effect(
+    "Realtime · a failed Run whose marker the storage refuses is still done; its next life sends the same result, and stores the marker then",
+    () =>
+      Effect.gen(function* () {
+        const { state } = yield* undelivered();
+        state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
+        const allow = refuseTable(state, "run_settled");
+        const { results, delivery } = receiving();
+        yield* hostOver(state, { delivery });
+        yield* settled(state);
+        const refused = { marked: settledAt(state), alarm: heldBy(state).alarm };
+
+        allow();
+        yield* TestClock.setTime(startedAt + 1_000);
+        yield* hostOver(state, { delivery });
+        yield* settled(state);
+
+        expect(refused).toEqual({ marked: [], alarm: startedAt + ttlMs });
+        expect(settledAt(state)).toEqual([startedAt + 1_000]);
+        expect(results).toHaveLength(2);
+        expect(results[1]).toEqual(results[0]);
+      }).pipe(Effect.provide(Logger.layer([]))),
+  );
+
+  it.effect(
+    "Realtime · a failed Run whose failure no longer decodes sends its result while its delivery has not settled, as after going back a release within its retries, and nothing once it has",
+    () =>
+      Effect.gen(function* () {
+        const { state } = yield* undelivered();
+        state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
+        yield* hostOver(state, { delivery: receiving(refusing(503)).delivery });
+        yield* settled(state);
+        const pending = settledAt(state);
+
+        const { results, delivery } = receiving();
+
+        for (const later of [1_000, 2_000]) {
+          yield* TestClock.setTime(startedAt + later);
+          state.storage.sql.exec("UPDATE run_failure SET row = '{'");
+          yield* hostOver(state, { delivery });
+          yield* settled(state);
+        }
+
+        expect(pending).toEqual([]);
+        expect(results).toMatchObject([{ runId, endedAt: startedAt + 1_000 }]);
+        expect(settledAt(state)).toEqual([startedAt + 1_000]);
+      }),
   );
 });
 

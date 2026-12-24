@@ -983,6 +983,12 @@ async function rewriteRows(runId: string, table: string, rewrite: (row: string) 
   await probe(runId, `row?table=${table}`, { method: "POST", body: rewrite(row ?? "") });
 }
 
+/** The record of the row that ended the Run as undecodable; undefined when none did. */
+async function undecodableRow(runId: string) {
+  return (await diagnostics(runId)).find(({ type }) => type === "run.stored_state_undecodable")
+    ?.payload;
+}
+
 /** When the Run's stored failure says it ended. */
 async function storedFailureAt(runId: string) {
   const [row] = await rows(runId, "run_failure");
@@ -1511,7 +1517,7 @@ describe("Realtime · restarts and storage", () => {
     const runId = "host-version";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":12', '"version":99'));
+    await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":1', '"version":99'));
 
     await restartRuntime();
     expect(await state(runId)).toMatchObject({
@@ -1519,14 +1525,11 @@ describe("Realtime · restarts and storage", () => {
       completion: { endReason: "runtime_failed" },
     });
 
-    const [undecodable] = (await diagnostics(runId)).filter(
-      ({ type }) => type === "run.stored_state_undecodable",
-    );
-
-    expect(undecodable?.payload).toMatchObject({ kind: "lifecycle", version: "99" });
-    expect(undecodable?.payload.reason).toEqual(expect.stringContaining("version"));
+    const undecodable = await undecodableRow(runId);
+    expect(undecodable).toMatchObject({ kind: "lifecycle", version: "99" });
+    expect(undecodable?.reason).toEqual(expect.stringContaining("version"));
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_version"]);
-    // Its Start still reads, so its call is hung up as the Run's own.
+    // Its envelope still reads, so its call is hung up as the Run's own.
     expect((await evidence(runId)).hangupRuns).toEqual([runId]);
 
     // Its Lifecycle does not decode, so the result vouches for neither its going live nor a
@@ -1536,70 +1539,134 @@ describe("Realtime · restarts and storage", () => {
       .toEqual([failedResultOf(runId, await storedFailureAt(runId), "lost")]);
   }, 15_000);
 
-  it("Realtime · a Run whose Start and Lifecycle are of an older version, as after a deploy that moved the stored shapes' version, still hangs up its exact call", async () => {
-    const runId = "host-older-start";
+  it("Realtime · a live Run whose Start no longer decodes still hangs up its exact call as its own, and delivers its result to its receiver, both as its envelope names them", async () => {
+    const runId = "host-undecodable-start";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    const envelope = await rows(runId, "run_envelope");
+    const authorized = (await evidence(runId)).targets.length;
+
+    await rewriteRows(runId, "run_start", (row) => row.replace('"version":1', '"version":3'));
+    await probe(runId, "evict");
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    expect(await undecodableRow(runId)).toMatchObject({ kind: "start", version: "3" });
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_undecodable_start"]);
+    const { hangupRuns, targets } = await evidence(runId);
+    expect({ hangupRuns, target: targets.slice(authorized) }).toEqual({
+      hangupRuns: [runId],
+      target: [{ integration: "application", context: { runId } }],
+    });
+
+    // What the Run's creation stored of it, which nothing since has changed.
+    expect(await rows(runId, "run_envelope")).toEqual(envelope);
+    expect(envelope.map((row): unknown => JSON.parse(row))).toEqual([
+      {
+        kind: "envelope",
+        version: 1,
+        value: {
+          runId,
+          executionId: "realtime",
+          deliveryTarget: { integration: "application", context: { runId } },
+          workerVersion: "runtime-version-test",
+          createdAt: now,
+        },
+      },
+    ]);
+  }, 15_000);
+
+  it("Realtime · a Run whose envelope no longer decodes is reported by it, and its Start names it still: its call is hung up as its own and its result delivered", async () => {
+    const runId = "host-undecodable-envelope";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(runId, "run_envelope", (row) => row.replace('"version":1', '"version":2'));
+    await probe(runId, "evict");
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    const undecodable = await undecodableRow(runId);
+    expect(undecodable).toMatchObject({ kind: "envelope", version: "2" });
+    expect(undecodable?.reason).toEqual(expect.stringContaining("version"));
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_undecodable_envelope"]);
+    expect((await evidence(runId)).hangupRuns).toEqual([runId]);
+  }, 15_000);
+
+  it("Realtime · a Run neither whose envelope nor whose Start decodes still hangs up its exact call, and delivers nothing, since nothing says to whom", async () => {
+    const runId = "host-unnamed";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    for (const table of ["run_start", "run_lifecycle"])
-      await rewriteRows(runId, table, (row) => row.replace('"version":12', '"version":11'));
+    for (const table of ["run_envelope", "run_start"]) await rewriteRows(runId, table, () => "{");
 
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({
       phase: "ended",
       completion: { endReason: "runtime_failed" },
     });
-    await expect
-      .poll(async () => (await evidence(runId)).hangups)
-      .toEqual(["rtc_host_older_start"]);
-    // Its Start no longer reads, so its hang-up names no Run.
+    await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_unnamed"]);
+    // Nothing names the Run any more, so its hang-up names none either.
     expect((await evidence(runId)).hangupRuns).toEqual([null]);
-
-    const [undecodable] = (await diagnostics(runId)).filter(
-      ({ type }) => type === "run.stored_state_undecodable",
-    );
-
-    expect(undecodable?.payload).toMatchObject({ kind: "start", version: "11" });
-    // Without its Start, the Run's receiver is unknown: nothing is delivered.
+    expect(await undecodableRow(runId)).toMatchObject({ kind: "envelope" });
     expect(completions(await evidence(runId))).toEqual([]);
   }, 15_000);
 
-  it("Realtime · a Run whose Start no longer decodes seals its object: it answers as the failed Run, stores no fence and takes no Start, also after its object restarts", async () => {
-    const runId = "host-sealed";
-    await setClock(runId, now);
-    await goLive(runId, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(runId, "run_start", () => "{");
-    await probe(runId, "evict");
+  it.each([
+    ["Start no longer decodes", "host-sealed", ["run_start"]],
+    ["Start and envelope no longer decode", "host-sealed-unnamed", ["run_start", "run_envelope"]],
+  ] as const)(
+    "Realtime · a Run whose %s seals its object: it answers as the failed Run, stores no fence and takes no Start, also after its object restarts",
+    async (_what, runId, broken) => {
+      await setClock(runId, now);
+      await goLive(runId, providerLedSelection, withoutFarewellInput());
 
-    for (const life of ["first", "after a restart"]) {
-      expect({ life, state: await state(runId) }).toMatchObject({
-        life,
-        state: { phase: "ended", completion: { outcome: "failed", endReason: "runtime_failed" } },
-      });
-      expect(await (await probe(runId, "acceptance")).json()).toBe("accepted");
+      for (const table of broken) await rewriteRows(runId, table, () => "{");
 
-      const restarted = await answer(
-        runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
-      );
-
-      expect(restarted).toEqual({
-        refused: {
-          status: 409,
-          runId,
-          exchangeId: `exchange-${runId}`,
-          acceptance: "accepted",
-          error: "runtime_controller_run_failed",
-        },
-      });
-      expect({
-        fence: await rows(runId, "run_fence"),
-        start: await rows(runId, "run_start"),
-        failures: (await rows(runId, "run_failure")).length,
-        calls: (await evidence(runId)).calls.length,
-      }).toEqual({ fence: [], start: ["{"], failures: 1, calls: 1 });
       await probe(runId, "evict");
-    }
-  }, 15_000);
+
+      for (const life of ["first", "after a restart"]) {
+        expect({ life, state: await state(runId) }).toMatchObject({
+          life,
+          state: { phase: "ended", completion: { outcome: "failed", endReason: "runtime_failed" } },
+        });
+        expect(await (await probe(runId, "acceptance")).json()).toBe("accepted");
+
+        const restarted = await answer(
+          runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+        );
+
+        expect(restarted).toEqual({
+          refused: {
+            status: 409,
+            runId,
+            exchangeId: `exchange-${runId}`,
+            acceptance: "accepted",
+            error: "runtime_controller_run_failed",
+          },
+        });
+        expect({
+          fence: await rows(runId, "run_fence"),
+          start: await rows(runId, "run_start"),
+          failures: (await rows(runId, "run_failure")).length,
+          calls: (await evidence(runId)).calls.length,
+        }).toEqual({ fence: [], start: ["{"], failures: 1, calls: 1 });
+        await probe(runId, "evict");
+      }
+    },
+    15_000,
+  );
 
   it("Realtime · a failed Run's result that its receiver refuses for now goes again when the alarm wakes, at the retry's wait", async () => {
     const runId = "host-failed-retry";
@@ -1628,6 +1695,7 @@ describe("Realtime · restarts and storage", () => {
   it("Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
     const runId = "host-undecodable-refused-call";
     await setClock(runId, now);
+    await probe(runId, "receiver?answers=unavailable");
 
     const refused = await answer(
       runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
@@ -1638,9 +1706,12 @@ describe("Realtime · restarts and storage", () => {
       lifecycle: (await rows(runId, "run_lifecycle")).length,
       calls: await rows(runId, "run_call"),
     }).toEqual({ lifecycle: 1, calls: [] });
-    const before = completions(await evidence(runId)).length;
+    // Its own result, which its receiver refuses for now, is still to deliver.
+    const sent = async () => completions(await evidence(runId));
+    await expect.poll(async () => (await sent()).length).toBe(1);
 
-    await setClock(runId, now + 5_000);
+    await probe(runId, "receiver?answers=stores");
+    await setClock(runId, now + 1_000);
     await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "evict");
 
@@ -1650,55 +1721,92 @@ describe("Realtime · restarts and storage", () => {
     });
     const failedAt = await storedFailureAt(runId);
     await expect
-      .poll(async () => completions(await evidence(runId)).slice(before))
+      .poll(async () => (await sent()).slice(1))
       .toEqual([failedResultOf(runId, failedAt, "failed_to_start")]);
   }, 15_000);
 
-  it("Realtime · a Run whose call row no longer decodes delivers a lost result, and a later life of its object sends the same one", async () => {
+  it("Realtime · a Run whose call row no longer decodes delivers a lost result and hangs up nothing; a later life of its object sends the same one until its delivery settles, and none after", async () => {
     const runId = "host-undecodable-call";
     await setClock(runId, now);
     await goLive(runId, providerLedSelection, withoutFarewellInput());
     await rewriteRows(runId, "run_call", () => "{");
+    await probe(runId, "receiver?answers=unavailable");
     await probe(runId, "evict");
 
     expect(await state(runId)).toMatchObject({
       phase: "ended",
       completion: { endReason: "runtime_failed" },
     });
-    expect(
-      (await diagnostics(runId)).find(({ type }) => type === "run.stored_state_undecodable")
-        ?.payload,
-    ).toMatchObject({ kind: "call" });
+    expect(await undecodableRow(runId)).toMatchObject({ kind: "call" });
     const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
     await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    expect(await settledAt(runId)).toEqual([]);
 
     // Its stored failure decodes in the object's next life, and its stored call still says it got
     // its call, while the delivery's time allows.
+    await probe(runId, "receiver?answers=stores");
     await setClock(runId, now + 1_000);
     await probe(runId, "evict");
     expect(await state(runId)).toMatchObject({ phase: "ended" });
     await expect.poll(async () => completions(await evidence(runId))).toEqual([result, result]);
+    await expect.poll(async () => settledAt(runId)).toEqual([now]);
+
+    await probe(runId, "evict");
+    await advance(runId, 2_000);
+    expect(completions(await evidence(runId))).toEqual([result, result]);
+    expect((await evidence(runId)).hangups).toEqual([]);
   }, 15_000);
 
-  it("Realtime · a lost result for a Run whose result was already delivered is refused as a conflict and recorded as blocked, with no retry", async () => {
-    const runId = "host-lost-after-delivery";
+  it.each([
+    ["Start", "host-settled-start", "run_start"],
+    ["Lifecycle", "host-settled-lifecycle", "run_lifecycle"],
+    ["envelope", "host-settled-envelope", "run_envelope"],
+  ] as const)(
+    "Realtime · a Run whose result was already delivered sends no other once its %s no longer decodes, in that life of its object or a later one",
+    async (_what, runId, table) => {
+      await answeredAndStopped(runId);
+      const delivered = (await evidence(runId)).deliveries;
+      const [completed] = completions(await evidence(runId));
+      expect(completed).toMatchObject({ outcome: "completed" });
+      expect(await settledAt(runId)).toEqual([now]);
+
+      await rewriteRows(runId, table, () => "{");
+      await setClockAsleep(now + 5_000);
+
+      for (const _life of ["first", "second"]) {
+        await evict(runId);
+        // It answers as the failed Run it is now, and an alarm past the whole retry window is due
+        // nothing.
+        expect(await state(runId)).toMatchObject({
+          phase: "ended",
+          completion: { outcome: "failed", endReason: "runtime_failed" },
+        });
+        await advance(runId, 60_000);
+        expect((await evidence(runId)).deliveries).toEqual(delivered);
+      }
+    },
+    15_000,
+  );
+
+  it("Realtime · a lost result its receiver refuses as a conflict, holding another it had stored, is recorded as blocked, with no retry", async () => {
+    const runId = "host-lost-conflict";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    // The Run's own result never reads as stored, so its delivery is still pending.
+    await probe(runId, "receiver?answers=unreachable");
     await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
     await settleEnding(runId, openai);
-    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
-    const [completed] = completions(await evidence(runId));
-    expect(completed).toMatchObject({ outcome: "completed" });
+    await expect.poll(async () => (await storedLifecycle(runId)).delivery?.attempts).toBe(1);
+    const before = completions(await evidence(runId)).length;
 
-    // The receiver holds the completed result, so it refuses any other as a conflict, as Lab does.
     await probe(runId, "receiver?answers=refuses");
-    await setClock(runId, now + 5_000);
     await rewriteRows(runId, "run_lifecycle", () => "{");
     await probe(runId, "evict");
 
     expect(await state(runId)).toMatchObject({ phase: "ended" });
     const lost = failedResultOf(runId, await storedFailureAt(runId), "lost");
-    await expect.poll(async () => completions(await evidence(runId))).toEqual([completed, lost]);
+    const sentSince = async () => completions(await evidence(runId)).slice(before);
+    await expect.poll(sentSince).toEqual([lost]);
     await expect
       .poll(
         async () =>
@@ -1709,7 +1817,8 @@ describe("Realtime · restarts and storage", () => {
 
     // No retry is due: an alarm past the whole retry window sends nothing more.
     await advance(runId, 60_000);
-    expect(completions(await evidence(runId))).toEqual([completed, lost]);
+    expect(await sentSince()).toEqual([lost]);
+    expect(await settledAt(runId)).toHaveLength(1);
   }, 15_000);
 
   it("Realtime · over a long conversation each pass writes once, and the bytes per pass stay flat as turns accumulate", async () => {
@@ -1749,6 +1858,119 @@ describe("Realtime · restarts and storage", () => {
   }, 15_000);
 });
 
+describe("Realtime · a live Run over a deploy that moved the version of its tables", () => {
+  /** The version each row of one of the Run's tables was written at. */
+  const versions = async (runId: string, table: string) =>
+    (await rows(runId, table)).map(
+      (row) => Schema.Struct({ version: Schema.Number }).pipe(read)(JSON.parse(row)).version,
+    );
+
+  it("Realtime · the next release, each of its tables one version on, ends it by its restart, its call hung up and every word delivered, and rewrites none of the rows it read (Invariant 4)", async () => {
+    const runId = "host-next-release";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    const liveAt = now;
+    openai.reply(openai.latest(), "<the opening question>");
+    openai.turn("item-1", "<the first answer>");
+    openai.turn("item-2", "<and its last words>");
+    await openai.settle();
+
+    // The rows a restart reads and never rewrites, the Record's last, to which it adds its own.
+    const kept = ["run_envelope", "run_start", "run_call", "run_record"] as const;
+    const stored = () => Promise.all(kept.map((table) => rows(runId, table)));
+    const before = await stored();
+
+    await probe(runId, "next-release?on=1");
+    await evict(runId);
+    await setClockAsleep(now + 1_000);
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    await expect.poll(async () => completions(await evidence(runId)).length).toBe(1);
+
+    // Every word this release stored is in the transcript, as the Run would have delivered it.
+    const snapshot = await createRuntimeTranscriptSnapshot(3, {
+      turns: [
+        {
+          role: "conversationAgent",
+          text: "<the opening question>",
+          step: "conversation",
+          outputId: "reply-1",
+          replyId: "resp-1",
+          cut: false,
+          outputTokens: 10,
+        },
+        ...["<the first answer>", "<and its last words>"].map((text, index) => ({
+          role: "participant" as const,
+          text,
+          step: "conversation",
+          commitId: `item-${String(index + 1)}`,
+          ignored: false,
+        })),
+      ],
+    });
+    const { deliveries, hangups, hangupRuns } = await evidence(runId);
+    expect(deliveries.slice(-2)).toMatchObject([
+      { callback: "recordTranscript", body: { runId, snapshot } },
+      {
+        callback: "completeRun",
+        body: {
+          runId,
+          outcome: "interrupted",
+          reason: "runtime_failed",
+          liveAt,
+          transcriptSnapshot: { digest: snapshot.digest, turnCount: 3 },
+          runtimeVersion: "runtime-version-test",
+        },
+      },
+    ]);
+    expect({ hangups, hangupRuns }).toEqual({
+      hangups: ["rtc_host_next_release"],
+      hangupRuns: [runId],
+    });
+    expect(await undecodableRow(runId)).toBeUndefined();
+
+    // The rows read are as this release wrote them, and those the restart wrote the next one's.
+    const [envelope, start, call, record = []] = before;
+    const added = (await versions(runId, "run_record")).slice(record.length);
+    const after = await stored();
+    expect(after).toEqual([
+      envelope,
+      start,
+      call,
+      [...record, ...(after[3] ?? []).slice(record.length)],
+    ]);
+    expect(new Set(added)).toEqual(new Set([2]));
+    expect(await versions(runId, "run_lifecycle")).toEqual([2]);
+
+    // Its next life there reads the rows of both versions, and has nothing left to do.
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({ completion: { endReason: "runtime_failed" } });
+    expect((await evidence(runId)).deliveries).toEqual(deliveries);
+    expect(await undecodableRow(runId)).toBeUndefined();
+  }, 15_000);
+
+  it("Realtime · going back to this release from the next, whose rows it does not read, ends it loudly, and tells the receiver its envelope names that it was lost (Invariant 5)", async () => {
+    const runId = "host-back-from-next-release";
+    await probe(runId, "next-release?on=1");
+    await evict(runId);
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    expect(await versions(runId, "run_start")).toEqual([2]);
+
+    await probe(runId, "next-release?on=0");
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    expect(await undecodableRow(runId)).toMatchObject({ kind: "start", version: "2" });
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+  }, 15_000);
+});
+
 describe("Restarts on every execution through the host", () => {
   /** How a Run goes live on each execution, its opening asked for. */
   const liveOn = [
@@ -1780,6 +2002,27 @@ describe("Restarts on every execution through the host", () => {
       await expect
         .poll(async () => completions(await evidence(runId)))
         .toMatchObject([{ runId, outcome: "interrupted", reason: "runtime_failed" }]);
+    },
+    15_000,
+  );
+
+  it.each(liveOn)(
+    "%s · a restart whose Start no longer decodes ends the live Run on the execution its envelope names, which tells its receiver that it was lost",
+    async (execution, live) => {
+      const runId = `host-lost-${execution.toLowerCase().replace(" ", "-")}`;
+      await setClock(runId, now);
+      await live(runId);
+      await rewriteRows(runId, "run_start", () => "{");
+      await evict(runId);
+
+      expect(await state(runId)).toMatchObject({
+        phase: "ended",
+        completion: { endReason: "runtime_failed" },
+      });
+      // Only Realtime stores a call, so only there would its absence say the Run never went live.
+      await expect
+        .poll(async () => completions(await evidence(runId)))
+        .toEqual([failedResultOf(runId, await storedFailureAt(runId), "lost")]);
     },
     15_000,
   );
@@ -3471,6 +3714,11 @@ async function tables(runId: string) {
   return Schema.Array(Schema.String).pipe(read)(await (await probe(runId, "tables")).json());
 }
 
+/** When the Run's terminal delivery settled, as its object marked it: one time, or none. */
+async function settledAt(runId: string) {
+  return Schema.Array(Schema.Number).pipe(read)(await (await probe(runId, "settled")).json());
+}
+
 /** What the Run's object holds: its tables and its alarm. */
 async function held(runId: string) {
   return { tables: await tables(runId), alarmAt: (await evidence(runId)).alarmAt };
@@ -3719,9 +3967,11 @@ describe("Realtime · the object's storage and its purge through the host", () =
       expect(await tables(runId)).toEqual([
         "diagnostic_log",
         "run_call",
+        "run_envelope",
         "run_lifecycle",
         "run_purge",
         "run_record",
+        "run_settled",
         "run_start",
       ]);
 
@@ -3759,9 +4009,7 @@ describe("Realtime · the object's storage and its purge through the host", () =
 
     for (const runId of [byAlarm, byRead]) {
       await answeredAndStopped(runId);
-      await rewriteRows(runId, "run_lifecycle", (row) =>
-        row.replace('"version":12', '"version":11'),
-      );
+      await rewriteRows(runId, "run_lifecycle", (row) => row.replace('"version":1', '"version":3'));
     }
 
     const before = { alarm: await evidence(byAlarm), read: await evidence(byRead) };
@@ -3794,7 +4042,7 @@ describe("Realtime · the object's storage and its purge through the host", () =
     await evict(runId);
     expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
 
-    // Without its Start it has no receiver, so nothing is left to deliver.
+    // Its envelope still names its receiver, which stores its result at once.
     const purgeAt = (await storedFailureAt(runId)) + purgeTtlMs;
     await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
     await setClock(runId, purgeAt);

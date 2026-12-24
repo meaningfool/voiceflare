@@ -1,10 +1,12 @@
 /**
  * The Run's store reads its rows as the store wrote them, text, over an in-memory storage
  * (`memoryState.testing.ts`); a row it could not have written is undecodable like any other, so the
- * Run ends as `runtime_failed` (invariant 5). The Start and the call each decode on their own, so a
- * row that does not decode costs neither of them (invariant 4), and whether a call row is stored at
- * all is read apart from its decoding. Each write creates the tables it writes, with its first row,
- * and the object's purge is one row of its own, which is never moved.
+ * Run ends as `runtime_failed` (invariant 5). The envelope, the Start and the call each decode on
+ * their own, so a row that does not decode costs none of the others (invariant 4), and whether a call
+ * row is stored at all is read apart from its decoding. The envelope is written once, with the Run's
+ * creation, and whether the Run's delivery settled is one unversioned row. Each write creates the
+ * tables it writes, with its first row, and the object's purge is one row of its own, which is never
+ * moved.
  */
 import { describe, expect, it } from "vitest";
 import { Effect, Logger } from "effect";
@@ -12,9 +14,9 @@ import { createLifecycle } from "../lifecycle/lifecycle.ts";
 import { createRecord, type RecordInput } from "../record/record.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostPlatform, type HostState } from "./services.ts";
-import { RunStore, type Loaded } from "./store.ts";
+import { namedBy, RunStore, type Loaded } from "./store.ts";
 import { applicationDeliveryTarget } from "../../shared/contracts/runtimeDelivery.ts";
-import type { StoredStart } from "./storedState.ts";
+import type { StoredEnvelope, StoredStart } from "./storedState.ts";
 
 /** Why the row a load found undecodable was refused; null when it found none. */
 const reasonOf = (loaded: Loaded) =>
@@ -23,7 +25,7 @@ const reasonOf = (loaded: Loaded) =>
 /** The store an object opens over its storage when it wakes. */
 const storeOver = (ctx: HostState) =>
   Effect.runSync(
-    RunStore.make.pipe(Effect.provideService(HostPlatform, HostPlatform.of({ ctx, env: {} }))),
+    RunStore.make().pipe(Effect.provideService(HostPlatform, HostPlatform.of({ ctx, env: {} }))),
   );
 
 /** A store over a new, empty object's storage, with that storage to write behind its back. */
@@ -48,8 +50,17 @@ const start: StoredStart = {
   startupExpiresAt: 31_000,
   createdAt: 1_000,
   reply: null,
-  workerVersion: null,
+  workerVersion: "version-1",
   diagnosticsContext: {},
+};
+
+/** What the Run's envelope pins of that Start. */
+const envelope: StoredEnvelope = {
+  runId: "run-1",
+  executionId: "realtime",
+  deliveryTarget: applicationDeliveryTarget("run-1"),
+  workerVersion: "version-1",
+  createdAt: 1_000,
 };
 
 /** A Run as the store keeps it once its call exists: its Start, its Lifecycle and its call. */
@@ -78,22 +89,64 @@ describe("the Run's store", () => {
     });
   });
 
-  it("a Run whose Start and Lifecycle are of an older version, as a deploy that moved the shapes' version finds them, still names its call", () => {
+  it("a Run whose Start and Lifecycle are of a version this Runtime does not read still names its execution, its delivery target and its call", () => {
     const { store, sql } = storedRun();
 
     for (const table of ["run_start", "run_lifecycle"])
-      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":12', '"version":11')`);
+      sql.exec(`UPDATE ${table} SET row = replace(row, '"version":1', '"version":3')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "start", version: "11" },
+      undecodable: { kind: "start", version: "3" },
+      envelope,
       start: null,
       call: { callId: "rtc_run_1" },
       callStored: true,
+      settled: false,
     });
     expect(reasonOf(loaded)).toContain("version");
+  });
+
+  it.each([
+    ["does not decode", `UPDATE run_envelope SET row = '{"version":2}'`, "2"],
+    ["is missing", "DELETE FROM run_envelope", "unknown"],
+  ])(
+    "a Run whose envelope %s is reported by it, first of all, and named by its Start",
+    (_case, broken, version) => {
+      const { store, sql } = storedRun();
+
+      sql.exec(broken);
+      sql.exec("UPDATE run_lifecycle SET row = '{'");
+
+      const loaded = store.load();
+
+      expect(loaded).toMatchObject({
+        kind: "undecodable",
+        undecodable: { kind: "envelope", version },
+        envelope: null,
+        start,
+        call: { callId: "rtc_run_1" },
+      });
+      expect(namedBy({ envelope: null, start })).toEqual(envelope);
+    },
+  );
+
+  it("an object left with an envelope alone holds a Run, not nothing; with neither it nor a Start that decodes, nothing names it", () => {
+    const { store, sql } = storedRun();
+
+    sql.exec("DELETE FROM run_start");
+    const alone = store.load();
+    sql.exec("UPDATE run_envelope SET row = '{'");
+
+    expect(alone).toMatchObject({
+      kind: "undecodable",
+      undecodable: { kind: "start", reason: "missing" },
+      envelope,
+    });
+    expect(store.load()).toMatchObject({ kind: "undecodable", undecodable: { kind: "envelope" } });
+    expect(namedBy({ envelope: null, start: null })).toBeNull();
   });
 
   it("a call that does not decode is reported, and the Start is kept", () => {
@@ -104,6 +157,7 @@ describe("the Run's store", () => {
     expect(store.load()).toMatchObject({
       kind: "undecodable",
       undecodable: { kind: "call", version: "unknown" },
+      envelope,
       start,
       call: null,
       callStored: true,
@@ -115,15 +169,23 @@ describe("the Run's store", () => {
     const failure = { kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 };
     store.keepFailure(failure);
 
-    expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: true });
+    expect(store.load()).toEqual({
+      kind: "failed",
+      failure,
+      envelope,
+      start,
+      callStored: true,
+      settled: false,
+    });
 
-    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":12', '"version":11')`);
+    sql.exec(`UPDATE run_failure SET row = replace(row, '"version":1', '"version":2')`);
 
     const loaded = store.load();
 
     expect(loaded).toMatchObject({
       kind: "undecodable",
-      undecodable: { kind: "failure", version: "11" },
+      undecodable: { kind: "failure", version: "2" },
+      envelope,
       start,
       call: { callId: "rtc_run_1" },
       callStored: true,
@@ -151,7 +213,44 @@ describe("the Run's store", () => {
     const failure = { kind: "lifecycle", version: "unknown", reason: "<reason>", at: 2_000 };
     store.keepFailure(failure);
 
-    expect(store.load()).toEqual({ kind: "failed", failure, start, callStored: false });
+    expect(store.load()).toMatchObject({ kind: "failed", failure, start, callStored: false });
+  });
+
+  it("the envelope is stored once, with the Run's creation: nothing stored after it changes it, and a second creation is refused whole", () => {
+    const { store, sql } = openStore();
+    const stored = () => sql.exec("SELECT row FROM run_envelope").toArray();
+
+    store.create(start, created(), null);
+    const first = stored();
+    store.keepStart({ ...start, workerVersion: "version-2", deliveryTarget: null });
+    store.keepCall({ callId: "rtc_run_1" });
+    store.writePass({ lifecycle: created().lifecycle, recordChange: answered("item-1") });
+    store.markSettled(2_000);
+    store.keepFailure({ kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 });
+
+    expect(first.map(({ row }): unknown => JSON.parse(String(row)))).toEqual([
+      { kind: "envelope", version: 1, value: envelope },
+    ]);
+    expect(() => store.create({ ...start, runId: "run-2" }, created(), null)).toThrow();
+    expect(stored()).toEqual(first);
+    expect(store.load()).toMatchObject({ start: { runId: "run-1" } });
+  });
+
+  it("a Run's settled delivery is one row, kept from the first time and read apart from every other row", () => {
+    const { store, sql, ctx } = storedRun();
+    const before = store.load();
+
+    store.markSettled(2_000);
+    storeOver(ctx).markSettled(9_000);
+    const decodable = storeOver(ctx).load();
+
+    for (const table of ["run_envelope", "run_start", "run_lifecycle", "run_call"])
+      sql.exec(`UPDATE ${table} SET row = '{'`);
+
+    expect(before).toMatchObject({ kind: "run", settled: false });
+    expect(decodable).toMatchObject({ kind: "run", settled: true });
+    expect(store.load()).toMatchObject({ kind: "undecodable", settled: true });
+    expect(sql.exec("SELECT * FROM run_settled").toArray()).toEqual([{ id: 1, settled_at: 2_000 }]);
   });
 });
 
@@ -225,16 +324,27 @@ describe("the store's tables, created with the first row each holds", () => {
     held.push(tablesOf(sql));
     store.keepFailure({ kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 });
     held.push(tablesOf(sql));
+    store.markSettled(3_000);
+    held.push(tablesOf(sql));
 
     const fenced = openStore();
     fenced.store.keepFence({ runId: "run-1" });
 
     expect({ held, fenced: tablesOf(fenced.sql), holds: fenced.store.hasUserTables() }).toEqual({
       held: [
-        ["run_lifecycle", "run_start"],
-        ["run_call", "run_lifecycle", "run_start"],
-        ["run_call", "run_lifecycle", "run_record", "run_start"],
-        ["run_call", "run_failure", "run_lifecycle", "run_record", "run_start"],
+        ["run_envelope", "run_lifecycle", "run_start"],
+        ["run_call", "run_envelope", "run_lifecycle", "run_start"],
+        ["run_call", "run_envelope", "run_lifecycle", "run_record", "run_start"],
+        ["run_call", "run_envelope", "run_failure", "run_lifecycle", "run_record", "run_start"],
+        [
+          "run_call",
+          "run_envelope",
+          "run_failure",
+          "run_lifecycle",
+          "run_record",
+          "run_settled",
+          "run_start",
+        ],
       ],
       fenced: ["run_fence"],
       holds: true,
@@ -269,7 +379,7 @@ describe("the store's tables, created with the first row each holds", () => {
       { seq: 2 },
       { seq: 3 },
     ]);
-    expect(tablesOf(sql)).toEqual(["run_lifecycle", "run_record", "run_start"]);
+    expect(tablesOf(sql)).toEqual(["run_envelope", "run_lifecycle", "run_record", "run_start"]);
   });
 });
 

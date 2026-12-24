@@ -93,8 +93,8 @@ const notLiveResultSchema = <const Outcome extends string>(outcome: Outcome) =>
 const failedToStartResultSchema = notLiveResultSchema("failed_to_start");
 
 /**
- * A Run whose stored state Runtime lost after the Run got its provider call: whether it went live,
- * and what was said, are unknown. It ended when Runtime stored the loss, and its usage is
+ * A Run whose stored state Runtime lost once the Run got its provider call, or may have: whether it
+ * went live, and what was said, are unknown. It ended when Runtime stored the loss, and its usage is
  * incomplete.
  */
 const lostResultSchema = notLiveResultSchema("lost");

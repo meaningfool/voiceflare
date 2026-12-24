@@ -163,7 +163,7 @@ export function createCall(
 
 /**
  * Hangs the exact call of the Run `runId` up, bounded by `timeoutMs`; its answer is the call
- * driver's message. `runId` is null for a Run whose Start can no longer be read.
+ * driver's message. `runId` is null for a Run that nothing stored names any more.
  */
 export function hangUpCall(
   input: Readonly<{
