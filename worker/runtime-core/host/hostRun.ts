@@ -13,22 +13,31 @@
  * Run's operations answer that it has not started, and a required stop or an acceptance query
  * stores a fence, so no later Start is accepted. Starts of one Run may overlap while the
  * application confirms them: they share one Run, which the object forgets only once the last of
- * them ends without creating it. The alarm also wakes for the expiry of
- * the object's diagnostic log (`diagnosticLog.ts`), which is dropped before anything else runs.
- * The alarm returns only once the hang-ups, deliveries and alarm requests in flight have settled,
- * and those they led to (`alarm.ts`).
+ * them ends without creating it. The alarm returns only once the hang-ups, deliveries and alarm
+ * requests in flight have settled, and those they led to (`alarm.ts`).
+ *
+ * An object that holds something and has nothing left to do, whatever left it there (a Run
+ * delivered, blocked, expired or failed, a refused Start, a fence, or tables of an earlier
+ * version), has everything it stored deleted once its Runtime's TTL elapsed (`HostRetention`). One
+ * rule schedules it (`reconcile`), applied wherever the object may have become idle, and never
+ * moves a schedule: only a Run's creation cancels one (`store.ts`). The alarm wakes for it, and an
+ * object still in memory then starts over, as empty as its storage. A Start in flight puts the
+ * purge off. While a purge that failed waits to be tried again, the object is purging: it answers
+ * no state, and refuses everything else as `runtime_controller_purging`, so an expired Run never
+ * answers again.
  *
  * Piece: host
  * Implements: none
- * I/O: the Durable Object's storage, through the Run it holds.
+ * I/O: the Durable Object's storage, through the Run it holds, and its deletion.
  */
-import { Context, Effect, Layer } from "effect";
+import { Clock, Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
-import { RunAlarm } from "./alarm.ts";
+import { purgeDueStorage, purgeRetryMs, RunAlarm } from "./alarm.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
-import { RequestConflict, RunNotStarted, type RequestFailure } from "./errors.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { RequestConflict, RunNotStarted, Unavailable, type RequestFailure } from "./errors.ts";
 import type { StartFailure } from "./execution.ts";
 import {
   HostedRuns,
@@ -37,6 +46,7 @@ import {
   type StopAnswer,
 } from "./hostedRun.ts";
 import type { ControllerState } from "./outward.ts";
+import { HostPlatform, HostRetention } from "./services.ts";
 import { RunStore } from "./store.ts";
 
 export type { StartFailure } from "./execution.ts";
@@ -44,6 +54,13 @@ export type { StartFailure } from "./execution.ts";
 export type HostRunService = Readonly<{
   /** Called once, when the Durable Object wakes: a stored Run restarted. */
   restore: Effect.Effect<void>;
+  /**
+   * Called instead of `restore` when the object woke expired and its storage could not be deleted:
+   * it is purging until the alarm deletes it, from `nextPurgeAttemptAt` on.
+   */
+  keepPurging(nextPurgeAttemptAt: number): void;
+  /** Fails while the object is purging, when any operation but a read of the state is refused. */
+  available: Effect.Effect<void, Unavailable>;
   start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
   /** A repeated connection exchange for this Run, answered from the retained Start. */
   exchange(runId: string, exchangeId: string): Effect.Effect<RuntimeConnectionResult, StartFailure>;
@@ -62,8 +79,13 @@ export type HostRunService = Readonly<{
   /** An application's required stop, acknowledged with the Run's acceptance. */
   requiredStop(
     runId: string,
-  ): Effect.Effect<Readonly<{ acceptance: "accepted" | "not_accepted" }>, RequestConflict>;
-  acceptance(runId: string): Effect.Effect<"accepted" | "not_accepted", RequestConflict>;
+  ): Effect.Effect<
+    Readonly<{ acceptance: "accepted" | "not_accepted" }>,
+    RequestConflict | Unavailable
+  >;
+  acceptance(
+    runId: string,
+  ): Effect.Effect<"accepted" | "not_accepted", RequestConflict | Unavailable>;
   /** The alarm: whatever fell due, and the hang-ups, deliveries and alarm requests in flight. */
   wake: Effect.Effect<void>;
   state(runId: string | null): Effect.Effect<ControllerState | null, RequestFailure>;
@@ -79,11 +101,22 @@ export type HostRunService = Readonly<{
 
 const notStarted = new RunNotStarted({ code: "runtime_controller_not_started" });
 
+const beingPurged = new Unavailable({ code: "runtime_controller_purging" });
+
+/**
+ * How long the purge waits for a Start in flight before the alarm looks again: longer than a Start
+ * waits for its application's confirmation, which its startup expiry bounds.
+ */
+const purgePostponementMs = 60_000;
+
 export class HostRun extends Context.Service<HostRun, HostRunService>()(
   "runtime-core/host/HostRun",
 ) {
   static readonly make = Effect.gen(function* () {
+    const { ctx } = yield* HostPlatform;
+    const { purgeTtlMs } = yield* HostRetention;
     const store = yield* RunStore;
+    const diagnosticLog = yield* RunDiagnosticLog;
     const hostedRuns = yield* HostedRuns;
     const alarm = yield* RunAlarm;
 
@@ -92,6 +125,118 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       ({ selection, storesCalls, hosting }) =>
         Effect.map(hosting, (runOn) => ({ selection, storesCalls, runOn })),
     );
+
+    let hosted: HostedRun | null = null;
+    /**
+     * The Run a Start opened here before any Run existed, and how many of its Starts are still in
+     * progress: null once that Run was created, or once the last of those Starts ended without it.
+     */
+    let opening: { run: HostedRun; starts: number } | null = null;
+    /** The last Run whose Start failed before creating it, which keeps that failure's record. */
+    let refused: HostedRun | null = null;
+    /**
+     * How many Starts are in flight, `opening`'s and those that joined its Run once created, which
+     * may still write their answer.
+     */
+    let starting = 0;
+    /** The object's storage is expired and not deleted yet: nothing of it is served. */
+    let purging = false;
+
+    /** Whether the object holds no active Run and no delivery due. */
+    const settled = () => hosted === null || hosted.idle();
+
+    /** Whether nothing is left to do here: settled, with no Start in flight to change that. */
+    const idle = () => starting === 0 && opening === null && settled();
+
+    /** Whether the object is left holding something, with no purge scheduled to delete it. */
+    const unscheduled = () =>
+      !purging && settled() && store.purgeAt() === null && store.hasUserTables();
+
+    /**
+     * Schedules the purge of an object left idle, its TTL from now, then sets the alarm at `timer`
+     * or for the purge, whichever comes first. The alarm wakes to look again where none could be
+     * scheduled: the storage refused it, or a Start is in flight, whose end schedules it unless the
+     * object is lost first.
+     */
+    const reconcile = (timer: number | null) =>
+      Effect.gen(function* () {
+        let next = timer;
+
+        if (purgeTtlMs !== null && unscheduled()) {
+          const at = yield* Clock.currentTimeMillis;
+
+          if (!idle()) next = Math.min(timer ?? Infinity, at + purgePostponementMs);
+          else if (!(yield* store.trySchedulePurge(at + purgeTtlMs)))
+            next = Math.min(timer ?? Infinity, at + purgeRetryMs);
+        }
+
+        yield* alarm.arm(next);
+      });
+
+    /**
+     * As `reconcile`, where no pass sets the alarm: an object with nothing to purge, empty or still
+     * at work, keeps the alarm it has, or none.
+     */
+    const retain = Effect.suspend(() =>
+      (purgeTtlMs !== null && unscheduled()) || alarm.purgeDueAt() !== null
+        ? reconcile(hosted?.dueAt() ?? null)
+        : Effect.void,
+    );
+
+    /** The object forgets its Run, and what its services knew of the storage it had. */
+    const forget = () => {
+      hosted?.forget();
+      hosted = null;
+      refused = null;
+      store.reset();
+      diagnosticLog.reset();
+    };
+
+    const keepPurging = (nextPurgeAttemptAt: number) => {
+      purging = true;
+      forget();
+      alarm.postponePurge(nextPurgeAttemptAt);
+    };
+
+    /**
+     * Deletes the object's storage when its purge is due, unless something is still in progress
+     * here, which puts the purge off. Whether the purge was the alarm's whole work. The object is
+     * purging from the deletion's first step, so nothing is taken in that it would delete.
+     */
+    const purgeWhenDue = Effect.uninterruptible(
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        const dueAt = alarm.purgeDueAt();
+
+        // The storage a failed deletion left behind may be gone all the same.
+        if (dueAt === null) purging = false;
+
+        if (dueAt === null || at < dueAt) return false;
+
+        if (!idle()) {
+          alarm.postponePurge(at + purgePostponementMs);
+
+          return false;
+        }
+
+        purging = true;
+        forget();
+        const purge = yield* purgeDueStorage(ctx, at);
+
+        if (purge.status === "retry_scheduled") alarm.postponePurge(purge.retryAt);
+        else purging = false;
+
+        return true;
+      }),
+    );
+
+    const available = Effect.suspend(() => (purging ? Effect.fail(beingPurged) : Effect.void));
+
+    /** As `available`, for a Start: whether its run id was accepted here is not known any more. */
+    const acceptingStarts = Effect.mapError(available, (failure): StartFailure => ({
+      failure,
+      acceptance: "unresolved",
+    }));
 
     /**
      * A Run on the execution found, by its Start's or its stored Start's execution; when none is,
@@ -107,37 +252,75 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
 
       return hosting === undefined
         ? Effect.die("a Runtime plugs at least one execution into its host")
-        : hosting.runOn(hostedRuns.on);
+        : hosting.runOn(hostedRuns.on(reconcile));
     };
 
-    let hosted: HostedRun | null = null;
-    /**
-     * The Run a Start opened here before any Run existed, and how many of its Starts are still in
-     * progress: null once that Run was created, or once the last of those Starts ended without it.
-     */
-    let opening: { run: HostedRun; starts: number } | null = null;
-    /** The last Run whose Start failed before creating it, which keeps that failure's record. */
-    let refused: HostedRun | null = null;
-
-    /** Whatever the Run answers, or what the host answers before any Run. */
+    /** Whatever the Run answers, or what the host answers before any Run or while purging. */
     const withRun = <A, E>(
       answer: (run: HostedRun) => Effect.Effect<A, E>,
-    ): Effect.Effect<A, E | RunNotStarted> =>
-      hosted === null ? Effect.fail(notStarted) : answer(hosted);
+    ): Effect.Effect<A, E | RunNotStarted | Unavailable> =>
+      Effect.flatMap(available, (): Effect.Effect<A, E | RunNotStarted> =>
+        hosted === null ? Effect.fail(notStarted) : answer(hosted),
+      );
 
     /** With no Run here the answer is final: the fence is stored at once (`hostedRun.ts`). */
     const fence = (runId: string) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         store.keepFence({ runId });
+        yield* retain;
 
         return "not_accepted" as const;
       });
 
+    /** Runs a Start, which may join the Run another opened here. */
+    const startOn = (request: HostedStartRequest) =>
+      Effect.gen(function* () {
+        if (hosted === null) {
+          const run = yield* hostedOn(
+            ({ selection }) => selection.id === request.selection.execution.id,
+          );
+
+          // Another Start may have opened a Run meanwhile: this one joins it.
+          if (hosted === null) {
+            hosted = run;
+            opening = { run, starts: 0 };
+          }
+        }
+        const run = hosted;
+
+        if (opening?.run !== run) return yield* run.start(request);
+        const starts = opening;
+        starts.starts += 1;
+
+        // Starts of one Run may overlap while the application confirms them: only the last of
+        // them to end, with no Run created, leaves room for another Start, and keeps the record
+        // of why it failed. One that created the Run ends the opening for every other.
+        return yield* run.start(request).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              starts.starts -= 1;
+
+              if (opening !== starts) return;
+
+              if (run.started()) opening = null;
+              else if (starts.starts === 0) {
+                opening = null;
+                hosted = null;
+                refused = run;
+              }
+            }),
+          ),
+        );
+      });
+
     return HostRun.of({
+      available,
+      keepPurging,
       restore: Effect.gen(function* () {
         const loaded = store.load();
 
-        if (loaded.kind === "empty") return;
+        // No Run, but maybe a fence, a refused Start's record or an earlier version's tables.
+        if (loaded.kind === "empty") return yield* retain;
         const stored = loaded.start?.selection.execution.id;
 
         // A Run whose Start no longer decodes is released by the execution that stores a call
@@ -147,66 +330,57 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         );
         hosted = run;
         yield* run.restore(loaded);
+        yield* retain;
       }),
       start: (request) =>
-        Effect.gen(function* () {
-          if (hosted === null) {
-            const run = yield* hostedOn(
-              ({ selection }) => selection.id === request.selection.execution.id,
-            );
+        Effect.flatMap(acceptingStarts, () => {
+          starting += 1;
 
-            // Another Start may have opened a Run meanwhile: this one joins it.
-            if (hosted === null) {
-              hosted = run;
-              opening = { run, starts: 0 };
-            }
-          }
-          const run = hosted;
-
-          if (opening?.run !== run) return yield* run.start(request);
-          const starts = opening;
-          starts.starts += 1;
-
-          // Starts of one Run may overlap while the application confirms them: only the last of
-          // them to end, with no Run created, leaves room for another Start, and keeps the record
-          // of why it failed. One that created the Run ends the opening for every other.
-          return yield* run.start(request).pipe(
+          return startOn(request).pipe(
             Effect.ensuring(
-              Effect.sync(() => {
-                starts.starts -= 1;
+              Effect.suspend(() => {
+                starting -= 1;
 
-                if (opening !== starts) return;
-
-                if (run.started()) opening = null;
-                else if (starts.starts === 0) {
-                  opening = null;
-                  hosted = null;
-                  refused = run;
-                }
+                return retain;
               }),
             ),
           );
         }),
       exchange: (runId, exchangeId) =>
-        hosted === null
-          ? Effect.fail<StartFailure>({ failure: notStarted, acceptance: "not_accepted" })
-          : hosted.exchange(runId, exchangeId),
+        Effect.flatMap(acceptingStarts, () =>
+          hosted === null
+            ? Effect.fail<StartFailure>({ failure: notStarted, acceptance: "not_accepted" })
+            : hosted.exchange(runId, exchangeId),
+        ),
       stop: (runId, endReason, source) => withRun((run) => run.stop(runId, endReason, source)),
       presence: (runId, mediaPresent) => withRun((run) => run.presence(runId, mediaPresent)),
       mediaReady: (runId) => withRun((run) => run.mediaReady(runId)),
       attach: (runId, request) => withRun((run) => run.attach(runId, request)),
       requiredStop: (runId) =>
-        hosted === null
-          ? Effect.map(fence(runId), (acceptance) => ({ acceptance }))
-          : hosted.requiredStop(runId),
-      acceptance: (runId) => (hosted === null ? fence(runId) : hosted.acceptance(runId)),
-      // With no Run, the alarm is set again for whatever the diagnostic log still needs.
-      wake: alarm.wake(Effect.suspend(() => (hosted === null ? alarm.arm(null) : hosted.wake))),
+        Effect.flatMap(available, () =>
+          hosted === null
+            ? Effect.map(fence(runId), (acceptance) => ({ acceptance }))
+            : Effect.tap(hosted.requiredStop(runId), () => retain),
+        ),
+      acceptance: (runId) =>
+        Effect.flatMap(available, () =>
+          hosted === null ? fence(runId) : Effect.tap(hosted.acceptance(runId), () => retain),
+        ),
+      wake: alarm.wake(
+        Effect.gen(function* () {
+          if (yield* purgeWhenDue) return;
+          yield* hosted === null ? reconcile(null) : hosted.wake;
+        }),
+      ),
       state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),
+      // The record a refused Start leaves is all its object may hold.
       connectionFailed: (failed) =>
-        Effect.suspend(() => (hosted ?? refused)?.connectionFailed(failed) ?? Effect.void),
+        Effect.gen(function* () {
+          yield* (hosted ?? refused)?.connectionFailed(failed) ?? Effect.void;
+          yield* retain;
+        }),
     });
   });
 

@@ -9,7 +9,7 @@
 // - Google and Cascade's providers are their stand-ins at their edges, which read no key
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 // - The Run's store and log are production's, observed: each write's bytes and each record kept,
-//   and a write the test makes fail.
+//   and a write the test makes fail. So is the object's state, whose deletion the test makes fail.
 // - The application's receivers are a stand-in at the delivery transport: it records each
 //   delivery and answers as the test sets, as a receiver that stores what it gets by default. A
 //   Run's name may make its authorization fail (`authorization-refused`,
@@ -46,7 +46,7 @@ import { hostLayer } from "./hostLayer.ts";
 import { hostedCascadeOn } from "./executions/cascade.ts";
 import { hostedGeminiLiveOn } from "./executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
-import { HostDelivery, HostGate, type HostEnvironment } from "./services.ts";
+import { HostDelivery, HostGate, type HostEnvironment, type HostState } from "./services.ts";
 import { RunStore } from "./store.ts";
 
 /** The composition's environment: Runtime's, and where the test's clock starts. */
@@ -126,6 +126,8 @@ type Evidence = {
 const evidence = new Map<string, Evidence>();
 /** The Runs whose next state write the storage refuses. */
 const failNextWrite = new Set<string>();
+/** The Runs whose object's storage refuses to be deleted, until the test says otherwise. */
+const refuseDeletion = new Set<string>();
 /** How each Run's receiver answers, as the test set it; `stores` by default. */
 const receivers = new Map<string, string | null>();
 
@@ -394,10 +396,32 @@ const observedLog = (runEvidence: Evidence) =>
   );
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  protected layer(ctx: DurableObjectState, bound: HostTestEnvironment) {
+  /** The object's own state, whose storage refuses its deletion while the test says so. */
+  protected override state(): HostState {
+    const { ctx } = this;
+    const { storage } = ctx;
+    const name = ctx.id.name ?? "";
+
+    return {
+      storage: {
+        sql: storage.sql,
+        transactionSync: (body) => storage.transactionSync(body),
+        setAlarm: (at) => storage.setAlarm(at),
+        deleteAlarm: () => storage.deleteAlarm(),
+        deleteAll: async () => {
+          if (refuseDeletion.has(name)) throw new Error("storage refused the deletion");
+          await storage.deleteAll();
+        },
+      },
+      waitUntil: (task) => ctx.waitUntil(task),
+      abort: (reason) => ctx.abort(reason),
+    };
+  }
+
+  protected layer(state: HostState, bound: HostTestEnvironment) {
     // The keys held as Runtime's Worker holds them, `Redacted`.
     const env = { ...bound, ...heldKeys(bound) };
-    const name = ctx.id.name ?? "";
+    const name = this.ctx.id.name ?? "";
     const runEvidence = evidenceOf(name);
     const driver = driverFor(name, runEvidence);
     const store = storeFor(name, runEvidence);
@@ -414,9 +438,9 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
     });
 
     if (name.includes("production-log"))
-      return hostLayer(ctx, env, declaration, { store, delivery, gate });
+      return hostLayer(state, env, declaration, { store, delivery, gate });
 
-    return hostLayer(ctx, env, declaration, {
+    return hostLayer(state, env, declaration, {
       store,
       delivery,
       gate,
@@ -490,8 +514,16 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
         failNextWrite.add(name);
 
         return Response.json({ ok: true });
+      case "/probe/refuse-deletion":
+        if (url.searchParams.get("on") === "1") refuseDeletion.add(name);
+        else refuseDeletion.delete(name);
+
+        return Response.json({ ok: true });
       case "/probe/row": {
+        // The rows of a table the store creates with its first row: none while it holds none.
         const table = url.searchParams.get("table") ?? "";
+
+        if (!this.#tables().includes(table)) return Response.json([]);
 
         if (request.method === "POST") {
           this.ctx.storage.sql.exec(`UPDATE ${table} SET row = ?`, await request.text());
@@ -501,41 +533,13 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
         return Response.json(this.ctx.storage.sql.exec(`SELECT row FROM ${table}`).toArray());
       }
-      case "/probe/tables": {
-        // Every row of each of the store's tables the object holds, by table, as stored, under
-        // the tables' names now and their former ones.
-        const tables = this.ctx.storage.sql
-          .exec(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'run_%' OR name LIKE 'interview_%')",
-          )
-          .toArray()
-          .flatMap(({ name }) => (typeof name === "string" ? [name] : []));
-
-        return Response.json(
-          Object.fromEntries(
-            tables.map((table) => [
-              table,
-              this.ctx.storage.sql.exec(`SELECT row FROM ${table} ORDER BY rowid`).toArray(),
-            ]),
-          ),
-        );
-      }
-      case "/probe/former-tables":
-        // The store's tables move back under the names they had before #76, as an object created
-        // then holds them. The test evicts the object next, before it writes again.
-        for (const table of ["start", "lifecycle", "record", "call", "failure", "fence"])
-          this.ctx.storage.sql.exec(`ALTER TABLE run_${table} RENAME TO interview_${table}`);
-
-        return Response.json({ ok: true });
+      case "/probe/tables":
+        // Every table the object holds, SQLite's own included.
+        return Response.json(this.#tables());
       case "/probe/log": {
         // The diagnostic log, read as a person reads it through Cloudflare's query.
-        const present =
-          this.ctx.storage.sql
-            .exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'diagnostic_log'")
-            .toArray().length > 0;
-
         return Response.json({
-          rows: present
+          rows: this.#tables().includes("diagnostic_log")
             ? this.ctx.storage.sql
                 .exec("SELECT seq, at, kind, version, payload FROM diagnostic_log ORDER BY seq")
                 .toArray()
@@ -568,6 +572,16 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
       default:
         return super.fetch(request);
     }
+  }
+
+  /** The names of the tables the object holds, but workerd's own, in order. */
+  #tables(): readonly string[] {
+    return this.ctx.storage.sql
+      .exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
+      )
+      .toArray()
+      .flatMap(({ name }) => (typeof name === "string" ? [name] : []));
   }
 
   /**

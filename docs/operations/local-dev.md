@@ -106,7 +106,9 @@ there as anywhere else.
 ## Local state and resetting `.alchemy/`
 
 The Lab's database, Runtime's state and Alchemy's records for every stage live in `.alchemy/`, the
-built page in `dist/`, and the test reports in `test-results/`; git ignores all three.
+built page in `dist/`, and the test reports in `test-results/`; git ignores all three. The local
+Runtime keeps every Run it held until you delete `.alchemy/`; a deployed one deletes what a Run
+stored 7 days after it settled, unless its entry sets another `purgeTtlMs` (`worker/runtimeHost.ts`).
 
 To start again with an empty Lab, stop `pnpm dev` and delete `.alchemy/`. The keys in `.dev.vars`
 stay. On its next start, the Lab fills its empty prompt library from `src/apps/lab/content/`.

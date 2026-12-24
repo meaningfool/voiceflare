@@ -44,6 +44,10 @@
  * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`; a Start that
  * failed before its Run was created keeps that record in the object's log (#1243).
  *
+ * Once its result's delivery is no longer pending, the Run has nothing left to do (`idle`), and the
+ * host schedules the deletion of all the object stored (`hostRun.ts`). The Run sets the alarm
+ * through the host for that reason (`reconcile`), after its passes and its delivery's attempts.
+ *
  * Piece: host
  * Implements: none
  * I/O: the Run's storage, alarm, delivery callbacks and browser event stream.
@@ -219,6 +223,18 @@ type HostedServices = Readonly<{
 export type HostedRun = Readonly<{
   /** Whether a Start created the Run here, or a restart found it. */
   started(): boolean;
+  /**
+   * Whether nothing is left to do here: no Run was created, or the one that was has ended or failed
+   * and its result's delivery is no longer pending.
+   */
+  idle(): boolean;
+  /** When the Run next needs the alarm: its earliest timer, or a failed Run's delivery; or null. */
+  dueAt(): number | null;
+  /**
+   * The object's storage was deleted: whatever still reaches this Run, such as a provider's late
+   * event, runs no pass, writes nothing and records nothing.
+   */
+  forget(): void;
   /** The Durable Object woke with this Run in storage: it restarted. */
   restore(loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void>;
   start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
@@ -394,16 +410,25 @@ function failedResult(
 const runFailed = () => new RequestConflict({ code: "runtime_controller_run_failed" });
 
 /**
+ * Sets the object's alarm at the time the Run next needs it, or null for none, once the host
+ * scheduled the purge of an object left idle (`hostRun.ts`).
+ */
+type Reconcile = (timer: number | null) => Effect.Effect<void>;
+
+/**
  * Makes each Run the host holds, on the execution its Start or its stored Start chose: a Start
  * refused before its Run was created leaves room for another in the same object.
  */
 export class HostedRuns extends Context.Service<
   HostedRuns,
   Readonly<{
-    on<Raw, Command, Own extends ExecutionDiagnostics>(
+    /** How the host, which sets the Run's alarm with `reconcile`, makes a Run on an execution. */
+    on(
+      reconcile: Reconcile,
+    ): <Raw, Command, Own extends ExecutionDiagnostics>(
       hosting: ExecutionHosting<Raw, Command, Own>,
       diagnostics: Own,
-    ): Effect.Effect<HostedRun>;
+    ) => Effect.Effect<HostedRun>;
   }>
 >()("runtime-core/host/HostedRuns") {
   static readonly make = Effect.gen(function* () {
@@ -418,7 +443,9 @@ export class HostedRuns extends Context.Service<
       credentials: yield* HostCredentials,
     };
 
-    return HostedRuns.of({ on: (hosting, diagnostics) => runOn(services, hosting, diagnostics) });
+    return HostedRuns.of({
+      on: (reconcile) => (hosting, diagnostics) => runOn(services, reconcile, hosting, diagnostics),
+    });
   });
 
   static readonly layer = Layer.effect(HostedRuns, HostedRuns.make);
@@ -427,6 +454,7 @@ export class HostedRuns extends Context.Service<
 /** One Run on the execution `hosting` serves, which records its own diagnostic kinds (`own`). */
 function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
   services: HostedServices,
+  reconcile: Reconcile,
   hosting: ExecutionHosting<Raw, Command, Own>,
   own: Own,
 ): Effect.Effect<HostedRun> {
@@ -477,6 +505,12 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
      * was refused for good or ran out of time, and `none` for a Run with nothing to deliver so.
      */
     let failedDelivery: "none" | "due" | "sending" | "settled" = "none";
+    /**
+     * When the alarm wakes for that delivery: at its retry, and while an attempt is out at the
+     * delivery's cutoff, so that an attempt lost with the object is settled once it wakes; null
+     * once nothing is left to deliver.
+     */
+    let failedDueAt: number | null = null;
     let failedAttempts = 0;
     /** What the Run cost in saves, recorded once its result froze. */
     const summary = createRunSummary();
@@ -580,6 +614,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     const execution = hosting(context);
 
     const stepLabel = () => run?.memory.design?.view.stepLabel ?? null;
+
+    /** When the Run next needs the alarm; a failed Run has no clock, only its delivery's time. */
+    const dueAt = () =>
+      run === null ? failedDueAt : nextDueAt(run.memory.clock, run.stored.lifecycle.timers);
 
     /**
      * The Run's state. A failed Run whose Start no longer decodes is the Run `asked` names: each
@@ -842,10 +880,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
         if (result_ !== null && !completedPublished && start !== null) {
           completedPublished = true;
-          // The log's rows so far are written first, so the summary counts them; the log is kept
-          // for 30 days from the result's freeze.
+          // The log's rows so far are written first, so the summary counts them.
           diagnosticLog.write();
-          diagnosticLog.retainFrom(lifecycle.delivery?.frozenAt ?? at);
           record(
             "run.summary",
             at,
@@ -982,7 +1018,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         }).pipe(Effect.ensuring(Effect.sync(() => (draining = false))));
 
         if (latched || run === null) return;
-        yield* alarm.arm(nextDueAt(run.memory.clock, run.stored.lifecycle.timers));
+        yield* reconcile(dueAt());
       }),
     );
 
@@ -1080,8 +1116,9 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         }
 
         failedDelivery = retryAt === null ? "settled" : "due";
+        failedDueAt = retryAt;
         diagnosticLog.write();
-        yield* alarm.arm(retryAt);
+        yield* reconcile(dueAt());
       });
 
     /** Sends a failed Run's result when an attempt is due; the alarm waits for it (`wake`). */
@@ -1091,6 +1128,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
       if (failedDelivery !== "due" || kept === null || failure === null) return;
       failedDelivery = "sending";
+      failedDueAt = failure.at + deliveryLimitMs;
+      yield* reconcile(dueAt());
       yield* background.awaited(deliverFailed(kept, failure, failedCallStored));
     });
 
@@ -1107,22 +1146,22 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         failed = failure;
         failedCallStored = callStored;
         start = kept;
+        // A Run whose stored failure no longer decodes had already ended, and its result had gone
+        // out then.
+        failedDelivery = kept !== null && undecodable.kind !== "failure" ? "due" : "none";
         record("run.stored_state_undecodable", at, undecodable);
-        diagnosticLog.retainFrom(at);
         diagnosticLog.write();
         publish("runtime.ending", at, failedEndingPayload(at));
 
         if (kept !== null)
           publish("runtime.controller_completed", at, { completion: failedCompletion(kept.runId) });
         finishStream();
-        yield* alarm.arm(null);
 
         if (lateCall !== null) yield* execution.releaseLate(lateCall, kept?.runId ?? null);
-
-        // A Run whose stored failure no longer decodes had already ended, and its result had gone
-        // out then.
-        if (kept !== null && undecodable.kind !== "failure") failedDelivery = "due";
         yield* sendFailed;
+
+        // With nothing to deliver, the alarm the Run left set gives way to the object's purge.
+        if (failedDelivery === "none") yield* reconcile(dueAt());
       });
 
     const restore = (loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void> =>
@@ -1331,8 +1370,6 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         const bytes = store.create(kept, started.write, started.recordChange);
         start = kept;
         run = started.run;
-        // A Start refused earlier in this object no longer ends the log: this Run's result does.
-        diagnosticLog.keep();
         record("run.started", at, {
           combination: {
             conversation: { id: conversation.id, version: conversation.version },
@@ -1377,6 +1414,28 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
     return {
       started: () => start !== null,
+      idle: () => {
+        if (latched) return false;
+
+        if (run !== null) {
+          const { delivery: delivered } = run.stored.lifecycle;
+
+          return delivered !== null && delivered.status !== "pending";
+        }
+
+        return failed === null
+          ? start === null
+          : failedDelivery === "none" || failedDelivery === "settled";
+      },
+      dueAt,
+      forget: () => {
+        start = null;
+        run = null;
+        failed = null;
+        refused = null;
+        failedDelivery = "none";
+        failedDueAt = null;
+      },
       restore,
       start: startRun,
       exchange: (runId, exchangeId) =>
@@ -1479,13 +1538,13 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         }),
       acceptance: resolveAcceptance,
       // The alarm then waits for the attempts in flight (`alarm.ts`): each failure is caught
-      // and answered. A failed Run has no pass to set the alarm again: it is set for the log's
-      // expiry, and an attempt then sets it for its own retry.
+      // and answered. A failed Run has no pass to set the alarm again: it is set here, and each
+      // attempt then sets it for its own retry.
       wake: Effect.gen(function* () {
         yield* drain;
-
-        if (run === null) yield* alarm.arm(null);
         yield* sendFailed;
+
+        if (run === null) yield* reconcile(dueAt());
       }),
       state: (runId) =>
         Effect.gen(function* () {
@@ -1592,12 +1651,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           if (answered.message === null) record("runtime.start_failed", at, payload);
           else record("runtime.start_failed", at, { ...payload, message: answered.message });
 
-          // A refused Start leaves its records, kept for 30 days unless a Run is created after it.
-          if (start === null && refused !== null) {
-            diagnosticLog.retainFrom(at);
-            diagnosticLog.write();
-            yield* alarm.arm(null);
-          }
+          // A refused Start leaves its record, which no Run's write will carry.
+          if (start === null && refused !== null) diagnosticLog.write();
         }),
     };
   });

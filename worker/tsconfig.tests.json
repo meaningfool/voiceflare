@@ -23,6 +23,7 @@
     "runtime.ts",
     "runtime.local.ts",
     "runtimeHost.ts",
+    "runtimeHost.test.ts",
     "runtimeWorker.test.ts",
     "runtimeRunMethods.ts",
     "runtimeApplicationDelivery.ts",

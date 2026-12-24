@@ -3,7 +3,8 @@
  * refused, the object keeps the Run the other creates, and the Starts create one call between
  * them. Each test opens a real host in Node over an in-memory storage (`memoryState.testing.ts`),
  * with OpenAI's call the Realtime test driver at its edge and an application whose confirmation of
- * each Start waits until the test lets it answer. Time is a `TestClock` the test moves itself.
+ * each Start waits until the test lets it answer. A Start in flight also puts off a purge of the
+ * object's storage (`hostRun.ts`). Time is a `TestClock` the test moves itself.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Redacted } from "effect";
@@ -155,6 +156,7 @@ const hostWith = (confirmations: ReturnType<typeof confirmation>[]) =>
     yield* TestClock.setTime(startedAt);
 
     const host = yield* openHost(
+      state,
       hostLayer(
         state,
         { OPENAI_API_KEY: Redacted.make("test-key") },
@@ -167,9 +169,9 @@ const hostWith = (confirmations: ReturnType<typeof confirmation>[]) =>
   });
 
 /** A Start on `host`, running until it is answered, by its outcome: the run id or the refusal. */
-const startOn = (host: Effect.Success<ReturnType<typeof hostWith>>["host"]) =>
+const startOn = (host: Effect.Success<ReturnType<typeof hostWith>>["host"], start = startBody) =>
   Effect.forkChild(
-    host.methods.startRun(startBody).pipe(
+    host.methods.startRun(start).pipe(
       Effect.map(({ runId: started }) => ({ started })),
       Effect.catch(({ status, error }) => Effect.succeed({ refused: { status, error } })),
     ),
@@ -285,6 +287,126 @@ describe("Realtime · two Starts of one Run that overlap", () => {
         }).toEqual({
           calls: ["rtc_1"],
           state: "starting",
+        });
+      }),
+  );
+});
+
+/** Production's purge TTL. */
+const ttlMs = 7 * 24 * 60 * 60 * 1_000;
+
+/** The names of the tables an object holds. */
+const tablesOf = (state: ReturnType<typeof memoryHostState>) =>
+  state.storage.sql
+    .exec("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .toArray()
+    .map(({ name }) => name);
+
+/**
+ * An object an earlier Start was refused on, whose purge falls due, and whose alarm fires, while a
+ * second Start waits for its confirmation.
+ */
+const purgeDueMidStart = Effect.gen(function* () {
+  const first = confirmation();
+  const second = confirmation();
+  const { host, state, calls, listening } = yield* hostWith([first, second]);
+  const refused = yield* startOn(host);
+  yield* Effect.promise(() => first.reached);
+  first.answer("refused");
+  yield* Fiber.join(refused);
+  const scheduledAt = state.alarm.at();
+
+  const dueAt = startedAt + ttlMs;
+  yield* TestClock.setTime(dueAt);
+  const starting = yield* startOn(host, { ...startBody, startupExpiresAt: dueAt + 30_000 });
+  yield* Effect.promise(() => second.reached);
+  yield* state.alarm.fire(host.wake);
+
+  return { host, state, calls, listening, second, starting, scheduledAt, dueAt };
+});
+
+describe("Realtime · a Start in flight when the object's purge falls due", () => {
+  it.effect(
+    "Realtime · the purge an earlier refused Start scheduled is put off, and cancelled once the Start is accepted",
+    () =>
+      Effect.gen(function* () {
+        const { host, state, calls, listening, second, starting, scheduledAt, dueAt } =
+          yield* purgeDueMidStart;
+        const putOff = { alarm: state.alarm.at(), tables: tablesOf(state) };
+
+        second.answer("confirmed");
+        const started = yield* Fiber.join(starting);
+
+        expect({ scheduledAt, putOff }).toEqual({
+          scheduledAt: dueAt,
+          putOff: { alarm: dueAt + 60_000, tables: ["diagnostic_log", "run_purge"] },
+        });
+        expect({ started, calls }).toEqual({ started: { started: runId }, calls: ["rtc_1"] });
+        // The alarm is the Run's own: once connected, its audio is awaited for 15 s.
+        yield* listening;
+        expect(state.alarm.at()).toBe(dueAt + 15_000);
+
+        // Past the time the purge was put off to, the Run it was not for is still there.
+        yield* TestClock.setTime(dueAt + 60_000);
+        yield* state.alarm.fire(host.wake);
+        expect(yield* host.methods.readState(runId)).not.toBeNull();
+        expect(state.storage.sql.exec("SELECT * FROM run_purge").toArray()).toEqual([]);
+      }),
+  );
+
+  it.effect(
+    "Realtime · a fence stored meanwhile stays and refuses the Start, and goes with the purge once put off",
+    () =>
+      Effect.gen(function* () {
+        const { host, state, calls, second, starting, dueAt } = yield* purgeDueMidStart;
+        const acceptance = yield* host.methods.resolveStartAcceptance(runId);
+
+        // The alarm may fire again while the Start is still in flight.
+        yield* state.alarm.fire(host.wake);
+        second.answer("confirmed");
+        const refused = yield* Fiber.join(starting);
+
+        expect({ acceptance, refused, calls, tables: tablesOf(state) }).toEqual({
+          acceptance: "not_accepted",
+          refused: { refused: { status: 409, error: "runtime_start_not_accepted" } },
+          calls: [],
+          tables: ["diagnostic_log", "run_fence", "run_purge"],
+        });
+        expect(state.alarm.at()).toBe(dueAt + 60_000);
+
+        yield* TestClock.setTime(dueAt + 60_000);
+        yield* state.alarm.fire(host.wake);
+        expect({ tables: tablesOf(state), alarm: state.alarm.at() }).toEqual({
+          tables: [],
+          alarm: null,
+        });
+      }),
+  );
+});
+
+describe("Realtime · an object lost with a Start in flight", () => {
+  it.effect(
+    "Realtime · a fence stored while the Start waits for its confirmation still has its purge scheduled, once the alarm wakes the object",
+    () =>
+      Effect.gen(function* () {
+        const waiting = confirmation();
+        const { host, state } = yield* hostWith([waiting]);
+        yield* startOn(host);
+        yield* Effect.promise(() => waiting.reached);
+        yield* host.methods.stopFailedStart(runId);
+        const lost = { tables: tablesOf(state), alarm: state.alarm.at() };
+
+        // Its next life, which the alarm opens, knows no Start: the first one's never ended.
+        yield* TestClock.setTime(startedAt + 60_000);
+        const woken = yield* openHost(
+          state,
+          hostLayer(state, {}, declareRuntime({ "provider-led": [hostedRealtimeOn()] })),
+        );
+        yield* state.alarm.fire(woken.wake);
+
+        expect({ lost, alarm: state.alarm.at() }).toEqual({
+          lost: { tables: ["run_fence"], alarm: startedAt + 60_000 },
+          alarm: startedAt + 60_000 + ttlMs,
         });
       }),
   );

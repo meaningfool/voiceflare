@@ -34,7 +34,7 @@ import type { Rpc } from "alchemy/Rpc";
 import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import { hostLayer, openHost, type HostLayers } from "./runtime-core/host/hostLayer.ts";
 import { hostCredentialNames } from "./runtime-core/host/selections.ts";
-import type { HostEnvironment } from "./runtime-core/host/services.ts";
+import { HostRetention, type HostEnvironment } from "./runtime-core/host/services.ts";
 import type { ApplicationCallbacks } from "./runtime/applicationCallbacks.ts";
 import type { RuntimeKeys } from "./runtime/types.ts";
 import { deliveryCallbacks } from "./runtimeApplicationDelivery.ts";
@@ -97,6 +97,16 @@ export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Re
     | Effect.Effect<RuntimeJurisdiction | undefined, Config.ConfigError>;
   /** The host's Layers it replaces, such as a local build's log reader. */
   layers?: HostLayers;
+  /**
+   * How long a Run controller's object keeps what it stored, its transcript included, once it has
+   * nothing left to do, in milliseconds: from its Run's delivery, its Start's refusal or its fence.
+   * Everything it stored is then deleted, and only the application's `confirmRun` still guards
+   * against a late Start of the same run id. A whole number from 60,000 (a minute) to
+   * 31,536,000,000 (365 days), or null to keep everything for good; any other value throws here.
+   * It takes the place of `layers.retention`; unset, that one's, or 7 days. An object already
+   * scheduled keeps its schedule.
+   */
+  purgeTtlMs?: number | null;
   /**
    * Whether it answers a Run's state and its diagnostics over HTTP, for local test tools
    * (`localRuntimeHttp`). A deployed Runtime does not: it answers only a Run's media upgrade
@@ -282,7 +292,7 @@ const instanceHost = (
           }),
     };
 
-    const host = yield* openHost(hostLayer(state.raw, environment, declaration, layers));
+    const host = yield* openHost(state.raw, hostLayer(state.raw, environment, declaration, layers));
 
     return {
       ...host.methods,
@@ -392,13 +402,18 @@ export const runtimeEntry = <ApplicationRequirements = never, PropsRequirements 
   props,
   jurisdiction,
   layers,
+  purgeTtlMs,
   localReads = false,
   allowedOrigins = [],
-}: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) =>
-  Runtime.make(
+}: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) => {
+  const hostLayers =
+    purgeTtlMs === undefined ? layers : { ...layers, retention: HostRetention.withTtl(purgeTtlMs) };
+
+  return Runtime.make(
     props,
-    Effect.map(runtimeParts(declaration, application, jurisdiction, layers), (parts) => ({
+    Effect.map(runtimeParts(declaration, application, jurisdiction, hostLayers), (parts) => ({
       ...applicationRuntimeMethods(parts.controllers, parts.operations),
       fetch: http(parts, localReads, allowedOrigins),
     })),
   );
+};

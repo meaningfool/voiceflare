@@ -69,6 +69,10 @@ needed:
   current deadline values (30 s connect, 15 s audio ready, 15 s presence grace, 10 s Ending cutoff,
   5 s Realtime ack wait, 10 s Gemini Live reply-start wait, 30 s delivery retry window), and Gemini
   Live's single-session limit of under 10 minutes for a conversation and its closing together.
+- The purge of what a Run's Durable Object stored, transcript included, 7 days after its result's
+  delivery settled, its Start was refused or its run id was fenced (`purgeTtlMs` in
+  `worker/runtimeHost.ts`, from a minute to 365 days, or never), and the hour before a deletion that
+  failed is tried again. The local Runtime purges nothing.
 - The six end reasons (`agent_requested_end`, `timebox_reached`, `participant_stopped`,
   `participant_disconnected`, `runtime_failed`, and `participant_silent`, which only a Run whose
   Start set a silence limit can end with).
@@ -77,5 +81,6 @@ needed:
   shaped).
 
 Most of the values live in `worker/runtime-core/lifecycle/lifecycle.ts` and
-`worker/shared/contracts/runtimeLifecyclePolicy.ts`, and the end reasons in
-`worker/shared/runtimeControllerCallback.ts`.
+`worker/shared/contracts/runtimeLifecyclePolicy.ts`, the purge's in
+`worker/runtime-core/host/services.ts` and `worker/runtime-core/host/alarm.ts`, and the end reasons
+in `worker/shared/runtimeControllerCallback.ts`.

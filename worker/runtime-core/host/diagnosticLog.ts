@@ -1,7 +1,7 @@
 /**
  * The Run's diagnostic log: every record the Runtime records, kept in the Run's own Durable Object
  * storage, apart from the Run's state tables, so the records outlive the Run's memory. This
- * module is the log's one home: only it touches its tables, and the rest of the Runtime can record
+ * module is the log's one home: only it touches its table, and the rest of the Runtime can record
  * and cannot read. No Run decision, delivery or result depends on it, and a write that fails is
  * counted and dropped, never thrown.
  *
@@ -16,12 +16,10 @@
  *   crash or restart loses at most those 2 seconds.
  * - **A ceiling of 10,000 rows per Run.** Later records are dropped and counted; the last row is
  *   kept for the Run's summary (`run.summary`), which says how many were dropped.
- * - **Retention.** 30 days after the Run's result is final, or after a Start was refused, the
- *   log expires: the Run's alarm wakes for it (`alarm.ts`), and the table is dropped in one
- *   statement. A small retention row remembers the expiry, so an expired log never opens again.
- *   A Run created after a refused Start keeps the log open until its own result is final.
+ * - **Retention.** The log has none of its own: it goes with everything else the object stored,
+ *   when the object's purge is due (`alarm.ts`). The object then starts over with an empty log.
  *
- * The tables are created with the first write, so an object that records nothing holds none.
+ * The table is created with the first write, so an object that records nothing holds none.
  *
  * Nothing in the Runtime reads the log. Only the local Runtime's `/diagnostics` route does, for
  * the voice suite's evidence (`tests/voice/lab.ts`): its entry hosts the
@@ -40,14 +38,8 @@ import { HostPlatform } from "./services.ts";
 /** The most rows one Run's log holds. */
 const logCeiling = 10_000;
 
-/** How long a log is kept after the Run's result is final or its Start was refused. */
-const retentionMs = 30 * 24 * 60 * 60 * 1_000;
-
 /** The longest a record waits in memory when no Run state write comes. */
 const waitMs = 2_000;
-
-/** How long an expiry that failed to drop the log waits before it is tried again. */
-const expiryRetryMs = 60 * 60 * 1_000;
 
 /** The Run's summary, which keeps the log's last row past the ceiling. */
 const summaryKind: DiagnosticKind = "run.summary";
@@ -72,37 +64,24 @@ export type DiagnosticLogService = Readonly<{
   /** Writes the waiting records now, as one transaction; a failure is counted, never thrown. */
   write(): void;
   tally(): LogTally;
-  /** The Run's result is final, or its Start was refused, at `at`: the log expires 30 days on. */
-  retainFrom(at: number): void;
-  /** A Run was created: the log no longer expires until that Run's result is final. */
-  keep(): void;
-  /** When the log expires, for the alarm; null when it does not, or already did. */
-  expiresAt(): number | null;
-  /** Drops the log when it is due at `at`. */
-  expire(at: number): void;
+  /**
+   * The object's storage was deleted, the log with it: the log starts over, empty. What waited to
+   * be written is dropped, and the timer it waited on writes nothing.
+   */
+  reset(): void;
 }>;
 
 /** The log's rows after a sequence, for the local `/diagnostics` route alone. */
 export type DiagnosticReaderService = Readonly<{
   /**
    * Writes the waiting records, then answers the rows after `after`, in order, at most a page of
-   * them, and whether more follow; null when the object holds no log, or it expired.
+   * them, and whether more follow; null when the object holds no log.
    */
   rowsAfter(after: number): Readonly<{ rows: readonly DiagnosticRow[]; hasMore: boolean }> | null;
 }>;
 
 const createLog =
   "CREATE TABLE IF NOT EXISTS diagnostic_log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL)";
-
-const createRetention =
-  "CREATE TABLE IF NOT EXISTS diagnostic_log_retention (id INTEGER PRIMARY KEY CHECK (id = 1), expires_at INTEGER, expired INTEGER NOT NULL)";
-
-/** Which of the log's tables the object holds. */
-const decodeTableRows = Schema.decodeUnknownSync(
-  Schema.Array(Schema.Struct({ name: Schema.String })),
-);
-
-const decodeTables = (rows: unknown) => new Set(decodeTableRows(rows).map(({ name }) => name));
 
 /** The rows the log holds: its sequences have no gaps, since no row is ever deleted. */
 const decodeCountRows = Schema.decodeUnknownSync(
@@ -125,18 +104,6 @@ const decodeLogRows: (rows: unknown) => readonly DiagnosticRow[] = Schema.decode
     }),
   ),
 );
-
-/** The log's retention, as its one row holds it. */
-const decodeRetentionRows = Schema.decodeUnknownSync(
-  Schema.Array(Schema.Struct({ expires_at: Schema.NullOr(Schema.Finite), expired: Schema.Finite })),
-);
-
-/** The log's retention: when it expires, and whether it already did. */
-const decodeRetention = (rows: unknown) => {
-  const row = decodeRetentionRows(rows)[0];
-
-  return { expiresAt: row?.expires_at ?? null, expired: row?.expired === 1 };
-};
 
 /** The reader of the Run's log, which only the local Runtime's `/diagnostics` route uses. */
 export class RunDiagnosticReader extends Context.Service<
@@ -169,34 +136,19 @@ const openLog = Effect.gen(function* () {
   // diagnostics never stop a Run.
   let created = false;
   let rows = 0;
-  let expiresAt: number | null = null;
-  let expired = false;
+  let closed = false;
 
   const read = attempt("The Run's diagnostic log could not be read; it records nothing", () => {
-    const tables = decodeTables(
+    created =
       sql
-        .exec(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('diagnostic_log', 'diagnostic_log_retention')",
-        )
-        .toArray(),
-    );
+        .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'diagnostic_log'")
+        .toArray().length > 0;
 
-    if (tables.has("diagnostic_log_retention")) {
-      const retention = decodeRetention(
-        sql.exec("SELECT expires_at, expired FROM diagnostic_log_retention WHERE id = 1").toArray(),
-      );
-
-      expiresAt = retention.expiresAt;
-      expired = retention.expired;
-    }
-
-    if (tables.has("diagnostic_log")) {
-      created = true;
+    if (created)
       rows = decodeRows(sql.exec("SELECT MAX(seq) AS rows FROM diagnostic_log").toArray());
-    }
   });
 
-  if (!read) expired = true;
+  if (!read) closed = true;
 
   const pending: LoggedRecord[] = [];
   /** Records the log took in, written or waiting, from every life of the object. */
@@ -204,11 +156,13 @@ const openLog = Effect.gen(function* () {
   let failedWrites = 0;
   let droppedRecords = 0;
   let waiting = false;
+  /** The log's life: a timer set in one the object's purge ended writes nothing in the next. */
+  let generation = 0;
 
   const write = () => {
     waiting = false;
 
-    if (expired || pending.length === 0) return;
+    if (closed || pending.length === 0) return;
     const batch = pending.splice(0);
 
     const written = attempt(
@@ -238,21 +192,11 @@ const openLog = Effect.gen(function* () {
     rows += batch.length;
   };
 
-  /** The retention row: when the log expires, and whether it did. */
-  const keepRetention = (at: number | null, done: boolean) => {
-    sql.exec(createRetention);
-    sql.exec(
-      "INSERT OR REPLACE INTO diagnostic_log_retention (id, expires_at, expired) VALUES (1, ?, ?)",
-      at,
-      done ? 1 : 0,
-    );
-  };
-
   const reader: DiagnosticReaderService = {
     rowsAfter(after) {
       write();
 
-      if (expired || !created) return null;
+      if (closed || !created) return null;
 
       const rows = decodeLogRows(
         sql
@@ -270,7 +214,7 @@ const openLog = Effect.gen(function* () {
 
   const log = RunDiagnosticLog.of({
     record(entry) {
-      if (expired) return;
+      if (closed) return;
       const room = entry.kind === summaryKind ? logCeiling : logCeiling - 1;
 
       if (admitted >= room) {
@@ -284,48 +228,28 @@ const openLog = Effect.gen(function* () {
 
       if (waiting) return;
       waiting = true;
-      Effect.runForkWith(runtime)(Effect.andThen(Effect.sleep(waitMs), Effect.sync(write)));
+      const life = generation;
+      Effect.runForkWith(runtime)(
+        Effect.andThen(
+          Effect.sleep(waitMs),
+          Effect.sync(() => {
+            if (life === generation) write();
+          }),
+        ),
+      );
     },
     write,
     tally: () => ({ rowsWritten: rows, failedWrites, droppedRecords }),
-    retainFrom(at) {
-      if (expired) return;
-      const due = at + retentionMs;
-      expiresAt = due;
-      attempt("The Run's diagnostic log retention could not be kept", () =>
-        keepRetention(due, false),
-      );
-    },
-    keep() {
-      if (expired || expiresAt === null) return;
-      expiresAt = null;
-      attempt("The Run's diagnostic log retention could not be kept", () =>
-        keepRetention(null, false),
-      );
-    },
-    expiresAt: () => (expired ? null : expiresAt),
-    expire(at) {
-      const due = expiresAt;
-
-      if (expired || due === null || at < due) return;
-
-      const dropped = attempt(
-        "The Run's diagnostic log could not be dropped; it is tried again later",
-        () =>
-          storage.transactionSync(() => {
-            sql.exec("DROP TABLE IF EXISTS diagnostic_log");
-            keepRetention(due, true);
-          }),
-      );
-
-      if (!dropped) {
-        expiresAt = at + expiryRetryMs;
-
-        return;
-      }
-
-      expired = true;
+    reset() {
+      generation += 1;
       pending.length = 0;
+      waiting = false;
+      closed = false;
+      created = false;
+      rows = 0;
+      admitted = 0;
+      failedWrites = 0;
+      droppedRecords = 0;
     },
   });
 

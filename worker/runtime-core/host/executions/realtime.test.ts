@@ -113,15 +113,17 @@ describe("Realtime's side connection, under the host's clock", () => {
         // The application accepts the Run and stores whatever it is given.
         const delivery = Layer.succeed(HostDelivery, storingDelivery());
 
+        const state = memoryHostState();
+
         const layer = hostLayer(
-          memoryHostState(),
+          state,
           { OPENAI_API_KEY: Redacted.make("test-key") },
           declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           { delivery, diagnosticLog: RunDiagnosticLog.readable },
         );
 
         yield* TestClock.setTime(startedAt);
-        const host = yield* openHost(layer);
+        const host = yield* openHost(state, layer);
 
         const started = yield* host.methods.startRun(startBody);
 
@@ -196,8 +198,10 @@ describe("Realtime's Start, with an offer Runtime does not read", () => {
           },
         });
 
+        const state = memoryHostState();
+
         const layer = hostLayer(
-          memoryHostState(),
+          state,
           { OPENAI_API_KEY: Redacted.make("test-key") },
           declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
           {
@@ -207,7 +211,7 @@ describe("Realtime's Start, with an offer Runtime does not read", () => {
         );
 
         yield* TestClock.setTime(startedAt);
-        const host = yield* openHost(layer);
+        const host = yield* openHost(state, layer);
 
         const refused = yield* Effect.flip(
           host.methods.startRun({

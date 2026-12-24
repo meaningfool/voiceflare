@@ -95,9 +95,12 @@ const startedHost = (delivery: RuntimeDelivery = storingDelivery(), options: Hos
       connectSideband: side.connect,
     });
 
+    const state = memoryHostState();
+
     const host = yield* openHost(
+      state,
       hostLayer(
-        memoryHostState(),
+        state,
         options.keys ?? { OPENAI_API_KEY: Redacted.make("test-key") },
         declareRuntime({
           "provider-led": [hostedRealtimeOn({ driver })],

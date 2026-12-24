@@ -5,17 +5,18 @@
  * Runtime's Alchemy Effect Durable Object (`worker/runtimeHost.ts`), and tests host the
  * same Layer in a plain one (`worker/runtime/testing/platformHost.ts`).
  *
- * Waking with a Run in storage is a restart, which the Run handles before any entry runs. The
+ * Waking with a Run in storage is a restart, which the Run handles before any entry runs, unless
+ * the object woke expired: its storage is then deleted before anything reads it (`alarm.ts`). The
  * host keeps its own clock and the object's one native alarm, and registers no Alchemy callback.
  * Its clock is the one it was opened on: Effect's own in production, and the clock a test opens it
  * on (`worker/runtime/testing/platformHost.ts`).
  *
  * Piece: host
  * Implements: none
- * I/O: the Durable Object's RPC methods, its media upgrade and its alarm.
+ * I/O: the Durable Object's RPC methods, its media upgrade, its alarm and its storage's deletion.
  */
 import { Clock, Context, Effect, Exit, Layer, Scope } from "effect";
-import { RunAlarm } from "./alarm.ts";
+import { purgeDueStorage, RunAlarm } from "./alarm.ts";
 import { HostBackground } from "./background.ts";
 import { HostExecutions, type RuntimeDeclaration } from "./declaration.ts";
 import { RunDiagnosticLog, RunDiagnosticReader } from "./diagnosticLog.ts";
@@ -28,6 +29,7 @@ import {
   HostDelivery,
   HostGate,
   HostPlatform,
+  HostRetention,
   type HostEnvironment,
   type HostState,
 } from "./services.ts";
@@ -36,7 +38,8 @@ import { RunStore } from "./store.ts";
 
 /**
  * The Layers a Runtime's entry or a test may replace; each other one is production's. Only a
- * local build replaces the Gate (`gate.ts`), and only a test the others. An execution's own
+ * local build replaces the Gate (`gate.ts`), an entry the retention (`purgeTtlMs` in
+ * `worker/runtimeHost.ts`), and only a test the others. An execution's own
  * services, such as its drivers, come with the execution the entry declares (`declaration.ts`).
  */
 export type HostLayers = Partial<
@@ -50,15 +53,21 @@ export type HostLayers = Partial<
     delivery: Layer.Layer<HostDelivery, never, HostPlatform>;
     catalog: Layer.Layer<HostCatalog>;
     gate: Layer.Layer<HostGate>;
+    /** How long a settled object keeps its storage: 7 days in production. */
+    retention: Layer.Layer<HostRetention>;
   }>
 >;
 
 /**
  * What the local Runtime hosts beyond production's (`worker/runtime.local.ts`): the Run's log with
- * its reader, which the local diagnostics read reads. The standalone Runtime a deploy runs
- * (`worker/runtime.ts`) hosts the log without one, and answers no diagnostics read over HTTP.
+ * its reader, which the local diagnostics read reads, and no purge, so that a developer's Runs stay
+ * until they delete them. The standalone Runtime a deploy runs (`worker/runtime.ts`) hosts the log
+ * without a reader, and answers no diagnostics read over HTTP.
  */
-export const localHostLayers: HostLayers = { diagnosticLog: RunDiagnosticLog.readable };
+export const localHostLayers: HostLayers = {
+  diagnosticLog: RunDiagnosticLog.readable,
+  retention: HostRetention.disabled,
+};
 
 /**
  * The host's Layer, from the Durable Object's state and environment, serving the combinations the
@@ -74,11 +83,11 @@ export function hostLayer(
   const platform = Layer.succeed(HostPlatform, { ctx, env });
 
   const services = Layer.mergeAll(
-    layers.store ?? RunStore.layer,
     RunAlarm.layer,
     layers.delivery ?? HostDelivery.layer,
     HostCredentials.reading(hostCredentialNames(declaration)),
   ).pipe(
+    Layer.provideMerge(layers.store ?? RunStore.layer),
     Layer.provideMerge(HostBackground.layer),
     Layer.provideMerge(layers.diagnosticLog ?? RunDiagnosticLog.layer),
     Layer.provideMerge(platform),
@@ -94,6 +103,7 @@ export function hostLayer(
         Layer.succeed(HostExecutions, declaration.executions),
         layers.catalog ?? HostCatalog.offering(declaration.offers),
         layers.gate ?? HostGate.none,
+        layers.retention ?? HostRetention.default,
       ),
     ),
   );
@@ -105,14 +115,18 @@ export type OpenHost = Readonly<{
   methods: RunControllerMethods;
   /** Answers the browser's media attachment upgrade, the object's only request, never failing. */
   attach(request: Request): Effect.Effect<Response>;
-  /** The object's alarm: the Run's clock, and the expiry of its diagnostic log. */
+  /** The object's alarm: the Run's clock, and the purge of its storage. */
   wake: Effect.Effect<void>;
 }>;
 
 /**
- * Opens the host of one Durable Object instance: builds its Layer in a scope of the instance's
- * own, then restarts a Run found in storage, which comes first. The object runs it before
- * any call or alarm reaches it.
+ * Opens the host of one Durable Object instance, from its state and its Layer (`hostLayer`): deletes
+ * its storage if its purge is due, builds its Layer in a scope of the instance's own, then restarts
+ * a Run found in storage, which comes first. The object runs it before any call or alarm reaches it.
+ *
+ * The purge comes before the Layer is built, so that every service starts on an empty storage and
+ * no expired Run is restored. When the deletion failed, no Run is restored either: the host answers
+ * for none until the alarm deletes it (`hostRun.ts`).
  *
  * The scope lives as long as the instance: workerd tells an object nothing when it drops it, and
  * the instance's state goes with its memory. An open that fails, building or restarting, closes
@@ -124,8 +138,9 @@ export type OpenHost = Readonly<{
  * The host keeps the clock it was opened on: its services, its restart, every operation, the
  * upgrade and the alarm read the time from it, and so does the work each forks, whoever calls them.
  */
-export const openHost = (layer: Layer.Layer<HostRun>): Effect.Effect<OpenHost> =>
+export const openHost = (ctx: HostState, layer: Layer.Layer<HostRun>): Effect.Effect<OpenHost> =>
   Effect.gen(function* () {
+    const purge = yield* purgeDueStorage(ctx, yield* Clock.currentTimeMillis);
     const scope = yield* Scope.make();
 
     return yield* Effect.gen(function* () {
@@ -136,7 +151,8 @@ export const openHost = (layer: Layer.Layer<HostRun>): Effect.Effect<OpenHost> =
       const onClock = <A, E>(effect: Effect.Effect<A, E>) =>
         Effect.provideService(effect, Clock.Clock, clock);
 
-      yield* Effect.sync(() => Effect.runSyncWith(services)(run.restore));
+      if (purge.status === "retry_scheduled") run.keepPurging(purge.retryAt);
+      else yield* Effect.sync(() => Effect.runSyncWith(services)(run.restore));
       const methods = hostOperations(run, Context.getOption(context, RunDiagnosticReader));
 
       return {

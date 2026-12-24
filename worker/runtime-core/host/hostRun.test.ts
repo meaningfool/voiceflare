@@ -81,8 +81,11 @@ function startOf(
 /** The refusal of a Start on a fresh host serving both executions, by its status and code. */
 const refusalOf = (start: RuntimeStartRequest) =>
   Effect.gen(function* () {
+    const state = memoryHostState();
+
     const host = yield* openHost(
-      hostLayer(memoryHostState(), {}, bothExecutions, {
+      state,
+      hostLayer(state, {}, bothExecutions, {
         delivery: Layer.succeed(HostDelivery, storingDelivery()),
       }),
     );

@@ -1,9 +1,9 @@
 /**
  * Test support: a Durable Object's state as the host reads it (`HostState`), in memory, for the
  * host's tests in Node: its SQLite storage over Node's, synchronous as workerd's is, with its
- * transactions, its one alarm, which a test reads and fires, and the tasks the object was given to
- * retain (`waitUntil`), which a test reads and waits on. The host never aborts the object in these
- * tests: an abort throws.
+ * transactions and the deletion of all it holds, its one alarm, which a test reads and fires, and
+ * the tasks the object was given to retain (`waitUntil`), which a test reads and waits on. The host
+ * never aborts the object in these tests: an abort throws.
  *
  * Piece: host (test support)
  * Implements: none
@@ -112,6 +112,17 @@ export function memoryHostState(): HostState &
         alarmAt = Math.trunc(scheduledTime);
       },
       deleteAlarm: async () => {
+        alarmAt = null;
+      },
+      // Every table goes, and the alarm with them, as on Runtime's compatibility date.
+      deleteAll: async () => {
+        const tables = database
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+          )
+          .all();
+
+        for (const { name } of tables) database.exec(`DROP TABLE "${String(name)}"`);
         alarmAt = null;
       },
     },
