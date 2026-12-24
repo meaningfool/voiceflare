@@ -28,6 +28,7 @@ import { declareRuntime } from "./declaration.ts";
 import { hostLayer } from "./hostLayer.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import type { HostEnvironment, HostState } from "./services.ts";
+import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 /**
  * The composition's environment: Runtime's, Lab's binding as its application, and the test
@@ -154,6 +155,8 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
       declareRuntime({
         "provider-led": [hostedRealtimeOn({ driver: driverFor(bound, this.ctx.id.name ?? "") })],
       }),
+      // Production's log, kept out of the test run's own output.
+      { diagnosticLog: capturedWorkersLogs().layer },
     );
   }
 

@@ -1,23 +1,23 @@
 /**
  * One summary of what a Run cost in saves, recorded once, when its result froze, as the
  * `run.summary` diagnostic: the passes it ran, the driver messages they took in, the
- * saves the store made and their bytes, the alarm requests, and the gap between consecutive
- * commands of each Realtime procedure, with the saves made in between, and apart from those saves,
- * what the Run's diagnostic log wrote (`diagnosticLog.ts`): its rows, its failed writes and the
- * records it dropped past its ceiling. As the end of the Run, it also carries the fragments of
- * provider messages that arrived and never closed, which no other record carries
- * (`diagnosticCatalog.ts`). It is a diagnostic like every other: none of it is Run
- * state.
+ * saves the store made, their bytes and the SQLite rows they wrote, the alarm requests, and the gap
+ * between consecutive commands of each Realtime procedure, with the saves made in between, and,
+ * apart from those saves, what became of the Run's diagnostic records (`diagnosticLog.ts`): those
+ * emitted, those whose emission failed and those dropped past the log's own limit. It counts from the
+ * object's last wake: a restart loses the counts before it. As the end of the Run, it also carries
+ * the fragments of provider messages that arrived and never closed, which no other record carries
+ * (`diagnosticCatalog.ts`). It is a diagnostic like every other: none of it is Run state.
  *
  * Piece: host
  * Implements: none
  */
 
-/** What the store saved for the Run: its writes, their bytes and the largest. */
-type Saved = Readonly<{ saves: number; bytes: number; largest: number }>;
+/** What the store saved for the Run: its writes, their bytes, the largest and their rows. */
+type Saved = Readonly<{ saves: number; bytes: number; largest: number; rowsWritten: number }>;
 
-/** What the diagnostic log wrote, as it tells it (`LogTally` in `diagnosticLog.ts`). */
-type Logged = Readonly<{ rowsWritten: number; failedWrites: number; droppedRecords: number }>;
+/** What became of the Run's records, as its log tells it (`LogTally` in `diagnosticLog.ts`). */
+type Logged = Readonly<{ emittedRecords: number; failedEmissions: number; droppedRecords: number }>;
 
 /** The most procedure gaps one summary lists, so its payload stays far below 4,000 bytes. */
 const listedGaps = 32;
@@ -42,11 +42,13 @@ type RunSummaryPayload = Readonly<{
   saves: number;
   savedBytes: number;
   largestSave: number;
+  /** The SQLite rows the saves wrote. */
+  sqlRowsWritten: number;
   alarmRequests: number;
   /** Every procedure gap the Run had; `procedureGaps` lists the first of them. */
   procedureGapCount: number;
   procedureGaps: ProcedureGap[];
-  /** The diagnostic log's rows when the summary was recorded, apart from the saves above. */
+  /** What became of the records before the summary, apart from the saves above. */
   diagnosticLog: Logged;
   /** Present only when some never closed. */
   unclosedFragments?: Unclosed[];
@@ -98,6 +100,7 @@ export function createRunSummary(): RunSummary {
         saves: saved.saves,
         savedBytes: saved.bytes,
         largestSave: saved.largest,
+        sqlRowsWritten: saved.rowsWritten,
         alarmRequests,
         procedureGapCount,
         procedureGaps: [...gaps],

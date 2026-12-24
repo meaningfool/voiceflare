@@ -95,7 +95,11 @@ export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Re
   jurisdiction?:
     | RuntimeJurisdiction
     | Effect.Effect<RuntimeJurisdiction | undefined, Config.ConfigError>;
-  /** The host's Layers it replaces, such as a local build's log reader. */
+  /**
+   * The host's Layers it replaces, such as a local build's log in each Run's storage, or an
+   * application's own sink for what its Runs record (`HostLayers.diagnosticLog`), in place of Workers
+   * Logs.
+   */
   layers?: HostLayers;
   /**
    * How long a Run controller's object keeps what it stored, its transcript included, once it has
@@ -128,7 +132,7 @@ const compatibility = {
   flags: ["nodejs_compat", "enable_request_signal", "new_module_registry"],
 };
 
-/** Workers Logs, with every invocation. */
+/** Workers Logs, with every invocation, where each Run's records go (`host/diagnosticLog.ts`). */
 const observability = {
   enabled: true,
   headSamplingRate: 1,

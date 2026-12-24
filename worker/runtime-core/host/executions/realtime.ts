@@ -258,16 +258,22 @@ function closes(open: OpenMessage, event: ProviderEventFields): boolean {
 
 /** The diagnostic kinds Realtime's part records beside the host's (`diagnosticCatalog.ts`). */
 const realtimeDiagnostics = {
-  "realtime.provider_event_observed": executionDiagnostic(
-    "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
-    executionDiagnostics["realtime.provider_event_observed"],
+  "realtime.provider_event_observed": executionDiagnostic({
     // Version 3: an error's free-text `message` left the payload.
-    3,
-  ),
-  "realtime.close_finished": executionDiagnostic(
-    "The OpenAI call's hang-up answered.",
-    executionDiagnostics["realtime.close_finished"],
-  ),
+    version: 3,
+    about:
+      "One of OpenAI's server events, without its content. Word-by-word fragments have none: the event that closes their message carries the first one's time and their count.",
+    visibility: "trace",
+    severity: "info",
+    payload: executionDiagnostics["realtime.provider_event_observed"],
+  }),
+  "realtime.close_finished": executionDiagnostic({
+    version: 2,
+    about: "The OpenAI call's hang-up answered.",
+    visibility: "operational",
+    severity: "info",
+    payload: executionDiagnostics["realtime.close_finished"],
+  }),
 };
 
 /** OpenAI's key, the one credential Realtime's model needs. */

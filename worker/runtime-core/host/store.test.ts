@@ -307,9 +307,53 @@ describe("the store's tables, created with the first row each holds", () => {
       fenced: false,
       purgeAt: null,
       holdsTables: false,
-      saved: { saves: 0, bytes: 0, largest: 0 },
+      saved: { saves: 0, bytes: 0, largest: 0, rowsWritten: 0 },
       tables: [],
     });
+  });
+
+  it("counts the rows every one of its statements wrote, as the storage counts them, whatever they are for", () => {
+    const ctx = memoryHostState();
+    let written = 0;
+
+    const store = storeOver({
+      ...ctx,
+      storage: {
+        ...ctx.storage,
+        sql: {
+          exec: (query, ...bindings) => {
+            const cursor = ctx.storage.sql.exec(query, ...bindings);
+            written += cursor.rowsWritten;
+
+            return cursor;
+          },
+        },
+      },
+    });
+
+    const failure = { kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 };
+
+    const counts = [
+      () => Effect.runSync(store.trySchedulePurge(1_000)),
+      () => store.create(start, created(), answered("item-1")),
+      () => store.keepStart(start),
+      () => store.keepCall({ callId: "rtc_run_1" }),
+      () => store.writePass({ lifecycle: created().lifecycle, recordChange: answered("item-2") }),
+      () => store.keepFailure(failure),
+      () => store.markSettled(3_000),
+      () => store.keepFence({ runId: "run-1" }),
+    ].map((write) => {
+      const before = { counted: store.saved().rowsWritten, written };
+      write();
+
+      return {
+        counted: store.saved().rowsWritten - before.counted,
+        written: written - before.written,
+      };
+    });
+
+    expect(counts.map(({ counted }) => counted)).toEqual(counts.map((each) => each.written));
+    expect(counts.filter((each) => each.written === 0)).toEqual([]);
   });
 
   it("each write creates the tables it writes, and no other", () => {

@@ -8,10 +8,16 @@
 //   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`).
 // - Google and Cascade's providers are their stand-ins at their edges, which read no key
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
-// - The Run's store and log are production's, observed: each write's bytes and each record kept,
-//   and a write the test makes fail. So is the object's state, whose deletion the test makes fail.
-//   The test says when an object next wakes on the next release, whose tables have each moved one
-//   version on (`/probe/next-release`).
+//   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
+//   (`/probe/gemini`).
+// - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
+//   So is the object's state, whose deletion the test makes fail, and which says how many rows the
+//   storage counted for the store's statements. The test says when an object next wakes on the next
+//   release, whose tables have each moved one version on (`/probe/next-release`).
+// - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
+//   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
+//   the test reads (`/probe/telemetry`).
+// - A Run named for it (`every-kind`) records each kind the host and the executions declare.
 // - The application's receivers are a stand-in at the delivery transport: it records each
 //   delivery and answers as the test sets, as a receiver that stores what it gets by default. A
 //   Run's name may make its authorization fail (`authorization-refused`,
@@ -40,10 +46,19 @@ import {
 } from "../../providers/openaiRealtime/testing/fakeSideConnection.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { cascadeStandIn } from "../../providers/cascade/testing/standIn.ts";
+import {
+  scriptedGemini,
+  scriptedMessage,
+  type ScriptedMessage,
+} from "../../providers/geminiLive/testing/scriptedSession.ts";
 import { geminiLiveStandIn } from "../../providers/geminiLive/testing/standIn.ts";
-import { declareRuntime } from "./declaration.ts";
+import { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
+import { declareRuntime, type HostedExecution } from "./declaration.ts";
+import type { ExecutionDiagnostics } from "./diagnosticCatalog.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import type { ExecutionHosting } from "./execution.ts";
 import { gateLayer } from "./gate.ts";
+import { hostDiagnostics } from "./hostDiagnostics.ts";
 import { hostLayer } from "./hostLayer.ts";
 import { hostedCascadeOn } from "./executions/cascade.ts";
 import { hostedGeminiLiveOn } from "./executions/geminiLive.ts";
@@ -52,6 +67,7 @@ import { rollingCodec, type RollingCodec } from "./rollingCodec.ts";
 import { HostDelivery, HostGate, type HostEnvironment, type HostState } from "./services.ts";
 import { RunStore } from "./store.ts";
 import { defaultStoredCodecs, type StoredCodecs, type StoredKind } from "./storedState.ts";
+import { capturedWorkersLogs, type TelemetryLine } from "./telemetrySink.testing.ts";
 
 /** The composition's environment: Runtime's, and where the test's clock starts. */
 type HostTestEnvironment = TestRuntimeEnvironment &
@@ -63,6 +79,14 @@ const onStandIns = () => [
   hostedGeminiLiveOn({ connection: geminiLiveStandIn }),
   hostedCascadeOn({ connection: cascadeStandIn }),
 ];
+
+/** Gemini Live on the test's Gemini, which `/probe/gemini` has speak. */
+const onScript = (runEvidence: Evidence) => {
+  const { connection, say } = scriptedGemini();
+  runEvidence.gemini = say;
+
+  return hostedGeminiLiveOn({ connection });
+};
 
 /**
  * Provider-led on Realtime, Gemini Live and Cascade, as the composition's Runtime lists it; each
@@ -101,6 +125,12 @@ type Reading = {
   readonly waiting: Set<() => void>;
 };
 
+/** One record as the Run handed it to its log. */
+type Recorded = Parameters<RunDiagnosticLog["Service"]["record"]>[0];
+
+/** The rows the storage counted for the store's statements by the time a record was emitted. */
+type Counted = Readonly<{ storeRows: number }>;
+
 /** A delivery as the receivers' stand-in recorded it. */
 type Delivered = Readonly<{ callback: string; body: unknown; at: number }>;
 
@@ -124,8 +154,18 @@ type Evidence = {
   deliveries: Delivered[];
   /** The delivery target each authorization and each delivery was given, in order. */
   targets: unknown[];
-  recorded: Parameters<RunDiagnosticLog["Service"]["record"]>[0][];
+  recorded: (Omit<Recorded, "payload"> & Counted & Readonly<{ payload: string }>)[];
+  /** The lines production's log emitted, in order. */
+  lines: (TelemetryLine & Counted)[];
+  /** Has Gemini say a server message to a `scripted-gemini` Run. */
+  gemini: ((message: ScriptedMessage) => void) | null;
+  /** The cursors of the store's statements, which the storage counts the rows written on. */
+  statements: Readonly<{ rowsWritten: number }>[];
 };
+
+/** The rows the storage says the store's statements wrote so far. */
+const storeRows = ({ statements }: Evidence) =>
+  statements.reduce((sum, { rowsWritten }) => sum + rowsWritten, 0);
 
 const evidence = new Map<string, Evidence>();
 /** The Runs whose next state write the storage refuses. */
@@ -154,11 +194,17 @@ function evidenceOf(name: string): Evidence {
     deliveries: [],
     targets: [],
     recorded: [],
+    lines: [],
+    gemini: null,
+    statements: [],
   };
   evidence.set(name, created);
 
   return created;
 }
+
+/** The server messages a test has Gemini say. */
+const decodeMessages = Schema.decodeUnknownSync(Schema.Array(scriptedMessage));
 
 /** A command the Runtime sends OpenAI: its type. */
 const commandOf = Schema.decodeUnknownSync(
@@ -428,13 +474,89 @@ const observedLog = (runEvidence: Evidence) =>
         RunDiagnosticLog.of({
           ...real,
           record(entry) {
-            runEvidence.recorded.push(entry);
+            runEvidence.recorded.push({
+              ...entry,
+              payload: JSON.stringify(entry.payload),
+              storeRows: storeRows(runEvidence),
+            });
             real.record(entry);
           },
         }),
       );
     }),
   );
+
+/** Production's log, each of its lines kept as it is emitted. */
+const productionLog = (runEvidence: Evidence) =>
+  capturedWorkersLogs((line) =>
+    runEvidence.lines.push({ ...line, storeRows: storeRows(runEvidence) }),
+  ).layer;
+
+/** The kinds an execution's part declares, as it hands them over with the Run it makes. */
+const ownKinds = (execution: HostedExecution) =>
+  Effect.gen(function* () {
+    let own: ExecutionDiagnostics = {};
+    const runOn = yield* execution.hosting;
+    yield* Effect.exit(
+      runOn((_hosting, diagnostics) => {
+        own = diagnostics;
+
+        return Effect.die("no Run is made here");
+      }),
+    );
+
+    return own;
+  });
+
+/** What an `every-kind` Run records under each declared kind, whatever the kind declares. */
+const everyKindPayload = { failure: "defect", every: "kind" };
+
+/**
+ * `execution` with the kinds of `others` beside its own, whose Run, once its Start is answered,
+ * records every kind it may, the host's, its own and theirs, and a refused Start too, whose severity
+ * is another's than a defect's.
+ */
+const recordingEveryKind = (
+  execution: HostedExecution,
+  others: readonly HostedExecution[],
+): HostedExecution => ({
+  ...execution,
+  hosting: Effect.gen(function* () {
+    const theirs = (yield* Effect.forEach(others, ownKinds)).flatMap((own) => Object.entries(own));
+    const runOn = yield* execution.hosting;
+
+    return (on) =>
+      runOn(
+        <Raw, Command, Own extends ExecutionDiagnostics>(
+          hosting: ExecutionHosting<Raw, Command, Own>,
+          diagnostics: Own,
+        ) => {
+          const declared: ExecutionDiagnostics = { ...Object.fromEntries(theirs), ...diagnostics };
+
+          const records: readonly (readonly [kind: string, payload: object])[] = [
+            ...[hostDiagnostics, gateTestOptionsDiagnostics, declared].flatMap((kinds) =>
+              Object.keys(kinds).map((kind) => [kind, everyKindPayload] as const),
+            ),
+            ["runtime.start_failed", { ...everyKindPayload, failure: "refusal" }],
+          ];
+
+          return on<Raw, Command, ExecutionDiagnostics>((context) => {
+            const part = hosting(context);
+
+            return {
+              ...part,
+              connect: (...input) =>
+                Effect.tap(part.connect(...input), () =>
+                  Effect.map(Clock.currentTimeMillis, (at) => {
+                    for (const [kind, payload] of records) context.record(kind, at, payload);
+                  }),
+                ),
+            };
+          }, declared);
+        },
+      );
+  }),
+});
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
   /** The object's own state, whose storage refuses its deletion while the test says so. */
@@ -443,9 +565,20 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
     const { storage } = ctx;
     const name = ctx.id.name ?? "";
 
+    const { statements } = evidenceOf(name);
+
     return {
       storage: {
-        sql: storage.sql,
+        sql: {
+          exec: (query, ...bindings) => {
+            const cursor = storage.sql.exec(query, ...bindings);
+
+            // The local log's own statements are no save of the Run's.
+            if (!query.includes("diagnostic_log")) statements.push(cursor);
+
+            return cursor;
+          },
+        },
         transactionSync: (body) => storage.transactionSync(body),
         setAlarm: (at) => storage.setAlarm(at),
         deleteAlarm: () => storage.deleteAlarm(),
@@ -470,22 +603,25 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
     // A Run named for it runs under the voice Gate's test options, as a local build selects them.
     const gate = name.includes("gate") ? gateLayer({ noTools: true }) : HostGate.none;
 
-    // A Run named for it is hosted as production hosts it: with the host's own log, which has no
-    // reader.
     // Realtime on the test's OpenAI, which the Run's name scripts, and the other executions on
-    // their stand-ins.
-    const declaration = declareRuntime({
-      "provider-led": [hostedRealtimeOn({ driver }), ...onStandIns()],
-    });
+    // their stand-ins, or Gemini Live on the test's Gemini for a Run named for it.
+    const realtime = hostedRealtimeOn({ driver });
+    const others = name.includes("scripted-gemini") ? [onScript(runEvidence)] : onStandIns();
 
-    if (name.includes("production-log"))
-      return hostLayer(state, env, declaration, { store, delivery, gate });
+    const declaration = declareRuntime({
+      "provider-led": [
+        name.includes("every-kind") ? recordingEveryKind(realtime, others) : realtime,
+        ...others,
+      ],
+    });
 
     return hostLayer(state, env, declaration, {
       store,
       delivery,
       gate,
-      diagnosticLog: observedLog(runEvidence),
+      diagnosticLog: name.includes("production-log")
+        ? productionLog(runEvidence)
+        : observedLog(runEvidence),
     });
   }
 
@@ -534,6 +670,17 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           recorded: runEvidence.recorded,
           alarmAt: await this.ctx.storage.getAlarm(),
         });
+      case "/probe/telemetry":
+        // The lines production's log emitted for the Run, in order.
+        return Response.json(runEvidence.lines);
+      case "/probe/gemini": {
+        // Gemini says each message of the body, in order.
+        const messages = decodeMessages(await request.json());
+
+        for (const message of messages) runEvidence.gemini?.(message);
+
+        return Response.json({ said: messages.length });
+      }
       case "/probe/receiver":
         receivers.set(name, url.searchParams.get("answers"));
 

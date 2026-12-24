@@ -20,6 +20,7 @@ import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery } from "./services.ts";
+import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 /** Realtime declared first, then Gemini Live, each on its stand-in. */
 const bothExecutions = declareRuntime({
@@ -87,6 +88,7 @@ const refusalOf = (start: RuntimeStartRequest) =>
       state,
       hostLayer(state, {}, bothExecutions, {
         delivery: Layer.succeed(HostDelivery, storingDelivery()),
+        diagnosticLog: capturedWorkersLogs().layer,
       }),
     );
 

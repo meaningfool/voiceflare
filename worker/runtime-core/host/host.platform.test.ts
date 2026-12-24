@@ -45,7 +45,9 @@ import {
   type RealtimeExecutionSettings,
 } from "../../providers/openaiRealtime/settings.ts";
 import { cascadeRecommendedSettings } from "../../providers/cascade/settings.ts";
+import { geminiLiveDiagnostics } from "../../providers/geminiLive/diagnostics.ts";
 import { geminiLiveRecommendedSettings } from "../../providers/geminiLive/settings.ts";
+import type { ScriptedMessage } from "../../providers/geminiLive/testing/scriptedSession.ts";
 import {
   createProviderLedInput,
   sampleFarewell,
@@ -253,9 +255,17 @@ const evidenceSchema = Schema.Struct({
   ),
   /** The delivery target each authorization and each delivery was given, in order. */
   targets: Schema.Array(Schema.Unknown),
-  /** Each record the Run recorded, as the log was given it, from every life of its object. */
+  /**
+   * Each record the Run recorded, as the local log was given it, from every life of its object, with
+   * the rows the storage counted for the store's statements by then.
+   */
   recorded: Schema.Array(
-    Schema.Struct({ at: Schema.Number, kind: Schema.String, payload: Schema.String }),
+    Schema.Struct({
+      at: Schema.Int,
+      kind: Schema.String,
+      payload: Schema.String,
+      storeRows: Schema.Int,
+    }),
   ),
   alarmAt: Schema.Number.pipe(Schema.NullOr),
 });
@@ -668,10 +678,16 @@ async function startOverWsMedia(runId: string, execution: WsMediaExecution) {
 
 /**
  * Start over `ws-media-v1`, the page's media attached with the Run's token and ready, as the page
- * attaches it: the Run is live on its execution's stand-in.
+ * attaches it: the Run is live on its execution's stand-in, or on the provider the test plays, once
+ * `opened` had it open its session.
  */
-async function goLiveOverWsMedia(runId: string, execution: WsMediaExecution) {
+async function goLiveOverWsMedia(
+  runId: string,
+  execution: WsMediaExecution,
+  opened: () => Promise<unknown> = async () => undefined,
+) {
   const token = await startOverWsMedia(runId, execution);
+  await opened();
   const attached = await attach(runId, attachmentProtocols(token));
   const media = attached.webSocket;
 
@@ -730,11 +746,11 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
     return [{ name }];
   });
 
-/** The version the log writes each kind at: the catalog's first, but for the kinds that moved on. */
+/** The version a record of each kind is at: the catalog's first, but for the kinds that moved on. */
 function expectedVersion(kind: string): number {
   if (kind === "run.started") return 4;
 
-  return kind === "realtime.provider_event_observed" ? 3 : 2;
+  return ["run.summary", "realtime.provider_event_observed"].includes(kind) ? 3 : 2;
 }
 
 describe("Realtime · the host on workerd", () => {
@@ -882,7 +898,7 @@ describe("Realtime · the host on workerd", () => {
 });
 
 describe("Realtime · endings through the host", () => {
-  it("Realtime · once the result froze, one summary gives the Run's passes, every save the store made with its bytes, and the gaps between each procedure's commands", async () => {
+  it("Realtime · once the result froze, one summary gives the Run's passes, every save the store made with its bytes and the rows the storage counted for it, and the gaps between each procedure's commands", async () => {
     const runId = "host-summary";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
@@ -904,6 +920,7 @@ describe("Realtime · endings through the host", () => {
       saves: Schema.Number,
       savedBytes: Schema.Number,
       largestSave: Schema.Number,
+      sqlRowsWritten: Schema.Int,
       alarmRequests: Schema.Number,
       procedureGapCount: Schema.Number,
       procedureGaps: Schema.Array(
@@ -957,6 +974,13 @@ describe("Realtime · endings through the host", () => {
       listed: summary.procedureGapCount,
     });
     expect(closingCommands.length).toBeGreaterThan(1);
+
+    // The storage's own count of the store's statements when the summary was recorded: more than one
+    // row a save, with the tables it created, and none of the diagnostic log's.
+    const { recorded } = await evidence(runId);
+    const { storeRows } = recorded.find(({ kind }) => kind === "run.summary") ?? { storeRows: 0 };
+    expect(summary.sqlRowsWritten).toBe(storeRows);
+    expect(summary.sqlRowsWritten).toBeGreaterThan(summary.saves);
   });
 });
 
@@ -3738,15 +3762,11 @@ const stateStatus = async (runId: string) =>
 function loggedBySummary(rows: readonly LogRow[]) {
   const summary = rows.find(({ kind }) => kind === "run.summary");
 
-  const logged = Schema.Struct({
-    diagnosticLog: Schema.Struct({
-      rowsWritten: Schema.Number,
-      failedWrites: Schema.Number,
-      droppedRecords: Schema.Number,
-    }),
-  }).pipe(read)(JSON.parse(summary?.payload ?? "null")).diagnosticLog;
+  const { diagnosticLog } = hostDiagnostics["run.summary"].pipe(read)(
+    JSON.parse(summary?.payload ?? "null"),
+  );
 
-  return { seq: summary?.seq ?? null, ...logged };
+  return { seq: summary?.seq ?? null, ...diagnosticLog };
 }
 
 /**
@@ -3779,7 +3799,7 @@ async function recordedRows(runId: string) {
 }
 
 describe("Realtime · each Run's diagnostic log through the host", () => {
-  it("Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at the catalog's version 2, and the summary counts its rows", async () => {
+  it("Realtime · once the Run ended and its object restarted, the log holds every record the Run recorded, in order, at its kind's version, and the summary counts those before it", async () => {
     const runId = "log-restart";
     await answeredAndStopped(runId);
     const recorded = await recordedRows(runId);
@@ -3795,15 +3815,16 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
       recorded,
     );
     expect(rows.map(({ seq }) => seq)).toEqual(rows.map((_, index) => index + 1));
-    // `run.started` is at version 4 since its limits name the Start's silence limit, and
-    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    // `run.started` is at version 4 since its limits name the Start's silence limit, `run.summary`
+    // at version 3 since it counts its saves' rows, and `realtime.provider_event_observed` at
+    // version 3 since an error's message left it.
     expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
       new Set([true]),
     );
     expect(rows[0]?.kind).toBe("run.started");
     const logged = loggedBySummary(rows);
-    expect(logged).toMatchObject({ failedWrites: 0, droppedRecords: 0 });
-    expect(logged.rowsWritten).toBe((logged.seq ?? 0) - 1);
+    expect(logged).toMatchObject({ failedEmissions: 0, droppedRecords: 0 });
+    expect(logged.emittedRecords).toBe((logged.seq ?? 0) - 1);
     // It restarts workerd and may wait out the log's real 2-second delay: a loaded runner needs
     // more than the default 5 seconds.
   }, 20_000);
@@ -3829,7 +3850,7 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     // It waits out the log's real 2-second delay, which no test clock moves.
   }, 15_000);
 
-  it("Realtime · a log write the storage refuses changes neither the Run's result nor its delivery, and the summary counts it", async () => {
+  it("Realtime · a log write the storage refuses changes neither the Run's result nor its delivery, and the summary counts the records it lost", async () => {
     const twin = "log-twin";
     const refusing = "log-refused-write";
     await answeredAndStopped(twin);
@@ -3856,13 +3877,17 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
 
     const rows = (await logRows(refusing)) ?? [];
     const logged = loggedBySummary(rows);
-    expect(logged.failedWrites).toBeGreaterThan(0);
-    expect(logged.rowsWritten).toBe((logged.seq ?? 0) - 1);
+    expect(logged.failedEmissions).toBeGreaterThan(0);
+    expect(logged.emittedRecords).toBe((logged.seq ?? 0) - 1);
     // The refused records are missing from the log; the Run recorded them all.
-    expect(rows.length).toBeLessThan((await recordedRows(refusing)).length);
+    const recorded = await recordedRows(refusing);
+    expect(logged.emittedRecords + logged.failedEmissions).toBe(
+      recorded.findIndex(({ kind }) => kind === "run.summary"),
+    );
+    expect(rows.length).toBeLessThan(recorded.length);
   });
 
-  it("Realtime · the local Runtime's /diagnostics route answers the Run's log page by page, in sequence, the rows a person reads, after its object left memory; a host without the log's reader answers none", async () => {
+  it("Realtime · the local Runtime's /diagnostics route answers the Run's log page by page, in sequence, the rows a person reads, after its object left memory", async () => {
     const runId = "log-route";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -3890,23 +3915,6 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
       status: 400,
       body: { error: "invalid_diagnostic_cursor" },
     });
-
-    // Production's host keeps the same log and reads none of it.
-    const production = "host-production-log";
-    await setClock(production, now);
-    const live = await goLive(production, providerLedSelection, withoutFarewellInput());
-    await answer(runtime.stopRun(production, { endReason: "participant_stopped" }));
-    await settleEnding(production, live.openai);
-    await expect.poll(async () => (await logRows(production))?.length ?? 0).toBeGreaterThan(0);
-
-    const refused = await platform.dispatchFetch(
-      `${controller(production, "diagnostics")}?cursor=0`,
-    );
-
-    expect({ status: refused.status, body: await refused.json() }).toEqual({
-      status: 404,
-      body: { error: "not_found" },
-    });
   }, 30_000);
 
   it("Realtime · past 10,000 records the log keeps 10,000 rows, the last the Run's summary with the records it dropped", async () => {
@@ -3927,9 +3935,522 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     expect(rows.length).toBe(10_000);
     expect(rows.at(-1)?.kind).toBe("run.summary");
     const logged = loggedBySummary(rows);
-    expect(logged).toMatchObject({ seq: 10_000, rowsWritten: 9_999, failedWrites: 0 });
+    expect(logged).toMatchObject({ seq: 10_000, emittedRecords: 9_999, failedEmissions: 0 });
     expect(logged.droppedRecords).toBeGreaterThan(0);
   }, 60_000);
+});
+
+/**
+ * Every kind a Runtime declares, the host's and each execution's: its version, where its records go,
+ * and the stream production writes them to, which only a failed Start's tells from its payload.
+ */
+const declaredKinds = [
+  ["run.started", 4, "operational", "log"],
+  ["run.restarted", 2, "operational", "log"],
+  ["run.stored_state_undecodable", 2, "operational", "error"],
+  ["run.write_failed", 2, "operational", "error"],
+  ["run.participant_speech_ignored", 2, "operational", "log"],
+  ["run.pass", 2, "trace", "log"],
+  ["run.summary", 3, "operational", "log"],
+  ["runtime.startup", 2, "operational", "log"],
+  ["runtime.start_failed", 2, "operational", "error"],
+  ["runtime.live_degraded", 2, "operational", "error"],
+  ["runtime.publication_blocked", 2, "operational", "error"],
+  ["runtime.publication_expired", 2, "operational", "error"],
+  ["runtime.tool_call_handled", 2, "operational", "log"],
+  ["gate.test_options", 2, "trace", "log"],
+  ["conversation.transition", 2, "operational", "log"],
+  ["conversation.decision", 2, "operational", "log"],
+  ["conversation.closing_assessment", 2, "operational", "log"],
+  ["realtime.close_finished", 2, "operational", "log"],
+  ["realtime.provider_event_observed", 3, "trace", "log"],
+  ["gemini_live.session_opened", 2, "operational", "log"],
+  ["gemini_live.session_lost", 2, "operational", "error"],
+  ["gemini_live.provider_message", 3, "trace", "log"],
+  ["gemini_live.turn_audio", 2, "trace", "log"],
+  ["gemini_live.output_played", 2, "trace", "log"],
+  ["cascade.session_opened", 3, "operational", "log"],
+  ["cascade.provider_lost", 3, "operational", "error"],
+  ["cascade.model_retry", 3, "operational", "log"],
+  ["cascade.recognition_opened", 2, "trace", "log"],
+  ["cascade.recognition_closed", 2, "trace", "log"],
+  ["cascade.output_audio", 2, "trace", "log"],
+  ["cascade.output_played", 2, "trace", "log"],
+] as const;
+
+const operationalKinds = declaredKinds.flatMap(([kind, version, visibility, stream]) =>
+  visibility === "operational" ? [{ kind, version, stream }] : [],
+);
+
+const linesSchema = Schema.Array(
+  Schema.Struct({
+    stream: Schema.Literals(["log", "error"]),
+    // Every field of the line, and no other.
+    entry: Schema.Struct({
+      service: Schema.String,
+      runId: Schema.NullOr(Schema.String),
+      at: Schema.Int,
+      kind: Schema.String,
+      version: Schema.Int,
+      payload: Schema.Record(Schema.String, Schema.Json),
+    }),
+    /** The rows the storage counted for the store's statements when the line went out. */
+    storeRows: Schema.Int,
+  }),
+);
+
+/** The lines a Run hosted as production hosts it emitted, in order. */
+async function telemetry(runId: string) {
+  return strictly(linesSchema)(await (await probe(runId, "telemetry")).json());
+}
+
+/** What the `/diagnostics` route answers for a Run whose host keeps no log. */
+async function diagnosticsAnswer(runId: string) {
+  const answered = await platform.dispatchFetch(`${controller(runId, "diagnostics")}?cursor=0`);
+
+  return { status: answered.status, body: await answered.json() };
+}
+
+const noDiagnostics = { status: 404, body: { error: "not_found" } };
+
+const byKind = (left: Readonly<{ kind: string }>, right: Readonly<{ kind: string }>) =>
+  left.kind.localeCompare(right.kind);
+
+describe("The Run's telemetry, in production and locally, through the host", () => {
+  it("each kind the host and the executions declare is kept by the local log, and only an operational one is a line of production's, on the stream its severity names", async () => {
+    const local = "every-kind";
+    const production = "every-kind-production-log";
+
+    for (const runId of [local, production]) {
+      await setClock(runId, now);
+      expect(
+        await answer(
+          runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+        ),
+      ).toMatchObject({ value: { acceptance: "accepted" } });
+    }
+
+    // The Run recorded each declared kind once, and a refused Start besides the defect.
+    const marked = Schema.is(loose({ every: Schema.Literal("kind") }));
+
+    const kept = (await routeRows(local)).filter(({ payload }) => marked(JSON.parse(payload)));
+
+    expect(kept.map(({ kind, version }) => ({ kind, version })).toSorted(byKind)).toEqual(
+      [
+        ...declaredKinds.map(([kind, version]) => ({ kind, version })),
+        { kind: "runtime.start_failed", version: 2 },
+      ].toSorted(byKind),
+    );
+    expect(declaredKinds.length).toBe(31);
+
+    const emitted = (await telemetry(production)).filter(({ entry }) => marked(entry.payload));
+
+    expect(
+      emitted
+        .map(({ stream, entry: { kind, version } }) => ({ kind, version, stream }))
+        .toSorted((left, right) => byKind(left, right) || left.stream.localeCompare(right.stream)),
+    ).toEqual(
+      [...operationalKinds, { kind: "runtime.start_failed", version: 2, stream: "log" }].toSorted(
+        (left, right) => byKind(left, right) || left.stream.localeCompare(right.stream),
+      ),
+    );
+    expect(operationalKinds.length).toBe(21);
+  });
+
+  it("Realtime · a Run production hosts emits what it did as lines naming it, with none of what was said or prompted, and keeps no diagnostic in its storage, whose rows its summary counts", async () => {
+    const production = "telemetry-production-log";
+    const twin = "telemetry-twin";
+    const input = sampleFarewellInput();
+
+    /** The participant answers, OpenAI reports an error, and its own reply calls `finish`. */
+    const converse = async (runId: string) => {
+      await setClock(runId, now);
+      const { openai } = await goLive(runId, providerLedSelection, input, labContext(runId));
+      openai.reply(openai.latest(), "<question asked>");
+      openai.turn("item-1", "<an answer>");
+      openai.send(
+        { type: "error", error: { code: "<openai's code>", message: "<what OpenAI said>" } },
+        { type: "response.created", response: { id: "resp-own", metadata: null } },
+      );
+      openai.speak("resp-own", "<words of its own>");
+      openai.call("resp-own", "finish");
+      openai.finish("resp-own", "<words of its own>");
+      openai.send({ type: "output_audio_buffer.stopped", response_id: "resp-own" });
+      await openai.settle();
+      openai.reply(openai.latest(), sampleFarewell);
+      await openai.settle();
+      await advance(runId, 2_000);
+      await settleEnding(runId, openai);
+      await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    };
+
+    await converse(twin);
+    await converse(production);
+    const lines = await telemetry(production);
+
+    // The operational records the same Run leaves in the local log, and no trace record.
+    const kinds = (records: readonly Readonly<{ kind: string }>[]) =>
+      new Set(records.map(({ kind }) => kind));
+
+    const operational = kinds(operationalKinds);
+
+    expect(kinds(lines.map(({ entry }) => entry))).toEqual(
+      kinds((await recordedRows(twin)).filter(({ kind }) => operational.has(kind))),
+    );
+    expect(kinds(await recordedRows(twin)).has("run.pass")).toBe(true);
+
+    // Each line names its Run, its kind at its version, and goes to the stream of its severity.
+    expect(
+      lines.filter(
+        ({ stream, entry }) =>
+          entry.service !== "voiceflare-runtime" ||
+          entry.runId !== production ||
+          !operationalKinds.some(
+            (declared) =>
+              declared.kind === entry.kind &&
+              declared.version === entry.version &&
+              declared.stream === stream,
+          ),
+      ),
+    ).toEqual([]);
+    expect(
+      lines.filter(({ stream }) => stream === "error").map(({ entry }) => entry),
+    ).toMatchObject([{ kind: "runtime.live_degraded", payload: { errorText: "<openai's code>" } }]);
+
+    // Nothing that was said, prompted or answered by OpenAI in free text is in any line, though the
+    // Run held all of it: its receiver got the transcript.
+    const texts = [
+      "<question asked>",
+      "<an answer>",
+      "<words of its own>",
+      sampleFarewell,
+      "<what OpenAI said>",
+      ...input.instructions.split("\n"),
+      ...input.finishToolDescription.split("\n").filter((line) => line !== ""),
+    ];
+    const written = JSON.stringify(lines);
+    expect(texts.filter((text) => written.includes(text))).toEqual([]);
+    expect(JSON.stringify((await evidence(production)).deliveries)).toContain("<an answer>");
+
+    // The summary counts the lines before it, none dropped though the Run recorded passes too, and
+    // the rows the storage counted for the store.
+    const at = lines.findIndex(({ entry }) => entry.kind === "run.summary");
+    const summary = strictly(hostDiagnostics["run.summary"])(lines[at]?.entry.payload);
+
+    expect(summary.diagnosticLog).toEqual({
+      emittedRecords: at,
+      failedEmissions: 0,
+      droppedRecords: 0,
+    });
+    expect(summary.sqlRowsWritten).toBe(lines[at]?.storeRows);
+    expect(summary.sqlRowsWritten).toBeGreaterThan(summary.saves);
+    expect(summary.alarmRequests).toBeGreaterThan(0);
+
+    expect(await tables(production)).toEqual([
+      "run_call",
+      "run_envelope",
+      "run_lifecycle",
+      "run_purge",
+      "run_record",
+      "run_settled",
+      "run_start",
+    ]);
+    expect(await diagnosticsAnswer(production)).toEqual(noDiagnostics);
+  }, 20_000);
+
+  it.each([
+    {
+      refusal: "the application does not authorize",
+      runId: "production-log-authorization-refused",
+      start: {},
+      answers: { status: 403, error: "runtime_delivery_unauthorized" },
+      stream: "log",
+      failure: "refusal",
+    },
+    {
+      refusal: "naming a profile its execution does not accept",
+      runId: "production-log-profile",
+      start: { profile: "unlisted-v1" },
+      answers: { status: 409, error: "connection_profile_unavailable" },
+      stream: "log",
+      failure: "refusal",
+    },
+    {
+      refusal: "with settings its execution does not take",
+      runId: "production-log-settings",
+      start: { executionSettings: {} },
+      answers: { status: 400, error: "invalid_execution_settings" },
+      stream: "log",
+      failure: "refusal",
+    },
+    {
+      refusal: "its host fails with a defect",
+      runId: "production-log-authorization-broken",
+      start: {},
+      answers: { status: 500, error: "runtime_controller_failed" },
+      stream: "error",
+      failure: "defect",
+    },
+  ])(
+    "Realtime · a Start $refusal leaves one line in production, on the $stream stream, and nothing in its object",
+    async ({ runId, start, answers, stream, failure }) => {
+      await setClock(runId, now);
+
+      expect(
+        await answer(
+          runtime.startRun({
+            ...startBody(runId, providerLedSelection, withoutFarewellInput()),
+            ...start,
+          }),
+        ),
+      ).toMatchObject({ refused: answers });
+
+      expect(await telemetry(runId)).toMatchObject([
+        {
+          stream,
+          entry: {
+            service: "voiceflare-runtime",
+            runId,
+            at: now,
+            kind: "runtime.start_failed",
+            version: 2,
+            payload: { ...answers, failure, runId },
+          },
+          // Not one row was written.
+          storeRows: 0,
+        },
+      ]);
+      expect(await held(runId)).toEqual(nothingHeld);
+      expect(await diagnosticsAnswer(runId)).toEqual(noDiagnostics);
+    },
+  );
+
+  it.each([
+    { broken: "is no JSON", runId: "row-text-production-log", rewrite: () => "<an answer>" },
+    {
+      broken: "holds its words in another shape",
+      runId: "row-shape-production-log",
+      rewrite: (row: string) => row.replace('"<an answer>"', '["<an answer>"]'),
+    },
+  ])(
+    "Realtime · a stored row of the participant's words that $broken is reported in production without them",
+    async ({ runId, rewrite }) => {
+      await setClock(runId, now);
+      const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+      openai.turn("item-1", "<an answer>");
+      await openai.settle();
+      const row = (await rows(runId, "run_record")).find((each) => each.includes("<an answer>"));
+      await rewriteRows(runId, "run_record", () => rewrite(row ?? ""));
+      expect((await rows(runId, "run_record")).join()).toContain("<an answer>");
+      await evict(runId);
+      expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
+
+      const lines = await telemetry(runId);
+      expect(lines.filter(({ stream }) => stream === "error")).toMatchObject([
+        {
+          entry: {
+            runId,
+            kind: "run.stored_state_undecodable",
+            payload: { kind: "record_change" },
+          },
+        },
+      ]);
+      expect(JSON.stringify(lines)).not.toContain("<an answer>");
+    },
+  );
+
+  it("Realtime · production's lines still name a Run whose Start no longer decodes, by its envelope: the one that says it failed, its hang-up's and its delivery's", async () => {
+    const runId = "unread-start-production-log";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    const before = (await telemetry(runId)).length;
+    await probe(runId, "receiver?answers=refuses");
+    await rewriteRows(runId, "run_start", () => "{");
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
+
+    const since = async () =>
+      (await telemetry(runId))
+        .slice(before)
+        .map(({ entry }) => ({ runId: entry.runId, kind: entry.kind }))
+        .toSorted((left, right) => left.kind.localeCompare(right.kind));
+
+    await expect.poll(since).toEqual([
+      { runId, kind: "realtime.close_finished" },
+      { runId, kind: "run.stored_state_undecodable" },
+      { runId, kind: "runtime.publication_blocked" },
+    ]);
+  });
+});
+
+/** Gemini's session, which the test plays, says these server messages, one after the other. */
+const geminiSays = (runId: string, ...messages: readonly ScriptedMessage[]) =>
+  probe(runId, "gemini", { method: "POST", body: JSON.stringify(messages) });
+
+/** What Gemini says of the participant's voice, and one piece of a transcript. */
+const activity = (type: "ACTIVITY_START" | "ACTIVITY_END") => ({ voiceActivity: { type } });
+const heard = (text: string) => ({ serverContent: { inputTranscription: { text } } });
+
+/** One piece of the agent's transcript, on 100 ms of its audio. */
+const spoken = (text: string) => ({
+  serverContent: {
+    modelTurn: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: "audio/pcm;rate=24000",
+            data: Buffer.alloc(4_800).toString("base64"),
+          },
+        },
+      ],
+    },
+    outputTranscription: { text },
+  },
+});
+
+const turnComplete = { serverContent: { turnComplete: true } } as const;
+
+describe("Gemini Live · transcript fragments through the host", () => {
+  /** A conversation whose transcripts come in pieces, a second or so apart, ended by a Stop. */
+  const converse = async (runId: string) => {
+    await setClock(runId, now);
+    await goLiveOverWsMedia(runId, "gemini-live", () => geminiSays(runId, { setupComplete: {} }));
+    const startedAt = now;
+    const at = (seconds: number) => setClock(runId, startedAt + seconds * 1_000);
+
+    await at(1);
+    await geminiSays(runId, spoken("<the ope"));
+    await at(2);
+    await geminiSays(
+      runId,
+      spoken("ning>"),
+      { serverContent: { generationComplete: true } },
+      turnComplete,
+    );
+    await at(3);
+    await geminiSays(runId, activity("ACTIVITY_START"), heard("<an "));
+    await at(4);
+    await geminiSays(runId, heard("answer>"), activity("ACTIVITY_END"));
+    // Their speech over, a transcript is their whole turn's.
+    await geminiSays(runId, heard("<the whole answer>"));
+    await at(5);
+    await geminiSays(
+      runId,
+      spoken("<a reply"),
+      { serverContent: { interrupted: true } },
+      turnComplete,
+    );
+    // Neither transcript closes before the Stop.
+    await at(6);
+    await geminiSays(runId, activity("ACTIVITY_START"), heard("<cut "));
+    await at(7);
+    await geminiSays(runId, spoken("<cut short"));
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+
+    return startedAt;
+  };
+
+  const unclosedFrom = (startedAt: number) => [
+    {
+      providerEventType: "input_transcript",
+      firstFragmentAt: startedAt + 6_000,
+      fragmentCount: 1,
+    },
+    {
+      providerEventType: "output_transcript",
+      firstFragmentAt: startedAt + 7_000,
+      fragmentCount: 1,
+    },
+  ];
+
+  it("Gemini Live · a transcript's fragments have no record of their own: the message that closes them carries the first one's time and their count, and the summary those nothing closed", async () => {
+    const runId = "scripted-gemini-fragments";
+    const startedAt = await converse(runId);
+    const rows = await routeRows(runId);
+
+    const payloadsOf = (kind: string) =>
+      rows.flatMap((row): unknown[] => (row.kind === kind ? [JSON.parse(row.payload)] : []));
+
+    const from = (seconds: number, fragmentCount: number) => ({
+      firstFragmentAt: startedAt + seconds * 1_000,
+      fragmentCount,
+    });
+
+    expect(
+      payloadsOf("gemini_live.provider_message").map((payload) =>
+        strictly(geminiLiveDiagnostics["gemini_live.provider_message"])(payload),
+      ),
+    ).toEqual([
+      { kinds: ["setupComplete"], events: ["setup_complete"], turn: null },
+      { kinds: ["serverContent"], events: ["generation_complete"], turn: 1 },
+      {
+        kinds: ["serverContent"],
+        events: ["turn_complete"],
+        turn: 1,
+        outputFragments: from(1, 2),
+      },
+      { kinds: ["voiceActivity"], events: ["activity_start"], turn: null },
+      {
+        kinds: ["voiceActivity"],
+        events: ["activity_end"],
+        turn: null,
+        inputFragments: from(3, 2),
+      },
+      { kinds: ["serverContent"], events: ["input_transcript"], turn: null },
+      {
+        kinds: ["serverContent"],
+        events: ["interrupted"],
+        turn: 2,
+        outputFragments: from(5, 1),
+      },
+      { kinds: ["serverContent"], events: ["turn_complete"], turn: 2 },
+      { kinds: ["voiceActivity"], events: ["activity_start"], turn: null },
+    ]);
+    expect(
+      new Set(
+        rows.flatMap(({ kind, version }) =>
+          kind === "gemini_live.provider_message" ? [version] : [],
+        ),
+      ),
+    ).toEqual(new Set([3]));
+    expect(payloadsOf("run.summary")).toMatchObject([
+      { unclosedFragments: unclosedFrom(startedAt) },
+    ]);
+
+    // A pass that only took in a fragment has no record; one that filed the words it brought has.
+    const passes = payloadsOf("run.pass").map((payload) =>
+      strictly(hostDiagnostics["run.pass"])(payload),
+    );
+    expect(
+      passes.filter(
+        ({ event, wrote, commands }) => event === null && !wrote && commands.length === 0,
+      ),
+    ).toEqual([]);
+    expect(
+      passes.flatMap(({ filed }) => filed.filter(({ kind }) => kind === "participant_text")),
+    ).toEqual([
+      { kind: "participant_text", id: "input-1" },
+      { kind: "participant_text", id: "input-2" },
+    ]);
+  });
+
+  it("Gemini Live · production emits none of Gemini's messages, and its summary names the fragments nothing closed", async () => {
+    const runId = "scripted-gemini-production-log";
+    const startedAt = await converse(runId);
+    const lines = (await telemetry(runId)).map(({ entry }) => entry);
+
+    expect(lines.filter(({ kind }) => kind === "gemini_live.provider_message")).toEqual([]);
+    expect(
+      lines.flatMap(({ kind, payload }) => (kind === "run.summary" ? [payload] : [])),
+    ).toMatchObject([
+      {
+        diagnosticLog: { failedEmissions: 0, droppedRecords: 0 },
+        unclosedFragments: unclosedFrom(startedAt),
+      },
+    ]);
+    expect(await tables(runId)).not.toContain("diagnostic_log");
+  });
 });
 
 describe("Realtime · the object's storage and its purge through the host", () => {
@@ -4316,8 +4837,9 @@ describe("Realtime · the diagnostic catalog through the host", () => {
     // Every row is of a declared kind at the catalog's version, with its payload and nothing else:
     // no other envelope field, and the Start's diagnostics context only where the log
     // opens, with what ran.
-    // `run.started` is at version 4 since its limits name the Start's silence limit, and
-    // `realtime.provider_event_observed` at version 3 since an error's message left it.
+    // `run.started` is at version 4 since its limits name the Start's silence limit, `run.summary`
+    // at version 3 since it counts its saves' rows, and `realtime.provider_event_observed` at
+    // version 3 since an error's message left it.
     expect(new Set(rows.map(({ kind, version }) => expectedVersion(kind) === version))).toEqual(
       new Set([true]),
     );

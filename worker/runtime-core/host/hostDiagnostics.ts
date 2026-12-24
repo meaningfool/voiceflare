@@ -30,7 +30,7 @@ const degradationSource = Schema.Union([
   Schema.TemplateLiteral([Schema.String, "_execution"]),
 ]);
 
-/** One provider message whose fragments arrived but which never closed, such as OpenAI's. */
+/** One provider message whose fragments arrived but which never closed, such as a transcript. */
 const unclosedFragments = Schema.Struct({
   providerEventType: Schema.String,
   itemId: optionalText,
@@ -140,7 +140,7 @@ export const hostDiagnostics = {
   }),
   "run.pass": Schema.Struct({
     event: Schema.NullOr(Schema.String),
-    /** OpenAI's event_id of the message the pass handled; null for any other event. */
+    /** The provider's id for the message the pass handled; null when it gives none, or no message. */
     eventId: Schema.NullOr(Schema.String),
     stages: Schema.Array(Schema.Literals(["S1", "S2", "S3", "S4", "S5"])),
     wrote: Schema.Boolean,
@@ -156,15 +156,20 @@ export const hostDiagnostics = {
     saves: count,
     savedBytes: count,
     largestSave: count,
+    /** The SQLite rows the saves wrote, as the storage counted them; the records' are left out. */
+    sqlRowsWritten: count,
     alarmRequests: count,
     procedureGapCount: count,
     procedureGaps: Schema.Array(
       Schema.Struct({ procedure: Schema.String, gapMs: Schema.Int, saves: Schema.Int }),
     ),
-    /** The rows the log holds before this one, its failed writes and its dropped records. */
+    /**
+     * What became of the records before this one, whichever log takes them: those it emitted, those
+     * whose emission failed, and those it dropped past a limit of its own.
+     */
     diagnosticLog: Schema.Struct({
-      rowsWritten: count,
-      failedWrites: count,
+      emittedRecords: count,
+      failedEmissions: count,
       droppedRecords: count,
     }),
     unclosedFragments: Schema.optional(Schema.Array(unclosedFragments)),

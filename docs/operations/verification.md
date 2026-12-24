@@ -134,6 +134,21 @@ stops at the first failure:
    table holds at its version, so that a stored shape that changes without moving it fails, there or
    in `pnpm typecheck`, and checks which versions a codec reads.
 
+   `host.platform.test.ts` also holds what a Run records to where each kind's declaration sends it.
+   The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`
+   answers them. A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone,
+   each a JSON line on the stream its severity names, with nothing that was said or prompted in it,
+   even when it reports a stored row that no longer decodes, and under its run id, which its envelope
+   still gives when its Start does not decode; it keeps no `diagnostic_log` table, answers 404 on
+   `/diagnostics`, and its `run.summary` counts the rows the storage itself counted; a refused Start
+   leaves one line, no table and no alarm. Gemini Live's transcript fragments are counted by the
+   message that closes them, or by the summary. In Node, `diagnosticLog.test.ts` there checks what a
+   log an application hosts in production's place is handed and when it is told the Run settled, that
+   a sink that throws changes nothing of the Run, and, in a process of its own, the lines production
+   writes to its real console; `store.test.ts` checks that the rows the summary reports are those of
+   every statement the store writes; and `executions/geminiLive.test.ts` checks which message closes
+   which fragments.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
    Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
@@ -572,33 +587,36 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on `ecce9f6` (2026-12-16), in a 4-CPU cloud session, each stage alone, on a fresh
-checkout with its dependencies installed. The times leave out the checkout and the install, which
-the budget counts:
+Measured on 2026-12-24, in one 4-CPU cloud session, on `main` at `3d28c4b` and with production's
+telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) merged with it, each stage
+alone, with the dependencies installed and nothing for `typecheck` to reuse, the two test stages
+twice. The times leave out the checkout and the install, which the budget counts:
 
-| Stage                | Time       |
-| -------------------- | ---------- |
-| `lint`               | 7 s        |
-| `architecture:check` | 11 s       |
-| `effect:check`       | 2 s        |
-| `knip:check`         | 3 s        |
-| `worker:types:check` | 5 s        |
-| `typecheck`          | 6 s        |
-| `build`              | 2 s        |
-| `test:run`           | 55 s       |
-| `test:stack`         | 63 s       |
-| **Total**            | **~155 s** |
+| Stage                | `3d28c4b`       | With #221       |
+| -------------------- | --------------- | --------------- |
+| `lint`               | 5.9 s           | 5.9 s           |
+| `architecture:check` | 7.9 s           | 7.9 s           |
+| `effect:check`       | 1.1 s           | 1.1 s           |
+| `knip:check`         | 2.2 s           | 2.1 s           |
+| `worker:types:check` | 3.5 s           | 3.3 s           |
+| `typecheck`          | 4.3 s           | 4.4 s           |
+| `build`              | 1.2 s           | 1.2 s           |
+| `test:run`           | 47.4 and 51.2 s | 53.4 and 54.8 s |
+| `test:stack`         | 54.1 and 52.4 s | 54.4 and 52.5 s |
+| **Total**            | **~129 s**      | **~133 s**      |
 
-On the same machine the Lab smoke test took about 27 s, its page's build and its stage included.
+On the same machine the Lab smoke test took 33.0 and 24.0 s on `3d28c4b`, and 25.4 and 23.9 s with
+#221, its page's build and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
 it. Ordered steps' editor and pickers ([#208](https://github.com/meaningfool/voiceflare/issues/208))
 add one test of about 1.2 s, its page held without a call.
-This session was slower than the one that measured `17bdc41` at about 130 s (46 s in `test:run`,
-53 s in `test:stack`): on it, `ac3909e`, before the standalone test planned its stages in one
-process, took 65 to 75 s in `test:run` over three runs, and `ecce9f6` 55 to 65 s over four. The
-earlier measurement, about 240 s on `7a783f6`, came from a slower session still.
+Earlier sessions measured `17bdc41` at about 130 s (46 s in `test:run`, 53 s in `test:stack`), and
+`ecce9f6`, on 2026-12-16, at about 155 s (55 s and 63 s) on a slower machine: there, `ac3909e`,
+before the standalone test planned its stages in one process, took 65 to 75 s in `test:run` over
+three runs, and `ecce9f6` 55 to 65 s over four. The earliest, about 240 s on `7a783f6`, came from a
+slower session still.
 
 Notes on the largest stages:
 
@@ -666,12 +684,15 @@ Notes on the largest stages:
   the table renames' it removes. In one 4-CPU session on 2026-12-24, base `1a61e29` against it, the
   host's file on workerd took 15.2 and 15.7 s before and 16.0 and 16.2 s with it, and `test:run`
   77.9 s before and 78.3 s with it, within its noise.
-
 - A Run's envelope, its settled marker and the rolling versions of its stored tables
   ([#222](https://github.com/meaningfool/voiceflare/issues/222)) add 37 tests to `test:run`. In one
   4-CPU session on 2026-12-24, base `058c320` against them, the host's file on workerd took 15.4 and
   15.0 s before and 16.4 and 17.8 s with them, and `test:run` 73.6 s before and 74.2 s with them,
   within its noise.
+- Production's telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) adds 24 tests
+  to `test:run`, whose times are in the table above. In that session, alone, the host's file on
+  workerd took 11.5 and 11.4 s on `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files
+  that hold its other tests 1.0 and 1.1 s before and 1.7 and 1.5 s with it.
 
 ### The rules
 

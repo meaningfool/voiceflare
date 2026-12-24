@@ -34,16 +34,16 @@
  * caught and answered, and the alarm never throws for it: the Lifecycle's `DeliveryRetry` timer is
  * the only retry schedule. Each change of the transcript goes out as a live revision, best effort,
  * and so does the readiness callback; the object retains both. Every diagnostic is of a kind the
- * catalog declares (`diagnosticCatalog.ts`). The Run's log opens with what ran (`run.started`),
- * and each pass has a record naming the provider
- * message it handled, if any, the commands it sent and what it filed in the Record; a pass that
- * only took in a fragment of a provider message has none. A turn decision the Design made in a
- * pass goes to the log as `conversation.decision`, whether or not the pass wrote anything; it is
- * never stored. Diagnostics stay in the Run's log: the
+ * catalog declares (`diagnosticCatalog.ts`) and goes to the Run's log (`diagnosticLog.ts`), which is
+ * told each time the Run settles (`flush`). The log opens with what ran (`run.started`), and each
+ * pass has a record naming the provider message it handled, if any, the commands it sent and what it
+ * filed in the Record; a pass that only took in a fragment of a provider message has none. A turn
+ * decision the Design made in a pass goes to the log as `conversation.decision`, whether or not the
+ * pass wrote anything; it is never stored. Diagnostics go to the Run's log alone: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
  * `outward.ts`), and no application is told the startup stages. Each failure the `/connection`
- * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`; a Start that
- * failed before its Run was created keeps that record in the object's log (#1243).
+ * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`, under the run id
+ * of the Start that failed when no Run was created (#1243).
  *
  * Once its result's delivery is no longer pending, the Run stores that it settled
  * (`RunStore.markSettled`), so that no later life of its object tells of it again. It then has
@@ -72,7 +72,7 @@ import type {
 import { untilDeadline } from "../../shared/deadline.ts";
 import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
 import { createRuntimeTranscriptSnapshot } from "../../shared/runtimeTranscriptSnapshot.ts";
-import { sanitizeDiagnosticPayload } from "../../shared/diagnosticPayload.ts";
+import { sanitizeDiagnosticPayload, type DiagnosticData } from "../../shared/diagnosticPayload.ts";
 import {
   closingOutputId,
   deliveryAttemptMs,
@@ -91,13 +91,12 @@ import { resumeAfterRestart } from "../run/start.ts";
 import { RunAlarm } from "./alarm.ts";
 import { HostBackground } from "./background.ts";
 import {
-  versionOf,
-  type DiagnosticKind,
+  declaredRecord,
   type DiagnosticPayload,
   type ExecutionDiagnostics,
 } from "./diagnosticCatalog.ts";
 import type { FiledEntry } from "./hostDiagnostics.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { RunDiagnosticLog, type DiagnosticLogContext } from "./diagnosticLog.ts";
 import { deliverResult, deliverSnapshot, type AttemptOutcome } from "./delivery.ts";
 import {
   DeliveryRefused,
@@ -219,8 +218,15 @@ export type ConnectionFailure = Readonly<{
   message: string | null;
 }>;
 
-/** Whom a record belongs to: the Run, or a Start that failed before its Run was created. */
-type RecordOwner = Readonly<{ runId: string }>;
+/**
+ * Whom a record belongs to: the Run, or a Start that failed before its Run was created. The
+ * conversation is null for a Run whose Start no longer decodes: its envelope does not name it.
+ */
+type RecordOwner = Readonly<{
+  runId: string;
+  executionId: string;
+  conversationId: string | null;
+}>;
 
 /** The host's services one Run uses, whatever its execution. */
 type HostedServices = Readonly<{
@@ -271,8 +277,8 @@ export type HostedRun = Readonly<{
     durationMs: number,
   ): Effect.Effect<ReadableStream<Uint8Array>, RequestFailure>;
   /**
-   * Records a failure `/connection` answered as `runtime.start_failed`. A Start that failed
-   * before its Run was created keeps the record in the object's log, under the Start's run id.
+   * Records a failure `/connection` answered as `runtime.start_failed`, under the Start's run id
+   * when it failed before its Run was created.
    */
   connectionFailed(failed: ConnectionFailure): Effect.Effect<void>;
 }>;
@@ -305,18 +311,18 @@ function diagnosticsContextOf(request: RuntimeStartRequest): StoredDiagnosticsCo
 const payloadBytes = 4_000;
 
 /**
- * A record's payload JSON as the log keeps it: the whole payload, context included, goes through
+ * A record's payload as the log takes it: the whole payload, context included, goes through
  * the sanitizer (`sanitizeDiagnosticPayload`: every string's whitespace collapsed
  * and cut at 500 characters, arrays cut at 8 items, sensitive fields such as `text`, `transcript`
  * or `instructions` dropped), and a payload whose JSON still exceeds 4,000 bytes is replaced by
  * `{ diagnosticOmitted: true, reason: "payload_size" }`.
  */
-function keptPayloadJson<Payload>(payload: Payload): string {
-  const json = JSON.stringify(sanitizeDiagnosticPayload(payload));
+function keptPayload<Payload>(payload: Payload): DiagnosticData {
+  const sanitized = sanitizeDiagnosticPayload(payload);
 
-  return new TextEncoder().encode(json).byteLength > payloadBytes
-    ? JSON.stringify({ diagnosticOmitted: true, reason: "payload_size" })
-    : json;
+  return new TextEncoder().encode(JSON.stringify(sanitized)).byteLength > payloadBytes
+    ? { diagnosticOmitted: true, reason: "payload_size" }
+    : sanitized;
 }
 
 /** The id a fact filed in the Record names, if it names one. */
@@ -539,28 +545,40 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     const now = Clock.currentTimeMillis;
 
     /** Whom the records belong to: the Run, else a Start that failed before creating it. */
-    const owner = (): RecordOwner | null => (named === null ? refused : { runId: named.runId });
+    const owner = (): RecordOwner | null =>
+      named === null
+        ? refused
+        : {
+            runId: named.runId,
+            executionId: named.executionId,
+            conversationId: start?.selection.conversation.id ?? null,
+          };
 
-    // The Run's durable log keeps the payload as the catalog, or the execution for its own kinds,
-    // declares it, written with the Run's next state write. Nothing else sees it: the event stream
+    /** What the records of `owned` are about, for the log. */
+    const contextOf = (owned: RecordOwner | null): DiagnosticLogContext => ({
+      executionId: owned?.executionId ?? null,
+      conversationId: owned?.conversationId ?? null,
+      workerVersion: credentials.workerVersion,
+    });
+
+    // The host's kinds and the execution's own, each with the payload its declaration types. The
+    // log takes each with what its declaration says of it. Nothing else sees it: the event stream
     // carries live events only. A failed Run that nothing names any more still owns its records, its
-    // failure's first.
-    const recordAny = <Payload>(kind: string, observedAt: number, payload: Payload) => {
-      if (owner() === null && failed === null) return;
+    // failure's first, which carry no run id.
+    const record: HostedContext<Raw, Own>["record"] = (kind, observedAt, payload) => {
+      const owned = owner();
+
+      if (owned === null && failed === null) return;
 
       diagnosticLog.record({
+        runId: owned?.runId ?? null,
         at: observedAt,
         kind,
-        version: versionOf(kind, own),
-        payload: keptPayloadJson(payload),
+        ...declaredRecord(kind, payload, own),
+        payload: keptPayload(payload),
+        context: contextOf(owned),
       });
     };
-
-    const record = <Kind extends DiagnosticKind>(
-      kind: Kind,
-      observedAt: number,
-      payload: DiagnosticPayload<Kind>,
-    ) => recordAny(kind, observedAt, payload);
 
     const publish = <Data extends object>(name: LiveEventName, at: number, data: Data) => {
       const envelope: BrowserEventEnvelope = {
@@ -607,8 +625,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       queue: (raw) => {
         pending.push(raw);
       },
-      // The host's kinds and the execution's own, each as its declaration types it.
-      record: recordAny,
+      record,
       publish,
       publishAfterPass: (name, at, data) => {
         if (held === null) publish(name, at, data);
@@ -901,7 +918,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
         if (result_ !== null && !completedPublished && start !== null) {
           completedPublished = true;
-          // The log's rows so far are written first, so the summary counts them.
+          // What waits is written first, so the summary counts it.
           diagnosticLog.write();
           record(
             "run.summary",
@@ -922,6 +939,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
               finalizedAt: lifecycle.delivery?.frozenAt ?? at,
               endReason: result_.endReason,
             });
+          diagnosticLog.flush();
           publish("session.closed", at, {});
           publish("runtime.controller_completed", at, {
             completion: completion(start.runId, result_),
@@ -967,6 +985,11 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             }
 
             summary.pass();
+
+            /** Whether this pass ends the delivery of the Run's result, which settles the Run. */
+            const settles =
+              deliverySettled(result.run.stored.lifecycle) &&
+              !deliverySettled(current.stored.lifecycle);
             let bytes = 0;
 
             if (result.write !== null) {
@@ -982,8 +1005,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
                     // In the pass's own synchronous step, so the platform commits both together. A
                     // marker the storage refuses latches, and the Run's next life stores it.
-                    if (deliverySettled(lifecycle) && !deliverySettled(current.stored.lifecycle))
-                      store.markSettled(at);
+                    if (settles) store.markSettled(at);
 
                     return saved;
                   },
@@ -1042,7 +1064,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
             // The pass's records go out in the same synchronous step as its state write, so one
             // wait for durable storage covers both.
-            if (result.write !== null) diagnosticLog.write();
+            if (settles) diagnosticLog.flush();
+            else if (result.write !== null) diagnosticLog.write();
           }
         }).pipe(Effect.ensuring(Effect.sync(() => (draining = false))));
 
@@ -1162,8 +1185,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         failedDelivery = retryAt === null ? "settled" : "due";
         failedDueAt = retryAt;
 
-        if (retryAt === null) yield* keepSettled(yield* now);
-        diagnosticLog.write();
+        if (retryAt === null) {
+          yield* keepSettled(yield* now);
+          diagnosticLog.flush();
+        } else diagnosticLog.write();
         yield* reconcile(dueAt());
       });
 
@@ -1212,8 +1237,11 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         if (lateCall !== null) yield* execution.releaseLate(lateCall, named?.runId ?? null);
         yield* sendFailed;
 
-        // With nothing to deliver, the alarm the Run left set gives way to the object's purge.
-        if (failedDelivery === "none") yield* reconcile(dueAt());
+        if (failedDelivery !== "none") return;
+        // With nothing to deliver, the failed Run settled as it failed, and the alarm the Run left
+        // set gives way to the object's purge.
+        diagnosticLog.flush();
+        yield* reconcile(dueAt());
       });
 
     const restore = (loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void> =>
@@ -1666,7 +1694,12 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           // a repeated exchange, there is nothing to record it under.
           if (named === null) {
             if (answered.start === null) return;
-            refused = { runId: answered.runId };
+            const { execution, conversation } = answered.start.selection;
+            refused = {
+              runId: answered.runId,
+              executionId: execution.id,
+              conversationId: conversation.id,
+            };
           }
 
           const payload: DiagnosticPayload<"runtime.start_failed"> = {
@@ -1685,8 +1718,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           if (answered.message === null) record("runtime.start_failed", at, payload);
           else record("runtime.start_failed", at, { ...payload, message: answered.message });
 
-          // A refused Start leaves its record, which no Run's write will carry.
-          if (named === null && refused !== null) diagnosticLog.write();
+          // A refused Start's record is its last: no Run follows to write it.
+          if (named === null && refused !== null) diagnosticLog.flush();
         }),
     };
   });

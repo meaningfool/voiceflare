@@ -177,7 +177,10 @@ suite runs.
   `runtimeEntry` and `runtimeWorkerProps` (`worker/runtimeHost.ts`), its own declaration, its
   Worker and, for EU residency, `jurisdiction: "eu"`. Each Run's Durable Object deletes everything
   it stored, the transcript included, 7 days after its Run settled; `purgeTtlMs` sets another time,
-  or `null` for never. `worker/runtime.ts` is voiceflare's
+  or `null` for never. What each Run did goes to Cloudflare's Workers Logs, one JSON line per
+  operational diagnostic, keyed by its `runId`, with none of the participant's words and no prompt
+  text, failures on the error stream; none of it is stored with the Run, and an entry may send it
+  elsewhere (`diagnosticLog` in its `layers`). `worker/runtime.ts` is voiceflare's
   standalone entry, which answers over HTTP only a Run's media upgrade, and `worker/runtime.dev.ts`
   the local one, which binds the Lab, selects the build-gated stand-ins and answers the test tools'
   reads of a Run. Each Run is carried out by the runtime core in `worker/runtime-core/`, with the

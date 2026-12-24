@@ -45,9 +45,10 @@ export type HostEnvironment = ApplicationBinding &
 
 /**
  * What the host reads of its Durable Object's state, as workerd's `DurableObjectState` gives it:
- * its SQLite storage, read and written synchronously with its rows as SQL values, its synchronous
- * transactions, its one alarm and the deletion of all it holds, which an older compatibility date
- * leaves the alarm out of; `waitUntil`; and `abort`, which resets the object.
+ * its SQLite storage, read and written synchronously with its rows as SQL values, each statement
+ * with the rows it wrote, as Cloudflare bills them, its synchronous transactions, its one alarm and
+ * the deletion of all it holds, which an older compatibility date leaves the alarm out of;
+ * `waitUntil`; and `abort`, which resets the object.
  */
 export type HostState = Readonly<{
   storage: Readonly<{
@@ -55,7 +56,10 @@ export type HostState = Readonly<{
       exec(
         query: string,
         ...bindings: SqlStorageValue[]
-      ): Readonly<{ toArray(): Readonly<Record<string, SqlStorageValue>>[] }>;
+      ): Readonly<{
+        toArray(): Readonly<Record<string, SqlStorageValue>>[];
+        readonly rowsWritten: number;
+      }>;
     }>;
     transactionSync<Result>(body: () => Result): Result;
     setAlarm(scheduledTime: number): Promise<void>;

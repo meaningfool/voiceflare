@@ -2,7 +2,9 @@
  * Test support: a Durable Object's state as the host reads it (`HostState`), in memory, for the
  * host's tests in Node: its SQLite storage over Node's, synchronous as workerd's is, with its
  * transactions and the deletion of all it holds, its one alarm, which a test reads and fires, and
- * the tasks the object was given to retain (`waitUntil`), which a test reads and waits on. The host
+ * the tasks the object was given to retain (`waitUntil`), which a test reads and waits on. The rows
+ * a statement wrote are SQLite's own count of the rows it changed, which leaves out what workerd
+ * counts besides, such as a table's creation: only a test on workerd reads the exact count. The host
  * never aborts the object in these tests: an abort throws.
  *
  * Piece: host (test support)
@@ -50,6 +52,8 @@ type PlatformAlarm = Readonly<{
 export function memoryHostState(): HostState &
   Readonly<{ retained: RetainedTasks; alarm: PlatformAlarm }> {
   const database = new DatabaseSync(":memory:");
+  const changes = database.prepare("SELECT total_changes() AS changes");
+  const rowsChanged = () => Number(changes.get()?.changes ?? 0);
   const running = new Set<Promise<unknown>>();
   const waiting = new Set<() => void>();
   let alarmAt: number | null = null;
@@ -84,6 +88,8 @@ export function memoryHostState(): HostState &
     storage: {
       sql: {
         exec: (query, ...bindings) => {
+          const before = rowsChanged();
+
           const rows = database
             .prepare(query)
             .all(...bindings.map(sqlInput))
@@ -91,7 +97,7 @@ export function memoryHostState(): HostState &
               Object.fromEntries(Object.entries(row).map(([key, value]) => [key, sqlValue(value)])),
             );
 
-          return { toArray: () => rows };
+          return { toArray: () => rows, rowsWritten: rowsChanged() - before };
         },
       },
       transactionSync(body) {
