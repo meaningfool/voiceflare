@@ -25,7 +25,7 @@ import {
 } from "../../shared/contracts/runtimeDelivery.ts";
 import { declareRuntime } from "./declaration.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
-import { hostLayer, openHost } from "./hostLayer.ts";
+import { hostLayer, localHostLayers, openHost, type HostLayers } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery, HostRetention, type HostState } from "./services.ts";
 
@@ -84,7 +84,8 @@ const endsAtOnce: RealtimeDriverScript = {
 type Options = Readonly<{
   script?: RealtimeDriverScript;
   delivery?: RuntimeDelivery;
-  retention?: Layer.Layer<HostRetention>;
+  /** The host's Layers in place of production's. */
+  layers?: HostLayers;
 }>;
 
 /** A host over `state`, as an object opens it when it wakes. */
@@ -100,8 +101,8 @@ const hostOver = (state: HostState, options: Options = {}) =>
         ],
       }),
       {
+        ...options.layers,
         delivery: Layer.succeed(HostDelivery, options.delivery ?? storingDelivery()),
-        ...(options.retention === undefined ? {} : { retention: options.retention }),
       },
     ),
   );
@@ -182,7 +183,9 @@ describe("HostRetention, the TTL a Runtime is configured with", () => {
 describe("When an object's purge is scheduled", () => {
   it.effect("an object is purged its Runtime's TTL after its Run's result was delivered", () =>
     Effect.gen(function* () {
-      const { state, host } = yield* afterRun({ retention: HostRetention.withTtl(60_000) });
+      const { state, host } = yield* afterRun({
+        layers: { retention: HostRetention.withTtl(60_000) },
+      });
       const scheduled = heldBy(state);
       yield* alarmAt(state, host, startedAt + 60_000);
 
@@ -193,19 +196,19 @@ describe("When an object's purge is scheduled", () => {
   );
 
   it.effect(
-    "with no purge, a Run, a fence and a refused Start are kept for good, and set no alarm",
+    "the local Runtime keeps a Run, a fence and a refused Start for good, and sets no alarm for them",
     () =>
       Effect.gen(function* () {
-        const retention = HostRetention.disabled;
-        const ran = yield* afterRun({ retention });
+        const layers = localHostLayers;
+        const ran = yield* afterRun({ layers });
 
         const fenced = memoryHostState();
-        const fencing = yield* hostOver(fenced, { retention });
+        const fencing = yield* hostOver(fenced, { layers });
         yield* fencing.methods.resolveStartAcceptance(runId);
 
         const refused = memoryHostState();
         const refusing = yield* hostOver(refused, {
-          retention,
+          layers,
           delivery: {
             ...storingDelivery(),
             authorize: () =>
@@ -218,7 +221,7 @@ describe("When an object's purge is scheduled", () => {
         yield* TestClock.setTime(startedAt + 400 * day);
 
         for (const state of [ran.state, fenced, refused]) {
-          const woken = yield* hostOver(state, { retention });
+          const woken = yield* hostOver(state, { layers });
           yield* state.alarm.fire(woken.wake);
         }
 

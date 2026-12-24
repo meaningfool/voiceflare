@@ -230,11 +230,6 @@ export type HostedRun = Readonly<{
   idle(): boolean;
   /** When the Run next needs the alarm: its earliest timer, or a failed Run's delivery; or null. */
   dueAt(): number | null;
-  /**
-   * The object's storage was deleted: whatever still reaches this Run, such as a provider's late
-   * event, runs no pass, writes nothing and records nothing.
-   */
-  forget(): void;
   /** The Durable Object woke with this Run in storage: it restarted. */
   restore(loaded: Exclude<Loaded, { kind: "empty" }>): Effect.Effect<void>;
   start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
@@ -1428,14 +1423,6 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           : failedDelivery === "none" || failedDelivery === "settled";
       },
       dueAt,
-      forget: () => {
-        start = null;
-        run = null;
-        failed = null;
-        refused = null;
-        failedDelivery = "none";
-        failedDueAt = null;
-      },
       restore,
       start: startRun,
       exchange: (runId, exchangeId) =>

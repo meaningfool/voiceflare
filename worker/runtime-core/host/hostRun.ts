@@ -185,7 +185,6 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
 
     /** The object forgets its Run, and what its services knew of the storage it had. */
     const forget = () => {
-      hosted?.forget();
       hosted = null;
       refused = null;
       store.reset();
