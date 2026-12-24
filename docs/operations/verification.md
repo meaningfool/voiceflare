@@ -122,6 +122,18 @@ stops at the first failure:
    `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
    schedules, puts off and cancels that purge.
 
+   It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
+   their version: a live Run whose Start does not decode has its call hung up and its `lost` result
+   delivered, on the execution and to the application its envelope names, on each execution; one
+   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not is
+   reported by it, and named by its Start; and one whose result was already delivered sends no other.
+   A live Run whose object wakes on the next release, each of its tables one version on, ends by its
+   restart and delivers every word this one stored, its rows left as they were; back on this release
+   from the next, it ends as undecodable and is still told of. The next release's codecs are made in
+   `host.worker.testing.ts`. `worker/runtime-core/host/storedState.test.ts` pins in Node the JSON each
+   table holds at its version, so that a stored shape that changes without moving it fails, there or
+   in `pnpm typecheck`, and checks which versions a codec reads.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
    Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
@@ -654,6 +666,12 @@ Notes on the largest stages:
   the table renames' it removes. In one 4-CPU session on 2026-12-24, base `1a61e29` against it, the
   host's file on workerd took 15.2 and 15.7 s before and 16.0 and 16.2 s with it, and `test:run`
   77.9 s before and 78.3 s with it, within its noise.
+
+- A Run's envelope, its settled marker and the rolling versions of its stored tables
+  ([#222](https://github.com/meaningfool/voiceflare/issues/222)) add 37 tests to `test:run`. In one
+  4-CPU session on 2026-12-24, base `058c320` against them, the host's file on workerd took 15.4 and
+  15.0 s before and 16.4 and 17.8 s with them, and `test:run` 73.6 s before and 74.2 s with them,
+  within its noise.
 
 ### The rules
 

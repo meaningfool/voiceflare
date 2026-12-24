@@ -47,6 +47,24 @@ Runtime's entry files under any folder (`**/worker/runtime-core/**`), and their 
 relative imports, so the fence and the import rules hold in the mirror as they do here
 ([verification](verification.md#pnpm-check)).
 
+## Upgrading a deployed Runtime
+
+A Run in progress when the application deploys another Runtime ends, as any restart ends one
+([invariant 4](../invariants.md)). Its result still goes out, with its transcript, as long as the new
+Runtime reads the rows the old one stored. Each stored table has a version of its own
+(`worker/runtime-core/host/storedState.ts`), and a release reads the version it writes and the one
+right before it, nothing older and nothing newer. So:
+
+- deploy every release that moves a table's version, one at a time, each once the Runs started two
+  releases before have ended;
+- go back to an earlier release only once the Runs of the later one have ended, when that one moved a
+  table's version.
+
+A Run whose rows the new Runtime does not read ends as `runtime_failed`
+([invariant 5](../invariants.md)). Its application is still told so, once, by a result with no
+transcript, `lost` or `failed_to_start`: whom to tell is in a row whose version never moves. A Run
+whose result had already been delivered is told of no more.
+
 ## `voiceflare.lock.json`
 
 ```json

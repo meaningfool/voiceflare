@@ -142,8 +142,9 @@ export type HostedExecution = Readonly<{
   selection: ExecutionSelection;
   /**
    * Whether its part stores a provider call before the Run's Start is decoded (`StoredCall`): a
-   * restart then releases that call through this part even when the stored Start no longer
-   * decodes (invariant 4).
+   * restart then releases that call through this part even when neither the Run's envelope nor its
+   * Start decodes any more (invariant 4), and a Run with none stored never got one. Of a Run on an
+   * execution that stores none, its absence tells nothing.
    */
   storesCalls: boolean;
   /**

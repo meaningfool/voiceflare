@@ -1,20 +1,27 @@
 /**
- * What the host stores for a Run, as versioned Effect Schema codecs: the accepted Start, the Lifecycle with its timers and the execution handle, each
- * Record change a pass filed, and the identity of a call created before the
- * execution connected. Each stored shape carries its version; a decoder accepts only the current
- * one, which for a call is its own (`callVersion`), and refuses a property the shape does not
- * declare, since Effect Schema would otherwise strip it. Storage is a trust boundary: every raw row is decoded through its codec, and a
- * row that does not decode is reported with its shape, its version and the reason, never
- * repaired.
+ * What the host stores for a Run, as versioned Effect Schema codecs: the envelope that names the
+ * Run and whom its result goes to, the accepted Start, the Lifecycle with its timers and the
+ * execution handle, each Record change a pass filed, the identity of a call created before the
+ * execution connected, and the failure of a Run whose stored state no longer decoded. Each table
+ * has a version of its own, starting at 1, which moves only when that table's shape does, and a
+ * deploy still reads the rows the release before it wrote (`rollingCodec.ts`). A codec refuses a
+ * property the shape does not declare, since Effect Schema would otherwise strip it. Storage is a
+ * trust boundary: every raw row is decoded through its codec, and a row that does not decode is
+ * reported with its shape, its version and the reason, never repaired.
+ *
+ * The envelope is pinned at version 1: it never moves, so that whatever becomes of the other rows
+ * on a later deploy, or on an earlier one gone back to, Runtime still knows whose Run it is, which
+ * execution holds its call and whom to tell of its end.
  *
  * The Lifecycle's and the Record's types are the core's own: the compiler checks below that each
- * codec decodes exactly them.
+ * codec decodes exactly them. `storedState.test.ts` pins each table's shape at its version, so a
+ * change to one without moving its version fails there.
  *
  * Piece: host
  * Implements: none
  * I/O: decodes the rows the Durable Object's storage returns.
  */
-import { Cause, Exit, Schema } from "effect";
+import { Schema } from "effect";
 import {
   realtimeConnectionProfile,
   wsMediaConnectionProfile,
@@ -29,36 +36,7 @@ import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import { phases } from "../lifecycle/phases.ts";
 import { LifecycleTimer } from "../lifecycle/timers.ts";
 import type { RecordInput } from "../record/record.ts";
-
-/**
- * The version every stored shape but the call is written at; a decoder accepts only this one.
- * Version 2 adds
- * the Lifecycle's live and ending times and the Start's delivery callbacks; version 3
- * adds the Record's facts for an output's first words and for a restart; version 4 adds whether
- * the Lifecycle's end interrupts the conversation (#1154); version 5 adds the Start's
- * diagnostics context (#1156); version 6 drops the Start's callback addresses, since every
- * callback goes to its delivery target's application (#1104), and keeps the answer's
- * diagnostics, which a repeated exchange answers with; version 7 adds whether a participant
- * commit was ignored, spoken over the agent, and the Start's interruption setting;
- * version 8 adds OpenAI's reply id to an output's first words and the output whose reply a usage
- * fact settles, with its output tokens (#1273); version 9 renames an output's facts, named for
- * the speaker's former name, to `agent_words` and `agent_text`; version 10 makes the Start's reply
- * a union by connection profile, `realtime-v1`'s answer or `ws-media-v1`'s formats, each naming its
- * profile; version 11 keeps the settings every execution now takes whole from its Start, its
- * reasoning effort among them where it has one, and Gemini Live's model and language code, as any
- * language tag (#108); version 12 adds the silence limit the Start set to the Lifecycle's limits,
- * and its `SilenceLimit` timer (#174). A Run stored at an earlier version no longer decodes: it
- * ends as `runtime_failed`.
- */
-const storedVersion = 12;
-
-/**
- * The version a stored call is written at, its own rather than `storedVersion`: a deploy that
- * moves the other shapes to a new version leaves the call decodable, so a Run whose other rows no
- * longer decode still hangs up its call (invariant 4). It is 9, the version calls were written at
- * when it became their own, and changes only when the call's own shape does.
- */
-const callVersion = 9;
+import { rollingCodec, versionedRow, type RollingCodec } from "./rollingCodec.ts";
 
 const EndReason = Schema.Literals(runtimeEndReasons);
 const Outcome = Schema.Literals(runtimeTerminalOutcomes);
@@ -261,7 +239,7 @@ const Reply = Schema.Union([
  * exchange it answered, the delivery target, the reply), the design's
  * input and its execution's prepared settings, both opaque JSON that their own contracts parse
  * again, the Worker version that accepted it, when the platform names one, and the Start's
- * diagnostics context.
+ * diagnostics context. A change to what those contracts read back moves the Start's version too.
  */
 const Identity = Schema.Struct({ id: Schema.String, version: Schema.Number });
 
@@ -285,6 +263,23 @@ const Start = Schema.Struct({
   diagnosticsContext: DiagnosticsContext,
 });
 
+/**
+ * What names a Run whatever becomes of its other rows: its run id, the execution it runs on, which
+ * holds its call, whom its result goes to, the Worker version that accepted it, and when. Written
+ * once, with the Run's creation, and never changed. Pinned at version 1: it refers to no live
+ * schema, and a field added here would be one an earlier deploy refuses.
+ */
+const Envelope = Schema.Struct({
+  runId: Schema.String,
+  executionId: Schema.String,
+  /** Read back through `decodeRetainedDeliveryTarget` (`runtimeDelivery.ts`), as the Start's is. */
+  deliveryTarget: Schema.NullOr(
+    Schema.Struct({ integration: Schema.String, context: Schema.Json }),
+  ),
+  workerVersion: Schema.NullOr(Schema.String),
+  createdAt: Schema.Number,
+});
+
 /** A call created before the execution connected, kept so it can be hung up after a restart. */
 const Call = Schema.Struct({ callId: Schema.String });
 
@@ -305,27 +300,7 @@ const Failure = Schema.Struct({
   at: Schema.Number,
 });
 
-/** Each stored kind: its name, its version, `storedVersion` unless it has its own, and its content. */
-function versioned<const Name extends string, S extends Schema.Top>(
-  name: Name,
-  content: S,
-  version = storedVersion,
-) {
-  return Schema.fromJsonString(
-    Schema.Struct({
-      kind: Schema.Literal(name),
-      version: Schema.Literal(version),
-      value: content,
-    }),
-  );
-}
-
-const StoredLifecycle = versioned("lifecycle", Lifecycle);
-const StoredRecordChange = versioned("record_change", RecordChange);
-const StoredStart = versioned("start", Start);
-const StoredCall = versioned("call", Call, callVersion);
-const StoredFailure = versioned("failure", Failure);
-const StoredFence = versioned("fence", Fence);
+export type StoredEnvelope = typeof Envelope.Type;
 
 export type StoredStart = typeof Start.Type;
 
@@ -345,85 +320,49 @@ void (true satisfies Same<typeof Lifecycle.Type, LifecycleState>);
 /** The Record change codec decodes exactly what a pass files in the Record. */
 void (true satisfies Same<typeof RecordChange.Type, RecordInput>);
 
-const strict = { onExcessProperty: "error" } as const;
-
-/** Storage's raw rows: each row's text, decoded strictly through its versioned codec. */
-const decodeLifecycleRow = Schema.decodeUnknownSync(StoredLifecycle, strict);
-const decodeRecordChangeRow = Schema.decodeUnknownSync(StoredRecordChange, strict);
-const decodeStartRow = Schema.decodeUnknownSync(StoredStart, strict);
-const decodeCallRow = Schema.decodeUnknownSync(StoredCall, strict);
-const decodeFailureRow = Schema.decodeUnknownSync(StoredFailure, strict);
-
-/** A stored Lifecycle; a row its codec refuses throws. */
-export const decodeStoredLifecycle = (row: unknown): LifecycleState =>
-  decodeLifecycleRow(row).value;
-
-/** A stored Record change; a row its codec refuses throws. */
-export const decodeStoredRecordChange = (row: unknown): RecordInput =>
-  decodeRecordChangeRow(row).value;
-
-/** The stored Start; a row its codec refuses throws. */
-export const decodeStoredStart = (row: unknown): StoredStart => decodeStartRow(row).value;
-
-/** A stored call; a row its codec refuses throws. */
-export const decodeStoredCall = (row: unknown): StoredCall => decodeCallRow(row).value;
-
-/** A stored failure; a row its codec refuses throws. */
-export const decodeStoredFailure = (row: unknown): StoredFailure => decodeFailureRow(row).value;
-
-export const encodeLifecycle = (value: LifecycleState): string =>
-  Schema.encodeSync(StoredLifecycle)({ kind: "lifecycle", version: storedVersion, value });
-
-export const encodeRecordChange = (value: RecordInput): string =>
-  Schema.encodeSync(StoredRecordChange)({ kind: "record_change", version: storedVersion, value });
-
-export const encodeStart = (value: StoredStart): string =>
-  Schema.encodeSync(StoredStart)({ kind: "start", version: storedVersion, value });
-
-export const encodeCall = (value: StoredCall): string =>
-  Schema.encodeSync(StoredCall)({ kind: "call", version: callVersion, value });
-
-export const encodeFailure = (value: StoredFailure): string =>
-  Schema.encodeSync(StoredFailure)({ kind: "failure", version: storedVersion, value });
-
-export const encodeFence = (value: StoredFence): string =>
-  Schema.encodeSync(StoredFence)({ kind: "fence", version: storedVersion, value });
+/** What each decoded table holds, by the name its rows and the diagnostics give it. */
+export type StoredShapes = {
+  envelope: StoredEnvelope;
+  start: StoredStart;
+  lifecycle: LifecycleState;
+  record_change: RecordInput;
+  call: StoredCall;
+  failure: StoredFailure;
+};
 
 /** The stored shape names, as the diagnostic of a row that does not decode names them. */
-export type StoredKind = "lifecycle" | "record_change" | "start" | "call" | "failure";
+export type StoredKind = keyof StoredShapes;
 
-const codecs = {
-  lifecycle: StoredLifecycle,
-  record_change: StoredRecordChange,
-  start: StoredStart,
-  call: StoredCall,
-  failure: StoredFailure,
-} as const;
+/** The codec of each decoded table. */
+export type StoredCodecs = Readonly<{ [Kind in StoredKind]: RollingCodec<StoredShapes[Kind]> }>;
 
 /**
- * Why a row of this shape was refused, as its codec reports it, which the diagnostic of an
- * undecodable row names.
+ * The codecs this Runtime stores a Run with. Every table is at its first version; the envelope
+ * stays at it, and each other table moves on its own (`rollingCodec.ts`).
  */
-export function refusalOf(kind: StoredKind, row: string): string {
-  const exit = Schema.decodeUnknownExit(codecs[kind], strict)(row);
+export const defaultStoredCodecs: StoredCodecs = {
+  envelope: rollingCodec({ name: "envelope", current: { version: 1, schema: Envelope } }),
+  start: rollingCodec({ name: "start", current: { version: 1, schema: Start } }),
+  lifecycle: rollingCodec({ name: "lifecycle", current: { version: 1, schema: Lifecycle } }),
+  record_change: rollingCodec({
+    name: "record_change",
+    current: { version: 1, schema: RecordChange },
+  }),
+  call: rollingCodec({ name: "call", current: { version: 1, schema: Call } }),
+  failure: rollingCodec({ name: "failure", current: { version: 1, schema: Failure } }),
+};
 
-  return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "accepted";
-}
+const encodeFenceRow = Schema.encodeSync(versionedRow("fence", { version: 1, schema: Fence }));
 
-/** A row read only for the version it claims: any other content is left unread. */
-const Claimed = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.optional(Schema.Union([Schema.Number, Schema.String])) }),
-);
+/** A fence's row, which is never decoded: its presence alone refuses a Start (`store.ts`). */
+export const encodeFence = (value: StoredFence): string =>
+  encodeFenceRow({ kind: "fence", version: 1, value });
 
-const decodeClaimed = Schema.decodeUnknownSync(Claimed);
-
-/**
- * What a diagnostic can say of a row that does not decode: the version it claims, read without
- * trusting the rest of the row; a row that names none is `unknown`, and one that is not a JSON
- * object is refused.
- */
-export function claimedVersion(row: string): string {
-  const claimed = decodeClaimed(row);
-
-  return claimed.version === undefined ? "unknown" : String(claimed.version);
-}
+/** What a Run's envelope pins of the Start that created it. */
+export const envelopeOf = (start: StoredStart): StoredEnvelope => ({
+  runId: start.runId,
+  executionId: start.selection.execution.id,
+  deliveryTarget: start.deliveryTarget,
+  workerVersion: start.workerVersion,
+  createdAt: start.createdAt,
+});

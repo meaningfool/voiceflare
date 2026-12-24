@@ -16,8 +16,9 @@ export type RuntimeDeliveryTarget = typeof runtimeDeliveryTargetSchema.Type;
 /**
  * The delivery target Runtime gives each Start it accepts: its one bound application (1:1), with
  * the Run's own id as context. A caller never names one: Runtime's Worker makes it from the Start's
- * `runId` (`worker/runtimeRunMethods.ts`), and the Run keeps it in its stored Start, whose format
- * (`storedVersion` 11) it fits unchanged. The integration is the host's own marker; every target
+ * `runId` (`worker/runtimeRunMethods.ts`), and the Run keeps it in its stored Start and in its
+ * envelope, whose version never moves (`worker/runtime-core/host/storedState.ts`): every later
+ * Runtime reads back a target of this shape. The integration is the host's own marker; every target
  * reaches the one application Runtime binds (`worker/runtimeHostDelivery.ts`).
  */
 export const applicationDeliveryTarget = (runId: string): RuntimeDeliveryTarget => ({
