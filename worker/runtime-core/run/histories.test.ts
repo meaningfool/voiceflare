@@ -397,3 +397,196 @@ it.effect(
   "speech_cancels_observation · Cascade · ordered steps · over generated histories with and without interruption, speech that counts while live cancels the observation awaited at once",
   () => holdsOnOrderedSteps(cascadeInvariants.speech_cancels_observation),
 );
+
+// Cascade's world, as the audit of #205's world fixes asked: what the Runtime holds, read from the
+// commands it sent, which the fake's own lists lag until it answers them; and winding down once the
+// release closed the driver.
+
+type CascadeHistory = Parameters<(typeof cascadePairings)[number]["run"]>[0];
+
+/** Cascade's providers as they behave when nothing goes wrong, the decision model answering. */
+const steadyCascade: CascadeHistory["answers"] = {
+  finalization: "settled",
+  refusesReply: null,
+  lost: { part: "speech_input", code: "soniox_closed_1011" },
+  observing: "answers",
+};
+
+/**
+ * Not allowed, the participant's first answer ends their turn, and the Runtime asks for the reply
+ * and closes the recognition stream in the same pass. Speech heard before the fake answers either
+ * command starts a commit the Runtime ignores, the reply being in flight; once the fake closed the
+ * stream, a leak continues that commit over the reply.
+ */
+const speechOverAReplyJustAskedFor: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "complete" },
+    { kind: "wait", ms: 1_700 },
+    { kind: "provider" },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+    { kind: "speech", leak: false },
+    { kind: "provider" },
+    { kind: "speech", leak: true },
+  ],
+  ending: { act: "none", at: "closing" },
+  settle: [],
+  answers: steadyCascade,
+};
+
+it("interruption_enforcement · Invariant 8 · Cascade · speech heard as the Runtime asks for a reply, before the fake answered it, is spoken over the agent and judged, its commit and the leak that continues it alike", () => {
+  const notAllowed = cascadePairings.find(
+    ({ design }) => design === "Provider-led without farewell",
+  );
+  const trace = notAllowed?.run(speechOverAReplyJustAskedFor);
+
+  /** The trace as it would be had the Runtime filed input-2 as a participant turn. */
+  const filedAsTurn = trace && {
+    ...trace,
+    final: {
+      ...trace.final,
+      record: {
+        ...trace.final.record,
+        transcript: trace.final.record.transcript.map((entry) =>
+          entry.role === "participant" && entry.commitId === "input-2"
+            ? { ...entry, ignored: false }
+            : entry,
+        ),
+      },
+    },
+  };
+
+  /**
+   * That trace with input-2 read as the fake's lagging list had it: its start over nothing and
+   * counted, and the leak that continues it over the reply, copying that.
+   */
+  const readLagging = filedAsTurn && {
+    ...filedAsTurn,
+    observed: {
+      ...filedAsTurn.observed,
+      speech: filedAsTurn.observed.speech.map((seen) =>
+        seen.commitId === "input-2" ? { ...seen, over: seen.continued, ignored: false } : seen,
+      ),
+    },
+  };
+
+  const leaked =
+    "input-2, spoken over the agent while live with interruption not allowed, was filed as a participant turn";
+
+  expect(
+    trace?.observed.speech.map(({ commitId, continued, over, ignored }) => ({
+      commitId,
+      continued,
+      over,
+      ignored,
+    })),
+  ).toEqual([
+    { commitId: "input-1", continued: false, over: false, ignored: false },
+    { commitId: "input-2", continued: false, over: true, ignored: true },
+    { commitId: "input-2", continued: true, over: true, ignored: true },
+  ]);
+  expect(trace && cascadeInvariants.interruption_enforcement.check(trace)).toBeNull();
+  expect(filedAsTurn && cascadeInvariants.interruption_enforcement.check(filedAsTurn)).toBe(leaked);
+  expect(readLagging && cascadeInvariants.interruption_enforcement.check(readLagging)).toBe(leaked);
+});
+
+/**
+ * Allowed, speech cuts the opening as it plays, and the participant's answer has the decision
+ * model asked; then speech again, over nothing, cancels that observation. The fake answered none of
+ * the Runtime's commands since the opening: it has not cancelled the opening yet.
+ */
+const speechAfterACutNotYetAnswered: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "wait", ms: 680 },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+    { kind: "speech", leak: false },
+  ],
+  ending: { act: "none", at: "closing" },
+  settle: [],
+  answers: steadyCascade,
+};
+
+it("interruption_enforcement · Invariant 8 · Cascade · ordered steps · an output the Runtime cut, before the fake answered the cut, no longer plays, and speech is held to cutting each output that does", () => {
+  const allowed = orderedStepsPairings.find(
+    ({ design }) => design === "Ordered steps with farewell, interruption allowed",
+  );
+  const trace = allowed?.run(speechAfterACutNotYetAnswered);
+
+  /** The trace as it would be had the Runtime cut another output than the opening playing. */
+  const cutAnother = trace && {
+    ...trace,
+    observed: {
+      ...trace.observed,
+      speech: trace.observed.speech.map((seen) =>
+        seen.commitId === "input-1" ? { ...seen, stopped: ["reply-2"] } : seen,
+      ),
+    },
+  };
+
+  expect(
+    trace?.observed.speech.map(({ commitId, playing, stopped, cancelled }) => ({
+      commitId,
+      playing,
+      stopped,
+      cancelled,
+    })),
+  ).toEqual([
+    { commitId: "input-1", playing: ["reply-1"], stopped: ["reply-1"], cancelled: false },
+    { commitId: "input-2", playing: [], stopped: [], cancelled: true },
+  ]);
+  expect(trace && cascadeInvariants.interruption_enforcement.check(trace)).toBeNull();
+  expect(cutAnother && cascadeInvariants.interruption_enforcement.check(cutAnother)).toBe(
+    "interruption is allowed, yet input-1, spoken over reply-1 while live, had the Runtime leave it playing",
+  );
+});
+
+/**
+ * Not allowed, the participant's answer has the decision model asked, and a Stop ends the Run
+ * before the fake answered anything since: the release closes the driver with that observation
+ * unanswered, the case that hung the deep oracle on seed 1382027123 (#205).
+ */
+const observationUnansweredAtTheRelease: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "complete" },
+    { kind: "wait", ms: 1_700 },
+    { kind: "provider" },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+  ],
+  ending: { act: "stop", at: "now" },
+  settle: ["delivered"],
+  answers: steadyCascade,
+};
+
+it("Cascade · ordered steps · the release aborts the observation the decision model has not answered, so the history winds down to the Run's end with nothing of it arriving", () => {
+  const notAllowed = orderedStepsPairings.find(
+    ({ design }) => design === "Ordered steps without farewell",
+  );
+  const trace = notAllowed?.run(observationUnansweredAtTheRelease);
+
+  expect({
+    thrown: trace?.thrown,
+    stuck: trace?.stuck,
+    end: trace?.final.lifecycle.end?.reason,
+    asked: trace?.fed.includes("observation.started"),
+    answered: trace?.fed.some(
+      (variant) => variant.startsWith("observation.") && variant !== "observation.started",
+    ),
+  }).toStrictEqual({
+    thrown: null,
+    stuck: false,
+    end: "participant_stopped",
+    asked: true,
+    answered: false,
+  });
+});
