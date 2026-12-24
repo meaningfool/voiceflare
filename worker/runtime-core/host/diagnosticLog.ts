@@ -72,7 +72,7 @@ const summaryKind: DiagnosticKind = "run.summary";
 export type DiagnosticLogContext = Readonly<{
   /** The catalog id of the execution its Start chose. */
   executionId: string | null;
-  /** The catalog id of the conversation its Start chose. */
+  /** The catalog id of the conversation its Start chose, which only that Start names. */
   conversationId: string | null;
   /** The version of the Worker that recorded it. */
   workerVersion: string | null;
@@ -80,7 +80,7 @@ export type DiagnosticLogContext = Readonly<{
 
 /** One record as the Run hands it to its log. */
 type DiagnosticRecord = Readonly<{
-  /** The Run's, or the refused Start's; null for a failed Run whose Start no longer decodes. */
+  /** The Run's, or the refused Start's; null for a failed Run that nothing stored names any more. */
   runId: string | null;
   at: number;
   /** A kind the catalog or the Run's execution declares, at its declared version. */

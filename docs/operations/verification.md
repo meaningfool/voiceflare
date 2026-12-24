@@ -122,18 +122,32 @@ stops at the first failure:
    `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
    schedules, puts off and cancels that purge.
 
-   The same file holds what a Run records to where each kind's declaration sends it. The local log
-   keeps each of the 31 kinds the host and the executions declare, and `/diagnostics` answers them.
-   A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone, each a JSON
-   line on the stream its severity names, with nothing that was said or prompted in it, even when it
-   reports a stored row that no longer decodes; it keeps no
-   `diagnostic_log` table, answers 404 on `/diagnostics`, and its `run.summary` counts the rows the
-   storage itself counted; a refused Start leaves one line, no table and no alarm. Gemini Live's
-   transcript fragments are counted by the message that closes them, or by the summary. In Node,
-   `diagnosticLog.test.ts` there checks what a log an application hosts in production's place is
-   handed and when it is told the Run settled, that a sink that throws changes nothing of the Run,
-   and, in a process of its own, the lines production writes to its real console;
-   `executions/geminiLive.test.ts` checks which message closes which fragments.
+   It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
+   their version: a live Run whose Start does not decode has its call hung up and its `lost` result
+   delivered, on the execution and to the application its envelope names, on each execution; one
+   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not is
+   reported by it, and named by its Start; and one whose result was already delivered sends no other.
+   A live Run whose object wakes on the next release, each of its tables one version on, ends by its
+   restart and delivers every word this one stored, its rows left as they were; back on this release
+   from the next, it ends as undecodable and is still told of. The next release's codecs are made in
+   `host.worker.testing.ts`. `worker/runtime-core/host/storedState.test.ts` pins in Node the JSON each
+   table holds at its version, so that a stored shape that changes without moving it fails, there or
+   in `pnpm typecheck`, and checks which versions a codec reads.
+
+   `host.platform.test.ts` also holds what a Run records to where each kind's declaration sends it.
+   The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`
+   answers them. A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone,
+   each a JSON line on the stream its severity names, with nothing that was said or prompted in it,
+   even when it reports a stored row that no longer decodes, and under its run id, which its envelope
+   still gives when its Start does not decode; it keeps no `diagnostic_log` table, answers 404 on
+   `/diagnostics`, and its `run.summary` counts the rows the storage itself counted; a refused Start
+   leaves one line, no table and no alarm. Gemini Live's transcript fragments are counted by the
+   message that closes them, or by the summary. In Node, `diagnosticLog.test.ts` there checks what a
+   log an application hosts in production's place is handed and when it is told the Run settled, that
+   a sink that throws changes nothing of the Run, and, in a process of its own, the lines production
+   writes to its real console; `store.test.ts` checks that the rows the summary reports are those of
+   every statement the store writes; and `executions/geminiLive.test.ts` checks which message closes
+   which fragments.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
@@ -672,6 +686,12 @@ Notes on the largest stages:
   workerd took 12.3 and 12.4 s before and 13.2 and 13.0 s with it, and the host's Node files it
   changes or adds 1.7 s before and 2.2 s with it; `test:run` took 50.0 and 56.4 s before and 69.6 and
   54.7 s with it, within its noise.
+
+- A Run's envelope, its settled marker and the rolling versions of its stored tables
+  ([#222](https://github.com/meaningfool/voiceflare/issues/222)) add 37 tests to `test:run`. In one
+  4-CPU session on 2026-12-24, base `058c320` against them, the host's file on workerd took 15.4 and
+  15.0 s before and 16.4 and 17.8 s with them, and `test:run` 73.6 s before and 74.2 s with them,
+  within its noise.
 
 ### The rules
 

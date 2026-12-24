@@ -1,8 +1,8 @@
 /**
  * Test support: a process that hosts a Run as a deployed Runtime does, none of the host's Layers
  * replaced, so that `diagnosticLog.test.ts` reads what production writes to its console: one object
- * refuses a Start whose provider key it lacks, and another wakes with a stored Start that no longer
- * decodes. Its storage is in memory (`memoryState.testing.ts`).
+ * refuses a Start whose provider key it lacks, and another wakes with a stored Run that nothing
+ * names any more. Its storage is in memory (`memoryState.testing.ts`).
  *
  * Piece: host (test support)
  * Implements: none
@@ -42,11 +42,12 @@ const refused = Effect.gen(function* () {
   );
 });
 
-const undecodable = Effect.gen(function* () {
+/** Neither its envelope, which is missing, nor its Start says whose Run it is. */
+const unnamed = Effect.gen(function* () {
   const state = memoryHostState();
   state.storage.sql.exec("CREATE TABLE run_start (id INTEGER PRIMARY KEY, row TEXT NOT NULL)");
   state.storage.sql.exec("INSERT INTO run_start (row) VALUES ('{')");
   yield* deployed(state);
 });
 
-await Effect.runPromise(Effect.andThen(refused, undecodable));
+await Effect.runPromise(Effect.andThen(refused, unnamed));

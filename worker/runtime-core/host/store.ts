@@ -5,6 +5,14 @@
  *. A pass that changed stored state writes one transaction holding only what changed
  *. The Record is rebuilt after a restart by replaying its changes on an empty Record.
  *
+ * `run_envelope` names the Run apart from all of it: one row, written with the Run's creation and
+ * never again, whose version never moves. Whatever becomes of the other rows, it still says which
+ * execution holds the Run's call and whom to tell of its end.
+ *
+ * `run_settled` holds that the Run's terminal result needs no further delivery, one unversioned
+ * row whose presence says it all, so that every version of Runtime can tell it, whatever it can
+ * still decode of the Run: a Run that settled is never told of again.
+ *
  * Each table is created with the first row it holds, in the write's own transaction, so an object
  * that stored nothing holds none, whatever was read of it.
  *
@@ -16,11 +24,12 @@
  * of the rows it holds, and the rows the storage says it wrote, which Cloudflare bills, so the Run's
  * summary can report its cost.
  *
- * Every row is read through its versioned codec (`storedState.ts`). A row that does not decode
- * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
- * host ends that Run as `runtime_failed`. The Start and the call each decode on their
- * own: a row that does not decode costs neither of them, so the Run's call is still hung up and
- * its delivery target still told of its end. Whether a call row is stored at all, decodable or
+ * Every row is read through its versioned codec (`storedState.ts`), which reads the rows of the
+ * release before it too, and never writes what it read (`rollingCodec.ts`). A row that does not
+ * decode is reported with its shape, the version it claims and the reason; nothing is repaired, and
+ * the host ends that Run as `runtime_failed`. The envelope, the Start and the call each decode on
+ * their own: a row that does not decode costs none of the others, so the Run's call is still hung up
+ * and its delivery target still told of its end. Whether a call row is stored at all, decodable or
  * not, tells whether the Run got its provider call, and so whether it may have gone live.
  *
  * Piece: host
@@ -31,66 +40,80 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import { createRecord, recordStep, type RecordInput } from "../record/record.ts";
 import type { Stored } from "../run/pass.ts";
+import { claimedVersion } from "./rollingCodec.ts";
 import { HostPlatform, type HostState } from "./services.ts";
 import {
-  claimedVersion,
-  decodeStoredCall,
-  decodeStoredFailure,
-  decodeStoredLifecycle,
-  decodeStoredRecordChange,
-  decodeStoredStart,
-  encodeCall,
-  encodeFailure,
+  defaultStoredCodecs,
   encodeFence,
-  encodeLifecycle,
-  encodeRecordChange,
-  encodeStart,
-  refusalOf,
+  envelopeOf,
   type StoredCall,
+  type StoredCodecs,
+  type StoredEnvelope,
   type StoredFailure,
   type StoredFence,
   type StoredKind,
+  type StoredShapes,
   type StoredStart,
 } from "./storedState.ts";
 
 /** A stored row that does not decode: its shape, the version it claims and why. */
-export type Undecodable = Readonly<{ kind: StoredKind; version: string; reason: string }>;
+type Undecodable = Readonly<{ kind: StoredKind; version: string; reason: string }>;
 
 /** What a read of stored rows came to: what they hold, or the first row that does not decode. */
 type Read<Owned> =
   | Readonly<{ value: Owned; undecodable: null }>
   | Readonly<{ value: null; undecodable: Undecodable }>;
 
+/** What an object that holds a Run says of it, whatever else of it decodes. */
+type Kept = Readonly<{
+  /** Whether a call row is stored, decodable or not: the Run got its provider call. */
+  callStored: boolean;
+  /** Whether the Run's terminal delivery settled: nothing more of it is told. */
+  settled: boolean;
+}>;
+
 /** What a Durable Object finds in its storage when it wakes. */
 export type Loaded =
   | Readonly<{ kind: "empty" }>
-  | Readonly<{
-      kind: "run";
-      start: StoredStart;
-      stored: Stored;
-      /** The Record's changes, in the order they were filed, from which it was rebuilt. */
-      changes: readonly RecordInput[];
-      call: StoredCall | null;
-    }>
-  | Readonly<{
-      kind: "undecodable";
-      undecodable: Undecodable;
-      start: StoredStart | null;
-      call: StoredCall | null;
-      /** Whether a call row is stored, decodable or not: the Run got its provider call. */
-      callStored: boolean;
-    }>
-  | Readonly<{
-      kind: "failed";
-      failure: StoredFailure;
-      start: StoredStart | null;
-      /** Whether a call row is stored, decodable or not: the Run got its provider call. */
-      callStored: boolean;
-    }>;
+  | (Kept &
+      Readonly<{
+        kind: "run";
+        envelope: StoredEnvelope;
+        start: StoredStart;
+        stored: Stored;
+        /** The Record's changes, in the order they were filed, from which it was rebuilt. */
+        changes: readonly RecordInput[];
+        call: StoredCall | null;
+      }>)
+  | (Kept &
+      Readonly<{
+        kind: "undecodable";
+        undecodable: Undecodable;
+        envelope: StoredEnvelope | null;
+        start: StoredStart | null;
+        call: StoredCall | null;
+      }>)
+  | (Kept &
+      Readonly<{
+        kind: "failed";
+        failure: StoredFailure;
+        envelope: StoredEnvelope | null;
+        start: StoredStart | null;
+      }>);
+
+/**
+ * What names the Run an object holds: its envelope or, when that row does not decode, what its Start
+ * says of the same; null when neither decodes.
+ */
+export const namedBy = (
+  loaded: Readonly<{ envelope: StoredEnvelope | null; start: StoredStart | null }>,
+): StoredEnvelope | null =>
+  loaded.envelope ?? (loaded.start === null ? null : envelopeOf(loaded.start));
 
 /**
  * What the store saved for the Run so far: its writes, their bytes and the largest, and the rows
- * its statements wrote, a table's creation and a purge's schedule included.
+ * every statement of its own wrote, a table's creation, the settled marker and a purge's schedule
+ * included.
  */
 type SaveTally = Readonly<{ saves: number; bytes: number; largest: number; rowsWritten: number }>;
 
@@ -102,7 +125,10 @@ type PassWrite = Readonly<{
 
 export type RunStoreService = Readonly<{
   load(): Loaded;
-  /** The Run's creation: the Start, the first Lifecycle and the Record's first change. */
+  /**
+   * The Run's creation, as one transaction: its envelope, the Start, the first Lifecycle and the
+   * Record's first change. Throws when it fails, as on an object that already holds an envelope.
+   */
   create(start: StoredStart, stored: Stored, recordChange: RecordInput | null): number;
   /** One pass's write, as one transaction; returns the bytes written. Throws when it fails. */
   writePass(write: PassWrite): number;
@@ -111,6 +137,11 @@ export type RunStoreService = Readonly<{
   keepCall(call: StoredCall): void;
   /** Ends a Run whose stored state no longer decodes, so it is never resumed. */
   keepFailure(failure: StoredFailure): void;
+  /**
+   * Stores that the Run's terminal delivery settled at `at`: delivered, refused for good or out of
+   * time. The first is kept. Throws when the write fails.
+   */
+  markSettled(at: number): void;
   /** Stores the acceptance fence: no later Start is accepted on this object. */
   keepFence(fence: StoredFence): void;
   /** Whether a fence is stored; its presence alone refuses a Start. */
@@ -137,6 +168,7 @@ const singleRow = "(id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)";
 
 /** Each of the store's tables, as it is created. */
 const schema = {
+  run_envelope: `CREATE TABLE IF NOT EXISTS run_envelope ${singleRow}`,
   run_start: `CREATE TABLE IF NOT EXISTS run_start ${singleRow}`,
   run_lifecycle: `CREATE TABLE IF NOT EXISTS run_lifecycle ${singleRow}`,
   // Rows are only ever appended, so each takes the sequence after the last one's.
@@ -144,6 +176,8 @@ const schema = {
   run_call: `CREATE TABLE IF NOT EXISTS run_call ${singleRow}`,
   run_failure: `CREATE TABLE IF NOT EXISTS run_failure ${singleRow}`,
   run_fence: `CREATE TABLE IF NOT EXISTS run_fence ${singleRow}`,
+  run_settled:
+    "CREATE TABLE IF NOT EXISTS run_settled (id INTEGER PRIMARY KEY CHECK (id = 1), settled_at INTEGER NOT NULL)",
   run_purge:
     "CREATE TABLE IF NOT EXISTS run_purge (id INTEGER PRIMARY KEY CHECK (id = 1), purge_at INTEGER NOT NULL)",
 } as const;
@@ -151,7 +185,7 @@ const schema = {
 type Table = keyof typeof schema;
 
 /** The tables that hold the Run's rows, each a stored kind's text (`storedState.ts`). */
-type RowTable = Exclude<Table, "run_purge">;
+type RowTable = Exclude<Table, "run_settled" | "run_purge">;
 
 type Sql = HostState["storage"]["sql"];
 
@@ -206,7 +240,8 @@ class RowUndecodable extends Error {
 export class RunStore extends Context.Service<RunStore, RunStoreService>()(
   "runtime-core/host/RunStore",
 ) {
-  static readonly make = Effect.gen(function* () {
+  /** A store whose rows go through `codecs`, which every Runtime leaves to its own. */
+  static readonly make = Effect.fnUntraced(function* (codecs: StoredCodecs = defaultStoredCodecs) {
     const { ctx } = yield* HostPlatform;
     const storage = ctx.storage;
 
@@ -269,20 +304,27 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       counted(row.length);
     };
 
+    const settled = () =>
+      tables().has("run_settled") &&
+      storage.sql.exec("SELECT 1 FROM run_settled").toArray().length > 0;
+
     /** The purge is read again when next asked for, as the storage then holds it. */
     const clearPurge = () => {
       if (tables().has("run_purge")) exec("DELETE FROM run_purge");
       purge = undefined;
     };
 
-    function decoded<Owned>(kind: StoredKind, row: string, decode: (raw: unknown) => Owned): Owned {
+    /** A row's content; one that is missing, or that its codec refuses, is undecodable. */
+    function decoded<Kind extends StoredKind>(kind: Kind, row: string | null): StoredShapes[Kind] {
+      if (row === null) throw new RowUndecodable({ kind, version: "unknown", reason: "missing" });
+
       try {
-        return decode(row);
+        return codecs[kind].decode(row);
       } catch {
         throw new RowUndecodable({
           kind,
-          version: versionOf(row),
-          reason: refusalOf(kind, row),
+          version: claimedVersion(row),
+          reason: codecs[kind].refusalOf(row),
         });
       }
     }
@@ -290,103 +332,81 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     return RunStore.of({
       load() {
         const failureRow = single("run_failure");
+        const envelopeRow = single("run_envelope");
         const startRow = single("run_start");
 
-        if (failureRow === null && startRow === null) return { kind: "empty" };
-        // Each decodes on its own, so a row that does not decode costs neither of them.
-        const start = read(() =>
-          startRow === null ? null : decoded("start", startRow, decodeStoredStart),
-        );
-
+        if (envelopeRow === null && failureRow === null && startRow === null)
+          return { kind: "empty" };
         const callRow = single("run_call");
-        const callStored = callRow !== null;
+        const kept = { callStored: callRow !== null, settled: settled() };
+        // Each decodes on its own, so a row that does not decode costs none of the others.
+        const envelope = read(() => decoded("envelope", envelopeRow));
+        const start = read(() => decoded("start", startRow));
+        const call = read(() => (callRow === null ? null : decoded("call", callRow)));
 
-        const call = read(() =>
-          callRow === null ? null : decoded("call", callRow, decodeStoredCall),
-        );
-
-        if (failureRow !== null) {
-          const failure = read(() => decoded("failure", failureRow, decodeStoredFailure));
-
-          return failure.undecodable === null
-            ? { kind: "failed", failure: failure.value, start: start.value, callStored }
-            : {
-                kind: "undecodable",
-                undecodable: failure.undecodable,
-                start: start.value,
-                call: call.value,
-                callStored,
-              };
-        }
-
-        if (start.undecodable !== null)
-          return {
-            kind: "undecodable",
-            undecodable: start.undecodable,
-            start: null,
-            call: call.value,
-            callStored,
-          };
-
-        const kept = start.value;
-
-        if (kept === null)
-          return {
-            kind: "undecodable",
-            undecodable: { kind: "start", version: "unknown", reason: "missing" },
-            start: null,
-            call: call.value,
-            callStored,
-          };
-
-        if (call.undecodable !== null)
-          return {
-            kind: "undecodable",
-            undecodable: call.undecodable,
-            start: kept,
-            call: null,
-            callStored,
-          };
-
-        const stored = read(() => {
-          const lifecycleRow = single("run_lifecycle");
-
-          if (lifecycleRow === null)
-            throw new RowUndecodable({ kind: "lifecycle", version: "unknown", reason: "missing" });
-          const lifecycle = decoded("lifecycle", lifecycleRow, decodeStoredLifecycle);
-
-          const changes = rows("run_record").map((row) =>
-            decoded("record_change", row, decodeStoredRecordChange),
-          );
-
-          return { lifecycle, record: changes.reduce(recordStep, createRecord()), changes };
+        const endedBy = (undecodable: Undecodable): Loaded => ({
+          kind: "undecodable",
+          undecodable,
+          envelope: envelope.value,
+          start: start.value,
+          call: call.value,
+          ...kept,
         });
 
-        if (stored.undecodable !== null)
-          return {
-            kind: "undecodable",
-            undecodable: stored.undecodable,
-            start: kept,
-            call: call.value,
-            callStored,
-          };
-        const { lifecycle, record, changes } = stored.value;
+        // A failure stored is the Run's end, whatever else of it decodes since.
+        if (failureRow !== null) {
+          const failure = read(() => decoded("failure", failureRow));
+
+          return failure.undecodable === null
+            ? {
+                kind: "failed",
+                failure: failure.value,
+                envelope: envelope.value,
+                start: start.value,
+                ...kept,
+              }
+            : endedBy(failure.undecodable);
+        }
+
+        if (envelope.undecodable !== null) return endedBy(envelope.undecodable);
+
+        if (start.undecodable !== null) return endedBy(start.undecodable);
+
+        if (call.undecodable !== null) return endedBy(call.undecodable);
+
+        const stored = read(() => ({
+          lifecycle: decoded("lifecycle", single("run_lifecycle")),
+          changes: rows("run_record").map((row) => decoded("record_change", row)),
+        }));
+
+        if (stored.undecodable !== null) return endedBy(stored.undecodable);
+        const { lifecycle, changes } = stored.value;
 
         return {
           kind: "run",
-          start: kept,
-          stored: { lifecycle, record },
+          envelope: envelope.value,
+          start: start.value,
+          stored: { lifecycle, record: changes.reduce(recordStep, createRecord()) },
           changes,
           call: call.value,
+          ...kept,
         };
       },
       create(start, stored, recordChange) {
-        const startRow = encodeStart(start);
-        const lifecycleRow = encodeLifecycle(stored.lifecycle);
-        const change = recordChange === null ? null : encodeRecordChange(recordChange);
+        const envelopeRow = codecs.envelope.encode(envelopeOf(start));
+        const startRow = codecs.start.encode(start);
+        const lifecycleRow = codecs.lifecycle.encode(stored.lifecycle);
+        const change = recordChange === null ? null : codecs.record_change.encode(recordChange);
         writing(
-          ["run_start", "run_lifecycle", ...(change === null ? [] : ["run_record" as const])],
+          [
+            "run_envelope",
+            "run_start",
+            "run_lifecycle",
+            ...(change === null ? [] : ["run_record" as const]),
+          ],
           () => {
+            // Inserted, never replaced: one envelope names the object's Run for good.
+            exec("INSERT INTO run_envelope (id, row) VALUES (1, ?)", envelopeRow);
             put("run_start", startRow);
             put("run_lifecycle", lifecycleRow);
 
@@ -396,11 +416,15 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           },
         );
 
-        return counted(startRow.length + lifecycleRow.length + (change?.length ?? 0));
+        return counted(
+          envelopeRow.length + startRow.length + lifecycleRow.length + (change?.length ?? 0),
+        );
       },
       writePass(write) {
-        const lifecycle = write.lifecycle === null ? null : encodeLifecycle(write.lifecycle);
-        const change = write.recordChange === null ? null : encodeRecordChange(write.recordChange);
+        const lifecycle =
+          write.lifecycle === null ? null : codecs.lifecycle.encode(write.lifecycle);
+        const change =
+          write.recordChange === null ? null : codecs.record_change.encode(write.recordChange);
         writing(
           [
             ...(lifecycle === null ? [] : ["run_lifecycle" as const]),
@@ -416,13 +440,18 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         return counted((lifecycle?.length ?? 0) + (change?.length ?? 0));
       },
       keepStart(start) {
-        keep("run_start", encodeStart(start));
+        keep("run_start", codecs.start.encode(start));
       },
       keepCall(call) {
-        keep("run_call", encodeCall(call));
+        keep("run_call", codecs.call.encode(call));
       },
       keepFailure(failure) {
-        keep("run_failure", encodeFailure(failure));
+        keep("run_failure", codecs.failure.encode(failure));
+      },
+      markSettled(at) {
+        writing(["run_settled"], () =>
+          exec("INSERT OR IGNORE INTO run_settled (id, settled_at) VALUES (1, ?)", at),
+        );
       },
       keepFence(fence) {
         // The first fence stays: the first run id fenced is kept.
@@ -471,7 +500,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     });
   });
 
-  static readonly layer = Layer.effect(RunStore, RunStore.make);
+  static readonly layer = Layer.effect(RunStore, RunStore.make());
 }
 
 /** Reads stored rows: what they hold, or the first that does not decode. */
@@ -482,14 +511,5 @@ function read<Owned>(rowsRead: () => Owned): Read<Owned> {
     if (!(error instanceof RowUndecodable)) throw error;
 
     return { value: null, undecodable: error.undecodable };
-  }
-}
-
-/** The version a row claims, or `unknown` when it is not even a JSON object. */
-function versionOf(row: string): string {
-  try {
-    return claimedVersion(row);
-  } catch {
-    return "unknown";
   }
 }

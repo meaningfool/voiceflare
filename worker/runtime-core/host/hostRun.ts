@@ -5,9 +5,9 @@
  * `ws-media-v1` Start on Realtime (`executions/realtime.ts`), so several executions may share a
  * profile; a Start naming an execution the entry does not declare runs on the first one the entry
  * declares, whose part refuses it with `conversation_selection_unavailable`; a Run
- * found in storage runs on the execution its stored Start names, and one whose Start no longer
- * decodes on the execution that stores a call before its Start is decoded, which releases that
- * call. The Run
+ * found in storage runs on the execution its envelope names, or its stored Start when the envelope
+ * does not decode, and one neither of which decodes on the execution that stores a call before its
+ * Start is decoded, which releases that call. The Run
  * itself is the same for every execution (`hostedRun.ts`). Before any Run,
  * `/state` answers none, the
  * Run's operations answer that it has not started, and a required stop or an acceptance query
@@ -47,7 +47,7 @@ import {
 } from "./hostedRun.ts";
 import type { ControllerState } from "./outward.ts";
 import { HostPlatform, HostRetention } from "./services.ts";
-import { RunStore } from "./store.ts";
+import { namedBy, RunStore } from "./store.ts";
 
 export type { StartFailure } from "./execution.ts";
 
@@ -238,7 +238,7 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     }));
 
     /**
-     * A Run on the execution found, by its Start's or its stored Start's execution; when none is,
+     * A Run on the execution found, by its Start's or its stored rows' execution; when none is,
      * on the first execution the Runtime's entry declares, whose part refuses a Start it does not
      * accept.
      */
@@ -251,7 +251,7 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
 
       return hosting === undefined
         ? Effect.die("a Runtime plugs at least one execution into its host")
-        : hosting.runOn(hostedRuns.on(reconcile));
+        : hosting.runOn(hostedRuns.on(reconcile, hosting.storesCalls));
     };
 
     /** Whatever the Run answers, or what the host answers before any Run or while purging. */
@@ -320,12 +320,12 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
 
         // No Run, but maybe a fence, a refused Start's record or an earlier version's tables.
         if (loaded.kind === "empty") return yield* retain;
-        const stored = loaded.start?.selection.execution.id;
+        const named = namedBy(loaded);
 
-        // A Run whose Start no longer decodes is released by the execution that stores a call
-        // before its Start is decoded: only that call can still name what to hang up.
+        // A Run whose envelope and Start no longer decode is released by the execution that stores
+        // a call before its Start is decoded: only that call can still name what to hang up.
         const run = yield* hostedOn(({ selection, storesCalls }) =>
-          stored === undefined ? storesCalls : selection.id === stored,
+          named === null ? storesCalls : selection.id === named.executionId,
         );
         hosted = run;
         yield* run.restore(loaded);

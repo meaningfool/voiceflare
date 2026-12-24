@@ -234,12 +234,12 @@ describe("a log an entry hosts in place of production's", () => {
       Effect.gen(function* () {
         const state = memoryHostState();
         yield* TestClock.setTime(startedAt);
-        const first = yield* hostOver(state, shippingLog().layer);
+        // The application refuses each result for now, the Run's own first.
+        const first = yield* hostOver(state, shippingLog().layer, unavailable);
         yield* first.methods.startRun(startBody);
         yield* settled(state);
 
-        // Its next life finds a Lifecycle that no longer decodes, and an application that refuses
-        // the failed Run's result for now.
+        // Its next life finds a Lifecycle that no longer decodes, and a result still to deliver.
         state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
         const log = shippingLog();
         const failed = yield* hostOver(state, log.layer, unavailable);
@@ -263,16 +263,28 @@ describe("a log an entry hosts in place of production's", () => {
       }),
   );
 
-  it.effect(
-    "Realtime · is told at once of a failed Run with nothing to deliver, whose Start no longer decodes and so names no run id",
-    () =>
+  it.effect.each([
+    {
+      broken: "Start no longer decodes, which its envelope names by its run id and its execution",
+      tables: ["run_start"],
+      names: { runId, executionId: "realtime" },
+    },
+    {
+      broken: "envelope and Start no longer decode, which nothing names",
+      tables: ["run_envelope", "run_start"],
+      names: { runId: null, executionId: null },
+    },
+  ])(
+    "Realtime · is told at once of a failed Run with nothing to deliver whose $broken",
+    ({ tables, names }) =>
       Effect.gen(function* () {
         const state = memoryHostState();
         yield* TestClock.setTime(startedAt);
         const first = yield* hostOver(state, shippingLog().layer);
         yield* first.methods.startRun(startBody);
         yield* settled(state);
-        state.storage.sql.exec("UPDATE run_start SET row = '{'");
+
+        for (const table of tables) state.storage.sql.exec(`UPDATE ${table} SET row = '{'`);
 
         const log = shippingLog();
         yield* hostOver(state, log.layer);
@@ -280,9 +292,14 @@ describe("a log an entry hosts in place of production's", () => {
 
         expect(log.handed).toMatchObject([
           {
-            runId: null,
+            runId: names.runId,
             kind: "run.stored_state_undecodable",
-            context: { executionId: null, conversationId: null, workerVersion: "worker-version-1" },
+            // Only the Start names the conversation.
+            context: {
+              executionId: names.executionId,
+              conversationId: null,
+              workerVersion: "worker-version-1",
+            },
           },
         ]);
         expect(log.shipped).toEqual([["run.stored_state_undecodable"]]);
@@ -339,7 +356,7 @@ describe("production's log", () => {
           runId: null,
           kind: "run.stored_state_undecodable",
           version: 2,
-          payload: { kind: "start" },
+          payload: { kind: "envelope" },
         },
       ],
     });

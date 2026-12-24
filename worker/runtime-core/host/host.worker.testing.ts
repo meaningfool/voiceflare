@@ -12,7 +12,8 @@
 //   (`/probe/gemini`).
 // - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
 //   So is the object's state, whose deletion the test makes fail, and which says how many rows the
-//   storage counted for the store's statements.
+//   storage counted for the store's statements. The test says when an object next wakes on the next
+//   release, whose tables have each moved one version on (`/probe/next-release`).
 // - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
 //   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
 //   the test reads (`/probe/telemetry`).
@@ -26,7 +27,7 @@
 //
 // The test reaches each object's probes as `/probe/<probe>?run=<run id>`; any other request is
 // Runtime's.
-import { Clock, Context, Effect, Layer, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Schema, SchemaTransformation } from "effect";
 import { AuthorizationFailure } from "../../runtime/runtimeDelivery.ts";
 import { ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
 import { ApplicationRefused } from "../../shared/contracts/application.ts";
@@ -62,8 +63,10 @@ import { hostLayer } from "./hostLayer.ts";
 import { hostedCascadeOn } from "./executions/cascade.ts";
 import { hostedGeminiLiveOn } from "./executions/geminiLive.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
+import { rollingCodec, type RollingCodec } from "./rollingCodec.ts";
 import { HostDelivery, HostGate, type HostEnvironment, type HostState } from "./services.ts";
 import { RunStore } from "./store.ts";
+import { defaultStoredCodecs, type StoredCodecs, type StoredKind } from "./storedState.ts";
 import { capturedWorkersLogs, type TelemetryLine } from "./telemetrySink.testing.ts";
 
 /** The composition's environment: Runtime's, and where the test's clock starts. */
@@ -169,6 +172,8 @@ const evidence = new Map<string, Evidence>();
 const failNextWrite = new Set<string>();
 /** The Runs whose object's storage refuses to be deleted, until the test says otherwise. */
 const refuseDeletion = new Set<string>();
+/** The Runs whose object wakes on the next release, which reads this one's rows and writes its own. */
+const nextRelease = new Set<string>();
 /** How each Run's receiver answers, as the test set it; `stores` by default. */
 const receivers = new Map<string, string | null>();
 
@@ -340,11 +345,46 @@ function driverFor(name: string, runEvidence: Evidence) {
   });
 }
 
-/** The Run's store: production's, recording each write's bytes, and failing one when set to. */
+/**
+ * A table's codec one release on. Its version moves by one, to a shape neither version takes for the
+ * other's: the content is held under `next`. The rows this release writes are its previous version's.
+ */
+function movedOn<Content>(name: StoredKind, { current }: RollingCodec<Content>) {
+  const next = Schema.Struct({ next: current.schema }).pipe(
+    Schema.decodeTo(
+      Schema.toType(current.schema),
+      SchemaTransformation.transform({
+        decode: ({ next: content }) => content,
+        encode: (content) => ({ next: content }),
+      }),
+    ),
+  );
+
+  return rollingCodec<Content, Content>({
+    name,
+    current: { version: current.version + 1, schema: next },
+    previous: { ...current, upcast: (content) => content },
+  });
+}
+
+/** The next release's codecs: every table that rolls moved on, and the envelope as it is for good. */
+const nextReleaseCodecs: StoredCodecs = {
+  envelope: defaultStoredCodecs.envelope,
+  start: movedOn("start", defaultStoredCodecs.start),
+  lifecycle: movedOn("lifecycle", defaultStoredCodecs.lifecycle),
+  record_change: movedOn("record_change", defaultStoredCodecs.record_change),
+  call: movedOn("call", defaultStoredCodecs.call),
+  failure: movedOn("failure", defaultStoredCodecs.failure),
+};
+
+/**
+ * The Run's store: production's, recording each write's bytes, and failing one when set to. Its rows
+ * go through the next release's codecs when the object woke on it.
+ */
 const storeFor = (name: string, runEvidence: Evidence) =>
   Layer.effect(
     RunStore,
-    Effect.map(RunStore.make, (real) =>
+    Effect.map(RunStore.make(nextRelease.has(name) ? nextReleaseCodecs : undefined), (real) =>
       RunStore.of({
         ...real,
         writePass(write) {
@@ -662,6 +702,12 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
         failNextWrite.add(name);
 
         return Response.json({ ok: true });
+      case "/probe/next-release":
+        // The release the Run's object next wakes on: the next one, or this one again.
+        if (url.searchParams.get("on") === "1") nextRelease.add(name);
+        else nextRelease.delete(name);
+
+        return Response.json({ ok: true });
       case "/probe/refuse-deletion":
         if (url.searchParams.get("on") === "1") refuseDeletion.add(name);
         else refuseDeletion.delete(name);
@@ -681,6 +727,16 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
         return Response.json(this.ctx.storage.sql.exec(`SELECT row FROM ${table}`).toArray());
       }
+      case "/probe/settled":
+        // When the Run's terminal delivery settled, as its object marked it: none while it has not.
+        return Response.json(
+          this.#tables().includes("run_settled")
+            ? this.ctx.storage.sql
+                .exec("SELECT settled_at FROM run_settled")
+                .toArray()
+                .map(({ settled_at }) => settled_at)
+            : [],
+        );
       case "/probe/tables":
         // Every table the object holds, SQLite's own included.
         return Response.json(this.#tables());
