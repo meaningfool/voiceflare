@@ -24,7 +24,8 @@
  *
  * Every design runs with interruption not allowed, and one also with it allowed. The expected
  * values come from what the fake says: when each output's audio started and ended on the
- * playhead, its words, and whether an output was in flight when the participant spoke.
+ * playhead, its words, and whether an output was in flight when the participant spoke, which
+ * counts the outputs the Runtime's commands asked for that the fake has not answered yet.
  *
  * Ordered steps, whose replies are gated and which asks the decision model silently, runs in
  * histories of its own (`orderedStepsHistories`), so provider-led's are the same as before: they
@@ -312,12 +313,15 @@ type SpeechSeen = Readonly<{
   ignored: boolean;
   phase: Phase;
   at: number;
-  /** An output was in flight, as the fake says: asked for, and neither cut nor played to its end. */
+  /**
+   * An output was in flight: asked for by the Runtime's commands, answered by the fake or not yet,
+   * and neither cut nor, as the fake says, played to its end.
+   */
   over: boolean;
   /** The outputs in flight whose audio had started playing. */
   playing: readonly string[];
-  /** Whether the Runtime cut an output as the speech started. */
-  stopped: boolean;
+  /** The outputs the Runtime cut as the speech started. */
+  stopped: readonly string[];
   /**
    * The observation awaited as the speech started: the last the Runtime's commands asked for,
    * which they had not cancelled and the fake had not settled.
@@ -439,11 +443,30 @@ function cascadeWorld<State, Input, Timer>(
   };
 
   /**
+   * The outputs in flight, as the Runtime holds them: those the fake plays or will play, and those
+   * the Runtime asked for that the fake has not answered yet, which it holds in flight from the
+   * pass that asked; neither cut since. The fake's own list lags the commands until it answers
+   * them: an output asked for in the pass a turn ended, with the recognition stream closed in the
+   * same pass, would otherwise read as none to speech heard before the fake answers.
+   */
+  const inFlight = (): readonly string[] => [
+    ...cascade.pending().map(({ outputId }) => outputId),
+    ...cascade
+      .unanswered()
+      .flatMap((command) =>
+        (command.op === "respond" || command.op === "say") && !cut(command.outputId)
+          ? [command.outputId]
+          : [],
+      ),
+  ];
+
+  /**
    * The participant starts speaking, if the fake reports it, and the world keeps what it saw as
    * they did. Returns whether they were heard.
    */
   const startSpeaking = (leak: boolean): boolean => {
     const pending = cascade.pending();
+    const over = inFlight().length > 0;
     const at = phase();
     const now = sim.now();
     const sent = sim.commands().length;
@@ -464,7 +487,7 @@ function cascadeWorld<State, Input, Timer>(
     if (continued === null) commits += 1;
     const commit = continued ?? {
       commitId: `input-${String(commits)}`,
-      ignored: interruption === "not_allowed" && pending.length > 0,
+      ignored: interruption === "not_allowed" && over,
       sent,
     };
 
@@ -476,11 +499,13 @@ function cascadeWorld<State, Input, Timer>(
       ignored: commit.ignored,
       phase: at,
       at: now,
-      over: pending.length > 0,
+      over,
       playing: pending
         .filter((output) => output.startsAt !== null && output.startsAt <= now)
         .map((output) => output.outputId),
-      stopped: after.some((command) => command.op === "cancel_output"),
+      stopped: after.flatMap((command) =>
+        command.op === "cancel_output" ? [command.outputId] : [],
+      ),
       awaited,
       cancelled: after.some(
         (command) => command.op === "cancel_observation" && command.observationId === awaited,
@@ -676,9 +701,11 @@ function cascadeWorld<State, Input, Timer>(
       for (const output of cascade.outputs()) cascade.speak(output.outputId);
       cascade.answer();
 
-      // The decision model settles every observation still asked, as it answers all along.
+      // The decision model settles every observation still asked, as it answers all along, until
+      // the release closes the driver, which aborts the rest.
       while (
         answers.observing !== "silent" &&
+        !cascade.closed() &&
         cascade.observations().some((observation) => !observation.settled)
       )
         decide(windingDown);
@@ -758,15 +785,18 @@ export const cascadeInvariants = {
   /**
    * Invariant 8 · allowed, speech over the agent while live counts and cuts every output playing
    * at once, filed cut; not allowed, the Runtime cuts nothing for speech, and speech over an output
-   * in flight is filed ignored and never heard by the Design.
+   * in flight is filed ignored and never heard by the Design, whether it starts a commit or
+   * continues one the world took as counted.
    */
   interruption_enforcement: {
     check: (trace) => {
       const { speech, setting } = trace.observed;
       const final = trace.final;
       const overAgent = speech.filter(({ phase, over }) => phase === "live" && over);
-      // A commit is ignored or not from its speech's start: speech that continues it adds nothing.
-      const startedOverAgent = overAgent.filter(({ continued }) => !continued);
+      // A commit is ignored or not from its speech's start, judged there: speech that continues an
+      // ignored commit adds nothing. Speech over the agent that continues a commit taken as
+      // counted is judged as if it started it: it must not make that commit a turn.
+      const judgedOverAgent = overAgent.filter(({ continued, ignored }) => !continued || !ignored);
 
       if (setting === "allowed") {
         const ignored = participantEntries(final).find((entry) => entry.ignored);
@@ -778,7 +808,7 @@ export const cascadeInvariants = {
           firstFailure(playing, (outputId) => {
             const allowed = `interruption is allowed, yet ${commitId}, spoken over ${outputId} while live,`;
 
-            if (!stopped) return `${allowed} had the Runtime cut nothing`;
+            if (!stopped.includes(outputId)) return `${allowed} had the Runtime leave it playing`;
 
             return agentEntry(final, outputId)?.cut === true
               ? null
@@ -795,7 +825,7 @@ export const cascadeInvariants = {
 
       if (cutForSpeech !== null) return cutForSpeech;
 
-      return firstFailure(startedOverAgent, ({ commitId }) => {
+      return firstFailure(judgedOverAgent, ({ commitId }) => {
         const leaked = `${commitId}, spoken over the agent while live with interruption not allowed`;
 
         if (participantEntry(final, commitId)?.ignored === false)
