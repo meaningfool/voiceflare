@@ -104,7 +104,9 @@ stops at the first failure:
    Cascade alone, runs in histories and tests of its own, with interruption allowed and not, so
    that provider-led's histories stay as they were and each test stays within Vitest's 5 s: its
    decision model answers, fails or never answers, and Cascade's own invariants hold there too,
-   with one more, that speech that counts cancels the observation awaited. The
+   with one more, that speech that counts cancels the observation awaited; there, each reply's
+   conversation agrees with the Record from the call's start, and each observation's is the
+   active step's alone, as the Record held it by the pass that asked it. The
    [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
@@ -145,9 +147,13 @@ stops at the first failure:
    staying on its decision model's first answer and moving on on its second, its last finishing
    with the farewell, no reply offered a tool, each turn's decision logged as
    `conversation.decision` and the decision model's tokens in Lab's result, whose usage is
-   complete; and a Run whose participant asks to stop finishing on its decision model's answer,
-   TypeSafe's Jev's at its threshold, with the farewell, its decision logged with each of Jev's
-   probabilities of true, the false one's too, and Jev's tokens in Lab's result under `typesafe`;
+   complete, which show each observation was sent its step's conversation alone; a Run whose
+   participant asks to stop finishing on its decision model's answer, TypeSafe's Jev's at its
+   threshold, with the farewell, its decision logged with each of Jev's probabilities of true, the
+   false one's too, and Jev's tokens in Lab's result under `typesafe`; and a Run whose decision
+   model never answers failing at the Run's own 3 s wait for the observation, which Runtime heard
+   live as `observation_timeout`, the driver recording no failure of its own, and its usage
+   incomplete;
    a Stop ending a live Cascade Run; Runtime refusing settings Cascade does not take before any Run, and a
    Gradium voice in a language it does not speak (`unsupported_voice:<voice>:<language>`); a
    Cascade Run whose page never attaches failing at Lab's startup deadline; a Run's media
@@ -200,8 +206,9 @@ stops at the first failure:
    the instructions hold `[stand-in:finish]`, so it would end the Run on its opening if Runtime
    offered the opening any tools; the decision model answers each observation from the
    participant's last turn alone, the step complete when it says "done" and wanting to stop when it
-   says "stop", with a few tokens, and, on TypeSafe's Jev, each answer's probability of true,
-   0.875 or 0.125, true from the settings' threshold; speech says each word as 200 ms of a quiet
+   says "stop", or never when it says "silent", with 10 input tokens for each turn it was sent and
+   4 output tokens, and, on TypeSafe's Jev, each answer's probability of true, 0.875 or 0.125,
+   true from the settings' threshold; speech says each word as 200 ms of a quiet
    tone,
    faster than real time as Soniox sends it, with each word's timestamps. Only the harness selects
    it, through the build constant `LOCAL_CASCADE_STAND_IN`; `pnpm dev`, the Lab smoke test and the
@@ -225,13 +232,15 @@ stops at the first failure:
    kept whether true or false, under the name of the model that answered; one retry after a `429`
    or a `5xx`, none after a second; a cut, malformed, refused or rejected answer failing the
    observation for good, asked once, Jev's `400`, `422`, a question left out, a probability past 1
-   or no tokens among them; and the observation's 2,550 ms bounding its attempts together, Jev's as
-   the language models': an answer after 1,500 ms read, one after 3,000 ms failed as a timeout,
-   asked once, and a `5xx` after 1,400 ms not asked again. The retry
-   policy's timing, 2,550 ms for the observation, each attempt bounded by what is left of them,
-   150 ms before the one retry, which needs 1,200 ms left once it waited, and its abort are checked
-   on the test clock (`decisionModel.test.ts`), and the driver's one observation in flight, its
-   usage settled once, and aborted by a cancel, a replacement or the release, in memory
+   or no tokens among them; and the policy's time, which it keeps no clock for, each provider
+   alike: an answer after 2,800 ms read, past the 2,550 ms an observation once had, and a `503` or
+   a `429` after 1,400 ms asked again 150 ms later and answered. The retry policy's timing, with no
+   clock of its own and the Run's 3,000 ms wait for the observation its one bound: an answer read
+   however late, 150 ms before the one retry however late the passing failure came, a final
+   failure never asked again, and its abort mid-attempt or mid-wait, as the release after the Run's
+   wait expired aborts it, are checked on the test clock (`decisionModel.test.ts`); and the
+   driver's one observation in flight, its usage settled once, and aborted by a cancel, a
+   replacement or the release, mid-request or in the wait before its retry, in memory
    (`executions/cascade/driver.test.ts`). Gemini Live's connection itself is checked the same
    way against Google's wire (`worker/providers/geminiLive/connection.platform.test.ts`), with a
    fake Google Worker in its place: the upgrade with `Upgrade: websocket` and the key in
@@ -600,6 +609,16 @@ Notes on the largest stages:
   stack test, its early stop running the existing one on Jev. In one 4-CPU session on 2026-12-22,
   base `af5827f` against it: `test:run` 71.5 s and 69.5 s, `test:stack` 63.1 s and 65.1 and
   66.1 s, the Lab smoke test 33.6 s and 33.3 s.
+  One clock for an observation and the decision model's step-only conversation (2026-12-24, the
+  maintainer's decisions on [#132](https://github.com/meaningfool/voiceflare/issues/132)) replace
+  the workerd case of the observation's 2,550 ms with one of the policy's time, six observations
+  waiting at once, under 3 s as before, and add one stack test of about 5 s, a decision model that
+  never answers, which waits out the Run's 3 s. In ordered steps' file, it makes that file end
+  about 5 s after Cascade's, where both ended together before, and the restart test starts that
+  much later: in one 4-CPU session on 2026-12-24, base `f233e31` against it, over two rounds,
+  `test:stack` took 62.9 and 63.6 s before and 69.6 and 69.4 s with it, `test:run` 67.0 and
+  73.2 s before and 78.4 and 72.0 s with it, within its noise, and the Lab smoke test, which it
+  does not change, 33 and 31.9 s before and 39 and 35.0 s with it.
 
 ### The rules
 
@@ -745,7 +764,8 @@ agent's finish or at the time limit, to the property-based oracle
 Every Run must also settle cleanly: the Lab stores it as ended for the expected reason, Runtime's
 result is completed with a complete transcript, and Runtime's completion carries no warning. When
 a Run does not, its finding names each failure Runtime heard while it was live
-(`runtime.live_degraded`), such as a decision model's `decision_model_timeout`. As in
+(`runtime.live_degraded`), such as `observation_timeout` when a decision model did not answer
+within the Run's 3 s wait for it. As in
 the Lab smoke test, the page must report no error during a test, even when its Run still ends;
 each error goes into the test's finding and its evidence with its source: the location of a
 console error, and the method, URL and status of a response or failed request. The

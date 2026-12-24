@@ -88,7 +88,8 @@ leads the conversation through the Start's steps in order, deciding itself when 
 the model only speaks when Runtime asks, each reply offered no tool, so no word written for one step
 reaches the participant once the conversation moved on. When a turn needs judgment, a fourth part,
 the decision model, answers silently whether the step is complete and, when the Start allows it,
-whether the participant wants to stop: Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's
+whether the participant wants to stop, from the active step's conversation alone, from its prompt
+on, within the 3 s Runtime waits for it: Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's
 `gpt-5.4-mini`, each at the reasoning effort `none`, or TypeSafe's Jev (`jev-latest`), a classifier
 that gives each answer's probability of being true, which counts as true from its `threshold`
 (0.5 recommended), each with settings of their own and the key of the provider chosen, which may

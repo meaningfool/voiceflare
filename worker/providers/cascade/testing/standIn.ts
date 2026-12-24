@@ -22,8 +22,10 @@
  *   turn alone: `stepComplete` is true when it holds "done", and `wantsToStop` when it holds
  *   "stop", whatever their case; any other question is false. On TypeSafe's Jev, as Jev answers,
  *   each question also has its probability of true, 0.875 when the word is there and 0.125 when it
- *   is not, and is true when that reaches the settings' threshold. Each answer reports a few tokens
- *   on the decision model's settings.
+ *   is not, and is true when that reaches the settings' threshold. Each answer reports tokens on
+ *   the decision model's settings: 10 input tokens for each turn of the conversation it was sent,
+ *   so that what it was sent shows, and 4 output tokens. When that last turn holds "silent", it
+ *   never answers, as a provider that hangs, until the Run stops asking.
  * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox and
  *   Gradium do, with each word's timestamps, then ends.
  *
@@ -211,6 +213,10 @@ function reply(
   ];
 }
 
+/** The participant's last turn in an observation's conversation, in lower case. */
+const lastWords = (request: DecisionModelRequest) =>
+  (request.history.findLast((turn) => turn.role === "participant")?.text ?? "").toLowerCase();
+
 /**
  * The decision model's answers to an observation: each question from the participant's last turn,
  * `stepComplete` true when it holds "done" and `wantsToStop` when it holds "stop"; on TypeSafe's
@@ -220,8 +226,7 @@ function decide(
   request: DecisionModelRequest,
   settings: DecisionModelSettings,
 ): DecisionModelAnswered["answers"] {
-  const last = request.history.findLast((turn) => turn.role === "participant")?.text ?? "";
-  const said = (word: string) => last.toLowerCase().includes(word);
+  const said = (word: string) => lastWords(request).includes(word);
 
   return Object.fromEntries(
     Object.keys(request.questions).map((name) => {
@@ -275,14 +280,20 @@ export const cascadeStandIn: CascadeConnectorLayer = Layer.effect(
         );
       },
       observe: ({ settings, request }) =>
-        // A decision model answers after a round trip.
-        Effect.andThen(
-          Effect.sleep(30),
-          Effect.succeed({
-            answers: decide(request, settings),
-            usage: { model: settings.model, inputTokens: 20, outputTokens: 4 },
-          }),
-        ),
+        lastWords(request).includes("silent")
+          ? Effect.never
+          : // A decision model answers after a round trip.
+            Effect.andThen(
+              Effect.sleep(30),
+              Effect.succeed({
+                answers: decide(request, settings),
+                usage: {
+                  model: settings.model,
+                  inputTokens: 10 * request.history.length,
+                  outputTokens: 4,
+                },
+              }),
+            ),
     });
   }),
 );

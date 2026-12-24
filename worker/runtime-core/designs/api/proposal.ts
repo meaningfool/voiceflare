@@ -5,9 +5,9 @@
  * in flight finish before the farewell (#1227), so `close` has no say over it. A Design never
  * names an end reason. A `speak` asks the model for a reply once the output in flight has
  * finished; a timer carries a body of the design's own declared timer type. An `observe` asks the
- * execution's decision model, silently, typed questions about the conversation so far, each named,
- * under an id of the design's own that its answers come back with (`observation_result`): only a
- * design that declares `observe` may propose one.
+ * execution's decision model, silently, typed questions about the active step's conversation, from
+ * where the view's step last changed, each named, under an id of the design's own that its answers
+ * come back with (`observation_result`): only a design that declares `observe` may propose one.
  *
  * The types say what a proposal may be; custom code can still return anything, so every proposal
  * and every set of opening moves is also checked against a strict schema: closed unions, finite

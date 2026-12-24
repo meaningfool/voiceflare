@@ -7,7 +7,7 @@
  *
  * - The request names the settings' model, `jev-latest`, and the state its questions are about as
  *   structured JSON: the step's instructions as the caller wrote them (`stepInstructions`) and the
- *   conversation so far (`conversation`), each turn the agent's or the participant's, each run of
+ *   step's conversation (`conversation`), each turn the agent's or the participant's, each run of
  *   the participant's consecutive turns joined with `\n` into one (`decisionModel.ts`). Each
  *   question goes by its name as a `noul` question whose instructions are the caller's
  *   description, as written: the Runtime adds no framing of its own, in any language.

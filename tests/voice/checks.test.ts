@@ -228,9 +228,9 @@ describe("a normal finish", () => {
         labEndReason: "runtime_failed",
         result:
           result === null ? null : { ...result, outcome: "interrupted", reason: "runtime_failed" },
-        liveFailures: ["decision_model_timeout", "soniox_stream_lost (4001)"],
+        liveFailures: ["observation_timeout", "soniox_stream_lost (4001)"],
       },
-      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: decision_model_timeout, soniox_stream_lost (4001)",
+      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: observation_timeout, soniox_stream_lost (4001)",
     ],
   ])("fails a Run that did not settle cleanly, on that alone: %s", (_case, more, finding) => {
     const turns = [question, participant(answer), agent("Thank you. Goodbye.")];
@@ -1217,8 +1217,9 @@ describe("ordered steps moving on step by step", () => {
   });
 
   it("reports a Run that failed at its first observation by what Runtime recorded: its failure, as Runtime heard it, and what it never did", () => {
-    // As two live Runs failed when the decision model did not answer in time: no decision, no
-    // decision-model token, no later step and no farewell.
+    // As a live Run fails when the decision model does not answer within the Run's 3 s wait for
+    // it, which Runtime names `observation_timeout`: no decision, no decision-model token, no later
+    // step and no farewell.
     const failed = judgeOrderedStepsProgression({
       ...observed,
       settled: settlement("runtime_failed", turns.slice(0, 2), {
@@ -1231,7 +1232,7 @@ describe("ordered steps moving on step by step", () => {
           liveAt: 1_000,
           endedAt: 9_000,
         },
-        liveFailures: ["decision_model_timeout"],
+        liveFailures: ["observation_timeout"],
       }),
       decisions: [],
       usage: { completeness: "incomplete", observations: [] },
@@ -1239,7 +1240,7 @@ describe("ordered steps moving on step by step", () => {
     });
 
     expect(failures(failed)).toEqual([
-      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: decision_model_timeout",
+      "expected agent_requested_end, settled as Lab failed/runtime_failed, result interrupted/runtime_failed, transcript complete, warnings none, failures heard live: observation_timeout",
       "no output of venue",
       "turn decisions: none",
       "no turn decision logged",

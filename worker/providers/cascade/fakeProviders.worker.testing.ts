@@ -14,8 +14,8 @@
 //   socket at the text's end instead, with a reason in its own words that repeats the key.
 // - `/v1/chat/completions`, Cerebras's Chat Completions: it streams a reply as server-sent events,
 //   or refuses it, as the scenario says; for an `observe-cerebras` scenario, it answers an
-//   observation as one JSON completion, cut, malformed, busy once or twice, busy late, or refused,
-//   as the scenario says.
+//   observation as one JSON completion, cut, malformed, busy once or twice, busy once late, or
+//   refused, as the scenario says.
 // - `/api/speech/asr`, Gradium's speech-to-text: it reads the setup and answers `ready`, then the
 //   audio, each frame in a message of its own; after the first it sends final words and a step
 //   that says the speaker goes on, after the second three steps that say they stopped; it answers
@@ -25,18 +25,18 @@
 //   each word timed, then ends the stream.
 // - `/v1/responses`, OpenAI Responses: it streams a response as server-sent events, or refuses it,
 //   as the scenario says; for an `observe-openai` scenario, it answers an observation as one JSON
-//   response, incomplete, refused in its output, rate-limited once, or refused, as the scenario
-//   says.
+//   response, incomplete, refused in its output, rate-limited once, rate-limited once late, or
+//   refused, as the scenario says.
 // - `/v1/systemone`, TypeSafe's System One: for an `observe-typesafe` scenario, it answers an
 //   observation as one System One response, each question's probability of true as a `noul`
 //   under a resolved model's name, or leaves a question out, gives a probability past 1, accounts
-//   no tokens, is busy once or twice, busy late, rate-limited once, or refuses it with a `400` or
-//   a `422`, as the scenario says.
+//   no tokens, is busy once or twice, busy once late, rate-limited once, or refuses it with a `400`
+//   or a `422`, as the scenario says.
 //
-// An observation's scenario may also take its time to answer, on the clock of the observation's
-// 2,550 ms (`decisionModel.ts`): `-slow` answers after 1,500 ms, past the 1,200 ms an attempt
-// once had; `-late` after 1,400 ms, which leaves a second attempt less than 1,200 ms; and
-// `-overrun` after 3,000 ms, past the observation's end.
+// An observation's scenario may also take its time to answer each request, which the retry policy
+// sets no clock against (`decisionModel.ts`): `-slow` answers after 2,800 ms, past the 2,550 ms an
+// observation once had, inside the 3,000 ms the Run waits for it; `-late` after 1,400 ms, which once
+// left a second attempt too little time.
 /** What an endpoint received: a request, a message, a frame of audio, or a stream's end. */
 type Received =
   | Readonly<{
@@ -245,9 +245,8 @@ const attempts = new Map<string, number>();
 
 /** How long an observation's scenario waits before it answers, by the ending of its name. */
 const observationDelays: readonly (readonly [string, number])[] = [
-  ["-slow", 1_500],
+  ["-slow", 2_800],
   ["-late", 1_400],
-  ["-overrun", 3_000],
 ];
 
 const observationDelayMs = (scenario: string) =>
@@ -280,8 +279,8 @@ function systemOne(scenario: string): Response {
 
   if (
     scenario === "observe-typesafe-busy-twice" ||
-    scenario === "observe-typesafe-busy-late" ||
-    (scenario === "observe-typesafe-busy" && attempt === 1)
+    ((scenario === "observe-typesafe-busy" || scenario === "observe-typesafe-busy-late") &&
+      attempt === 1)
   )
     return Response.json({ detail: "Service unavailable" }, { status: 503 });
 
@@ -309,8 +308,8 @@ function cerebrasObservation(scenario: string, attempt: number): Response {
 
   if (
     scenario === "observe-cerebras-busy-twice" ||
-    scenario === "observe-cerebras-busy-late" ||
-    (scenario === "observe-cerebras-busy" && attempt === 1)
+    ((scenario === "observe-cerebras-busy" || scenario === "observe-cerebras-busy-late") &&
+      attempt === 1)
   )
     return Response.json({ code: "service_unavailable" }, { status: 503 });
 
@@ -546,7 +545,10 @@ function openaiObservation(scenario: string, attempt: number): Response {
   if (scenario === "observe-openai-refused")
     return Response.json({ error: { code: "invalid_json_schema" } }, { status: 422 });
 
-  if (scenario === "observe-openai-limited" && attempt === 1)
+  if (
+    (scenario === "observe-openai-limited" || scenario === "observe-openai-limited-late") &&
+    attempt === 1
+  )
     return Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 });
 
   const content =

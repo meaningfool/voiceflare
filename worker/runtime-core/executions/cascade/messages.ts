@@ -38,8 +38,8 @@ export type ReplyRequest = Readonly<{
 }>;
 
 /**
- * What an observation asks the decision model, silently: the instructions as written, the
- * conversation so far, each participant turn on its own, and the typed questions, by name.
+ * What an observation asks the decision model, silently: the instructions as written, the active
+ * step's conversation, each participant turn on its own, and the typed questions, by name.
  */
 type ObservationRequest = Readonly<{
   instructions: string;

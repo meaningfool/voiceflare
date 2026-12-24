@@ -301,6 +301,151 @@ describe("gated replies and silent observations", () => {
   });
 });
 
+/**
+ * The model answers the oldest reply asked for with `text`, one word in 250 ms, which plays to its
+ * end, and the gate's cushion after it passes.
+ */
+function replyPlayed(sim: CascadeSimulation, cascade: CascadeFake, text: string) {
+  const outputId = cascade.reply(text);
+  cascade.answer();
+  cascade.speak(outputId ?? "");
+  cascade.answer();
+  sim.advance(text.split(" ").length * wordMs + gateCushionMs);
+  cascade.answer();
+}
+
+/** The conversation each observation asked the decision model with, in order. */
+const observedHistories = (cascade: CascadeFake) =>
+  cascade.observations().map(({ request }) => request.history);
+
+describe("the decision model reads the active step's conversation alone", () => {
+  it("not allowed: each observation carries its step's prompts and answers, from its prompt on, and no earlier step's, while each reply reads the whole conversation", () => {
+    const { sim, cascade } = run("not_allowed");
+    promptPlayed(sim, cascade);
+    answer(cascade, "<intro answer>");
+    cascade.settleObservation({ kind: "answer", answers: { wantsToStop: no } });
+    cascade.answer();
+    replyPlayed(sim, cascade, "<topic prompt>");
+    answer(cascade, "<topic answer>");
+    cascade.settleObservation({ kind: "answer", answers: { stepComplete: no, wantsToStop: no } });
+    cascade.answer();
+    replyPlayed(sim, cascade, "<topic follow-up>");
+    answer(cascade, "<second topic answer>");
+
+    expect({
+      observed: observedHistories(cascade),
+      replies: cascade.requests().map(({ history }) => history),
+      decisions: decisions(sim).map(({ step, turn, outcome }) => ({ step, turn, outcome })),
+    }).toStrictEqual({
+      observed: [
+        // The first step's conversation starts with the call.
+        [
+          { role: "agent", text: prompt },
+          { role: "participant", text: "<intro answer>" },
+        ],
+        // The second step's starts with its prompt: no word of the first step.
+        [
+          { role: "agent", text: "<topic prompt>" },
+          { role: "participant", text: "<topic answer>" },
+        ],
+        [
+          { role: "agent", text: "<topic prompt>" },
+          { role: "participant", text: "<topic answer>" },
+          { role: "agent", text: "<topic follow-up>" },
+          { role: "participant", text: "<second topic answer>" },
+        ],
+      ],
+      // The speaking model still reads the whole conversation.
+      replies: [
+        [],
+        [
+          { role: "agent", text: prompt },
+          { role: "participant", text: "<intro answer>" },
+        ],
+        [
+          { role: "agent", text: prompt },
+          { role: "participant", text: "<intro answer>" },
+          { role: "agent", text: "<topic prompt>" },
+          { role: "participant", text: "<topic answer>" },
+        ],
+      ],
+      decisions: [
+        { step: "intro", turn: 1, outcome: "advance" },
+        { step: "topic", turn: 1, outcome: "stay" },
+      ],
+    });
+    // The Record keeps every turn, each under its step.
+    expect(
+      sim.stored().record.transcript.map((entry) => [entry.role, entry.step, entry.text]),
+    ).toStrictEqual([
+      ["agent", "intro", prompt],
+      ["participant", "intro", "<intro answer>"],
+      ["agent", "topic", "<topic prompt>"],
+      ["participant", "topic", "<topic answer>"],
+      ["agent", "topic", "<topic follow-up>"],
+      ["participant", "topic", "<second topic answer>"],
+    ]);
+  });
+
+  it("allowed: a step's prompt cut before it was heard, and asked again, stays in that step's conversation, the answer that cut it too", () => {
+    const { sim, cascade } = run("allowed");
+    promptPlayed(sim, cascade);
+    answer(cascade, "<intro answer>");
+    cascade.settleObservation({ kind: "answer", answers: { wantsToStop: no } });
+    cascade.answer();
+    // The second step's prompt plays for 300 ms, one word of it heard, when the participant speaks.
+    cascade.reply("<topic> <prompt> <cut> <early>");
+    cascade.answer();
+    cascade.play("reply-2");
+    cascade.answer();
+    sim.advance(300);
+    answer(cascade, "<over the prompt>");
+    replyPlayed(sim, cascade, "<topic prompt again>");
+    answer(cascade, "<topic answer>");
+
+    expect({
+      observed: observedHistories(cascade),
+      decisions: decisions(sim).map(({ step, turn, outcome }) => ({ step, turn, outcome })),
+    }).toStrictEqual({
+      observed: [
+        [
+          { role: "agent", text: prompt },
+          { role: "participant", text: "<intro answer>" },
+        ],
+        [
+          { role: "agent", text: "<topic>" },
+          { role: "participant", text: "<over the prompt>" },
+          { role: "agent", text: "<topic prompt again>" },
+          { role: "participant", text: "<topic answer>" },
+        ],
+      ],
+      decisions: [
+        { step: "intro", turn: 1, outcome: "advance" },
+        { step: "topic", turn: 0, outcome: "reask_unheard" },
+      ],
+    });
+  });
+
+  it("allowed: the first step's conversation starts with the call, an answer that cut the opening before it was heard included", () => {
+    const { sim, cascade } = run("allowed");
+    goLiveOnCascade(sim, cascade);
+    answer(cascade, "<before the opening>");
+    // The model answers the opening, cut before it started, then its prompt asked again.
+    cascade.reply(prompt);
+    cascade.answer();
+    replyPlayed(sim, cascade, prompt);
+    answer(cascade, "<intro answer>");
+
+    expect(observedHistories(cascade)).toStrictEqual([
+      [
+        { role: "participant", text: "<before the opening>" },
+        { role: "agent", text: prompt },
+        { role: "participant", text: "<intro answer>" },
+      ],
+    ]);
+  });
+});
+
 describe("what the Design hears of a cut output", () => {
   it("allowed: an opening cut before its audio started was not heard: no transcript entry, and the answer has it asked again, not judged", () => {
     const { sim, cascade } = run("allowed");
