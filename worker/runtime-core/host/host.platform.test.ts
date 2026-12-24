@@ -3974,6 +3974,40 @@ describe("The Run's telemetry, in production and locally, through the host", () 
       expect(await diagnosticsAnswer(runId)).toEqual(noDiagnostics);
     },
   );
+
+  it.each([
+    { broken: "is no JSON", runId: "row-text-production-log", rewrite: () => "<an answer>" },
+    {
+      broken: "holds its words in another shape",
+      runId: "row-shape-production-log",
+      rewrite: (row: string) => row.replace('"<an answer>"', '["<an answer>"]'),
+    },
+  ])(
+    "Realtime · a stored row of the participant's words that $broken is reported in production without them",
+    async ({ runId, rewrite }) => {
+      await setClock(runId, now);
+      const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+      openai.turn("item-1", "<an answer>");
+      await openai.settle();
+      const row = (await rows(runId, "run_record")).find((each) => each.includes("<an answer>"));
+      await rewriteRows(runId, "run_record", () => rewrite(row ?? ""));
+      expect((await rows(runId, "run_record")).join()).toContain("<an answer>");
+      await evict(runId);
+      expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
+
+      const lines = await telemetry(runId);
+      expect(lines.filter(({ stream }) => stream === "error")).toMatchObject([
+        {
+          entry: {
+            runId,
+            kind: "run.stored_state_undecodable",
+            payload: { kind: "record_change" },
+          },
+        },
+      ]);
+      expect(JSON.stringify(lines)).not.toContain("<an answer>");
+    },
+  );
 });
 
 /** Gemini's session, which the test plays, says these server messages, one after the other. */

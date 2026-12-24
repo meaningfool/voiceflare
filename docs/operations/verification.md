@@ -122,6 +122,19 @@ stops at the first failure:
    `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
    schedules, puts off and cancels that purge.
 
+   The same file holds what a Run records to where each kind's declaration sends it. The local log
+   keeps each of the 31 kinds the host and the executions declare, and `/diagnostics` answers them.
+   A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone, each a JSON
+   line on the stream its severity names, with nothing that was said or prompted in it, even when it
+   reports a stored row that no longer decodes; it keeps no
+   `diagnostic_log` table, answers 404 on `/diagnostics`, and its `run.summary` counts the rows the
+   storage itself counted; a refused Start leaves one line, no table and no alarm. Gemini Live's
+   transcript fragments are counted by the message that closes them, or by the summary. In Node,
+   `diagnosticLog.test.ts` there checks what a log an application hosts in production's place is
+   handed and when it is told the Run settled, that a sink that throws changes nothing of the Run,
+   and, in a process of its own, the lines production writes to its real console;
+   `executions/geminiLive.test.ts` checks which message closes which fragments.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
    Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
@@ -654,6 +667,11 @@ Notes on the largest stages:
   the table renames' it removes. In one 4-CPU session on 2026-12-24, base `1a61e29` against it, the
   host's file on workerd took 15.2 and 15.7 s before and 16.0 and 16.2 s with it, and `test:run`
   77.9 s before and 78.3 s with it, within its noise.
+- Production's telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) adds 21 tests
+  to `test:run`. In one 4-CPU session on 2026-12-24, base `058c320` against it, the host's file on
+  workerd took 12.3 and 12.4 s before and 13.2 and 13.0 s with it, and the host's Node files it
+  changes or adds 1.7 s before and 2.2 s with it; `test:run` took 50.0 and 56.4 s before and 69.6 and
+  54.7 s with it, within its noise.
 
 ### The rules
 
