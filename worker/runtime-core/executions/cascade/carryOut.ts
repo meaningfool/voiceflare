@@ -9,10 +9,13 @@
  *   for the reply, with the conversation so far; gated, nothing does, and only the Design's
  *   `speak` asks for a reply.
  * - An observation (`observe`) asks the decision model the Design's typed questions, silently,
- *   with the view's instructions and the conversation so far, each participant turn on its own:
- *   no output, nothing the page plays, and the recognition stream keeps hearing the participant
- *   whatever the interruption setting. One is awaited at a time, bounded on the clock by a 3 s
- *   `Wait` named by its id, whose expiry fails the Run. Speech that counts cancels it at once,
+ *   with the view's instructions and the active step's conversation alone, each participant turn
+ *   on its own: the turns from where the view's step last changed, the call's start on the first
+ *   step, so its prompts, one asked again included, and the participant's turns on it, and no
+ *   earlier step's. No output, nothing the page plays, and the recognition stream keeps hearing
+ *   the participant whatever the interruption setting. One is awaited at a time, bounded on the
+ *   clock by a 3 s `Wait` named by its id, the one clock on it: its expiry fails the Run, and the
+ *   release that follows stops what the driver still asks. Speech that counts cancels it at once,
  *   and so does every way out of live: the closing, Ending, and the Run's end. Its wait goes with
  *   it, whichever way it stops being awaited, its answer included.
  * - One procedure at a time, as data: a reply or the closing lets what is in flight be
@@ -90,7 +93,10 @@ export type Work = Readonly<{
 /** How long an output may take to start once asked for. */
 const outputStartMs = 15_000;
 
-/** How long an observation may take to be answered: its expiry fails the Run. */
+/**
+ * How long an observation may take to be answered, the one clock on it: its expiry fails the Run,
+ * and the release that follows stops whatever the driver still asks.
+ */
 const observationWaitMs = 3_000;
 
 /**
@@ -200,10 +206,20 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
   }
 }
 
+/**
+ * The Design's view is adopted. When its step changes, the active step's conversation starts where
+ * the conversation now ends: the turn that moved the step on is the earlier step's, and the first
+ * step's starts with the call.
+ */
 function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"]): Work {
   if (view === null || (phase !== "starting" && phase !== "live")) return work;
 
-  return withState(work, { view });
+  return withState(
+    work,
+    work.state.view?.stepLabel === view.stepLabel
+      ? { view }
+      : { view, stepFrom: work.state.history.length },
+  );
 }
 
 function applyMove(work: Work, move: SpeechMove, now: number): Work {
@@ -224,9 +240,9 @@ function applyMove(work: Work, move: SpeechMove, now: number): Work {
 // Observations: one awaited at a time, silent, bounded on the clock.
 
 /**
- * The decision model is asked the questions, with the view's instructions and the conversation so
- * far, in place of any observation still awaited, and the answer is awaited for at most 3 s. Once
- * input closed, nothing is asked.
+ * The decision model is asked the questions, with the view's instructions and the active step's
+ * conversation, in place of any observation still awaited, and the answer is awaited for at most
+ * 3 s, the one bound on it. Once input closed, nothing is asked.
  */
 function observe(
   work: Work,
@@ -247,7 +263,11 @@ function observe(
     {
       op: "observe",
       observationId,
-      request: { instructions: view.instructions, history: replaced.state.history, questions },
+      request: {
+        instructions: view.instructions,
+        history: replaced.state.history.slice(replaced.state.stepFrom),
+        questions,
+      },
     },
   );
 

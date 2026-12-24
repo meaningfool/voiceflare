@@ -1,9 +1,9 @@
 /**
  * What every decision model shares: the three static answer schemas, the evaluation's framing,
  * the conversation with the participant's runs joined, the answer's strict reading, and the one
- * retry policy, on the test's clock: 2,550 ms for the observation, each attempt bounded by what is
- * left of them, one retry after 150 ms for a passing failure only, when 1,200 ms are still left
- * then, and nothing left running once interrupted.
+ * retry policy, on the test's clock: no clock of its own, so an answer is read however late it
+ * comes, one retry 150 ms after a passing failure only, however late that failure comes, and
+ * nothing left running once interrupted, as the release after the Run's 3,000 ms wait does.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Effect, Exit, Fiber } from "effect";
@@ -264,12 +264,12 @@ describe("the decision models' retry policy", () => {
   );
 
   it.effect(
-    "waits for a slow answer as long as the observation's 2,550 ms allow, not 1,200 ms",
+    "keeps no clock of its own: a slow answer is read whenever it comes, long past the 2,550 ms an observation once had",
     () =>
       Effect.gen(function* () {
-        const { attempt, started, interrupted } = attempts([answered], [2_549]);
+        const { attempt, started, interrupted } = attempts([answered], [10_000]);
         const fiber = yield* Effect.forkChild(withObservationRetry(attempt, () => undefined));
-        yield* TestClock.adjust(2_548);
+        yield* TestClock.adjust(9_999);
         const before = fiber.pollUnsafe();
         yield* TestClock.adjust(1);
         const exit = yield* Fiber.await(fiber);
@@ -284,119 +284,81 @@ describe("the decision models' retry policy", () => {
   );
 
   it.effect(
-    "fails an observation still unanswered at 2,550 ms as timed out, interrupting its attempt, and never asks again",
+    "asks again 150 ms after a passing failure however late it comes, and lets the second attempt take as long as it takes",
     () =>
       Effect.gen(function* () {
-        const { attempt, started, interrupted } = attempts([answered, answered], [5_000]);
-        const fiber = yield* Effect.forkChild(withObservationRetry(attempt, () => undefined));
-        yield* TestClock.adjust(2_549);
+        // A `503` at 2,900 ms, which once left too little time for a second attempt: it is asked
+        // at 3,050 ms, and its answer, 5,000 ms later, is read.
+        const { attempt, started, interrupted } = attempts([passing, answered], [2_900, 5_000]);
+        const retries: unknown[] = [];
+        const fiber = yield* Effect.forkChild(
+          withObservationRetry(attempt, (failed, waitMs) => retries.push([failed.code, waitMs])),
+        );
+        yield* TestClock.adjust(8_049);
         const before = fiber.pollUnsafe();
         yield* TestClock.adjust(1);
         const exit = yield* Fiber.await(fiber);
 
-        expect({ before, exit, started, interrupted }).toEqual({
+        expect({ before, exit, started, interrupted, retries }).toEqual({
           before: undefined,
-          exit: Exit.fail(
-            new DecisionModelFailed({ code: "decision_model_timeout", transient: false }),
-          ),
-          started: [0],
-          interrupted: [0],
+          exit: Exit.succeed(answered),
+          started: [0, 3_050],
+          interrupted: [],
+          retries: [["cerebras_http_503", 150]],
         });
       }),
   );
 
   it.effect(
-    "gives the second attempt what is left of the 2,550 ms, past 1,200 ms, and times it out at their end",
+    "fails at once on a late final failure, asking no second time, and on a late second passing one, asking no third",
     () =>
       Effect.gen(function* () {
-        // A passing failure at 100 ms: the second attempt starts at 250 ms and may take 2,300 ms.
-        const slow = attempts([passing, answered], [100, 2_299]);
-        const slowExit = yield* runFor(
-          withObservationRetry(slow.attempt, () => undefined),
-          5_000,
-        );
-        const late = attempts([passing, answered], [100, 5_000]);
-        const lateFiber = yield* Effect.forkChild(
+        const late = attempts([final, answered], [2_900]);
+        const lateExit = yield* runFor(
           withObservationRetry(late.attempt, () => undefined),
+          10_000,
         );
-        yield* TestClock.adjust(2_549);
-        const before = lateFiber.pollUnsafe();
-        yield* TestClock.adjust(1);
-        const lateExit = yield* Fiber.await(lateFiber);
+        const twice = attempts([passing, passing, answered], [2_900, 2_900]);
+        const twiceExit = yield* runFor(
+          withObservationRetry(twice.attempt, () => undefined),
+          10_000,
+        );
 
         expect({
-          slow: [slowExit, slow.started],
-          late: [before, lateExit, late.started, late.interrupted],
+          late: [lateExit, late.started],
+          twice: [twiceExit, twice.started],
         }).toEqual({
-          slow: [Exit.succeed(answered), [0, 250]],
-          late: [
-            undefined,
-            Exit.fail(
-              new DecisionModelFailed({ code: "decision_model_timeout", transient: false }),
-            ),
-            [5_000, 5_250],
-            [5_250],
-          ],
+          late: [Exit.fail(final), [0]],
+          twice: [Exit.fail(passing), [10_000, 13_050]],
         });
       }),
   );
 
   it.effect(
-    "asks again after a passing failure only when 1,200 ms of the 2,550 are still left once it waited",
+    "interrupted, as the release after the Run's 3,000 ms wait interrupts it, aborts the attempt in flight, or the wait before the next, and asks nothing more",
     () =>
       Effect.gen(function* () {
-        // At 1,200 ms, the second attempt starts at 1,350 ms with 1,200 ms left: it is asked.
-        const inTime = attempts([passing, answered], [1_200]);
-        const inTimeRetries: unknown[] = [];
-        const inTimeExit = yield* runFor(
-          withObservationRetry(inTime.attempt, (failed, waitMs) =>
-            inTimeRetries.push([failed.code, waitMs]),
-          ),
-          5_000,
-        );
-        // A millisecond later, it would have 1,199 ms: the passing failure fails the observation.
-        const tooLate = attempts([passing, answered], [1_201]);
-        const tooLateRetries: unknown[] = [];
-        const tooLateExit = yield* runFor(
-          withObservationRetry(tooLate.attempt, (failed, waitMs) =>
-            tooLateRetries.push([failed.code, waitMs]),
-          ),
-          5_000,
-        );
-
-        expect({
-          inTime: [inTimeExit, inTime.started, inTimeRetries],
-          tooLate: [tooLateExit, tooLate.started, tooLateRetries],
-        }).toEqual({
-          inTime: [Exit.succeed(answered), [0, 1_350], [["cerebras_http_503", 150]]],
-          tooLate: [Exit.fail(passing), [5_000], []],
-        });
-      }),
-  );
-
-  it.effect(
-    "interrupted, aborts the attempt in flight, or the wait before the next, and asks nothing more",
-    () =>
-      Effect.gen(function* () {
-        const inFlight = attempts([answered]);
+        // An attempt still unanswered when the Run gives up, at 3,000 ms.
+        const inFlight = attempts([answered], [10_000]);
         const asking = yield* Effect.forkChild(
           withObservationRetry(inFlight.attempt, () => undefined),
         );
-        yield* TestClock.adjust(50);
+        yield* TestClock.adjust(3_000);
         yield* Fiber.interrupt(asking);
 
-        const waiting = attempts([passing, answered]);
+        // A `503` at 2,900 ms: the Run gives up during the 150 ms wait before the second attempt.
+        const waiting = attempts([passing, answered], [2_900]);
         const retrying = yield* Effect.forkChild(
           withObservationRetry(waiting.attempt, () => undefined),
         );
-        yield* TestClock.adjust(150);
+        yield* TestClock.adjust(3_000);
         yield* Fiber.interrupt(retrying);
-        yield* TestClock.adjust(5_000);
+        yield* TestClock.adjust(10_000);
 
         expect({
           inFlight: [inFlight.started, inFlight.interrupted],
-          waiting: waiting.started,
-        }).toEqual({ inFlight: [[0], [0]], waiting: [50] });
+          waiting: [waiting.started, waiting.interrupted],
+        }).toEqual({ inFlight: [[0], [0]], waiting: [[3_000], []] });
       }),
   );
 });

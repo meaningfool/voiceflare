@@ -3,9 +3,10 @@
  * too, which run/ carries out the same way for every execution; Carry out receives the speech and
  * observation moves the Lifecycle applied. A `speak` asks the model for a reply once the output in
  * flight has finished; a `cut` stops the output it names; an `observe` asks the execution's
- * decision model, silently, the typed questions it names about the conversation so far, and its
- * answers come back as one `observation_result` with the same id (`events.ts`). Only an execution
- * that declares `observe` receives one (`performer.ts`).
+ * decision model, silently, the typed questions it names about the active step's conversation,
+ * from where the view's step last changed, the call's start on the first step, and its answers
+ * come back as one `observation_result` with the same id (`events.ts`). Only an execution that
+ * declares `observe` receives one (`performer.ts`).
  *
  * Piece: executions/contract
  * Implements: none

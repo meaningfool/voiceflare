@@ -46,8 +46,8 @@ describe("the failures Runtime heard live", () => {
           "runtime.live_degraded",
           JSON.stringify({
             source: "cascade_execution",
-            errorText: "decision_model_timeout",
-            degradationKind: "provider_lost",
+            errorText: "observation_timeout",
+            degradationKind: "session_failed",
           }),
         ),
         row(
@@ -71,7 +71,7 @@ describe("the failures Runtime heard live", () => {
           }),
         ),
       ]),
-    ).toEqual(["decision_model_timeout", "the stream closed (4001)", "rate_limited"]);
+    ).toEqual(["observation_timeout", "the stream closed (4001)", "rate_limited"]);
   });
 
   it("are none for a Run that heard none", () => {

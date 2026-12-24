@@ -1,10 +1,10 @@
 /**
  * What Cascade's decision model is asked and answers, whichever provider runs it: one
- * observation's request, the active step's instructions as the caller wrote them, the
- * conversation so far and the typed questions, by name, each with the caller's description; and
- * its answer, a boolean per question, with the probability of true when the provider gives one,
- * and the provider's account of its tokens. It never streams and never calls a tool. Each
- * provider's adapter writes its own request from it and reads its own answer
+ * observation's request, the active step's instructions as the caller wrote them, the active
+ * step's conversation, from its prompt on, and the typed questions, by name, each with the
+ * caller's description; and its answer, a boolean per question, with the probability of true when
+ * the provider gives one, and the provider's account of its tokens. It never streams and never
+ * calls a tool. Each provider's adapter writes its own request from it and reads its own answer
  * (`cerebrasObservation.ts`, `openaiObservation.ts`, `typesafeObservation.ts`), with what they
  * share here:
  *
@@ -23,22 +23,23 @@
  *   probability that it is true.
  * - One attempt is one HTTP request. A failure says whether the provider billed nothing and may
  *   answer a second time: a `429`, a `5xx` or a connection that failed, which is passing, against
- *   a `400`, a `422`, an answer that does not read, one cut at its token cap, a refusal, or a
- *   timeout, which is final.
+ *   a `400`, a `422`, an answer that does not read, one cut at its token cap, or a refusal, which
+ *   is final.
  * - The driver asks through `withObservationRetry`, the one retry policy every decision model
- *   shares: the observation has 2,550 ms, which leave 450 ms of Cascade's 3,000 ms wait for it
- *   (`executions/cascade/carryOut.ts`), and each attempt may take whatever is left of them, past
- *   which it fails as a timeout, which is final. A passing failure is asked again once, after
- *   150 ms, when at least 1,200 ms of the 2,550 are still left for the second attempt then.
- *   Interrupting it aborts the request in flight, or the wait before the next.
+ *   shares, which keeps no clock of its own: an attempt may take as long as it takes, and the one
+ *   bound is Cascade's 3,000 ms wait for the observation (`executions/cascade/carryOut.ts`), whose
+ *   expiry fails the Run; the Run's release then aborts what is still running. A passing failure
+ *   is asked again once, 150 ms later, whenever it comes; if the second attempt cannot finish in
+ *   time, the Run's wait cuts it off. Interrupting it aborts the request in flight, or the wait
+ *   before the next.
  *
  * Piece: providers/cascade
  * Implements: none
- * I/O: none; the retry's waits run on Effect's Clock.
+ * I/O: none; the wait before the retry runs on Effect's Clock.
  */
-import { Clock, Data, Duration, Effect, Option, Schema } from "effect";
+import { Data, Duration, Effect, Option, Schema } from "effect";
 
-/** One turn of the conversation so far: the agent's words, or the participant's. */
+/** One turn of the active step's conversation: the agent's words, or the participant's. */
 type ConversationTurn = Readonly<{ role: "agent" | "participant"; text: string }>;
 
 /** One typed question: a boolean, with what it means in the caller's own words. */
@@ -204,56 +205,29 @@ export function readAnswers(
 /** Whether a provider's status is a passing refusal it billed nothing for: a `429` or a `5xx`. */
 export const transientStatus = (status: number) => status === 429 || status >= 500;
 
-/**
- * How long all of an observation's attempts may take together: Cascade waits 3,000 ms for it, and
- * 450 ms stay for its answer to reach the Run.
- */
-const observationBudgetMs = 2_550;
-
 /** The wait before asking again. */
 const retryWaitMs = 150;
 
-/** The least time of the budget a second attempt must have left, once the wait is over. */
-const retryMinimumMs = 1_200;
-
 /**
- * Asks with `attempt` within the observation's 2,550 ms: each attempt may take whatever is left of
- * them, past which it fails as a timeout, which is final. A passing failure is asked once more,
- * after 150 ms, when at least 1,200 ms are still left then, and `retried` says so first, with the
- * failure and the wait. Any other failure, a second passing one included, fails the observation.
+ * Asks with `attempt`, for as long as it takes: the Run's wait for the observation is the one bound,
+ * and interrupting this aborts the request in flight, or the wait before the next. A passing
+ * failure is asked once more, 150 ms later, whenever it comes, and `retried` says so first, with
+ * the failure and the wait. Any other failure, a second passing one included, fails the
+ * observation.
  */
 export function withObservationRetry<R>(
   attempt: Effect.Effect<DecisionModelAnswered, DecisionModelFailed, R>,
   retried: (failed: DecisionModelFailed, waitMs: number) => void,
 ): Effect.Effect<DecisionModelAnswered, DecisionModelFailed, R> {
-  return Effect.gen(function* () {
-    const startedAt = yield* Clock.currentTimeMillis;
-    const elapsed = Effect.map(Clock.currentTimeMillis, (now) => now - startedAt);
+  return attempt.pipe(
+    Effect.catchTag("DecisionModelFailed", (failed) =>
+      Effect.gen(function* () {
+        if (!failed.transient) return yield* failed;
+        retried(failed, retryWaitMs);
+        yield* Effect.sleep(Duration.millis(retryWaitMs));
 
-    /** One attempt, bounded by what is left of the observation's budget when it starts. */
-    const bounded = Effect.flatMap(elapsed, (spent) =>
-      Effect.timeoutOrElse(attempt, {
-        duration: Duration.millis(observationBudgetMs - spent),
-        orElse: () =>
-          Effect.fail(
-            new DecisionModelFailed({ code: "decision_model_timeout", transient: false }),
-          ),
+        return yield* attempt;
       }),
-    );
-
-    return yield* bounded.pipe(
-      Effect.catchTag("DecisionModelFailed", (failed) =>
-        Effect.gen(function* () {
-          const spent = yield* elapsed;
-
-          if (!failed.transient || spent + retryWaitMs + retryMinimumMs > observationBudgetMs)
-            return yield* failed;
-          retried(failed, retryWaitMs);
-          yield* Effect.sleep(Duration.millis(retryWaitMs));
-
-          return yield* bounded;
-        }),
-      ),
-    );
-  });
+    ),
+  );
 }

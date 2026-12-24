@@ -1,11 +1,14 @@
 // Ordered steps on Cascade over `ws-media-v1`, on the harness's shared stage, which runs the stack
 // as `alchemy dev` runs it (stack/harness.globalSetup.ts), on the stand-in at Cascade's providers'
 // edge (stack/harness.setup.ts), which hears the turns its script names and whose decision model
-// answers from the participant's words: a Run moves through its steps by its rule and its decision
-// model's answers, on Cerebras, with no tool offered to any reply, and stops early when the
-// participant asks, on TypeSafe's Jev, each turn's decision logged, Jev's with its probabilities of
-// true, and the decision model's tokens in Lab's result. A file of its own, so that it runs
-// alongside Cascade's provider-led tests (stack/cascade.harness.test.ts).
+// answers from the participant's words, accounting 10 input tokens for each turn it was sent: a
+// Run moves through its steps by its rule and its decision model's answers, on Cerebras, each
+// observation sent the active step's conversation alone, with no tool offered to any reply, and
+// stops early when the participant asks, on TypeSafe's Jev, each turn's decision logged, Jev's with
+// its probabilities of true, and the decision model's tokens in Lab's result; and a decision model
+// that never answers fails the Run at the Run's own 3 s wait for it, the one clock on an
+// observation. A file of its own, so that it runs alongside Cascade's provider-led tests
+// (stack/cascade.harness.test.ts).
 import * as Effect from "effect/Effect";
 import { expect } from "vitest";
 import { LabRunDetail } from "../worker/shared/contracts/labApi.ts";
@@ -195,7 +198,9 @@ test(
     ]);
     expect(controls(page).at(-1)).toBe("media.ending");
 
-    // Two observations, each one's tokens on Cerebras's decision model, and every usage settled.
+    // Two observations, each one's tokens on Cerebras's decision model, and every usage settled:
+    // each was sent the details step's conversation alone, its prompt and answer (20 tokens), then
+    // its two prompts and answers (40 tokens), and nothing of the intro step.
     expect(decisionUsageOf(detail)).toEqual({
       completeness: "complete",
       decisionModel: [
@@ -205,7 +210,7 @@ test(
           model: "qwen-3.8-27b",
           measure: "input_text",
           unit: "token",
-          quantity: 40,
+          quantity: 60,
         },
         {
           componentRole: "decision_model",
@@ -300,6 +305,32 @@ test(
     expect(detail.executionModel).toBe(
       "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · typesafe/jev-latest · soniox/tts-rt-v2",
     );
+  }),
+  60_000,
+);
+
+test(
+  "an ordered-steps Run on Cascade's stand-in whose decision model never answers fails at the Run's own 3 s wait for the observation, which names its cause, and its usage stays incomplete",
+  Effect.gen(function* () {
+    const { detail, kept, decisions } = yield* converse(yield* urls, ["Silent for now."], {
+      steps: [{ id: "questions", instructions: "<questions>", maxTurns: 3 }],
+    });
+
+    expect(detail.terminalResult).toMatchObject({ reason: "runtime_failed" });
+    // The Run's wait expired, which no clock of the decision model's own came before: the cause
+    // the Run heard live is the wait's, and the driver never failed the observation itself.
+    expect(
+      kept.flatMap(({ kind, payload }) => (kind === "runtime.live_degraded" ? [payload] : [])),
+    ).toMatchObject([{ source: "cascade_execution", errorText: "observation_timeout" }]);
+    expect(kept.filter(({ kind }) => kind === "cascade.provider_lost")).toEqual([]);
+    expect(decisions).toEqual([]);
+    expect(turnsOf(detail)).toEqual([
+      ["conversationAgent", "questions", "Hello from the Cascade stand-in."],
+      ["participant", "questions", "Silent for now."],
+    ]);
+    // The release stopped the observation, its usage unknown: no decision-model token, and the
+    // account incomplete.
+    expect(decisionUsageOf(detail)).toEqual({ completeness: "incomplete", decisionModel: [] });
   }),
   60_000,
 );
