@@ -61,7 +61,7 @@ export type RunControllerMethods = {
   resolveStartAcceptance: (runId: string) => Answer<"accepted" | "not_accepted">;
   /** The Run's live events as server-sent events, which the caller cancels to stop reading. */
   openRunEvents: (runId: string, query: RunEventsQuery) => Answer<ReadableStream<Uint8Array>>;
-  /** The Run's state, or null before any Start; a run id names the Run it must be. */
+  /** The Run's state, or null before any Start or once purged; a run id names the Run it must be. */
   readState: (runId: string | null) => Answer<ControllerState | null>;
   /** One page of the Run's diagnostic log after `cursor`, where the entry hosts its reader. */
   readDiagnostics: (runId: string, cursor: string | null) => Answer<DiagnosticPage>;
@@ -273,6 +273,8 @@ export function hostOperations(
           // Only a local Runtime hosts the log's reader (`diagnosticLog.ts`); production's has none.
           if (Option.isNone(reader))
             return yield* new RuntimeRefused({ status: 404, error: "not_found" });
+          // The log of an object being purged is its expired Run's.
+          yield* hostRun.available;
           const requested = yield* requiredRunId(runId);
           const cursor = Number(cursorText ?? "0");
 

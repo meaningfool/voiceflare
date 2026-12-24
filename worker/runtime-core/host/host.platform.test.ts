@@ -1618,9 +1618,11 @@ describe("Realtime · restarts and storage", () => {
     await probe(runId, "receiver?answers=stores");
     await advance(runId, 2_000);
 
-    // Delivered, it is not sent again: the alarm is left to the log's expiry.
+    // Delivered, it is not sent again: the alarm is left to the object's purge, 7 days on.
     expect(completions(await evidence(runId))).toEqual([result, result]);
-    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 30 * day);
+    await expect
+      .poll(async () => (await evidence(runId)).alarmAt)
+      .toBe(failedAt + 2_000 + purgeTtlMs);
   }, 15_000);
 
   it("Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
@@ -1747,51 +1749,6 @@ describe("Realtime · restarts and storage", () => {
   }, 15_000);
 });
 
-/** The store's tables, by their names now. */
-const runTables = [
-  "run_call",
-  "run_failure",
-  "run_fence",
-  "run_lifecycle",
-  "run_record",
-  "run_start",
-];
-
-/** Every row of each of the store's tables the Run's object holds, by table, as stored. */
-async function storedTables(runId: string) {
-  return Schema.Record(Schema.String, Schema.Array(Schema.Struct({ row: Schema.String }))).pipe(
-    read,
-  )(await (await probe(runId, "tables")).json());
-}
-
-/**
- * The Run's object holds its tables under their names before #76, and leaves memory: what the
- * probe that renamed them answered.
- */
-async function asBeforeTheRename(runId: string) {
-  const renamed: unknown = await (await probe(runId, "former-tables")).json();
-  await evict(runId);
-
-  return renamed;
-}
-
-/** The words of the last transcript delivered among `deliveries`. */
-function lastTranscript(deliveries: (typeof evidenceSchema)["Type"]["deliveries"]) {
-  return deliveries
-    .filter(({ callback }) => callback === "recordTranscript")
-    .map(
-      ({ body }) =>
-        Schema.Struct({
-          snapshot: Schema.Struct({
-            transcript: Schema.Struct({
-              turns: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
-            }),
-          }),
-        }).pipe(read)(body).snapshot.transcript.turns,
-    )
-    .at(-1);
-}
-
 describe("Restarts on every execution through the host", () => {
   /** How a Run goes live on each execution, its opening asked for. */
   const liveOn = [
@@ -1893,113 +1850,6 @@ describe("The media attachment's token through the host", () => {
       (await read(controller(runId))).status,
     ]).toEqual([403, 403, 403, 403, 200]);
   });
-});
-
-describe("#76 · Realtime · the Run's tables under their former names through the host", () => {
-  it("#76 · Realtime · an object created before the rename, with a Run in progress, keeps its Run: its Start, Lifecycle, Record and call read back as stored, and the restart ends it as runtime_failed, hanging up that exact call", async () => {
-    const runId = "host-former-tables";
-    await setClock(runId, now);
-    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
-    openai.reply(openai.latest(), "<opening>");
-    await openai.settle();
-    openai.turn("item-1", "<answer>");
-    await openai.settle();
-
-    const kept = await storedTables(runId);
-    const delivered = (await evidence(runId)).deliveries.length;
-
-    // Created fresh, the object holds the store's tables under their names now, and no other.
-    expect(Object.keys(kept).toSorted()).toEqual(runTables);
-    expect(await asBeforeTheRename(runId)).toEqual({ ok: true });
-    await setClock(runId, now + 1_000);
-
-    expect(await state(runId)).toMatchObject({
-      phase: "ended",
-      completion: { endReason: "runtime_failed" },
-    });
-    await expect
-      .poll(async () => (await evidence(runId)).hangups)
-      .toEqual(["rtc_host_former_tables"]);
-
-    const woken = await storedTables(runId);
-
-    expect({
-      tables: Object.keys(woken).toSorted(),
-      start: woken.run_start,
-      call: woken.run_call,
-      record: woken.run_record?.slice(0, kept.run_record?.length),
-      failure: woken.run_failure,
-      fence: woken.run_fence,
-    }).toEqual({
-      tables: runTables,
-      start: kept.run_start,
-      call: kept.run_call,
-      record: kept.run_record,
-      failure: [],
-      fence: [],
-    });
-    // The Lifecycle read back live, so the wake is the restart's and nothing was undecodable.
-    expect(
-      (await diagnostics(runId)).flatMap(({ type, payload }) =>
-        ["run.restarted", "run.stored_state_undecodable"].includes(type)
-          ? [{ type, phase: payload.phase }]
-          : [],
-      ),
-    ).toEqual([{ type: "run.restarted", phase: "live" }]);
-    // The Record read back: the transcript delivered after the restart holds the words before it.
-    await expect
-      .poll(async () => lastTranscript((await evidence(runId)).deliveries.slice(delivered)))
-      .toEqual([
-        { role: "conversationAgent", text: "<opening>" },
-        { role: "participant", text: "<answer>" },
-      ]);
-  }, 15_000);
-
-  it("#76 · Realtime · an object created before the rename keeps its failure and its fence: the failed Run still answers as failed, and the fenced run id is still refused", async () => {
-    const sealed = "host-former-sealed";
-    await setClock(sealed, now);
-    await goLive(sealed, providerLedSelection, withoutFarewellInput());
-    await rewriteRows(sealed, "run_start", () => "{");
-    await probe(sealed, "evict");
-    expect(await state(sealed)).toMatchObject({ completion: { outcome: "failed" } });
-
-    const fenced = "host-former-fenced";
-    await setClock(fenced, now);
-    expect(await answer(runtime.stopFailedStart(fenced))).toMatchObject({
-      value: { acceptance: "not_accepted" },
-    });
-
-    const kept = { sealed: await storedTables(sealed), fenced: await storedTables(fenced) };
-
-    expect([await asBeforeTheRename(sealed), await asBeforeTheRename(fenced)]).toEqual([
-      { ok: true },
-      { ok: true },
-    ]);
-
-    const restarted = {
-      sealed: await answer(
-        runtime.startRun(startBody(sealed, providerLedSelection, withoutFarewellInput())),
-      ),
-      fenced: await answer(
-        runtime.startRun(startBody(fenced, providerLedSelection, withoutFarewellInput())),
-      ),
-    };
-
-    expect({
-      sealed: { state: await state(sealed), start: restarted.sealed },
-      fenced: restarted.fenced,
-    }).toMatchObject({
-      sealed: {
-        state: { phase: "ended", completion: { outcome: "failed", endReason: "runtime_failed" } },
-        start: { refused: { acceptance: "accepted", error: "runtime_controller_run_failed" } },
-      },
-      fenced: { refused: { acceptance: "not_accepted", error: "runtime_start_not_accepted" } },
-    });
-    expect({ sealed: await storedTables(sealed), fenced: await storedTables(fenced) }).toEqual(
-      kept,
-    );
-    expect((await evidence(fenced)).calls).toEqual([]);
-  }, 15_000);
 });
 
 describe("Realtime · presence through the host", () => {
@@ -3613,7 +3463,28 @@ async function stateTables(runId: string) {
   );
 }
 
-const day = 24 * 60 * 60 * 1_000;
+/** How long the Runtime keeps a settled object's storage by default: 7 days. */
+const purgeTtlMs = 7 * 24 * 60 * 60 * 1_000;
+
+/** The names of the tables the Run's object holds, SQLite's own included. */
+async function tables(runId: string) {
+  return Schema.Array(Schema.String).pipe(read)(await (await probe(runId, "tables")).json());
+}
+
+/** What the Run's object holds: its tables and its alarm. */
+async function held(runId: string) {
+  return { tables: await tables(runId), alarmAt: (await evidence(runId)).alarmAt };
+}
+
+/** Moves the clock from another object, so that one that left memory next wakes at `at`. */
+const setClockAsleep = (at: number) => setClock("purge-clock", at);
+
+/** What an object that holds nothing has. */
+const nothingHeld = { tables: [], alarmAt: null };
+
+/** The HTTP status a read of the Run's state answers: 404 for no Run. */
+const stateStatus = async (runId: string) =>
+  (await platform.dispatchFetch(controller(runId))).status;
 
 /** The log's own account in the Run's final summary, and the summary's place in the log. */
 function loggedBySummary(rows: readonly LogRow[]) {
@@ -3709,62 +3580,6 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     expect((await state(runId)).phase).toBe("live");
     // It waits out the log's real 2-second delay, which no test clock moves.
   }, 15_000);
-
-  it("Realtime · 30 days after the result froze the alarm drops the log, and the Run's state tables are unchanged", async () => {
-    const runId = "log-retention";
-    await answeredAndStopped(runId);
-    const frozenAt = (await storedLifecycle(runId)).delivery?.frozenAt ?? 0;
-    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(frozenAt + 30 * day);
-    const kept = await stateTables(runId);
-
-    await setClock(runId, frozenAt + 30 * day - 1);
-    await probe(runId, "alarm");
-    expect((await logRows(runId))?.length).toBeGreaterThan(0);
-    // An alarm that fires before its time is set again.
-    expect((await evidence(runId)).alarmAt).toBe(frozenAt + 30 * day);
-
-    // The object has long left memory: the alarm wakes a fresh one.
-    await evict(runId);
-    await setClock(runId, frozenAt + 30 * day);
-    await probe(runId, "alarm");
-
-    expect(await logRows(runId)).toBeNull();
-    expect(await stateTables(runId)).toEqual(kept);
-    expect((await evidence(runId)).alarmAt).toBeNull();
-  });
-
-  it("Realtime · a Start refused before any Run leaves its record, which outlives its object and goes 30 days after the refusal, never to open again", async () => {
-    const runId = "log-authorization-refused";
-    await setClock(runId, now);
-    const refusedAt = now;
-
-    const refused = await answer(
-      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
-    );
-
-    expect(refused).toMatchObject({ refused: { status: 403 } });
-    await evict(runId);
-    expect((await logRows(runId))?.map(({ kind }) => kind)).toEqual(["runtime.start_failed"]);
-    expect((await evidence(runId)).alarmAt).toBe(refusedAt + 30 * day);
-
-    await setClock(runId, refusedAt + 30 * day);
-    await probe(runId, "alarm");
-
-    expect(await logRows(runId)).toBeNull();
-    expect((await evidence(runId)).alarmAt).toBeNull();
-
-    // A later object records into no log: another refused Start writes its record at once, and
-    // finds the log gone for good.
-    await evict(runId);
-
-    const again = await answer(
-      runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
-    );
-
-    expect(again).toMatchObject({ refused: { status: 403 } });
-    expect(await logRows(runId)).toBeNull();
-    expect((await evidence(runId)).alarmAt).toBeNull();
-  });
 
   it("Realtime · a log write the storage refuses changes neither the Run's result nor its delivery, and the summary counts it", async () => {
     const twin = "log-twin";
@@ -3867,6 +3682,273 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
     expect(logged).toMatchObject({ seq: 10_000, rowsWritten: 9_999, failedWrites: 0 });
     expect(logged.droppedRecords).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe("Realtime · the object's storage and its purge through the host", () => {
+  it("Realtime · an object no Start reached creates no table, writes nothing and sets no alarm, whether its state is read, it wakes again or its alarm fires", async () => {
+    const runId = "purge-fresh";
+    await setClock(runId, now);
+
+    expect({ read: await stateStatus(runId), ...(await held(runId)) }).toEqual({
+      read: 404,
+      ...nothingHeld,
+    });
+
+    await evict(runId);
+    expect({ read: await stateStatus(runId), ...(await held(runId)) }).toEqual({
+      read: 404,
+      ...nothingHeld,
+    });
+
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+    expect(await storeWrites(runId)).toEqual([]);
+  });
+
+  it.each([
+    ["in memory", "log-retention", async () => undefined],
+    ["evicted", "purge-evicted", evict],
+  ] as const)(
+    "Realtime · 7 days after its result was delivered, the alarm deletes everything an object %s stored, and its alarm; nothing goes out again",
+    async (_life, runId, leave) => {
+      await answeredAndStopped(runId);
+      const purgeAt = now + purgeTtlMs;
+      await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
+
+      // The Record's changes load in order with no table of SQLite's own to count them.
+      expect(await tables(runId)).toEqual([
+        "diagnostic_log",
+        "run_call",
+        "run_lifecycle",
+        "run_purge",
+        "run_record",
+        "run_start",
+      ]);
+
+      await leave(runId);
+      await setClockAsleep(purgeAt - 1);
+      await probe(runId, "alarm");
+      // An alarm that fires before its time is set again, and deletes nothing.
+      expect((await evidence(runId)).alarmAt).toBe(purgeAt);
+      expect(await state(runId)).toMatchObject({ phase: "ended" });
+
+      const before = await evidence(runId);
+      await leave(runId);
+      await setClockAsleep(purgeAt);
+      await probe(runId, "alarm");
+
+      expect({ read: await stateStatus(runId), ...(await held(runId)) }).toEqual({
+        read: 404,
+        ...nothingHeld,
+      });
+
+      const after = await evidence(runId);
+      expect({ hangups: after.hangups, deliveries: after.deliveries }).toEqual({
+        hangups: before.hangups,
+        deliveries: before.deliveries,
+      });
+      // The records waiting when the storage went, and the timer that would write them, went too.
+      expect(after.recorded).toEqual(before.recorded);
+    },
+    15_000,
+  );
+
+  it("Realtime · an expired Run whose rows no longer decode, as after a deploy that moved their version, is deleted when its object wakes, never failed again nor hung up", async () => {
+    const byAlarm = "purge-undecodable-alarm";
+    const byRead = "purge-undecodable-read";
+
+    for (const runId of [byAlarm, byRead]) {
+      await answeredAndStopped(runId);
+      await rewriteRows(runId, "run_lifecycle", (row) =>
+        row.replace('"version":12', '"version":11'),
+      );
+    }
+
+    const before = { alarm: await evidence(byAlarm), read: await evidence(byRead) };
+    await evict(byAlarm);
+    await evict(byRead);
+    await setClockAsleep(now + purgeTtlMs);
+    await probe(byAlarm, "alarm");
+
+    expect(await stateStatus(byRead)).toBe(404);
+
+    for (const [runId, was] of [
+      [byAlarm, before.alarm],
+      [byRead, before.read],
+    ] as const) {
+      const { hangups, deliveries, recorded } = await evidence(runId);
+      expect(await held(runId)).toEqual(nothingHeld);
+      expect({ hangups, deliveries, recorded }).toEqual({
+        hangups: was.hangups,
+        deliveries: was.deliveries,
+        recorded: was.recorded,
+      });
+    }
+  }, 15_000);
+
+  it("Realtime · a Run whose stored state no longer decodes is deleted 7 days after its failed result was delivered", async () => {
+    const runId = "purge-failed";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(runId, "run_start", () => "{");
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
+
+    // Without its Start it has no receiver, so nothing is left to deliver.
+    const purgeAt = (await storedFailureAt(runId)) + purgeTtlMs;
+    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
+    await setClock(runId, purgeAt);
+    await probe(runId, "alarm");
+
+    expect(await held(runId)).toEqual(nothingHeld);
+  });
+
+  it("Realtime · a Start refused before any Run leaves its record, which outlives its object and goes with everything else 7 days after the refusal", async () => {
+    const runId = "log-authorization-refused";
+    await setClock(runId, now);
+    const purgeAt = now + purgeTtlMs;
+
+    const refuse = async () =>
+      answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
+
+    expect(await refuse()).toMatchObject({ refused: { status: 403 } });
+    await evict(runId);
+    expect((await logRows(runId))?.map(({ kind }) => kind)).toEqual(["runtime.start_failed"]);
+    expect(await held(runId)).toEqual({
+      tables: ["diagnostic_log", "run_purge"],
+      alarmAt: purgeAt,
+    });
+
+    // Another refusal, a day on, never moves the purge.
+    await setClock(runId, now + purgeTtlMs / 7);
+    expect(await refuse()).toMatchObject({ refused: { status: 403 } });
+    expect((await logRows(runId))?.length).toBe(2);
+    expect((await evidence(runId)).alarmAt).toBe(purgeAt);
+
+    await setClock(runId, purgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+
+    // The object starts over: a later refusal leaves its own record, with a purge of its own.
+    expect(await refuse()).toMatchObject({ refused: { status: 403 } });
+    expect((await logRows(runId))?.length).toBe(1);
+    expect((await evidence(runId)).alarmAt).toBe(purgeAt + purgeTtlMs);
+  });
+
+  it("Realtime · a fence holds for 7 days, whatever asks again; once it is deleted, only the application's confirmation guards a late Start", async () => {
+    const runId = "purge-fenced";
+    await setClock(runId, now);
+    const purgeAt = now + purgeTtlMs;
+
+    const start = async () =>
+      answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
+
+    expect(await answer(runtime.stopFailedStart(runId))).toMatchObject({
+      value: { acceptance: "not_accepted" },
+    });
+    expect(await held(runId)).toEqual({ tables: ["run_fence", "run_purge"], alarmAt: purgeAt });
+
+    await evict(runId);
+    await setClock(runId, purgeAt - 1);
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "not_accepted" });
+    expect(await start()).toMatchObject({ refused: { error: "runtime_start_not_accepted" } });
+    expect((await evidence(runId)).alarmAt).toBe(purgeAt);
+    const asked = (await evidence(runId)).targets.length;
+
+    await setClock(runId, purgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+
+    expect(await start()).toMatchObject({ value: { acceptance: "accepted" } });
+    // The application was asked to confirm it, as it is for any Start.
+    expect((await evidence(runId)).targets.length).toBeGreaterThan(asked);
+  });
+
+  it.each([
+    ["in memory", "purge-refused-memory", async () => undefined],
+    ["evicted", "purge-refused-evicted", evict],
+  ] as const)(
+    "Realtime · while the storage of an expired object %s refuses its deletion, it answers no state and 503 to everything else, hangs up and delivers nothing, and is deleted at the hourly retry that succeeds",
+    async (_life, runId, leave) => {
+      await answeredAndStopped(runId);
+      const purgeAt = now + purgeTtlMs;
+      await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
+      const before = await evidence(runId);
+      const kept = await tables(runId);
+
+      await probe(runId, "refuse-deletion?on=1");
+      await leave(runId);
+      await setClockAsleep(purgeAt);
+      await probe(runId, "alarm");
+
+      const purging = { status: 503, error: "runtime_controller_purging" };
+      const start = startBody(runId, providerLedSelection, withoutFarewellInput());
+
+      const operations = async () => ({
+        state: await stateStatus(runId),
+        start: await answer(runtime.startRun(start)),
+        exchange: await answer(runtime.continueConnection(runId, start.connection)),
+        stop: await answer(runtime.stopRun(runId, { endReason: "participant_stopped" })),
+        presence: await answer(runtime.reportPresence(runId, true)),
+        ready: await answer(runtime.reportMediaReady(runId)),
+        requiredStop: await answer(runtime.stopFailedStart(runId)),
+        acceptance: await answer(runtime.resolveStartAcceptance(runId)),
+        events: await answer(runtime.openRunEvents(runId, { durationMs: "1000" })),
+        attachment: (await attach(runId, ["ws-media-v1"])).status,
+        diagnostics: (await platform.dispatchFetch(controller(runId, "diagnostics"))).status,
+      });
+
+      const refusedStart = {
+        refused: {
+          ...purging,
+          runId,
+          exchangeId: start.connection.exchangeId,
+          acceptance: "unresolved",
+        },
+      };
+
+      const everythingRefused = {
+        state: 404,
+        start: refusedStart,
+        exchange: refusedStart,
+        stop: { refused: purging },
+        presence: { refused: purging },
+        ready: { refused: purging },
+        requiredStop: { refused: purging },
+        acceptance: { refused: purging },
+        events: { refused: purging },
+        attachment: 503,
+        diagnostics: 503,
+      };
+
+      const hour = 3_600_000;
+      expect(await operations()).toEqual(everythingRefused);
+      expect(await held(runId)).toEqual({ tables: kept, alarmAt: purgeAt + hour });
+
+      // Refused again an hour on, it waits another.
+      await setClock(runId, purgeAt + hour);
+      await probe(runId, "alarm");
+      expect(await operations()).toEqual(everythingRefused);
+      expect(await held(runId)).toEqual({ tables: kept, alarmAt: purgeAt + 2 * hour });
+
+      await probe(runId, "refuse-deletion?on=0");
+      await setClock(runId, purgeAt + 2 * hour);
+      await probe(runId, "alarm");
+      expect({ read: await stateStatus(runId), ...(await held(runId)) }).toEqual({
+        read: 404,
+        ...nothingHeld,
+      });
+
+      const { hangups, deliveries, recorded, calls } = await evidence(runId);
+      expect({ hangups, deliveries, recorded, calls }).toEqual({
+        hangups: before.hangups,
+        deliveries: before.deliveries,
+        recorded: before.recorded,
+        calls: before.calls,
+      });
+    },
+    20_000,
+  );
 });
 
 /**

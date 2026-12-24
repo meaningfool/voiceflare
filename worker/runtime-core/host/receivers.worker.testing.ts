@@ -27,7 +27,7 @@ import type { RpcBinding } from "../../shared/contracts/rpcBinding.ts";
 import { declareRuntime } from "./declaration.ts";
 import { hostLayer } from "./hostLayer.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
-import type { HostEnvironment } from "./services.ts";
+import type { HostEnvironment, HostState } from "./services.ts";
 
 /**
  * The composition's environment: Runtime's, Lab's binding as its application, and the test
@@ -140,19 +140,19 @@ export class Controller extends PlatformHost<ReceiversEnvironment> {
     this.#name = ctx.id.name ?? "";
   }
 
-  protected layer(ctx: DurableObjectState, bound: ReceiversEnvironment) {
+  protected layer(state: HostState, bound: ReceiversEnvironment) {
     // Lab's deliveries over its RPC methods, as a local Runtime makes them.
     // The keys held as Runtime's Worker holds them, `Redacted`.
     const env = withApplicationCallbacks({ ...bound, ...heldKeys(bound) });
     const lab = env.APPLICATION_CALLBACKS;
 
     return hostLayer(
-      ctx,
+      state,
       lab === undefined
         ? env
-        : { ...env, APPLICATION_CALLBACKS: reportingResults(lab, bound, ctx) },
+        : { ...env, APPLICATION_CALLBACKS: reportingResults(lab, bound, this.ctx) },
       declareRuntime({
-        "provider-led": [hostedRealtimeOn({ driver: driverFor(bound, ctx.id.name ?? "") })],
+        "provider-led": [hostedRealtimeOn({ driver: driverFor(bound, this.ctx.id.name ?? "") })],
       }),
     );
   }

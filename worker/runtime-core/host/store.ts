@@ -5,9 +5,12 @@
  *. A pass that changed stored state writes one transaction holding only what changed
  *. The Record is rebuilt after a restart by replaying its changes on an empty Record.
  *
- * The tables are named for the Run (`run_*`). An object created before #76 holds them under their
- * former names, which the store renames in place when it opens, before it reads anything: the
- * object keeps its Run, and never looks empty with a Run stored.
+ * Each table is created with the first row it holds, in the write's own transaction, so an object
+ * that stored nothing holds none, whatever was read of it.
+ *
+ * `run_purge` holds when the object's whole storage is deleted (`alarm.ts`), one unversioned row:
+ * every later version of Runtime must read it, even over a Run it can no longer decode. A row that
+ * does not decode is due at once, so that no object keeps its storage for good.
  *
  * The store counts what it saves for the Run: each transaction or statement that writes, and the
  * bytes of the rows it holds, so the Run's summary can report its cost.
@@ -23,7 +26,7 @@
  * Implements: none
  * I/O: the Durable Object's SQLite storage.
  */
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { LifecycleState } from "../lifecycle/lifecycle.ts";
 import { createRecord, recordStep, type RecordInput } from "../record/record.ts";
 import type { Stored } from "../run/pass.ts";
@@ -110,51 +113,71 @@ export type RunStoreService = Readonly<{
   fenced(): boolean;
   /** What this object saved since it woke: each write, a transaction or a statement. */
   saved(): SaveTally;
+  /** When the object's storage is to be deleted; null when no purge is scheduled. */
+  purgeAt(): number | null;
+  /**
+   * Schedules the purge at `at`, unless one is: a schedule is never moved. Whether one is stored
+   * now: a write that fails is logged, never thrown.
+   */
+  trySchedulePurge(at: number): Effect.Effect<boolean>;
+  /** Cancels the purge scheduled, as a Run's creation does in its own transaction. */
+  clearPurge(): void;
+  /** Whether the object holds any table, the store's or another's, SQLite's and workerd's aside. */
+  hasUserTables(): boolean;
+  /** The object's storage was deleted behind the store: it forgets the tables and purge it knew. */
+  reset(): void;
 }>;
 
-const schema = [
-  "CREATE TABLE IF NOT EXISTS run_start (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS run_lifecycle (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS run_record (seq INTEGER PRIMARY KEY AUTOINCREMENT, row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS run_call (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS run_failure (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS run_fence (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
-];
+/** The columns of a table that holds one stored row at most. */
+const singleRow = "(id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)";
+
+/** Each of the store's tables, as it is created. */
+const schema = {
+  run_start: `CREATE TABLE IF NOT EXISTS run_start ${singleRow}`,
+  run_lifecycle: `CREATE TABLE IF NOT EXISTS run_lifecycle ${singleRow}`,
+  // Rows are only ever appended, so each takes the sequence after the last one's.
+  run_record: "CREATE TABLE IF NOT EXISTS run_record (seq INTEGER PRIMARY KEY, row TEXT NOT NULL)",
+  run_call: `CREATE TABLE IF NOT EXISTS run_call ${singleRow}`,
+  run_failure: `CREATE TABLE IF NOT EXISTS run_failure ${singleRow}`,
+  run_fence: `CREATE TABLE IF NOT EXISTS run_fence ${singleRow}`,
+  run_purge:
+    "CREATE TABLE IF NOT EXISTS run_purge (id INTEGER PRIMARY KEY CHECK (id = 1), purge_at INTEGER NOT NULL)",
+} as const;
+
+type Table = keyof typeof schema;
+
+/** The tables that hold the Run's rows, each a stored kind's text (`storedState.ts`). */
+type RowTable = Exclude<Table, "run_purge">;
+
+type Sql = HostState["storage"]["sql"];
+
+/** The names of the tables an object holds. */
+const tableNames = (sql: Sql): Set<string> =>
+  new Set(
+    sql
+      .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .toArray()
+      .flatMap(({ name }) => (typeof name === "string" ? [name] : [])),
+  );
+
+const decodePurgeRow = Schema.decodeUnknownOption(Schema.Struct({ purge_at: Schema.Finite }));
+
+/** When a purge whose row does not decode is due: long past, and a time an alarm still takes. */
+const dueAtOnce = 1;
 
 /**
- * Each table by the name it had before #76, and its name now. An object created before then holds
- * its Run under the former names, which the store renames when it opens (`openTables`).
+ * When the purge the object's storage holds is due, read before anything else of the object is
+ * built (`purgeDueStorage` in `alarm.ts`); null when none is scheduled.
  */
-const formerNames = [
-  ["interview_start", "run_start"],
-  ["interview_lifecycle", "run_lifecycle"],
-  ["interview_record", "run_record"],
-  ["interview_call", "run_call"],
-  ["interview_failure", "run_failure"],
-  ["interview_fence", "run_fence"],
-] as const;
+export function storedPurgeAt(sql: Sql): number | null {
+  if (!tableNames(sql).has("run_purge")) return null;
+  const [row] = sql.exec("SELECT purge_at FROM run_purge WHERE id = 1").toArray();
 
-/**
- * Opens the Run's tables in one synchronous transaction, so an object never holds half of each
- * layout. Each table the object holds under its former name, while it holds none under its name
- * now, is renamed in place: its rows stay as they were stored, never rewritten, and are read
- * through their codecs as any other (invariant 5). Then each table the object lacks is created,
- * empty.
- */
-function openTables(storage: HostState["storage"]) {
-  storage.transactionSync(() => {
-    const held = new Set(
-      storage.sql
-        .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
-        .toArray()
-        .map(({ name }) => name),
-    );
+  if (row === undefined) return null;
 
-    for (const [former, table] of formerNames)
-      if (held.has(former) && !held.has(table))
-        storage.sql.exec(`ALTER TABLE ${former} RENAME TO ${table}`);
-
-    for (const statement of schema) storage.sql.exec(statement);
+  return Option.match(decodePurgeRow(row), {
+    onNone: () => dueAtOnce,
+    onSome: ({ purge_at }) => purge_at,
   });
 }
 
@@ -183,15 +206,33 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     const { ctx } = yield* HostPlatform;
     const storage = ctx.storage;
 
-    openTables(storage);
+    // The tables the object holds and its purge, undefined until read: only the store creates its
+    // tables and writes their rows, so it reads each once, not at every pass.
+    let known: Set<string> | undefined;
+    let purge: number | null | undefined;
+    const tables = () => (known ??= tableNames(storage.sql));
 
-    const rows = (table: string): readonly string[] =>
-      storage.sql
-        .exec(`SELECT row FROM ${table} ORDER BY ${table === "run_record" ? "seq" : "id"}`)
-        .toArray()
-        .map(({ row }) => storedText(row));
+    /** Runs `write` in one transaction, which first creates those of `written` the object lacks. */
+    const writing = (written: readonly Table[], write: () => void) => {
+      const lacking = written.filter((table) => !tables().has(table));
+      storage.transactionSync(() => {
+        for (const table of lacking) storage.sql.exec(schema[table]);
+        write();
+      });
 
-    const single = (table: string): string | null => rows(table)[0] ?? null;
+      // Once committed: a transaction that failed created none.
+      for (const table of lacking) tables().add(table);
+    };
+
+    const rows = (table: RowTable): readonly string[] =>
+      tables().has(table)
+        ? storage.sql
+            .exec(`SELECT row FROM ${table} ORDER BY ${table === "run_record" ? "seq" : "id"}`)
+            .toArray()
+            .map(({ row }) => storedText(row))
+        : [];
+
+    const single = (table: RowTable): string | null => rows(table)[0] ?? null;
     let tally: SaveTally = { saves: 0, bytes: 0, largest: 0 };
 
     /** Counts one write of these bytes and returns them. */
@@ -205,13 +246,23 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       return bytes;
     };
 
-    const put = (table: string, row: string) =>
+    const put = (table: RowTable, row: string) =>
       storage.sql.exec(`INSERT OR REPLACE INTO ${table} (id, row) VALUES (1, ?)`, row);
 
+    /** The next Record change, after the ones filed before it. */
+    const append = (change: string) =>
+      storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
+
     /** One row written on its own, counted as one save. */
-    const keep = (table: string, row: string) => {
-      put(table, row);
+    const keep = (table: RowTable, row: string) => {
+      writing([table], () => put(table, row));
       counted(row.length);
+    };
+
+    /** The purge is read again when next asked for, as the storage then holds it. */
+    const clearPurge = () => {
+      if (tables().has("run_purge")) storage.sql.exec("DELETE FROM run_purge");
+      purge = undefined;
     };
 
     function decoded<Owned>(kind: StoredKind, row: string, decode: (raw: unknown) => Owned): Owned {
@@ -320,27 +371,37 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         };
       },
       create(start, stored, recordChange) {
-        const rowsWritten = [encodeStart(start), encodeLifecycle(stored.lifecycle)];
+        const startRow = encodeStart(start);
+        const lifecycleRow = encodeLifecycle(stored.lifecycle);
         const change = recordChange === null ? null : encodeRecordChange(recordChange);
-        storage.transactionSync(() => {
-          put("run_start", rowsWritten[0] ?? "");
-          put("run_lifecycle", rowsWritten[1] ?? "");
+        writing(
+          ["run_start", "run_lifecycle", ...(change === null ? [] : ["run_record" as const])],
+          () => {
+            put("run_start", startRow);
+            put("run_lifecycle", lifecycleRow);
 
-          if (change !== null) storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
-        });
-
-        return counted(
-          [...rowsWritten, change ?? ""].reduce((bytes, row) => bytes + row.length, 0),
+            if (change !== null) append(change);
+            // The purge an earlier refused Start scheduled is not this Run's.
+            clearPurge();
+          },
         );
+
+        return counted(startRow.length + lifecycleRow.length + (change?.length ?? 0));
       },
       writePass(write) {
         const lifecycle = write.lifecycle === null ? null : encodeLifecycle(write.lifecycle);
         const change = write.recordChange === null ? null : encodeRecordChange(write.recordChange);
-        storage.transactionSync(() => {
-          if (lifecycle !== null) put("run_lifecycle", lifecycle);
+        writing(
+          [
+            ...(lifecycle === null ? [] : ["run_lifecycle" as const]),
+            ...(change === null ? [] : ["run_record" as const]),
+          ],
+          () => {
+            if (lifecycle !== null) put("run_lifecycle", lifecycle);
 
-          if (change !== null) storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
-        });
+            if (change !== null) append(change);
+          },
+        );
 
         return counted((lifecycle?.length ?? 0) + (change?.length ?? 0));
       },
@@ -356,13 +417,47 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       keepFence(fence) {
         // The first fence stays: the first run id fenced is kept.
         const row = encodeFence(fence);
-        storage.sql.exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row);
+        writing(["run_fence"], () =>
+          storage.sql.exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row),
+        );
         counted(row.length);
       },
       fenced() {
         return single("run_fence") !== null;
       },
       saved: () => tally,
+      purgeAt() {
+        if (purge === undefined) purge = storedPurgeAt(storage.sql);
+
+        return purge;
+      },
+      trySchedulePurge: (at) =>
+        Effect.suspend(() => {
+          try {
+            writing(["run_purge"], () =>
+              storage.sql.exec("INSERT OR IGNORE INTO run_purge (id, purge_at) VALUES (1, ?)", at),
+            );
+            purge = undefined;
+
+            return Effect.succeed(true);
+          } catch (cause) {
+            return Effect.as(
+              Effect.logError("The purge of the Run's storage could not be scheduled", cause),
+              false,
+            );
+          }
+        }),
+      clearPurge,
+      hasUserTables: () =>
+        storage.sql
+          .exec(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' LIMIT 1",
+          )
+          .toArray().length > 0,
+      reset() {
+        known = undefined;
+        purge = undefined;
+      },
     });
   });
 

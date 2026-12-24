@@ -74,7 +74,14 @@ export type RunEventsQuery = Readonly<{ durationMs?: string; sessionId?: string 
 
 type Answer<Value> = Effect.Effect<Value, RuntimeRefused>;
 
-/** The operations on a Run that an application calls, and Runtime's health. */
+/**
+ * The operations on a Run that an application calls, and Runtime's health. Runtime keeps a settled
+ * Run, a refused Start's record and a fence for its purge TTL, 7 days unless its entry says
+ * otherwise (`purgeTtlMs` in `worker/runtimeHost.ts`), then deletes them: it answers for that run id
+ * as for one no Start named, and only the application's `confirmRun` refuses a late Start. While a
+ * deletion that failed waits to be tried again, it refuses every operation with 503,
+ * `runtime_controller_purging`, a connection's with the acceptance `unresolved`.
+ */
 export type RunMethods = {
   /** Repeat a known Run's connection exchange, answered from its retained Start. */
   continueConnection: (
@@ -92,7 +99,7 @@ export type RunMethods = {
   /**
    * Whether Runtime accepted a Start whose answer the application did not get. With no Run
    * accepted for the run id, the answer is final: Runtime stores a fence, so no later Start for it
-   * is accepted.
+   * is accepted while the fence is kept.
    */
   resolveStartAcceptance: (runId: string) => Answer<"accepted" | "not_accepted">;
   /**

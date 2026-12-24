@@ -175,7 +175,9 @@ suite runs.
   `worker/shared/contracts/runtime.ts`, and the deliveries Runtime makes to it, in
   `worker/shared/contracts/application.ts`. An application's own stack makes its Runtime with
   `runtimeEntry` and `runtimeWorkerProps` (`worker/runtimeHost.ts`), its own declaration, its
-  Worker and, for EU residency, `jurisdiction: "eu"`. `worker/runtime.ts` is voiceflare's
+  Worker and, for EU residency, `jurisdiction: "eu"`. Each Run's Durable Object deletes everything
+  it stored, the transcript included, 7 days after its Run settled; `purgeTtlMs` sets another time,
+  or `null` for never. `worker/runtime.ts` is voiceflare's
   standalone entry, which answers over HTTP only a Run's media upgrade, and `worker/runtime.dev.ts`
   the local one, which binds the Lab, selects the build-gated stand-ins and answers the test tools'
   reads of a Run. Each Run is carried out by the runtime core in `worker/runtime-core/`, with the

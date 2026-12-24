@@ -1,10 +1,11 @@
 /**
  * The host's platform services: the Durable Object it runs in, its environment, the catalog it
  * starts designs from, the delivery transport for the Start's readiness callback, the provider
- * credentials its executions declare and the voice Gate's options. Bindings and storage are read
- * only through these services, so a test replaces a Layer, never a constructor argument. An
- * execution plugged into the host brings its own services with it, its drivers among them
- * (`declaration.ts`), and applies the Gate's options at its own providers' edges.
+ * credentials its executions declare, the voice Gate's options and how long a settled object keeps
+ * its storage. Bindings and storage are read only through these services, so a test replaces a
+ * Layer, never a constructor argument. An execution plugged into the host brings its own services
+ * with it, its drivers among them (`declaration.ts`), and applies the Gate's options at its own
+ * providers' edges.
  *
  * Piece: host
  * Implements: none
@@ -45,7 +46,8 @@ export type HostEnvironment = ApplicationBinding &
 /**
  * What the host reads of its Durable Object's state, as workerd's `DurableObjectState` gives it:
  * its SQLite storage, read and written synchronously with its rows as SQL values, its synchronous
- * transactions and its one alarm; `waitUntil`; and `abort`, which resets the object.
+ * transactions, its one alarm and the deletion of all it holds, which an older compatibility date
+ * leaves the alarm out of; `waitUntil`; and `abort`, which resets the object.
  */
 export type HostState = Readonly<{
   storage: Readonly<{
@@ -58,6 +60,7 @@ export type HostState = Readonly<{
     transactionSync<Result>(body: () => Result): Result;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
+    deleteAll(): Promise<void>;
   }>;
   waitUntil(task: Promise<unknown>): void;
   abort(reason?: string): void;
@@ -170,4 +173,43 @@ export class HostGate extends Context.Service<HostGate, () => GateSession | null
   "runtime-core/host/HostGate",
 ) {
   static readonly none = Layer.succeed(HostGate, () => null);
+}
+
+/** The purge TTLs a Runtime takes: a minute, past any delivery's retry window, to 365 days. */
+const purgeTtlBoundsMs = { least: 60_000, most: 31_536_000_000 } as const;
+
+/** How long a settled object keeps its storage unless its Runtime says otherwise: 7 days. */
+const defaultPurgeTtlMs = 7 * 24 * 60 * 60 * 1_000;
+
+/**
+ * How long an object keeps what it stored once it has nothing left to do: its Run settled or
+ * failed, its Start refused or its run id fenced. Then its whole storage is deleted (`alarm.ts`),
+ * the transcript with it.
+ */
+export class HostRetention extends Context.Service<
+  HostRetention,
+  /** The TTL in milliseconds, or null to keep the storage for good. */
+  Readonly<{ purgeTtlMs: number | null }>
+>()("runtime-core/host/HostRetention") {
+  /**
+   * The storage deleted `ttlMs` after the object settled, or never when null. Throws at once on a
+   * TTL that is not a whole number of milliseconds from a minute to 365 days, so that a Runtime
+   * configured with one never starts.
+   */
+  static withTtl(ttlMs: number | null): Layer.Layer<HostRetention> {
+    const { least, most } = purgeTtlBoundsMs;
+
+    if (ttlMs !== null && (!Number.isInteger(ttlMs) || ttlMs < least || ttlMs > most))
+      throw new RangeError(
+        `a purge TTL is a whole number of milliseconds from ${String(least)} to ${String(most)}, or null; got ${String(ttlMs)}`,
+      );
+
+    return Layer.succeed(HostRetention, { purgeTtlMs: ttlMs });
+  }
+
+  /** Production's. */
+  static readonly default = HostRetention.withTtl(defaultPurgeTtlMs);
+
+  /** The storage is kept for good, as the local Runtime keeps it. */
+  static readonly disabled = HostRetention.withTtl(null);
 }

@@ -136,9 +136,12 @@ describe("conversation.decision", () => {
           connectSideband: side.connect,
         });
 
+        const state = memoryHostState();
+
         const host = yield* openHost(
+          state,
           hostLayer(
-            memoryHostState(),
+            state,
             { OPENAI_API_KEY: Redacted.make("test-key") },
             declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
             {

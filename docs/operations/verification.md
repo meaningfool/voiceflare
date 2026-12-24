@@ -113,6 +113,15 @@ stops at the first failure:
    active step's alone, as the Record held it by the pass that asked it. The
    [deep oracle](#deep-oracle) runs it deeper, outside `pnpm check`.
 
+   Among them, `worker/runtime-core/host/host.platform.test.ts` holds a Run's Durable Object on
+   workerd to what it stores and for how long: an object nothing was stored in has no table and no
+   alarm; everything one stored is deleted 7 days after its Run's delivery settled, its Start was
+   refused or its run id was fenced, whether it stayed in memory or not and even when its rows no
+   longer decode, with no hang-up and no delivery; and while the storage refuses its deletion it
+   answers no state, 503 to everything else, and is tried again every hour.
+   `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
+   schedules, puts off and cancels that purge.
+
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
    Live and Cascade, and Lab without its page's built files, so they need no `pnpm build` first
@@ -639,6 +648,12 @@ Notes on the largest stages:
   `test:stack` took 62.9 and 63.6 s before and 69.6 and 69.4 s with it, `test:run` 67.0 and
   73.2 s before and 78.4 and 72.0 s with it, within its noise, and the Lab smoke test, which it
   does not change, 33 and 31.9 s before and 39 and 35.0 s with it.
+
+- The purge of a settled Run's Durable Object
+  ([#219](https://github.com/meaningfool/voiceflare/issues/219)) adds 39 tests to `test:run`, net of
+  the table renames' it removes. In one 4-CPU session on 2026-12-24, base `1a61e29` against it, the
+  host's file on workerd took 15.2 and 15.7 s before and 16.0 and 16.2 s with it, and `test:run`
+  77.9 s before and 78.3 s with it, within its noise.
 
 ### The rules
 

@@ -7,8 +7,14 @@
  * The object retains each request until the platform answers it, and the alarm waits for them
  * before it returns (`background.ts`).
  *
- * It also wakes for the expiry of the Run's diagnostic log (`diagnosticLog.ts`): each request asks
- * for the earlier of the time it is given and the log's expiry.
+ * It also wakes for the purge of the object's storage, once the object settled and its TTL elapsed
+ * (`HostRetention`): each request asks for the earlier of the time it is given and the purge
+ * scheduled (`store.ts`), or the next attempt when one failed or was put off.
+ *
+ * The purge (`purgeDueStorage`) deletes the alarm, then everything the object stored. It runs
+ * before anything reads the object's Run: as the object opens (`hostLayer.ts`), so that an expired
+ * Run is never restored, even one whose rows no longer decode, and as the alarm wakes an object
+ * still in memory (`hostRun.ts`). One that fails is logged and tried again an hour later.
  *
  * The object's alarm handler runs through `wake`, which first forgets the alarm that fired: the
  * platform no longer holds it. The platform may fire before the host's clock reaches the time asked
@@ -16,23 +22,83 @@
  *
  * Piece: host
  * Implements: none
- * I/O: the Durable Object's alarm.
+ * I/O: the Durable Object's alarm, and the deletion of its storage.
  */
-import { Clock, Context, Data, Effect, Layer } from "effect";
+import { Context, Data, Effect, Layer } from "effect";
 import { HostBackground } from "./background.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
-import { HostPlatform } from "./services.ts";
+import { HostPlatform, type HostState } from "./services.ts";
+import { RunStore, storedPurgeAt } from "./store.ts";
 
 class AlarmRefused extends Data.TaggedError("AlarmRefused")<{ readonly cause: unknown }> {}
+
+class PurgeFailed extends Data.TaggedError("PurgeFailed")<{ readonly cause: unknown }> {}
+
+/** How long a purge that failed, or that could not be scheduled, waits before it is tried again. */
+export const purgeRetryMs = 60 * 60 * 1_000;
+
+/** What came of a purge: none was due, the storage is gone, or it is tried again at `retryAt`. */
+type PurgeOutcome =
+  | Readonly<{ status: "keep" }>
+  | Readonly<{ status: "purged" }>
+  | Readonly<{ status: "retry_scheduled"; retryAt: number }>;
+
+/** A request of the platform's alarm, whose refusal is logged. */
+const requested = (request: () => Promise<void>, refused: Effect.Effect<void> = Effect.void) =>
+  Effect.tryPromise({ try: request, catch: (cause) => new AlarmRefused({ cause }) }).pipe(
+    Effect.catchTag("AlarmRefused", ({ cause }) =>
+      Effect.andThen(refused, Effect.logError("The Run's alarm was refused", cause)),
+    ),
+  );
+
+/**
+ * Deletes everything the object stored, and its alarm, when the purge it holds is due at `now`.
+ * With none due it answers at once, having only read. The alarm goes first: what is deleted never
+ * leaves an alarm behind. A deletion that fails is logged and left to the alarm an hour on.
+ */
+export const purgeDueStorage = (ctx: HostState, now: number): Effect.Effect<PurgeOutcome> =>
+  Effect.suspend(() => {
+    const purgeAt = storedPurgeAt(ctx.storage.sql);
+
+    if (purgeAt === null || now < purgeAt) return Effect.succeed<PurgeOutcome>({ status: "keep" });
+
+    return Effect.tryPromise({
+      try: async () => {
+        await ctx.storage.deleteAlarm();
+        await ctx.storage.deleteAll();
+      },
+      catch: (cause) => new PurgeFailed({ cause }),
+    }).pipe(
+      Effect.as<PurgeOutcome>({ status: "purged" }),
+      Effect.catchTag("PurgeFailed", ({ cause }) =>
+        Effect.gen(function* () {
+          const retryAt = now + purgeRetryMs;
+          yield* Effect.logError(
+            "The Run's expired storage could not be deleted; it is tried again in an hour",
+            cause,
+          );
+          yield* requested(() => ctx.storage.setAlarm(Math.ceil(retryAt)));
+
+          return { status: "retry_scheduled", retryAt } satisfies PurgeOutcome;
+        }),
+      ),
+    );
+  });
 
 export class RunAlarm extends Context.Service<
   RunAlarm,
   Readonly<{
-    /** Sets the alarm at `at` or the log's expiry, whichever comes first; null for neither. */
+    /** Sets the alarm at `at` or the purge's time, whichever comes first; null for neither. */
     arm(at: number | null): Effect.Effect<void>;
     /**
-     * The object's alarm fired: drops the diagnostic log if it expired, runs `due`, which handles
-     * what fell due and sets the alarm again, and returns once the work in flight has settled.
+     * When the purge scheduled is next attempted: at its time, or at the attempt put off past it;
+     * null when none is scheduled.
+     */
+    purgeDueAt(): number | null;
+    /** Puts the purge off until `at`: the last one failed, or a Start is in flight. */
+    postponePurge(at: number): void;
+    /**
+     * The object's alarm fired: runs `due`, which handles what fell due and sets the alarm again,
+     * and returns once the work in flight has settled.
      */
     wake(due: Effect.Effect<void>): Effect.Effect<void>;
     /** How many times this instance set or cleared the alarm. */
@@ -43,20 +109,35 @@ export class RunAlarm extends Context.Service<
     RunAlarm,
     Effect.gen(function* () {
       const { ctx } = yield* HostPlatform;
-      const log = yield* RunDiagnosticLog;
+      const store = yield* RunStore;
       const background = yield* HostBackground;
       // The alarm the platform holds, as this instance last asked for it; unknown after a restart
       // and once the alarm fired, so the next pass asks again.
       let armed: number | null | undefined;
       let requests = 0;
+      /** The purge's next attempt, when it was put off past its time. */
+      let nextPurgeAttemptAt: number | null = null;
+
+      // A purge past its time never asks for an alarm in the past, which would fire at once and
+      // again.
+      const purgeDueAt = () => {
+        const purgeAt = store.purgeAt();
+
+        return purgeAt === null || nextPurgeAttemptAt === null
+          ? purgeAt
+          : Math.max(purgeAt, nextPurgeAttemptAt);
+      };
 
       return RunAlarm.of({
         requests: () => requests,
+        purgeDueAt,
+        postponePurge: (at) => {
+          nextPurgeAttemptAt = at;
+        },
         arm: (timer) =>
           Effect.gen(function* () {
-            const expiry = log.expiresAt();
-            const next =
-              timer === null ? expiry : expiry === null ? timer : Math.min(timer, expiry);
+            const purge = purgeDueAt();
+            const next = timer === null ? purge : purge === null ? timer : Math.min(timer, purge);
             // The platform drops a fraction of a millisecond, which would fire the alarm early.
             const at = next === null ? null : Math.ceil(next);
 
@@ -65,16 +146,11 @@ export class RunAlarm extends Context.Service<
             requests += 1;
             const request = at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at);
             yield* background.awaited(
-              Effect.tryPromise({
-                try: () => request,
-                catch: (cause) => new AlarmRefused({ cause }),
-              }).pipe(
-                Effect.catchTag("AlarmRefused", ({ cause }) =>
-                  Effect.gen(function* () {
-                    if (armed === at) armed = undefined;
-                    yield* Effect.logError("The Run's alarm was refused", cause);
-                  }),
-                ),
+              requested(
+                () => request,
+                Effect.sync(() => {
+                  if (armed === at) armed = undefined;
+                }),
               ),
             );
           }),
@@ -84,7 +160,6 @@ export class RunAlarm extends Context.Service<
         wake: (due) =>
           Effect.gen(function* () {
             armed = undefined;
-            log.expire(yield* Clock.currentTimeMillis);
             yield* due;
             yield* background.settled;
           }),

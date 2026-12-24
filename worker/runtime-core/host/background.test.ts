@@ -29,11 +29,11 @@ import {
 import { RunAlarm } from "./alarm.ts";
 import { HostBackground } from "./background.ts";
 import { declareRuntime } from "./declaration.ts";
-import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostLayer, openHost } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, HostPlatform, type HostState } from "./services.ts";
+import { RunStore } from "./store.ts";
 
 /** The host's clock at the Start. */
 const startedAt = Date.UTC(2040, 0, 1);
@@ -141,6 +141,7 @@ function application(
 /** The host of one object over `state`, with OpenAI as `script` plays it. */
 const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: RuntimeDelivery) =>
   openHost(
+    state,
     hostLayer(
       state,
       { OPENAI_API_KEY: Redacted.make("test-key") },
@@ -534,7 +535,7 @@ describe("Realtime · an alarm that fires before the time it was set for", () =>
   );
 
   it.effect(
-    "Realtime · a failed Run, which has no pass left to run, sets an early alarm again for its log's expiry",
+    "Realtime · a failed Run, which has no pass left to run, sets an early alarm again for its storage's purge, 7 days after its result was delivered",
     () =>
       Effect.gen(function* () {
         const state = memoryHostState();
@@ -560,21 +561,25 @@ describe("Realtime · an alarm that fires before the time it was set for", () =>
         const failed = yield* hostOver(state, { hangUp: async () => hungUp }, application(order));
         yield* settledTo(state, 0);
 
-        const expiry = startedAt + 30 * 24 * 60 * 60 * 1_000;
+        const purge = startedAt + 7 * 24 * 60 * 60 * 1_000;
         const set = state.alarm.at();
 
-        yield* TestClock.setTime(expiry - 1);
+        yield* TestClock.setTime(purge - 1);
         yield* state.alarm.fire(failed.wake);
-        const early = state.alarm.at();
+        const early = {
+          alarm: state.alarm.at(),
+          phase: (yield* failed.methods.readState(runId))?.phase,
+        };
 
-        yield* TestClock.setTime(expiry);
+        yield* TestClock.setTime(purge);
         yield* state.alarm.fire(failed.wake);
+        const after = { alarm: state.alarm.at(), run: yield* failed.methods.readState(runId) };
 
-        expect({ order, set, early, after: state.alarm.at() }).toEqual({
+        expect({ order, set, early, after }).toEqual({
           order: ["result stored"],
-          set: expiry,
-          early: expiry,
-          after: null,
+          set: purge,
+          early: { alarm: purge, phase: "ended" },
+          after: { alarm: null, run: null },
         });
       }),
   );
@@ -585,7 +590,7 @@ describe("Realtime · an alarm that fires before the time it was set for", () =>
       const alarm = yield* RunAlarm.pipe(
         Effect.provide(
           RunAlarm.layer.pipe(
-            Layer.provide(Layer.mergeAll(HostBackground.layer, RunDiagnosticLog.layer)),
+            Layer.provide(Layer.mergeAll(HostBackground.layer, RunStore.layer)),
             Layer.provide(Layer.succeed(HostPlatform, { ctx: state, env: {} })),
           ),
         ),

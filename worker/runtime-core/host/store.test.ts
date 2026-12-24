@@ -3,14 +3,13 @@
  * (`memoryState.testing.ts`); a row it could not have written is undecodable like any other, so the
  * Run ends as `runtime_failed` (invariant 5). The Start and the call each decode on their own, so a
  * row that does not decode costs neither of them (invariant 4), and whether a call row is stored at
- * all is read apart from its decoding. An object created before #76 holds the tables under their
- * former names: the store renames them in place when it opens, all or none, and reads every row as
- * it was stored.
+ * all is read apart from its decoding. Each write creates the tables it writes, with its first row,
+ * and the object's purge is one row of its own, which is never moved.
  */
 import { describe, expect, it } from "vitest";
-import { Effect } from "effect";
+import { Effect, Logger } from "effect";
 import { createLifecycle } from "../lifecycle/lifecycle.ts";
-import { createRecord, type RecordFact, type RecordInput } from "../record/record.ts";
+import { createRecord, type RecordInput } from "../record/record.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostPlatform, type HostState } from "./services.ts";
 import { RunStore, type Loaded } from "./store.ts";
@@ -68,9 +67,9 @@ function storedRun() {
 
 describe("the Run's store", () => {
   it("a stored row that is not text is undecodable, as a row of an unknown version is", () => {
-    const { store, sql } = openStore();
+    const { store, sql } = storedRun();
 
-    sql.exec("INSERT INTO run_start (id, row) VALUES (1, ?)", new Uint8Array([123, 125]).buffer);
+    sql.exec("UPDATE run_start SET row = ?", new Uint8Array([123, 125]).buffer);
 
     expect(store.load()).toMatchObject({
       kind: "undecodable",
@@ -156,172 +155,178 @@ describe("the Run's store", () => {
   });
 });
 
-/** Each table's name before #76, by its name now. */
-const formerNames = {
-  run_start: "interview_start",
-  run_lifecycle: "interview_lifecycle",
-  run_record: "interview_record",
-  run_call: "interview_call",
-  run_failure: "interview_failure",
-  run_fence: "interview_fence",
-} as const;
-
 type Sql = HostState["storage"]["sql"];
 
-/** The tables an object holds, by name, SQLite's own excepted. */
+/** The tables an object holds, by name, SQLite's own included. */
 const tablesOf = (sql: Sql) =>
   sql
-    .exec(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
+    .exec("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .toArray()
     .flatMap(({ name }) => (typeof name === "string" ? [name] : []));
 
-/** Every row of every table an object holds, by table, in the order each was stored. */
-const rowsOf = (sql: Sql) =>
-  Object.fromEntries(
-    tablesOf(sql).map((table) => [
-      table,
-      sql.exec(`SELECT * FROM ${table} ORDER BY rowid`).toArray(),
-    ]),
-  );
-
-/** Puts an object's tables under the names they had before #76, as an object created then holds them. */
-function asBeforeTheRename(sql: Sql) {
-  for (const [table, former] of Object.entries(formerNames))
-    if (tablesOf(sql).includes(table)) sql.exec(`ALTER TABLE ${table} RENAME TO ${former}`);
-}
-
-/** A Record change filing one fact. */
-const filing = (fact: RecordFact): RecordInput => ({
-  fact,
+/** A Record change filing one participant's words. */
+const answered = (commitId: string): RecordInput => ({
+  fact: { kind: "participant_text", commitId, step: "opening", text: "<answer>", ignored: false },
   cut: [],
   warnings: [],
   diagnostic: null,
   ended: null,
 });
 
-/** A Run in progress, as the store keeps it: its Start, its Lifecycle, its Record and its call. */
-function runInProgress() {
-  const opened = openStore();
-  const lifecycle = createLifecycle(
+const created = () => ({
+  lifecycle: createLifecycle(
     { timeLimitMs: 60_000, closingAllowanceMs: 10_000, silenceLimitMs: null },
     1_000,
-  );
-  opened.store.create(
-    start,
-    { lifecycle, record: createRecord() },
-    filing({ kind: "agent_text", outputId: "out-1", step: "opening", text: "<opening>" }),
-  );
-  opened.store.keepCall({ callId: "rtc_run_1" });
-  opened.store.writePass({
-    lifecycle: null,
-    recordChange: filing({
-      kind: "participant_text",
-      commitId: "item-1",
-      step: "opening",
-      text: "<answer>",
-      ignored: false,
-    }),
-  });
+  ),
+  record: createRecord(),
+});
 
-  return opened;
+/**
+ * Makes the next creation of `table` fail, by giving its name to an index of a table that is not
+ * the store's; answers how to let it through again.
+ */
+function refuseTable(sql: Sql, table: string) {
+  sql.exec("CREATE TABLE IF NOT EXISTS other (value TEXT)");
+  sql.exec(`CREATE INDEX ${table} ON other (value)`);
+
+  return () => sql.exec(`DROP INDEX ${table}`);
 }
 
-const objects = [
-  { name: "a Run in progress", stored: runInProgress },
-  {
-    name: "a failed Run, with its failure",
-    stored: () => {
-      const opened = runInProgress();
-      opened.store.keepFailure({ kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 });
-
-      return opened;
-    },
-  },
-  {
-    name: "an object fenced before any Start",
-    stored: () => {
-      const opened = openStore();
-      opened.store.keepFence({ runId: "run-1" });
-
-      return opened;
-    },
-  },
-  {
-    name: "a Run in progress stored before the fence's table existed",
-    stored: () => {
-      const opened = runInProgress();
-      opened.sql.exec("DROP TABLE run_fence");
-
-      return opened;
-    },
-  },
-];
-
-describe("#76 · the Run's tables, renamed in place", () => {
-  it("#76 · an object created fresh holds the Run's six tables, empty, and nothing else", () => {
+describe("the store's tables, created with the first row each holds", () => {
+  it("an object that stored nothing holds no table, whatever is read of it", () => {
     const { store, sql } = openStore();
 
-    expect({ tables: tablesOf(sql), loaded: store.load() }).toEqual({
-      tables: Object.keys(formerNames).toSorted(),
+    expect({
+      loaded: store.load(),
+      fenced: store.fenced(),
+      purgeAt: store.purgeAt(),
+      holdsTables: store.hasUserTables(),
+      saved: store.saved(),
+      tables: tablesOf(sql),
+    }).toEqual({
       loaded: { kind: "empty" },
+      fenced: false,
+      purgeAt: null,
+      holdsTables: false,
+      saved: { saves: 0, bytes: 0, largest: 0 },
+      tables: [],
     });
   });
 
-  it.each(objects)(
-    "#76 · $name, held under the tables' former names, keeps every row and loads as it did",
-    ({ stored }) => {
-      const { store, sql, ctx } = stored();
-      const kept = { loaded: store.load(), rows: rowsOf(sql) };
-      asBeforeTheRename(sql);
+  it("each write creates the tables it writes, and no other", () => {
+    const { store, sql } = openStore();
+    const held = [];
 
-      const woken = storeOver(ctx);
+    store.create(start, created(), null);
+    held.push(tablesOf(sql));
+    store.keepCall({ callId: "rtc_run_1" });
+    held.push(tablesOf(sql));
+    store.writePass({ lifecycle: null, recordChange: answered("item-1") });
+    held.push(tablesOf(sql));
+    store.keepFailure({ kind: "lifecycle", version: "8", reason: "<reason>", at: 2_000 });
+    held.push(tablesOf(sql));
 
-      expect({
-        loaded: woken.load(),
-        rows: rowsOf(sql),
-        fenced: woken.fenced(),
-        saved: woken.saved(),
-      }).toEqual({
-        ...kept,
-        rows: { ...Object.fromEntries(Object.keys(formerNames).map((t) => [t, []])), ...kept.rows },
-        fenced: kept.rows.run_fence !== undefined && kept.rows.run_fence.length > 0,
-        saved: { saves: 0, bytes: 0, largest: 0 },
-      });
-    },
-  );
+    const fenced = openStore();
+    fenced.store.keepFence({ runId: "run-1" });
 
-  it("#76 · a Run in progress files its next Record change after the ones it kept under the former names", () => {
-    const { sql, ctx } = runInProgress();
-    asBeforeTheRename(sql);
+    expect({ held, fenced: tablesOf(fenced.sql), holds: fenced.store.hasUserTables() }).toEqual({
+      held: [
+        ["run_lifecycle", "run_start"],
+        ["run_call", "run_lifecycle", "run_start"],
+        ["run_call", "run_lifecycle", "run_record", "run_start"],
+        ["run_call", "run_failure", "run_lifecycle", "run_record", "run_start"],
+      ],
+      fenced: ["run_fence"],
+      holds: true,
+    });
+  });
 
+  it("a write that fails leaves none of its tables, and the next one creates them", () => {
+    const { store, sql } = openStore();
+    const allow = refuseTable(sql, "run_record");
+
+    expect(() => store.create(start, created(), answered("item-1"))).toThrow("run_record");
+    expect(tablesOf(sql)).toEqual(["other"]);
+
+    allow();
+    store.create(start, created(), answered("item-1"));
+
+    expect(store.load()).toMatchObject({ kind: "run", changes: [answered("item-1")] });
+  });
+
+  it("Record changes load in the order they were filed, across the object's lives, with no sequence table", () => {
+    const { store, sql, ctx } = openStore();
+    store.create(start, created(), answered("item-1"));
+    store.writePass({ lifecycle: null, recordChange: answered("item-2") });
     const woken = storeOver(ctx);
-    const next = filing({
-      kind: "participant_commit",
-      commitId: "item-2",
-      step: "q-1",
-      ignored: false,
+    woken.writePass({ lifecycle: null, recordChange: answered("item-3") });
+
+    expect(woken.load()).toMatchObject({
+      changes: [answered("item-1"), answered("item-2"), answered("item-3")],
     });
-    woken.writePass({ lifecycle: null, recordChange: next });
-
-    const loaded = woken.load();
-
-    expect(loaded.kind === "run" ? loaded.changes.map(({ fact }) => fact?.kind) : loaded).toEqual([
-      "agent_text",
-      "participant_text",
-      "participant_commit",
+    expect(sql.exec("SELECT seq FROM run_record ORDER BY seq").toArray()).toEqual([
+      { seq: 1 },
+      { seq: 2 },
+      { seq: 3 },
     ]);
+    expect(tablesOf(sql)).toEqual(["run_lifecycle", "run_record", "run_start"]);
+  });
+});
+
+/** Schedules the purge, quietly: whether one is stored now. */
+const schedule = (store: ReturnType<typeof storeOver>, at: number) =>
+  Effect.runSync(store.trySchedulePurge(at).pipe(Effect.provide(Logger.layer([]))));
+
+describe("the object's purge, as the store schedules it", () => {
+  it("a purge scheduled is never moved, by this life of the object or a later one", () => {
+    const { store, ctx } = openStore();
+    store.keepFence({ runId: "run-1" });
+
+    const first = { stored: schedule(store, 5_000), at: store.purgeAt() };
+    const again = { stored: schedule(store, 9_000), at: store.purgeAt() };
+    const woken = storeOver(ctx);
+    const later = { stored: schedule(woken, 12_000), at: woken.purgeAt() };
+
+    const kept = { stored: true, at: 5_000 };
+    expect([first, again, later]).toEqual([kept, kept, kept]);
   });
 
-  it("#76 · a rename that fails renames nothing: the object keeps every table under its former name, and the store does not open", () => {
-    const { sql, ctx } = runInProgress();
-    asBeforeTheRename(sql);
-    // An index already takes the name the call's table moves to, so its rename fails after the
-    // Start's, the Lifecycle's and the Record's.
-    sql.exec("CREATE INDEX run_call ON interview_start (row)");
+  it("a Run's creation cancels the purge scheduled before it, and only if it is stored", () => {
+    const { store, sql, ctx } = openStore();
+    schedule(store, 5_000);
+    const allow = refuseTable(sql, "run_start");
 
-    expect(() => storeOver(ctx)).toThrow("run_call");
-    expect(tablesOf(sql)).toEqual(Object.values(formerNames).toSorted());
+    expect(() => store.create(start, created(), null)).toThrow("run_start");
+    expect(store.purgeAt()).toBe(5_000);
+
+    allow();
+    store.create(start, created(), null);
+
+    expect({ now: store.purgeAt(), woken: storeOver(ctx).purgeAt() }).toEqual({
+      now: null,
+      woken: null,
+    });
+  });
+
+  it("a purge that cannot be stored is reported, never thrown, and can be scheduled later", () => {
+    const { store, sql } = openStore();
+    const allow = refuseTable(sql, "run_purge");
+    const refused = { stored: schedule(store, 5_000), at: store.purgeAt() };
+
+    allow();
+
+    expect({ refused, later: schedule(store, 9_000), at: store.purgeAt() }).toEqual({
+      refused: { stored: false, at: null },
+      later: true,
+      at: 9_000,
+    });
+  });
+
+  it("a purge whose row does not decode is long due", () => {
+    const { store, sql, ctx } = openStore();
+    schedule(store, 5_000);
+    sql.exec("UPDATE run_purge SET purge_at = 'never'");
+
+    expect(storeOver(ctx).purgeAt()).toBeLessThan(5_000);
   });
 });

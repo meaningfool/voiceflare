@@ -36,7 +36,10 @@ export class DeliveryRefused extends Data.TaggedError("DeliveryRefused")<{
   readonly reason?: string;
 }> {}
 
-/** This Runtime cannot serve the request as it is configured, such as a missing key (503). */
+/**
+ * This Runtime cannot serve the request (503): as it is configured, such as a missing key, or while
+ * the object's expired storage waits to be deleted (`runtime_controller_purging`).
+ */
 export class Unavailable extends Data.TaggedError("Unavailable")<{ readonly code: string }> {}
 
 /** The provider did not create the call (502). */
