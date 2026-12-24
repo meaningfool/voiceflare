@@ -13,11 +13,12 @@
  * provider's operation lost on any part, with any of the codes the driver reports. Its decision
  * model takes each observation Carry out asks for, reports it started, and answers it when a
  * test says, with the answers given or a failure, as the driver would, cancelled or not: a
- * cancelled observation's answer is still sent, late, as a provider's could be. As a witness it keeps every reply's
- * request, every observation's request and how it went, every output it spoke, when its audio
- * started and ended on the playhead, its words and whether it was cancelled, and how many
- * recognition streams opened. Inputs are the Runtime's own samples, whose wording no model
- * receives, or placeholders.
+ * cancelled observation's answer is still sent, late, as a provider's could be. The release aborts
+ * every observation it has not answered, as the driver's does, so nothing of one arrives after. As
+ * a witness it keeps every reply's request, every observation's request and how it went, every
+ * output it spoke, when its audio started and ended on the playhead, its words and whether it was
+ * cancelled, and how many recognition streams opened. Inputs are the Runtime's own samples, whose
+ * wording no model receives, or placeholders.
  *
  * Piece: run (test support)
  * Implements: none
@@ -154,9 +155,9 @@ export interface CascadeFake {
   lose(): void;
   /**
    * The decision model settles the oldest observation it has not settled yet, cancelled or not,
-   * as `outcome` says, or each of its questions answered by `answer` when it is a function: once
-   * the release closed the driver, it settles it with nothing sent. Returns the observation it
-   * settled.
+   * as `outcome` says, or each of its questions answered by `answer` when it is a function. Once
+   * the release closed the driver, which aborted every observation, it settles none. Returns the
+   * observation it settled.
    */
   settleObservation(
     outcome: ObservationOutcome | ((question: string) => ObservationAnswer),
@@ -169,8 +170,16 @@ export interface CascadeFake {
    */
   restarted(): void;
   outputs(): readonly FakeOutput[];
-  /** The output the page plays or will play: requested, not cancelled and not played to its end. */
+  /**
+   * The output the page plays or will play: requested, not played to its end, and neither
+   * cancelled nor cut by a cancel Carry out sent, which the driver acts on at once.
+   */
   pending(): readonly FakeOutput[];
+  /**
+   * The commands Carry out sent that the fake has not answered yet: none sent before a restart,
+   * which the lost driver never answers.
+   */
+  unanswered(): readonly CascadeCommand[];
   /** The replies the model was asked for, in order. */
   requests(): readonly ReplyRequest[];
   listening(): boolean;
@@ -324,7 +333,12 @@ export function fakeCascade(
         if (command.operation === "release_session") closeStream();
         feed({ type: "ending.answered", directiveId: command.directiveId });
 
-        if (command.operation === "release_session") closed = true;
+        if (command.operation === "release_session") {
+          closed = true;
+
+          // The release aborts every observation still unanswered: nothing of one can arrive.
+          for (const observation of observations) observation.settled = true;
+        }
     }
   };
 
@@ -491,11 +505,8 @@ export function fakeCascade(
     settleObservation(outcome) {
       const observation = observations.find((candidate) => !candidate.settled);
 
-      if (observation === undefined) return null;
+      if (observation === undefined || closed) return null;
       observation.settled = true;
-
-      // Once the release closed the driver, nothing of the observation arrives.
-      if (closed) return observation;
       const { observationId } = observation;
 
       if (typeof outcome === "function")
@@ -527,8 +538,10 @@ export function fakeCascade(
       outputs.filter(
         (output) =>
           !output.cancelled &&
+          !cancelSent(output.outputId) &&
           !(output.spoken && (output.endsAt === null || output.endsAt <= sim.now())),
       ),
+    unanswered: () => sim.commands().slice(answeredUpTo),
     requests: () => outputs.flatMap((output) => (output.request === null ? [] : [output.request])),
     listening: () => listening,
     speaking: () => heard !== null,
