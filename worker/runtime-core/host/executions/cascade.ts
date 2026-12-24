@@ -257,37 +257,60 @@ function executionOf(interruption: Interruption, observes: boolean) {
 
 /** The diagnostic kinds Cascade's part records beside the host's (`diagnosticCatalog.ts`). */
 const ownDiagnostics = {
-  "cascade.session_opened": executionDiagnostic(
-    "The Run's providers, as its Start chose them, its decision model's only when its conversation observes, and its language.",
-    cascadeDiagnostics["cascade.session_opened"],
-    3,
-  ),
-  "cascade.recognition_opened": executionDiagnostic(
-    "A recognition stream opened, and how much of the page's audio it held while it opened.",
-    cascadeDiagnostics["cascade.recognition_opened"],
-  ),
-  "cascade.recognition_closed": executionDiagnostic(
-    "A recognition stream closed, with the audio it was sent.",
-    cascadeDiagnostics["cascade.recognition_closed"],
-  ),
-  "cascade.provider_lost": executionDiagnostic(
-    "A provider's operation could not start, or ended without the Run asking: its part, the decision model's among them, its output or observation, code, and why in Runtime's own words, never the provider's.",
-    cascadeDiagnostics["cascade.provider_lost"],
-    3,
-  ),
-  "cascade.model_retry": executionDiagnostic(
-    "A model's provider refused an attempt and was asked again after the wait: a reply's, refused for capacity, or an observation's, refused for a passing reason.",
-    cascadeDiagnostics["cascade.model_retry"],
-    3,
-  ),
-  "cascade.output_audio": executionDiagnostic(
-    "One output's speech, once it ended: its audio, the frames the page got and the words timed.",
-    cascadeDiagnostics["cascade.output_audio"],
-  ),
-  "cascade.output_played": executionDiagnostic(
-    "The page said an output finished playing, and how long after the playhead's end: a diagnostic only, which ends no wait.",
-    cascadeDiagnostics["cascade.output_played"],
-  ),
+  "cascade.session_opened": executionDiagnostic({
+    version: 3,
+    about:
+      "The Run's providers, as its Start chose them, its decision model's only when its conversation observes, and its language.",
+    visibility: "operational",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.session_opened"],
+  }),
+  "cascade.recognition_opened": executionDiagnostic({
+    version: 2,
+    about: "A recognition stream opened, and how much of the page's audio it held while it opened.",
+    visibility: "trace",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.recognition_opened"],
+  }),
+  "cascade.recognition_closed": executionDiagnostic({
+    version: 2,
+    about: "A recognition stream closed, with the audio it was sent.",
+    visibility: "trace",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.recognition_closed"],
+  }),
+  "cascade.provider_lost": executionDiagnostic({
+    version: 3,
+    about:
+      "A provider's operation could not start, or ended without the Run asking: its part, the decision model's among them, its output or observation, code, and why in Runtime's own words, never the provider's.",
+    visibility: "operational",
+    severity: "error",
+    payload: cascadeDiagnostics["cascade.provider_lost"],
+  }),
+  "cascade.model_retry": executionDiagnostic({
+    version: 3,
+    about:
+      "A model's provider refused an attempt and was asked again after the wait: a reply's, refused for capacity, or an observation's, refused for a passing reason.",
+    visibility: "operational",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.model_retry"],
+  }),
+  "cascade.output_audio": executionDiagnostic({
+    version: 2,
+    about:
+      "One output's speech, once it ended: its audio, the frames the page got and the words timed.",
+    visibility: "trace",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.output_audio"],
+  }),
+  "cascade.output_played": executionDiagnostic({
+    version: 2,
+    about:
+      "The page said an output finished playing, and how long after the playhead's end: a diagnostic only, which ends no wait.",
+    visibility: "trace",
+    severity: "info",
+    payload: cascadeDiagnostics["cascade.output_played"],
+  }),
 };
 
 type HostServices = Readonly<{

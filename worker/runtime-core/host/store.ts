@@ -12,8 +12,9 @@
  * every later version of Runtime must read it, even over a Run it can no longer decode. A row that
  * does not decode is due at once, so that no object keeps its storage for good.
  *
- * The store counts what it saves for the Run: each transaction or statement that writes, and the
- * bytes of the rows it holds, so the Run's summary can report its cost.
+ * The store counts what it saves for the Run: each transaction or statement that writes, the bytes
+ * of the rows it holds, and the rows the storage says it wrote, which Cloudflare bills, so the Run's
+ * summary can report its cost.
  *
  * Every row is read through its versioned codec (`storedState.ts`). A row that does not decode
  * is reported with its shape, the version it claims and the reason; nothing is repaired, and the
@@ -87,8 +88,11 @@ export type Loaded =
       callStored: boolean;
     }>;
 
-/** What the store saved for the Run so far: its writes, their bytes and the largest. */
-type SaveTally = Readonly<{ saves: number; bytes: number; largest: number }>;
+/**
+ * What the store saved for the Run so far: its writes, their bytes and the largest, and the rows
+ * its statements wrote, a table's creation and a purge's schedule included.
+ */
+type SaveTally = Readonly<{ saves: number; bytes: number; largest: number; rowsWritten: number }>;
 
 /** One pass's write: the Lifecycle when it changed, the Record change when it changed. */
 type PassWrite = Readonly<{
@@ -211,12 +215,19 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     let known: Set<string> | undefined;
     let purge: number | null | undefined;
     const tables = () => (known ??= tableNames(storage.sql));
+    let tally: SaveTally = { saves: 0, bytes: 0, largest: 0, rowsWritten: 0 };
+
+    /** Runs a statement that writes, counting the rows the storage says it wrote. */
+    const exec = (query: string, ...bindings: SqlStorageValue[]) => {
+      const { rowsWritten } = storage.sql.exec(query, ...bindings);
+      tally = { ...tally, rowsWritten: tally.rowsWritten + rowsWritten };
+    };
 
     /** Runs `write` in one transaction, which first creates those of `written` the object lacks. */
     const writing = (written: readonly Table[], write: () => void) => {
       const lacking = written.filter((table) => !tables().has(table));
       storage.transactionSync(() => {
-        for (const table of lacking) storage.sql.exec(schema[table]);
+        for (const table of lacking) exec(schema[table]);
         write();
       });
 
@@ -233,11 +244,11 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         : [];
 
     const single = (table: RowTable): string | null => rows(table)[0] ?? null;
-    let tally: SaveTally = { saves: 0, bytes: 0, largest: 0 };
 
     /** Counts one write of these bytes and returns them. */
     const counted = (bytes: number) => {
       tally = {
+        ...tally,
         saves: tally.saves + 1,
         bytes: tally.bytes + bytes,
         largest: Math.max(tally.largest, bytes),
@@ -247,11 +258,10 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
     };
 
     const put = (table: RowTable, row: string) =>
-      storage.sql.exec(`INSERT OR REPLACE INTO ${table} (id, row) VALUES (1, ?)`, row);
+      exec(`INSERT OR REPLACE INTO ${table} (id, row) VALUES (1, ?)`, row);
 
     /** The next Record change, after the ones filed before it. */
-    const append = (change: string) =>
-      storage.sql.exec("INSERT INTO run_record (row) VALUES (?)", change);
+    const append = (change: string) => exec("INSERT INTO run_record (row) VALUES (?)", change);
 
     /** One row written on its own, counted as one save. */
     const keep = (table: RowTable, row: string) => {
@@ -261,7 +271,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
 
     /** The purge is read again when next asked for, as the storage then holds it. */
     const clearPurge = () => {
-      if (tables().has("run_purge")) storage.sql.exec("DELETE FROM run_purge");
+      if (tables().has("run_purge")) exec("DELETE FROM run_purge");
       purge = undefined;
     };
 
@@ -418,7 +428,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         // The first fence stays: the first run id fenced is kept.
         const row = encodeFence(fence);
         writing(["run_fence"], () =>
-          storage.sql.exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row),
+          exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row),
         );
         counted(row.length);
       },
@@ -435,7 +445,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         Effect.suspend(() => {
           try {
             writing(["run_purge"], () =>
-              storage.sql.exec("INSERT OR IGNORE INTO run_purge (id, purge_at) VALUES (1, ?)", at),
+              exec("INSERT OR IGNORE INTO run_purge (id, purge_at) VALUES (1, ?)", at),
             );
             purge = undefined;
 

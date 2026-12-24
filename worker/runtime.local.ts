@@ -40,7 +40,7 @@ export const fullRuntime = declareRuntime({
 });
 
 /**
- * What a local build configures of the host: the reader of the Run's log, which the local
+ * What a local build configures of the host: the Run's log in its own storage, which the local
  * `/diagnostics` route reads, no purge of a settled Run's storage, and the voice Gate's test
  * options, when selected.
  */

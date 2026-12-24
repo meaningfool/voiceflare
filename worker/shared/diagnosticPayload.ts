@@ -1,7 +1,7 @@
 import { withoutUndefined } from "./http.ts";
 
 /** A diagnostic payload's value once sanitized, however deep. */
-type DiagnosticData =
+export type DiagnosticData =
   | string
   | number
   | boolean

@@ -23,6 +23,9 @@
  * - Gemini's session dies with the object, so the part stores no call: a restart has nothing to
  *   hang up, and its fresh Performer reports the last answer from the stored handle.
  * - A Gemini session lost before the Run ends, a `goAway` included, is a provider failure.
+ * - The log keeps one record per Gemini message, without its content, but for a transcript's
+ *   fragments: the message that ends the participant's speech or the model's turn carries the first
+ *   one's time and their count, and the Run's summary those that nothing closed.
  *
  * The part brings its own connection, Google's unless the Runtime's entry gives another, and
  * declares its own diagnostic kinds. It applies the voice Gate's `noTools` at Gemini's edge: Gemini
@@ -93,6 +96,7 @@ import {
 } from "../attachmentToken.ts";
 import { withDeclaredUsage } from "../declaredUsage.ts";
 import { executionDiagnostic } from "../diagnosticCatalog.ts";
+import type { UnclosedFragments } from "../hostDiagnostics.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
 import { interruptionOf, type ExecutionHosting, type StartFailure } from "../execution.ts";
 import { settingsJsonSchema } from "../executionSettings.ts";
@@ -235,27 +239,132 @@ function executionOf(interruption: Interruption) {
 
 /** The diagnostic kinds Gemini Live's part records beside the host's (`diagnosticCatalog.ts`). */
 const ownDiagnostics = {
-  "gemini_live.session_opened": executionDiagnostic(
-    "Gemini's session opened: the model asked for, its resolved version when Google names one, and the voice and turn handling it was set up with.",
-    geminiLiveDiagnostics["gemini_live.session_opened"],
-  ),
-  "gemini_live.session_lost": executionDiagnostic(
-    "Gemini's session could not open, or ended without the Run asking: its code, and why in Runtime's own words, never Google's.",
-    geminiLiveDiagnostics["gemini_live.session_lost"],
-  ),
-  "gemini_live.provider_message": executionDiagnostic(
-    "One of Gemini's server messages other than audio alone, without its content: its kinds, what it held and its model turn.",
-    geminiLiveDiagnostics["gemini_live.provider_message"],
-  ),
-  "gemini_live.output_played": executionDiagnostic(
-    "The page said an output finished playing, and how long after the playhead's end: a diagnostic only, which ends no wait.",
-    geminiLiveDiagnostics["gemini_live.output_played"],
-  ),
-  "gemini_live.turn_audio": executionDiagnostic(
-    "One model turn's audio, once it ended: how long, the frames the page got and the output they played as.",
-    geminiLiveDiagnostics["gemini_live.turn_audio"],
-  ),
+  "gemini_live.session_opened": executionDiagnostic({
+    version: 2,
+    about:
+      "Gemini's session opened: the model asked for, its resolved version when Google names one, and the voice and turn handling it was set up with.",
+    visibility: "operational",
+    severity: "info",
+    payload: geminiLiveDiagnostics["gemini_live.session_opened"],
+  }),
+  "gemini_live.session_lost": executionDiagnostic({
+    version: 2,
+    about:
+      "Gemini's session could not open, or ended without the Run asking: its code, and why in Runtime's own words, never Google's.",
+    visibility: "operational",
+    severity: "error",
+    payload: geminiLiveDiagnostics["gemini_live.session_lost"],
+  }),
+  "gemini_live.provider_message": executionDiagnostic({
+    // Version 3: the transcript fragments a message closes joined the payload.
+    version: 3,
+    about:
+      "One of Gemini's server messages other than audio alone, without its content: its kinds, what it held and its model turn. A message that held only a transcript's fragments has none: the message that closes the transcript carries the first one's time and their count.",
+    visibility: "trace",
+    severity: "info",
+    payload: geminiLiveDiagnostics["gemini_live.provider_message"],
+  }),
+  "gemini_live.output_played": executionDiagnostic({
+    version: 2,
+    about:
+      "The page said an output finished playing, and how long after the playhead's end: a diagnostic only, which ends no wait.",
+    visibility: "trace",
+    severity: "info",
+    payload: geminiLiveDiagnostics["gemini_live.output_played"],
+  }),
+  "gemini_live.turn_audio": executionDiagnostic({
+    version: 2,
+    about:
+      "One model turn's audio, once it ended: how long, the frames the page got and the output they played as.",
+    visibility: "trace",
+    severity: "info",
+    payload: geminiLiveDiagnostics["gemini_live.turn_audio"],
+  }),
 };
+
+/** The fragments of one transcript that arrived so far, which nothing closed yet. */
+type TranscriptFragments = Pick<UnclosedFragments, "firstFragmentAt" | "fragmentCount">;
+
+/** The transcripts' fragments one message closes, the participant's and the agent's. */
+type ClosedFragments = {
+  inputFragments?: TranscriptFragments;
+  outputFragments?: TranscriptFragments;
+};
+
+/** `open` with one more fragment, or the first, at `at`. */
+const withFragment = (open: TranscriptFragments | null, at: number): TranscriptFragments =>
+  open === null
+    ? { firstFragmentAt: at, fragmentCount: 1 }
+    : { ...open, fragmentCount: open.fragmentCount + 1 };
+
+/**
+ * Folds the fragments of the transcripts Gemini sends into the message that closes them. What it
+ * transcribes of the participant while their speech is open, between its `activity_start` and its
+ * `activity_end`, is a fragment; a transcript that comes once their speech ended is their whole
+ * turn's, a message like another. Every transcript of the agent is a fragment. The participant's are
+ * closed by their speech's end, the agent's by the cut of its turn, and either by the turn's end.
+ */
+function foldTranscripts() {
+  let speaking = false;
+  let input: TranscriptFragments | null = null;
+  let output: TranscriptFragments | null = null;
+
+  return {
+    /**
+     * Takes in a message's events, received at `at`, in the order they act: the fragments the
+     * message closes, or null when it held nothing but fragments, and has no record of its own.
+     */
+    take(events: readonly string[], at: number): ClosedFragments | null {
+      const closed: ClosedFragments = {};
+      let whole = false;
+
+      const closeInput = () => {
+        if (input !== null) closed.inputFragments = input;
+        input = null;
+      };
+
+      const closeOutput = () => {
+        if (output !== null) closed.outputFragments = output;
+        output = null;
+      };
+
+      for (const event of events) {
+        if (event === "output_transcript") {
+          output = withFragment(output, at);
+          continue;
+        }
+
+        if (event === "input_transcript" && speaking) {
+          input = withFragment(input, at);
+          continue;
+        }
+
+        whole = true;
+
+        if (event === "activity_start") speaking = true;
+
+        if (event === "activity_end") {
+          speaking = false;
+          closeInput();
+        }
+
+        if (event === "interrupted") closeOutput();
+
+        if (event === "turn_complete") {
+          closeInput();
+          closeOutput();
+        }
+      }
+
+      return whole ? closed : null;
+    },
+    /** The fragments nothing closed. */
+    unclosed: (): readonly UnclosedFragments[] => [
+      ...(input === null ? [] : [{ providerEventType: "input_transcript", ...input }]),
+      ...(output === null ? [] : [{ providerEventType: "output_transcript", ...output }]),
+    ],
+  };
+}
 
 type HostServices = Readonly<{
   background: HostBackground["Service"];
@@ -290,6 +399,7 @@ function geminiLiveHost(
     let attachmentToken: string | null = null;
     /** The voice Gate's options the Run applies, from its Start. */
     let gateOptions: GateTestOptions | null = null;
+    const transcripts = foldTranscripts();
 
     const driver = geminiLiveDriver(
       services.connection,
@@ -302,12 +412,18 @@ function geminiLiveHost(
           context.lifecycle()?.finalOutput?.played === true
             ? "graceful_agent_completion"
             : "hard_stop",
-        observeFrame: (kinds, events, turn) =>
-          context.record("gemini_live.provider_message", clockNow(), {
-            kinds: [...kinds],
-            events: [...events],
-            turn,
-          }),
+        observeFrame: (kinds, events, turn) => {
+          const at = clockNow();
+          const closed = transcripts.take(events, at);
+
+          if (closed !== null)
+            context.record("gemini_live.provider_message", at, {
+              kinds: [...kinds],
+              events: [...events],
+              turn,
+              ...closed,
+            });
+        },
         observeTurn: (turn, audioMs, chunkCount, outputId) =>
           context.record("gemini_live.turn_audio", clockNow(), {
             turn,
@@ -464,7 +580,10 @@ function geminiLiveHost(
           ? null
           : {
               eventId: null,
-              fragment: raw.type === "model.transcript" || raw.type === "model.audio",
+              fragment:
+                raw.type === "input.transcript" ||
+                raw.type === "model.transcript" ||
+                raw.type === "model.audio",
             },
       describe: (sent) => ({
         command: `gemini.${sent.op}`,
@@ -477,7 +596,7 @@ function geminiLiveHost(
                 ? sent.outputId
                 : null,
       }),
-      unclosedFragments: () => [],
+      unclosedFragments: transcripts.unclosed,
       sessionId: () => sessionId,
       toolCall: () => null,
       degradation: (code, phase) =>

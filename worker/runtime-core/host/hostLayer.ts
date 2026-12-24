@@ -39,17 +39,19 @@ import { RunStore } from "./store.ts";
 /**
  * The Layers a Runtime's entry or a test may replace; each other one is production's. Only a
  * local build replaces the Gate (`gate.ts`), an entry the retention (`purgeTtlMs` in
- * `worker/runtimeHost.ts`), and only a test the others. An execution's own
+ * `worker/runtimeHost.ts`) and the diagnostic log, and only a test the others. An execution's own
  * services, such as its drivers, come with the execution the entry declares (`declaration.ts`).
  */
 export type HostLayers = Partial<
   Readonly<{
     store: Layer.Layer<RunStore, never, HostPlatform>;
     /**
-     * The Run's diagnostic log; `RunDiagnosticLog.readable` also gives the local diagnostics read
-     * its reader.
+     * Where the Run's diagnostic records go: Workers Logs in production. `RunDiagnosticLog.readable`
+     * keeps them in the object's storage and gives the local diagnostics read its reader. An entry
+     * may give a sink of its own, which is handed every record, of either visibility, and told as
+     * the Run settles (`DiagnosticLogService`), and may ship them in the host's background work.
      */
-    diagnosticLog: Layer.Layer<RunDiagnosticLog, never, HostPlatform>;
+    diagnosticLog: Layer.Layer<RunDiagnosticLog, never, HostPlatform | HostBackground>;
     delivery: Layer.Layer<HostDelivery, never, HostPlatform>;
     catalog: Layer.Layer<HostCatalog>;
     gate: Layer.Layer<HostGate>;
@@ -59,10 +61,11 @@ export type HostLayers = Partial<
 >;
 
 /**
- * What the local Runtime hosts beyond production's (`worker/runtime.local.ts`): the Run's log with
- * its reader, which the local diagnostics read reads, and no purge, so that a developer's Runs stay
- * until they delete them. The standalone Runtime a deploy runs (`worker/runtime.ts`) hosts the log
- * without a reader, and answers no diagnostics read over HTTP.
+ * What the local Runtime hosts in place of production's (`worker/runtime.local.ts`): the Run's log
+ * in the object's storage, every record in it, with the reader the local diagnostics read reads, and
+ * no purge, so that a developer's Runs stay until they delete them. The standalone Runtime a deploy
+ * runs (`worker/runtime.ts`) sends its records to Workers Logs, stores none, and answers no
+ * diagnostics read over HTTP.
  */
 export const localHostLayers: HostLayers = {
   diagnosticLog: RunDiagnosticLog.readable,
@@ -88,8 +91,8 @@ export function hostLayer(
     HostCredentials.reading(hostCredentialNames(declaration)),
   ).pipe(
     Layer.provideMerge(layers.store ?? RunStore.layer),
+    Layer.provideMerge(layers.diagnosticLog ?? RunDiagnosticLog.workersLogs()),
     Layer.provideMerge(HostBackground.layer),
-    Layer.provideMerge(layers.diagnosticLog ?? RunDiagnosticLog.layer),
     Layer.provideMerge(platform),
   );
 

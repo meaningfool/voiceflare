@@ -17,14 +17,14 @@
  * requests in flight have settled, and those they led to (`alarm.ts`).
  *
  * An object that holds something and has nothing left to do, whatever left it there (a Run
- * delivered, blocked, expired or failed, a refused Start, a fence, or tables of an earlier
- * version), has everything it stored deleted once its Runtime's TTL elapsed (`HostRetention`). One
- * rule schedules it (`reconcile`), applied wherever the object may have become idle, and never
- * moves a schedule: only a Run's creation cancels one (`store.ts`). The alarm wakes for it, and an
- * object still in memory then starts over, as empty as its storage. A Start in flight puts the
- * purge off. While a purge that failed waits to be tried again, the object is purging: it answers
- * no state, and refuses everything else as `runtime_controller_purging`, so an expired Run never
- * answers again.
+ * delivered, blocked, expired or failed, a fence, a refused Start's record in the local log, or
+ * tables of an earlier version), has everything it stored deleted once its Runtime's TTL elapsed
+ * (`HostRetention`). One rule schedules it (`reconcile`), applied wherever the object may have become
+ * idle, and never moves a schedule: only a Run's creation cancels one (`store.ts`). The alarm wakes
+ * for it, and an object still in memory then starts over, as empty as its storage. A Start in flight
+ * puts the purge off. While a purge that failed waits to be tried again, the object is purging: it
+ * answers no state, and refuses everything else as `runtime_controller_purging`, so an expired Run
+ * never answers again.
  *
  * Piece: host
  * Implements: none
@@ -374,7 +374,8 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),
-      // The record a refused Start leaves is all its object may hold.
+      // A refused Start's record may be all its object holds, where its log keeps it there; in
+      // production the object stays empty, with nothing to purge.
       connectionFailed: (failed) =>
         Effect.gen(function* () {
           yield* (hosted ?? refused)?.connectionFailed(failed) ?? Effect.void;

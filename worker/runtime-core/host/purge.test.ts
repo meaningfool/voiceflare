@@ -24,10 +24,12 @@ import {
   type HostedStartRequest,
 } from "../../shared/contracts/runtimeDelivery.ts";
 import { declareRuntime } from "./declaration.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { hostLayer, localHostLayers, openHost, type HostLayers } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { HostDelivery, HostRetention, type HostState } from "./services.ts";
+import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 const startedAt = Date.UTC(2040, 0, 1);
 
@@ -101,11 +103,15 @@ const hostOver = (state: HostState, options: Options = {}) =>
         ],
       }),
       {
+        diagnosticLog: capturedWorkersLogs().layer,
         ...options.layers,
         delivery: Layer.succeed(HostDelivery, options.delivery ?? storingDelivery()),
       },
     ),
   );
+
+/** The diagnostic log in the object's own storage, where a purge finds it. */
+const keepingLog: HostLayers = { diagnosticLog: RunDiagnosticLog.readable };
 
 type Memory = ReturnType<typeof memoryHostState>;
 
@@ -424,7 +430,7 @@ describe("What a purge leaves", () => {
     "Realtime · an object purged in memory takes a new Start, whose Run is recorded from its own beginning",
     () =>
       Effect.gen(function* () {
-        const { state, host } = yield* afterRun();
+        const { state, host } = yield* afterRun({ layers: keepingLog });
         const rows = () =>
           state.storage.sql.exec("SELECT kind FROM diagnostic_log ORDER BY seq").toArray();
         const first = rows();
@@ -461,6 +467,7 @@ describe("What a purge leaves", () => {
         };
 
         const { state, host } = yield* afterRun({
+          layers: keepingLog,
           script: {
             createCall: async () => created,
             connectSideband: async () => providerSuccess(side),

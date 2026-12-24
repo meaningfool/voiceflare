@@ -208,7 +208,7 @@ describe("the store's tables, created with the first row each holds", () => {
       fenced: false,
       purgeAt: null,
       holdsTables: false,
-      saved: { saves: 0, bytes: 0, largest: 0 },
+      saved: { saves: 0, bytes: 0, largest: 0, rowsWritten: 0 },
       tables: [],
     });
   });

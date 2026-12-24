@@ -72,6 +72,12 @@ loopback and without an `Origin`: it refuses any other `Host`, and any request w
 with 403. A Run's media attachment at that URL needs the Run's token too, and an `Origin` there is
 refused: the local Runtime allows no page's origin, since its page attaches through the Lab.
 
+The local Runtime keeps every diagnostic a Run records in the Run's own storage, and answers them
+page by page at that URL (`/_runtime/controllers/<run id>/diagnostics`). A deployed Runtime does
+neither: it writes the `operational` kinds alone to Workers Logs, one JSON line each
+(`worker/runtime-core/host/diagnosticLog.ts`). Each kind says which it is where it is declared
+(`worker/runtime-core/host/diagnosticCatalog.ts`).
+
 Alchemy runs only locally here:
 
 - Every stage these commands run is local, and no Cloudflare account is needed. Outside Alchemy's

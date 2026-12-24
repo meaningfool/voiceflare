@@ -21,10 +21,12 @@ import {
   type HostedStartRequest,
 } from "../../shared/contracts/runtimeDelivery.ts";
 import { declareRuntime } from "./declaration.ts";
-import { hostLayer, openHost } from "./hostLayer.ts";
+import { RunDiagnosticLog } from "./diagnosticLog.ts";
+import { hostLayer, openHost, type HostLayers } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery } from "./services.ts";
+import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 /** The host's clock at the Starts. */
 const startedAt = Date.UTC(2040, 0, 1);
@@ -127,9 +129,9 @@ function sideConnection() {
 
 /**
  * A host whose application confirms each Start as `confirmations` answer it, and the calls OpenAI
- * created on it.
+ * created on it. It hosts production's diagnostic log unless a test gives another.
  */
-const hostWith = (confirmations: ReturnType<typeof confirmation>[]) =>
+const hostWith = (confirmations: ReturnType<typeof confirmation>[], layers: HostLayers = {}) =>
   Effect.gen(function* () {
     const state = memoryHostState();
     const side = sideConnection();
@@ -161,7 +163,11 @@ const hostWith = (confirmations: ReturnType<typeof confirmation>[]) =>
         state,
         { OPENAI_API_KEY: Redacted.make("test-key") },
         declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
-        { delivery: Layer.succeed(HostDelivery, application(confirmations)) },
+        {
+          diagnosticLog: capturedWorkersLogs().layer,
+          ...layers,
+          delivery: Layer.succeed(HostDelivery, application(confirmations)),
+        },
       ),
     );
 
@@ -304,12 +310,15 @@ const tablesOf = (state: ReturnType<typeof memoryHostState>) =>
 
 /**
  * An object an earlier Start was refused on, whose purge falls due, and whose alarm fires, while a
- * second Start waits for its confirmation.
+ * second Start waits for its confirmation. The object keeps its log in its storage: production's,
+ * which keeps nothing, would leave a refused Start's object empty, with no purge to fall due.
  */
 const purgeDueMidStart = Effect.gen(function* () {
   const first = confirmation();
   const second = confirmation();
-  const { host, state, calls, listening } = yield* hostWith([first, second]);
+  const { host, state, calls, listening } = yield* hostWith([first, second], {
+    diagnosticLog: RunDiagnosticLog.readable,
+  });
   const refused = yield* startOn(host);
   yield* Effect.promise(() => first.reached);
   first.answer("refused");
@@ -400,7 +409,9 @@ describe("Realtime · an object lost with a Start in flight", () => {
         yield* TestClock.setTime(startedAt + 60_000);
         const woken = yield* openHost(
           state,
-          hostLayer(state, {}, declareRuntime({ "provider-led": [hostedRealtimeOn()] })),
+          hostLayer(state, {}, declareRuntime({ "provider-led": [hostedRealtimeOn()] }), {
+            diagnosticLog: capturedWorkersLogs().layer,
+          }),
         );
         yield* state.alarm.fire(woken.wake);
 

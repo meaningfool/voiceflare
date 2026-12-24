@@ -34,6 +34,7 @@ import { memoryHostState } from "./memoryState.testing.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
 import { HostDelivery, HostPlatform, type HostState } from "./services.ts";
 import { RunStore } from "./store.ts";
+import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 /** The host's clock at the Start. */
 const startedAt = Date.UTC(2040, 0, 1);
@@ -148,7 +149,10 @@ const hostOver = (state: HostState, script: RealtimeDriverScript, delivery: Runt
       declareRuntime({
         "provider-led": [hostedRealtimeOn({ driver: realtimeTestDriver(script) })],
       }),
-      { delivery: Layer.succeed(HostDelivery, delivery) },
+      {
+        delivery: Layer.succeed(HostDelivery, delivery),
+        diagnosticLog: capturedWorkersLogs().layer,
+      },
     ),
   );
 
