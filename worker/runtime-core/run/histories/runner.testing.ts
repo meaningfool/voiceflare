@@ -739,29 +739,34 @@ export function falsify<ExecAction extends ExecutionAction, Answers, Observed>(
       size: 40,
       maxShrinks: 400,
       concurrency: 1,
-    });
-  }).pipe(
-    Effect.map((result) =>
-      Match.valueTags(result, {
-        Passed: () => null,
-        Falsified: (falsified) => {
-          const shrunk = falsified.shrunkInput;
+    }).pipe(
+      Effect.map((result) =>
+        Match.valueTags(result, {
+          // A part knows its runs by counting them, which holds only while the runner hands each
+          // run over once: one that handed over more, or fewer, fails here and not unseen.
+          Passed: () =>
+            run === options.runs
+              ? null
+              : `${pairing.execution} · ${pairing.design}: the runner handed over ${String(run)} histories for ${String(options.runs)} runs, so counting them no longer says which run each is`,
+          Falsified: (falsified) => {
+            const shrunk = falsified.shrunkInput;
 
-          return [
-            `${pairing.execution} · ${pairing.design}: ${String(violation(pairing, invariant, shrunk))}`,
-            `opening: ${shrunk.opening}`,
-            `actions: ${json(shrunk.actions.map((action) => describe(action)))}`,
-            `ending: ${shrunk.ending.act} ${shrunk.ending.at === "now" ? "now" : "once closing"}`,
-            `delivery outcomes while winding down: ${json(shrunk.settle)}`,
-            generated.describeAnswers(shrunk.answers),
-            `replay: ${falsified.replay}`,
-          ].join("\n");
-        },
-        Exhausted: (other) => Arbitrary.formatCheckFailure(other) ?? other._tag,
-        ReplayMismatch: (other) => Arbitrary.formatCheckFailure(other) ?? other._tag,
-      }),
-    ),
-  );
+            return [
+              `${pairing.execution} · ${pairing.design}: ${String(violation(pairing, invariant, shrunk))}`,
+              `opening: ${shrunk.opening}`,
+              `actions: ${json(shrunk.actions.map((action) => describe(action)))}`,
+              `ending: ${shrunk.ending.act} ${shrunk.ending.at === "now" ? "now" : "once closing"}`,
+              `delivery outcomes while winding down: ${json(shrunk.settle)}`,
+              generated.describeAnswers(shrunk.answers),
+              `replay: ${falsified.replay}`,
+            ].join("\n");
+          },
+          Exhausted: (other) => Arbitrary.formatCheckFailure(other) ?? other._tag,
+          ReplayMismatch: (other) => Arbitrary.formatCheckFailure(other) ?? other._tag,
+        }),
+      ),
+    );
+  });
 }
 
 function describe(action: Readonly<{ kind: string }>): string {
