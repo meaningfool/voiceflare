@@ -596,10 +596,12 @@ Notes on the largest stages:
   load; on GitHub's runner, they took at most 1,548 ms in the run that timed out. Each part
   generates all 1500 histories to check its own, which costs that file about 2 s on its own, 55.2 s
   before and 57.1 s after on average over five rounds each, its tests in the order they are
-  declared, and about 6 s beside the other files, 50.7 and 57.3 s on average over three runs of
-  `test:run` each. `test:run`'s own time depends mostly on when its shuffled order starts that file:
-  on the same order, it took 78.8 s before and 80.3 s after when that file started at about 26 s,
-  and 96.8 and 110.0 s when it started at about 50 s. Ordered steps' own Cascade pairings
+  declared, and more beside the other files, whose load varies from run to run: 47.5 to 52.4 s
+  before and 55.3 to 64.5 s after, over four runs of `test:run` each. `test:run`'s own time depends
+  mostly on when its shuffled order starts that file: on the same order, it took 78.8 s before and
+  80.3 s after when that file started at about 26 s, 96.8 and 110.0 s at about 50 s, and 108.7 and
+  130.7 s at about 60 s, a run in which the file's unchanged tests also took 30% longer. Ordered
+  steps' own Cascade pairings
   ([#205](https://github.com/meaningfool/voiceflare/issues/205)) took that file on its own from
   30 s to 43 s in one 4-CPU session, each of their tests a case of its own, the slowest, Ending's
   cutoff, at about 2 s; `test:run` showed no change beyond its noise, base and head run in turn:
