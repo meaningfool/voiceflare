@@ -498,19 +498,25 @@ describe("What an object keeps of a delivery that settled", () => {
         const host = yield* hostOver(state);
         yield* host.methods.startRun(startBody);
         yield* settled(state);
-        const refused = { aborted: [...aborted], marked: settledAt(state) };
+        const stillRefused = yield* hostOver(state);
+        const refused = {
+          aborted: [...aborted],
+          marked: settledAt(state),
+          phase: (yield* stillRefused.methods.readState(runId))?.phase,
+        };
 
         allow();
         const { results, delivery } = receiving();
         yield* hostOver(state, { delivery });
         yield* settled(state);
 
-        expect(refused).toEqual({ aborted: ["run_write_failed"], marked: [] });
+        // A life of the object whose storage still refuses it answers for the Run all the same.
+        expect(refused).toEqual({ aborted: ["run_write_failed"], marked: [], phase: "ended" });
         expect(aborted).toEqual(refused.aborted);
         expect(settledAt(state)).toEqual([startedAt]);
         expect(results).toEqual([]);
         expect(heldBy(state).alarm).toBe(startedAt + ttlMs);
-      }),
+      }).pipe(Effect.provide(Logger.layer([]))),
   );
 
   it.effect(

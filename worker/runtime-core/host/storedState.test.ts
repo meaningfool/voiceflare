@@ -25,10 +25,15 @@ import {
   type StoredStart,
 } from "./storedState.ts";
 
-/** A shape with every key it may leave out, at any depth: a key added to it must be pinned here. */
-type Whole<Shape> = Shape extends Schema.Json
+/**
+ * A shape with every key it may leave out, at any depth: a key added to it must be pinned here.
+ * What a shape holds as any JSON stays as it is: its own contract reads it.
+ */
+type Whole<Shape> = Schema.Json extends Shape
   ? Shape
-  : { readonly [Key in keyof Shape]-?: Whole<Shape[Key]> };
+  : Shape extends object
+    ? { readonly [Key in keyof Shape]-?: Whole<Shape[Key]> }
+    : Shape;
 
 /** Every member of a union of literals, each named once. */
 type Every<Literal extends string> = Readonly<Record<Literal, true>>;
@@ -369,14 +374,10 @@ function readAndWritten<Kind extends StoredKind>(kind: Kind, row: string) {
 }
 
 describe("the host's stored shapes", () => {
-  it.each(Object.entries(pinned))(
+  it.each(tables)(
     "the rows a %s table holds at version 1 are pinned: each is read as it is, and written back the same",
-    (name, contents) => {
-      const kind = tables.map(([table]) => table).find((table) => table === name);
-
-      if (kind === undefined) throw new Error(`no table holds ${name} rows`);
-
-      for (const value of contents) {
+    (kind) => {
+      for (const value of pinned[kind]) {
         const row = { kind, version: 1, value };
 
         expect(readAndWritten(kind, JSON.stringify(row))).toEqual({ held: value, written: row });
@@ -537,6 +538,8 @@ describe("a rolling codec", () => {
     for (const version of [1, 4]) {
       expect(() => notes.decode(row(version, held))).toThrow("version");
       expect(() => notes.decode(row(version, { words: "<text>" }))).toThrow("version");
+      // It names the version it should have been at, the current one.
+      expect(notes.refusalOf(row(version, held))).toContain("Expected 3");
     }
 
     expect(() => notes.decode(row(3, held, "call"))).toThrow("kind");

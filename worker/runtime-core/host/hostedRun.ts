@@ -136,7 +136,7 @@ import {
   type StoredStart,
 } from "./storedState.ts";
 
-/** A pass's storage write threw: the write latches. */
+/** A storage write threw: a pass's latches. */
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly cause: unknown }> {}
 
 /** The delivery host's authorization of the Start's target did not succeed. */
@@ -1096,17 +1096,17 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     // Restart, and stored state that no longer decodes.
 
     /**
-     * Stores that a failed Run's delivery settled. It has no pass whose write would latch: a marker
-     * the storage refuses is logged, and a later life of the object sends the same result again
-     * while its time allows.
+     * Stores that the Run's delivery settled where no pass's write does, which would latch: a marker
+     * the storage refuses is logged, and left to a later life of the object, which sends a failed
+     * Run's same result again while its time allows.
      */
-    const failedSettled = (at: number) =>
+    const keepSettled = (at: number) =>
       Effect.try({
         try: () => store.markSettled(at),
         catch: (cause) => new WriteFailed({ cause }),
       }).pipe(
         Effect.catchTag("WriteFailed", ({ cause }) =>
-          Effect.logError("A failed Run's settled delivery could not be stored", cause),
+          Effect.logError("That the Run's delivery settled could not be stored", cause),
         ),
       );
 
@@ -1162,7 +1162,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         failedDelivery = retryAt === null ? "settled" : "due";
         failedDueAt = retryAt;
 
-        if (retryAt === null) yield* failedSettled(yield* now);
+        if (retryAt === null) yield* keepSettled(yield* now);
         diagnosticLog.write();
         yield* reconcile(dueAt());
       });
@@ -1236,7 +1236,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             const at = yield* now;
 
             // The marker of a delivery that settled, which the storage refused then.
-            if (deliverySettled(loaded.stored.lifecycle) && !loaded.settled) store.markSettled(at);
+            if (deliverySettled(loaded.stored.lifecycle) && !loaded.settled) yield* keepSettled(at);
             record("run.restarted", at, {
               phase: loaded.stored.lifecycle.phase,
               workerVersion: credentials.workerVersion,
