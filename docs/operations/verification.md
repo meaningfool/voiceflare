@@ -95,11 +95,15 @@ stops at the first failure:
    carries an `Origin`, and that a jurisdiction restricts every lookup of a Run's controller, its
    methods' and its media upgrade's alike.
 
-   Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at
-   its committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's
-   cutoff, on the fixed seed 1087, so that it gives the same answer on every run. The invariants
-   every execution keeps run on Realtime, Gemini Live and Cascade alike, and the Gemini Live and
-   Cascade worlds refuse, fail and answer late or in part in some histories
+   Among them, the property-based oracle (`worker/runtime-core/run/histories.test.ts`) runs at its
+   committed depth: 300 generated histories per invariant and pairing, 1500 for Ending's cutoff, on
+   the fixed seed 1087, so that it gives the same answer on every run. Each invariant every
+   execution keeps is a test of its own on each pairing, and Ending's cutoff is five on each: each
+   part generates the same 1500 histories, in the same order, and checks every fifth one from its
+   own starting point, so that the parts together check each history once and each test stays well
+   within Vitest's 5 s. The invariants every execution keeps run on Realtime, Gemini Live and
+   Cascade alike, and the Gemini Live and Cascade worlds refuse, fail and answer late or in part in
+   some histories
    ([testing policy](testing-policy.md#the-property-based-oracle)). Ordered steps, which runs on
    Cascade alone, runs in histories and tests of its own, with interruption allowed and not, so
    that provider-led's histories stay as they were and each test stays within Vitest's 5 s: its
@@ -577,11 +581,27 @@ earlier measurement, about 240 s on `7a783f6`, came from a slower session still.
 
 Notes on the largest stages:
 
-- `test:run` includes the property-based oracle at its committed depth. On its own, that file
-  takes about 25 s; it runs beside the other files, and its slowest case, Ending's cutoff over
-  1500 histories, comes within a few seconds of Vitest's 5 s per test when the files beside it
-  load the processors, even on `main`: CPU-heavy work added beside it, such as a test that starts
-  processes, is what takes it over. Ordered steps' own Cascade pairings
+- `test:run` includes the property-based oracle at its committed depth. On its own, that file took
+  55 to 58 s in a 4-CPU session on 2026-12-24; it runs beside the other files. Each of its tests
+  checks one invariant on one pairing, and Ending's cutoff in five parts, since that case, 1500
+  histories on every pairing in one test, timed out on GitHub's runner at 5,096 ms on `736909d`
+  ([#215](https://github.com/meaningfool/voiceflare/pull/215)): it had come within a few seconds of
+  Vitest's 5 s whenever the files beside it loaded the processors. In that session, base `736909d`
+  against the split, the cutoff's four tests took 2.2 to 4.0 s in `test:run` over two runs, and its
+  slowest part 0.7 and 0.9 s; with the deep oracle running beside `pnpm check`, base timed out at
+  5.6 s, its other executions taking 3.7 to 4.2 s, and the slowest part took 1.1 s. The file's
+  slowest tests are now those that read every pairing at once: the coverage tests, whose check reads
+  every pairing's histories together, so that splitting them would change it, 1.2 to 2.3 s, and
+  Realtime's, Gemini Live's and Cascade's own invariants, up to 1.4 s, either up to 2.3 s under that
+  load; on GitHub's runner, they took at most 1,548 ms in the run that timed out. Each part
+  generates all 1500 histories to check its own, which costs that file about 2 s on its own, 55.2 s
+  before and 57.1 s after on average over five rounds each, its tests in the order they are
+  declared, and more beside the other files, whose load varies from run to run: 47.5 to 52.4 s
+  before and 55.3 to 64.5 s after, over four runs of `test:run` each. `test:run`'s own time depends
+  mostly on when its shuffled order starts that file: on the same order, it took 78.8 s before and
+  80.3 s after when that file started at about 26 s, 96.8 and 110.0 s at about 50 s, and 108.7 and
+  130.7 s at about 60 s, a run in which the file's unchanged tests also took 30% longer. Ordered
+  steps' own Cascade pairings
   ([#205](https://github.com/meaningfool/voiceflare/issues/205)) took that file on its own from
   30 s to 43 s in one 4-CPU session, each of their tests a case of its own, the slowest, Ending's
   cutoff, at about 2 s; `test:run` showed no change beyond its noise, base and head run in turn:
