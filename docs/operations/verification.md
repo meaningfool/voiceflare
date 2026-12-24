@@ -582,20 +582,24 @@ earlier measurement, about 240 s on `7a783f6`, came from a slower session still.
 Notes on the largest stages:
 
 - `test:run` includes the property-based oracle at its committed depth. On its own, that file took
-  about 58 s in a 4-CPU session on 2026-12-24; it runs beside the other files. Each of its tests
+  55 to 58 s in a 4-CPU session on 2026-12-24; it runs beside the other files. Each of its tests
   checks one invariant on one pairing, and Ending's cutoff in five parts, since that case, 1500
   histories on every pairing in one test, timed out on GitHub's runner at 5,096 ms on `736909d`
   ([#215](https://github.com/meaningfool/voiceflare/pull/215)): it had come within a few seconds of
   Vitest's 5 s whenever the files beside it loaded the processors. In that session, base `736909d`
-  against the split, the cutoff's four tests took 2.2 to 3.4 s in `test:run`, and its slowest part
-  0.7 s; with the deep oracle running beside `pnpm check`, base timed out at 5.6 s, its other
-  executions taking 3.7 to 4.2 s, and the slowest part took 1.1 s. The file's slowest tests are now
-  those that read every pairing at once: the coverage tests, up to about 1.7 s, and Realtime's,
-  Gemini Live's and Cascade's own invariants, up to about 1.2 s, either up to 2.3 s under that load;
-  on GitHub's runner, they took at most 1,548 ms in the run that timed out. Each part generates all
-  1500 histories to check its own, which costs the file about 3 s on its own, its tests in the order
-  they are declared: 58.2 and 58.3 s before, 61.3 and 60.7 s after; `test:run` took 85.3 s before
-  and 86.3 s after. Ordered steps' own Cascade pairings
+  against the split, the cutoff's four tests took 2.2 to 4.0 s in `test:run` over two runs, and its
+  slowest part 0.7 and 0.9 s; with the deep oracle running beside `pnpm check`, base timed out at
+  5.6 s, its other executions taking 3.7 to 4.2 s, and the slowest part took 1.1 s. The file's
+  slowest tests are now those that read every pairing at once: the coverage tests, whose check reads
+  every pairing's histories together, so that splitting them would change it, 1.2 to 2.3 s, and
+  Realtime's, Gemini Live's and Cascade's own invariants, up to 1.4 s, either up to 2.3 s under that
+  load; on GitHub's runner, they took at most 1,548 ms in the run that timed out. Each part
+  generates all 1500 histories to check its own, which costs that file about 2 s on its own, 55.2 s
+  before and 57.1 s after on average over five rounds each, its tests in the order they are
+  declared, and about 6 s beside the other files, 50.7 and 57.3 s on average over three runs of
+  `test:run` each. `test:run`'s own time depends mostly on when its shuffled order starts that file:
+  on the same order, it took 78.8 s before and 80.3 s after when that file started at about 26 s,
+  and 96.8 and 110.0 s when it started at about 50 s. Ordered steps' own Cascade pairings
   ([#205](https://github.com/meaningfool/voiceflare/issues/205)) took that file on its own from
   30 s to 43 s in one 4-CPU session, each of their tests a case of its own, the slowest, Ending's
   cutoff, at about 2 s; `test:run` showed no change beyond its noise, base and head run in turn:
