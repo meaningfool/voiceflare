@@ -56,12 +56,6 @@ const depth = Schema.decodeSync(Depth)({
 /** The fuzz runs: seeded, so a failure reproduces. */
 const runs = { runs: depth.ORACLE_RUNS ?? 300, seed: depth.ORACLE_SEED ?? 1087 };
 
-/**
- * The fuzz runs for Ending's cutoff, which about one history in thirty reaches, fewer of them with
- * nothing owed: five times as many histories are checked.
- */
-const cutoffRuns = { ...runs, runs: runs.runs * 5 };
-
 /** Checks the invariant over generated histories on every pairing, and fails with each shrunk counterexample. */
 function holdsOver<ExecAction extends Readonly<{ kind: string }>, Answers, Observed>(
   generated: Histories<ExecAction, Answers>,
@@ -78,43 +72,46 @@ function holdsOver<ExecAction extends Readonly<{ kind: string }>, Answers, Obser
   });
 }
 
-/** Each invariant every execution keeps, with the runtime invariant it checks and its depth. */
+/**
+ * Each invariant every execution keeps, with the runtime invariant it checks and its depth, in
+ * runs: Ending's cutoff, which about one history in thirty reaches, fewer of them with nothing
+ * owed, is checked over five times as many histories, in five parts.
+ */
 const everyExecution = [
-  ["single_terminal_outcome", "Invariant 6", runs],
-  ["monotonic_phases", "Invariant 6", runs],
-  ["restart_ends_run", "Invariant 4", runs],
-  ["unique_typed_timers", "Invariant 7", runs],
-  ["write_before_commands", "Invariant 3", runs],
-  ["delivery_settles_within_limit", "Invariant 9", runs],
-  ["closing_rules_and_cap", "Invariant 6", runs],
-  ["ending_waits_only_for_provider", "Invariant 6", cutoffRuns],
-  ["played_at_playhead_end", "Invariant 6", runs],
+  ["single_terminal_outcome", "Invariant 6", 1],
+  ["monotonic_phases", "Invariant 6", 1],
+  ["restart_ends_run", "Invariant 4", 1],
+  ["unique_typed_timers", "Invariant 7", 1],
+  ["write_before_commands", "Invariant 3", 1],
+  ["delivery_settles_within_limit", "Invariant 9", 1],
+  ["closing_rules_and_cap", "Invariant 6", 1],
+  ["ending_waits_only_for_provider", "Invariant 6", 5],
+  ["played_at_playhead_end", "Invariant 6", 1],
 ] as const;
 
 /**
  * The cases of the invariants every execution keeps on an execution's pairings: one test per
- * invariant and pairing, and for a depth of several times the runs, one per part of as many
- * histories as the runs, so that each test checks one design over that many histories and stays
- * well within Vitest's 5 s, whatever loads the processors beside it.
+ * invariant, pairing and part, so that each checks one design over the runs' worth of histories
+ * and stays well within Vitest's 5 s, whatever loads the processors beside it. An invariant's
+ * parts generate the same histories, in the same order, and each checks its own share of them.
  */
 function everyExecutionCases<ExecAction extends Readonly<{ kind: string }>, Answers, Observed>(
   pairings: readonly Pairing<ExecAction, Answers, Observed>[],
 ) {
-  return everyExecution.flatMap(([name, invariant, options]) => {
-    const count = options.runs / runs.runs;
-
-    return pairings.flatMap((pairing) =>
+  return everyExecution.flatMap(([name, invariant, count]) =>
+    pairings.flatMap((pairing) =>
       Array.from({ length: count }, (_, index) => {
         const where =
           count === 1
             ? pairing.design
             : `${pairing.design} · part ${String(index + 1)} of ${String(count)}`;
-        const part: Runs = count === 1 ? options : { ...options, part: { index, count } };
+        const options: Runs =
+          count === 1 ? runs : { ...runs, runs: runs.runs * count, part: { index, count } };
 
-        return [name, invariant, where, pairing, part] as const;
+        return [name, invariant, where, pairing, options] as const;
       }),
-    );
-  });
+    ),
+  );
 }
 
 it.effect.each(everyExecutionCases(realtimePairings))(

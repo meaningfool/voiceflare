@@ -591,11 +591,11 @@ Notes on the largest stages:
   0.7 s; with the deep oracle running beside `pnpm check`, base timed out at 5.6 s, its other
   executions taking 3.7 to 4.2 s, and the slowest part took 1.1 s. The file's slowest tests are now
   those that read every pairing at once: the coverage tests, up to about 1.7 s, and Realtime's,
-  Gemini Live's and Cascade's own invariants, up to about 1.2 s, 2.3 s under that load; on GitHub's
-  runner, they took at most 1,548 ms in the run that timed out. Each part generates all 1500
-  histories to check its own, which costs the file about 3 s on its own, its tests in the order they
-  are declared: 58.2 and 58.3 s before, 61.3 and 60.7 s after; `test:run` took 85.3 s before and
-  86.3 s after. Ordered steps' own Cascade pairings
+  Gemini Live's and Cascade's own invariants, up to about 1.2 s, either up to 2.3 s under that load;
+  on GitHub's runner, they took at most 1,548 ms in the run that timed out. Each part generates all
+  1500 histories to check its own, which costs the file about 3 s on its own, its tests in the order
+  they are declared: 58.2 and 58.3 s before, 61.3 and 60.7 s after; `test:run` took 85.3 s before
+  and 86.3 s after. Ordered steps' own Cascade pairings
   ([#205](https://github.com/meaningfool/voiceflare/issues/205)) took that file on its own from
   30 s to 43 s in one 4-CPU session, each of their tests a case of its own, the slowest, Ending's
   cutoff, at about 2 s; `test:run` showed no change beyond its noise, base and head run in turn:
