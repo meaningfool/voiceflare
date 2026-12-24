@@ -1,8 +1,8 @@
 // Runtime (#1326), Alchemy-native: the factory every Runtime entry makes its Worker and its Run
 // controller with, given what the entry wires (`runtimeEntry`): the combinations it declares, the
 // one application Worker it serves (1:1), its Worker's props (`runtimeWorkerProps`), an optional
-// jurisdiction for its Run controllers, optional host Layers, and whether it answers a Run's state
-// and diagnostics over HTTP. VoiceFlare's entries are `worker/runtime.ts`, the standalone Runtime
+// jurisdiction for its Run controllers, how long each keeps a settled Run (`purgeTtlMs`), optional
+// host Layers, and whether it answers a Run's state and diagnostics over HTTP. VoiceFlare's entries are `worker/runtime.ts`, the standalone Runtime
 // a deploy runs, and `worker/runtime.dev.ts`, the local one `alchemy dev` runs with Lab; an
 // application's own stack makes its Runtime with the same two exports. The classes are
 // `worker/runtimeController.ts`.
