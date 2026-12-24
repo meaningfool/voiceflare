@@ -655,8 +655,16 @@ export function passName(record: PassRecord, index: number): string {
 
 // Falsifying an invariant
 
-/** The fuzz runs: how many, and the seed that makes a failure reproduce. */
-type Runs = Readonly<{ runs: number; seed: number }>;
+/**
+ * The fuzz runs: how many, and the seed that makes a failure reproduce; and, when they are checked
+ * in parts, each a test of its own, which part: of `count` parts, the runs whose index, divided by
+ * `count`, leaves `index`.
+ */
+export type Runs = Readonly<{
+  runs: number;
+  seed: number;
+  part?: Readonly<{ index: number; count: number }>;
+}>;
 
 /**
  * The variants of the raw messages fed over the seeded runs of the generated histories on the
@@ -665,7 +673,7 @@ type Runs = Readonly<{ runs: number; seed: number }>;
 export function fedVariants<ExecAction extends ExecutionAction, Answers, Observed>(
   generated: Histories<ExecAction, Answers>,
   pairing: Pairing<ExecAction, Answers, Observed>,
-  options: Runs,
+  options: Omit<Runs, "part">,
 ): Effect.Effect<ReadonlySet<string>> {
   const fed = new Set<string>();
 
@@ -693,10 +701,16 @@ function violation<ExecAction extends ExecutionAction, Answers, Observed>(
   return invariant.check(trace);
 }
 
+/** Whether the runs check the run of this index: each of them, or a part's own. */
+function checks(options: Runs, index: number): boolean {
+  return options.part === undefined || index % options.part.count === options.part.index;
+}
+
 /**
  * Checks the invariant over the generated histories on the pairing; succeeds with the failure,
  * with the shrunk history and what is wrong with it, or with null. Runs are seeded, so a failure
- * reproduces.
+ * reproduces. A part of the runs generates the same histories as all of them, in the same order,
+ * and checks only its own: the parts together check each history once.
  */
 export function falsify<ExecAction extends ExecutionAction, Answers, Observed>(
   generated: Histories<ExecAction, Answers>,
@@ -704,11 +718,29 @@ export function falsify<ExecAction extends ExecutionAction, Answers, Observed>(
   invariant: Invariant<Observed>,
   options: Runs,
 ): Effect.Effect<string | null> {
-  return Arbitrary.checkEffect(
-    generated.arbitrary,
-    (history) => violation(pairing, invariant, history) === null,
-    { runs: options.runs, seed: options.seed, size: 40, maxShrinks: 400 },
-  ).pipe(
+  return Effect.suspend(() => {
+    // The runs come one at a time, in order; once one fails, shrinking checks every history it
+    // tries.
+    let run = 0;
+    let failed = false;
+    const holds = (history: History<ExecAction, Answers>) => {
+      run += 1;
+      if (!failed && !checks(options, run - 1)) return true;
+      const held = violation(pairing, invariant, history) === null;
+
+      failed ||= !held;
+
+      return held;
+    };
+
+    return Arbitrary.checkEffect(generated.arbitrary, holds, {
+      runs: options.runs,
+      seed: options.seed,
+      size: 40,
+      maxShrinks: 400,
+      concurrency: 1,
+    });
+  }).pipe(
     Effect.map((result) =>
       Match.valueTags(result, {
         Passed: () => null,

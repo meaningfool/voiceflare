@@ -141,7 +141,9 @@ the compile-time cases of the three tables, Realtime's, Gemini Live's and Cascad
   performer and its test helpers ([verification](verification.md#pnpm-check)).
 - `pnpm check` runs the oracle at a committed depth and seed, 300 histories per invariant and
   pairing and five times as many for Ending's cutoff, on seed 1087, so that it gives the same
-  answer on every run. The deep oracle, `pnpm test:oracle:deep`, runs it at 2000 histories on a
+  answer on every run. Each invariant every execution keeps is a test of its own on each pairing,
+  Ending's cutoff five, each checking a fifth of the same histories, so that each test stays well
+  within Vitest's 5 s. The deep oracle, `pnpm test:oracle:deep`, runs it at 2000 histories on a
   fresh seed each time, which it prints first. It runs on demand, when a change can alter what the
   oracle judges ([verification](verification.md#when-to-run-the-deep-oracle)). Its failure is
   handled as any oracle failure, below: `ORACLE_SEED=<seed>` repeats it.

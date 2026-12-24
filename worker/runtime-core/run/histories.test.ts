@@ -33,6 +33,7 @@ import {
   type Histories,
   type Invariant,
   type Pairing,
+  type Runs,
 } from "./histories/runner.testing.ts";
 
 /**
@@ -66,7 +67,7 @@ function holdsOver<ExecAction extends Readonly<{ kind: string }>, Answers, Obser
   generated: Histories<ExecAction, Answers>,
   pairings: readonly Pairing<ExecAction, Answers, Observed>[],
   invariant: Invariant<Observed>,
-  options = runs,
+  options: Runs = runs,
 ) {
   return Effect.gen(function* () {
     const found = yield* Effect.forEach(pairings, (pairing) =>
@@ -90,28 +91,55 @@ const everyExecution = [
   ["played_at_playhead_end", "Invariant 6", runs],
 ] as const;
 
-it.effect.each(everyExecution)(
-  "%s · %s · Realtime · over generated histories on every design, the invariant every execution keeps holds",
-  ([name, , options]) =>
-    holdsOver(realtimeHistories, realtimePairings, coreInvariants[name], options),
+/**
+ * The cases of the invariants every execution keeps on an execution's pairings: one test per
+ * invariant and pairing, and for a depth of several times the runs, one per part of as many
+ * histories as the runs, so that each test checks one design over that many histories and stays
+ * well within Vitest's 5 s, whatever loads the processors beside it.
+ */
+function everyExecutionCases<ExecAction extends Readonly<{ kind: string }>, Answers, Observed>(
+  pairings: readonly Pairing<ExecAction, Answers, Observed>[],
+) {
+  return everyExecution.flatMap(([name, invariant, options]) => {
+    const count = options.runs / runs.runs;
+
+    return pairings.flatMap((pairing) =>
+      Array.from({ length: count }, (_, index) => {
+        const where =
+          count === 1
+            ? pairing.design
+            : `${pairing.design} · part ${String(index + 1)} of ${String(count)}`;
+        const part: Runs = count === 1 ? options : { ...options, part: { index, count } };
+
+        return [name, invariant, where, pairing, part] as const;
+      }),
+    );
+  });
+}
+
+it.effect.each(everyExecutionCases(realtimePairings))(
+  "%s · %s · Realtime · %s · over generated histories, the invariant every execution keeps holds",
+  ([name, , , pairing, options]) =>
+    holdsOver(realtimeHistories, [pairing], coreInvariants[name], options),
 );
 
-it.effect.each(everyExecution)(
-  "%s · %s · Gemini Live · over generated histories on every design, the invariant every execution keeps holds",
-  ([name, , options]) => holdsOver(geminiHistories, geminiPairings, coreInvariants[name], options),
+it.effect.each(everyExecutionCases(geminiPairings))(
+  "%s · %s · Gemini Live · %s · over generated histories, the invariant every execution keeps holds",
+  ([name, , , pairing, options]) =>
+    holdsOver(geminiHistories, [pairing], coreInvariants[name], options),
 );
 
-it.effect.each(everyExecution)(
-  "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
-  ([name, , options]) =>
-    holdsOver(cascadeHistories, cascadePairings, coreInvariants[name], options),
+it.effect.each(everyExecutionCases(cascadePairings))(
+  "%s · %s · Cascade · %s · over generated histories, the invariant every execution keeps holds",
+  ([name, , , pairing, options]) =>
+    holdsOver(cascadeHistories, [pairing], coreInvariants[name], options),
 );
 
-// Ordered steps on Cascade, in tests of their own, so that each stays within Vitest's time limit.
-it.effect.each(everyExecution)(
-  "%s · %s · Cascade · ordered steps · over generated histories with and without interruption, the invariant every execution keeps holds",
-  ([name, , options]) =>
-    holdsOver(orderedStepsHistories, orderedStepsPairings, coreInvariants[name], options),
+// Ordered steps on Cascade, over histories of its own.
+it.effect.each(everyExecutionCases(orderedStepsPairings))(
+  "%s · %s · Cascade · %s · over generated histories, the invariant every execution keeps holds",
+  ([name, , , pairing, options]) =>
+    holdsOver(orderedStepsHistories, [pairing], coreInvariants[name], options),
 );
 
 // Realtime: its own invariants.
