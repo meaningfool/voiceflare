@@ -1,5 +1,5 @@
-// Runtime's catalog entries as the full Runtime lists them (`/_runtime/conversation-selections`),
-// written out: each execution's parts, its providers' settings, recommended settings and
+// Runtime's catalog entries as the full Runtime lists them (`listConversationSelections`),
+// written out: each combination's parts, its providers' settings, recommended settings and
 // languages, and the settings whole. `worker/runtimeSelections.test.ts` proves Runtime lists
 // exactly these; the Lab page's tests answer the page's catalog read with them.
 import type { ConversationCatalog } from "../contracts/conversationSelection.ts";
@@ -197,21 +197,27 @@ export function geminiLiveEntry(state: EntryState): CatalogEntry {
   );
 }
 
+/** Each provider's input and output tokens, as a Cascade model reports them. */
+const modelTokens = (componentRole: string, providers: readonly string[]) =>
+  providers.flatMap((provider) => [
+    { componentRole, provider, measure: "input_text", unit: "token" as const },
+    { componentRole, provider, measure: "output_text", unit: "token" as const },
+  ]);
+
 /**
  * What Cascade reports, on each part's providers: the participant's audio each recognition stream
- * was sent, each reply's tokens and the text and audio of each output's speech.
+ * was sent, each reply's tokens, each observation's when its conversation observes, and the text
+ * and audio of each output's speech.
  */
-const cascadeUsage: CatalogEntry["usage"] = [
+const cascadeUsageOf = (observes: boolean): CatalogEntry["usage"] => [
   ...["soniox", "gradium"].map((provider) => ({
     componentRole: "speech_to_text",
     provider,
     measure: "input_audio",
     unit: "audio_millisecond" as const,
   })),
-  ...["cerebras", "openai"].flatMap((provider) => [
-    { componentRole: "language_model", provider, measure: "input_text", unit: "token" as const },
-    { componentRole: "language_model", provider, measure: "output_text", unit: "token" as const },
-  ]),
+  ...modelTokens("language_model", ["cerebras", "openai"]),
+  ...(observes ? modelTokens("decision_model", ["cerebras", "openai", "typesafe"]) : []),
   ...["soniox", "gradium"].flatMap((provider) => [
     {
       componentRole: "text_to_speech",
@@ -554,41 +560,106 @@ const gradiumSpeechOutputSchema = {
 
 const gradiumSpeechOutputRecommended = { provider: "gradium", model: "default", voice: "Everly" };
 
+/** A decision model's settings: its one model, and `none`, the one reasoning effort v1 takes. */
+const decisionSchema = (provider: string, model: string) => ({
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: [provider] },
+    model: { type: "string", enum: [model] },
+    reasoningEffort: { type: "string", enum: ["none"] },
+  },
+  required: ["provider", "model", "reasoningEffort"],
+  additionalProperties: false,
+});
+
+const cerebrasDecisionSchema = decisionSchema("cerebras", "qwen-3.8-27b");
+const openaiDecisionSchema = decisionSchema("openai", "gpt-5.4-mini-2026-03-17");
+
+const cerebrasDecisionRecommended = {
+  provider: "cerebras",
+  model: "qwen-3.8-27b",
+  reasoningEffort: "none",
+};
+
+const openaiDecisionRecommended = {
+  provider: "openai",
+  model: "gpt-5.4-mini-2026-03-17",
+  reasoningEffort: "none",
+};
+
+/** TypeSafe's Jev: its model and the probability from which an answer is true, no effort. */
+const typesafeDecisionSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string", enum: ["typesafe"] },
+    model: { type: "string", enum: ["jev-latest"] },
+    threshold: { type: "number", minimum: 0, maximum: 1 },
+  },
+  required: ["provider", "model", "threshold"],
+  additionalProperties: false,
+};
+
+const typesafeDecisionRecommended = { provider: "typesafe", model: "jev-latest", threshold: 0.5 };
+
 /** Gradium speaks English with Everly and French with Manon. */
 const gradiumVoicesByLanguage = {
   supported: ["en", "fr"],
   voicesByLanguage: { en: ["Everly"], fr: ["Manon"] },
 };
 
-/** Whether Runtime holds Soniox's, Cerebras's, Gradium's and OpenAI's keys. */
+/** Whether Runtime holds Soniox's, Cerebras's, Gradium's, OpenAI's and TypeSafe's keys. */
 export type CascadeEntryState = Readonly<{
   soniox: boolean;
   cerebras: boolean;
   gradium?: boolean;
   openai?: boolean;
+  typesafe?: boolean;
 }>;
 
-/**
- * Provider-led on Cascade, as the catalog lists it: three parts, each on one of two providers,
- * Soniox's and Cerebras's first.
- */
-export function cascadeEntry({
-  soniox,
-  cerebras,
-  gradium = false,
-  openai = false,
-}: CascadeEntryState): CatalogEntry {
+/** Cascade's entry, for a conversation that observes or not. */
+function cascadeEntryOf(
+  conversation: Readonly<{ id: string; name: string; contract: string }>,
+  observes: boolean,
+  { soniox, cerebras, gradium = false, openai = false, typesafe = false }: CascadeEntryState,
+): CatalogEntry {
+  const decisionModel = {
+    part: "decisionModel",
+    providers: [
+      {
+        provider: "cerebras",
+        credential: "CEREBRAS_API_KEY",
+        held: cerebras,
+        settingsSchema: cerebrasDecisionSchema,
+        recommended: cerebrasDecisionRecommended,
+      },
+      {
+        provider: "openai",
+        credential: "OPENAI_API_KEY",
+        held: openai,
+        settingsSchema: openaiDecisionSchema,
+        recommended: openaiDecisionRecommended,
+      },
+      {
+        provider: "typesafe",
+        credential: "TYPESAFE_API_KEY",
+        held: typesafe,
+        settingsSchema: typesafeDecisionSchema,
+        recommended: typesafeDecisionRecommended,
+      },
+    ],
+  };
+
   return {
-    id: "provider-led-cascade",
+    id: `${conversation.id}-cascade`,
     version: 1,
-    name: "Provider-led · Cascade",
+    name: `${conversation.name} · Cascade`,
     selection: {
-      conversation: { id: "provider-led", version: 1 },
+      conversation: { id: conversation.id, version: 1 },
       execution: { id: "cascade", version: 1 },
     },
     connectionProfiles: ["ws-media-v1"],
-    inputContract: "provider-led-input/v1",
-    usage: cascadeUsage,
+    inputContract: conversation.contract,
+    usage: cascadeUsageOf(observes),
     warnings: ["final_input_may_be_incomplete"],
     parts: [
       {
@@ -631,6 +702,7 @@ export function cascadeEntry({
           },
         ],
       },
+      ...(observes ? [decisionModel] : []),
       {
         part: "speechOutput",
         providers: [
@@ -659,16 +731,54 @@ export function cascadeEntry({
         properties: {
           speechInput: { anyOf: [sonioxSpeechInputSchema, gradiumSpeechInputSchema] },
           languageModel: { anyOf: [cerebrasSchema, openaiSchema] },
+          ...(observes
+            ? {
+                decisionModel: {
+                  anyOf: [cerebrasDecisionSchema, openaiDecisionSchema, typesafeDecisionSchema],
+                },
+              }
+            : {}),
           speechOutput: { anyOf: [sonioxSpeechOutputSchema, gradiumSpeechOutputSchema] },
         },
-        required: ["speechInput", "languageModel", "speechOutput"],
+        required: [
+          "speechInput",
+          "languageModel",
+          ...(observes ? ["decisionModel"] : []),
+          "speechOutput",
+        ],
         additionalProperties: false,
       },
       recommended: {
         speechInput: sonioxSpeechInputRecommended,
         languageModel: cerebrasRecommended,
+        ...(observes ? { decisionModel: cerebrasDecisionRecommended } : {}),
         speechOutput: sonioxSpeechOutputRecommended,
       },
     },
   };
+}
+
+/**
+ * Provider-led on Cascade, as the catalog lists it: three parts, each on one of two providers,
+ * Soniox's and Cerebras's first.
+ */
+export function cascadeEntry(state: CascadeEntryState): CatalogEntry {
+  return cascadeEntryOf(
+    { id: "provider-led", name: "Provider-led", contract: "provider-led-input/v1" },
+    false,
+    state,
+  );
+}
+
+/**
+ * Ordered steps on Cascade, as the catalog lists it: four parts, the decision model fourth after
+ * the model, on Cerebras, OpenAI or TypeSafe's Jev, Cerebras's first, and its tokens among the
+ * usage.
+ */
+export function orderedStepsCascadeEntry(state: CascadeEntryState): CatalogEntry {
+  return cascadeEntryOf(
+    { id: "ordered-steps", name: "Ordered steps", contract: "ordered-steps-input/v1" },
+    true,
+    state,
+  );
 }

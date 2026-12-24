@@ -1,8 +1,9 @@
 /**
  * Runtime, as VoiceFlare deploys it standalone (alchemy.run.ts outside `alchemy dev`): a Worker of
  * its own, with no Lab and no stand-in. It declares every combination the catalog lists, each on
- * its providers, and binds each provider key the deploy's environment sets. It answers over HTTP
- * only a Run's media upgrade (`runtimeMediaHttp`, worker/runtimeWorker.ts), never a Run's state or
+ * its providers, provider-led on Realtime, Gemini Live and Cascade and ordered steps on Cascade,
+ * and binds each provider key the deploy's environment sets. It answers over HTTP only a Run's
+ * media upgrade (`runtimeMediaHttp`, worker/runtimeWorker.ts), never a Run's state or
  * diagnostics; the Run accepts the upgrade only with its attachment token, and, with no
  * application to name its pages' origins, this Runtime refuses every upgrade that carries an
  * `Origin`. Its Run controllers are restricted to the jurisdiction the deploy's environment
@@ -26,9 +27,16 @@ import { hostCredentialNames } from "./runtime-core/host/selections.ts";
 import { runtimeEntry, runtimeWorkerProps } from "./runtimeHost.ts";
 import type { RuntimeJurisdiction } from "./runtimeWorker.ts";
 
-/** Realtime on OpenAI, Gemini Live on Google and Cascade on its parts' providers. */
+/** Cascade on its parts' providers, which provider-led and ordered steps share. */
+const cascade = hostedCascadeOn({});
+
+/**
+ * Provider-led on Realtime on OpenAI, Gemini Live on Google and Cascade, and ordered steps on
+ * Cascade alone.
+ */
 const declaration = declareRuntime({
-  "provider-led": [hostedRealtimeOn({}), hostedGeminiLiveOn({}), hostedCascadeOn({})],
+  "provider-led": [hostedRealtimeOn({}), hostedGeminiLiveOn({}), cascade],
+  "ordered-steps": [cascade],
 });
 
 /** The jurisdictions a Durable Object can be restricted to. */

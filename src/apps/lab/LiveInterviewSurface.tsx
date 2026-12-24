@@ -21,6 +21,7 @@ import type {
   LabConversationEditor,
   LabConversationEditorProps,
   LabConversationFields,
+  LabConversationFieldsChange,
 } from "./conversationEditors";
 import type { LabExecutionPanel } from "./executionPanels";
 import { labConversationLabel, type LabInterviewStatus } from "./interviewClient";
@@ -33,8 +34,13 @@ export type LabMaxDurationPreset = {
   value: number;
 };
 
-/** Lab's saved prompts, which the page offers when the selected execution's panel has them. */
+/**
+ * Lab's saved prompts, which the page offers when both the selected execution's panel and the
+ * selected Conversation's editor take them: provider-led's instructions come from them, while
+ * ordered steps keep their own.
+ */
 type LabSavedPrompts = Readonly<{
+  offered: boolean;
   options: readonly LabPromptOption[];
   selectedPromptId: string | null;
   onPromptChange: (promptId: string) => void;
@@ -48,7 +54,7 @@ type LiveInterviewSurfaceProps = {
   /** The selected Conversation's editor. */
   editor: LabConversationEditor;
   fields: LabConversationFields;
-  onFieldsChange: (change: Partial<LabConversationFields>) => void;
+  onFieldsChange: (change: LabConversationFieldsChange) => void;
   savedPrompts: LabSavedPrompts;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
@@ -173,13 +179,14 @@ export function LiveInterviewSurface({
       </p>
     );
 
+  const offersSavedPrompts = savedPrompts.offered;
   const editorProps: LabConversationEditorProps = {
     fields,
     onFieldsChange,
     disabled: isRunSettingsDisabled || isSaving,
     // With saved prompts, the instructions stay editable while live; saving still locks them.
-    instructionsDisabled: panel.savedPrompts ? isSaving : isRunSettingsDisabled,
-    savedPrompts: panel.savedPrompts ? (
+    instructionsDisabled: offersSavedPrompts ? isSaving : isRunSettingsDisabled,
+    savedPrompts: offersSavedPrompts ? (
       <SavedPromptPicker savedPrompts={savedPrompts} disabled={isSaving} />
     ) : undefined,
   };
@@ -327,7 +334,7 @@ export function LiveInterviewSurface({
           </div>
           <FieldGroup className="run-settings-grid">
             <editor.Prompt {...editorProps} />
-            {panel.savedPrompts ? (
+            {offersSavedPrompts ? (
               <Button
                 type="button"
                 disabled={!savedPrompts.canSavePrompt}
@@ -337,7 +344,7 @@ export function LiveInterviewSurface({
               </Button>
             ) : null}
           </FieldGroup>
-          {panel.savedPrompts ? (
+          {offersSavedPrompts ? (
             <Dialog
               open={saveOpen}
               onOpenChange={(open) => {

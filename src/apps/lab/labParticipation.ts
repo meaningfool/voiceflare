@@ -26,6 +26,7 @@ import {
   type LabInterviewConfig,
   type LabInterviewEndResult,
   type LabInterviewRunIdentity,
+  type LabOpaqueAgentInput,
   type LabInterviewSession,
   type LabInterviewStartRequest,
   type LabInterviewStatus,
@@ -86,10 +87,17 @@ type LabParticipationMedia = Readonly<{
 }>;
 
 /** What participation hands an execution's Start: the attempt, its input and its deadline. */
-type LabRunStart<Config extends LabInterviewConfig> = Readonly<{
+type LabRunStart<
+  Config extends LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput,
+> = Readonly<{
   /** The Start's settings, as the participant chose them, copied once. */
   config: Config;
-  agentInput: LabInterviewInput;
+  /**
+   * The Start's input: the one the request carried, pre-built and opaque, copied once, or else
+   * the one the selected Conversation's builder made from `config`.
+   */
+  agentInput: LabInterviewInput | AgentInput;
   attemptId: string;
   exchangeId: string;
   /** When the page stops waiting for the Run to start, on participation's clock. */
@@ -110,24 +118,37 @@ type LabStartedRun = Readonly<{
 }>;
 
 /** One execution's media for a Run: its session, how it prepares, starts and connects. */
-type LabRunMedia<Config extends LabInterviewConfig> = Readonly<{
+type LabRunMedia<
+  Config extends LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput,
+> = Readonly<{
   session: LabParticipationMedia;
   /** Prepares the page's media; the Start that follows goes through Lab once it resolves. */
-  prepare: () => Promise<(start: LabRunStart<Config>) => Promise<LabStartedRun>>;
+  prepare: () => Promise<(start: LabRunStart<Config, AgentInput>) => Promise<LabStartedRun>>;
   /** Listens to the Runtime events only this execution reads. */
   observe?: (events: LabRuntimeEvents) => void;
 }>;
 
-/** One execution's part of Lab's participation. */
-export type LabExecutionParticipation<Config extends LabInterviewConfig> = Readonly<{
+/**
+ * One execution's part of Lab's participation, and the pre-built input its Start takes, if any
+ * (`AgentInput`): none for Realtime, whose Start keeps its builder's typed input.
+ */
+export type LabExecutionParticipation<
+  Config extends LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput = never,
+> = Readonly<{
   /** The live status's detail. */
   liveDetail: string;
-  /** The selected Conversation's input builder; none when Lab has none for it. */
+  /**
+   * The selected Conversation's input builder, for a client that builds its Start's input from
+   * its config, Realtime's; none for one whose Starts carry their input pre-built, as
+   * `ws-media-v1`'s do.
+   */
   inputBuilder: LabInterviewInputBuilder | undefined;
   /** Opens the Run's media, which tells participation when it is live and when it is disposed. */
   openMedia: (
     events: Readonly<{ onReady: () => void; onDisposed: () => void }>,
-  ) => LabRunMedia<Config>;
+  ) => LabRunMedia<Config, AgentInput>;
   /**
    * Whether a failed Start is a refusal the page reports as it is: the Run never started, and
    * Lab's own record settles any Run it allocated.
@@ -138,11 +159,14 @@ export type LabExecutionParticipation<Config extends LabInterviewConfig> = Reado
 }>;
 
 /** Starts participation in a Run: it resolves once the Run's media is connected, or recovering. */
-export async function startLabParticipation<Config extends LabInterviewConfig>(
+export async function startLabParticipation<
+  Config extends LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput = never,
+>(
   labWorkerUrl: string,
   seams: LabParticipationSeams,
-  execution: LabExecutionParticipation<Config>,
-  request: LabInterviewStartRequest<Config>,
+  execution: LabExecutionParticipation<Config, AgentInput>,
+  request: LabInterviewStartRequest<Config, AgentInput>,
 ): Promise<LabInterviewSession> {
   const participation = new LabParticipation(labWorkerUrl, seams, execution, request);
   await participation.start();
@@ -150,7 +174,10 @@ export async function startLabParticipation<Config extends LabInterviewConfig>(
   return participation;
 }
 
-class LabParticipation<Config extends LabInterviewConfig> implements LabInterviewSession {
+class LabParticipation<
+  Config extends LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput,
+> implements LabInterviewSession {
   private identity: LabInterviewRunIdentity | null = null;
   private recoveryRunId: string | null = null;
   private startSubmitted = false;
@@ -159,7 +186,7 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
     label: "Microphone Permission",
     detail: "Preparing the Interview connection.",
   });
-  private readonly media: LabRunMedia<Config>;
+  private readonly media: LabRunMedia<Config, AgentInput>;
   private readonly startup = new AbortController();
   private readonly recovery = new AbortController();
   private readonly startupDeadline: number;
@@ -169,8 +196,8 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
   private readonly clock: BrowserClock;
   private readonly labWorkerUrl: string;
   private readonly seams: LabParticipationSeams;
-  private readonly execution: LabExecutionParticipation<Config>;
-  private readonly request: LabInterviewStartRequest<Config>;
+  private readonly execution: LabExecutionParticipation<Config, AgentInput>;
+  private readonly request: LabInterviewStartRequest<Config, AgentInput>;
   private cancelRecoveryBound: (() => void) | null = null;
   private cancelStartupPoll: (() => void) | null = null;
   private cancelStartupBound: (() => void) | null = null;
@@ -202,8 +229,8 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
   constructor(
     labWorkerUrl: string,
     seams: LabParticipationSeams,
-    execution: LabExecutionParticipation<Config>,
-    request: LabInterviewStartRequest<Config>,
+    execution: LabExecutionParticipation<Config, AgentInput>,
+    request: LabInterviewStartRequest<Config, AgentInput>,
   ) {
     this.labWorkerUrl = labWorkerUrl;
     this.seams = seams;
@@ -211,6 +238,9 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
     this.request = {
       ...request,
       runtimeConfig: structuredClone(request.runtimeConfig),
+      ...(request.agentInput === undefined
+        ? {}
+        : { agentInput: structuredClone(request.agentInput) }),
       ...(request.promptProvenance === undefined
         ? {}
         : { promptProvenance: { ...request.promptProvenance } }),
@@ -300,10 +330,12 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
     }
 
     try {
-      if (this.execution.inputBuilder === undefined)
-        throw new Error("conversation_selection_unavailable");
-      // Incomplete input is refused here, before media preparation requests the microphone.
-      const agentInput = this.execution.inputBuilder.build(config);
+      // A pre-built input goes as it is, and Runtime checks it; else the selected Conversation's
+      // builder makes it, refusing incomplete fields here, before media preparation requests the
+      // microphone.
+      // JSON's `null` is an input too: only an absent one is built.
+      const agentInput =
+        this.request.agentInput === undefined ? this.buildInput(config) : this.request.agentInput;
       const startRun = await this.media.prepare();
 
       if (this.session.disposed) throw new DOMException("Participation disposed", "AbortError");
@@ -372,6 +404,14 @@ class LabParticipation<Config extends LabInterviewConfig> implements LabIntervie
 
       throw error;
     }
+  }
+
+  /** The selected Conversation's input, as its builder makes it from the Start's config. */
+  private buildInput(config: Config): LabInterviewInput {
+    if (this.execution.inputBuilder === undefined)
+      throw new Error("conversation_selection_unavailable");
+
+    return this.execution.inputBuilder.build(config);
   }
 
   private allocate(identity: LabInterviewRunIdentity): void {

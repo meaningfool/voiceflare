@@ -7,8 +7,9 @@
  * live, answers every tool call, starts an automatic reply at the end of a turn from the view it
  * already had while live, asks for a reply for each `speak`, gives the provider the whole view,
  * builds the closing from the farewell under the step label `closing` without cutting what is in
- * flight, and forwards Ending's operations with the handle it knows. It is a test double, not a
- * model of Realtime.
+ * flight, and forwards Ending's operations with the handle it knows. It supports automatic replies
+ * alone and observes nothing, and reports no delivery facts for what it cuts. It is a test double,
+ * not a model of Realtime.
  *
  * Piece: executions/contract (test support)
  * Implements: none
@@ -101,6 +102,7 @@ const initial: FakeState = {
 
 export const fakeExecution: Execution<FakeRaw, FakeCommand> = {
   name: "fake",
+  capabilities: { replies: ["automatic"], observe: false },
   interruption: "not_allowed",
   resultWarnings: [],
   create: () => performerOf(initial),
@@ -248,6 +250,7 @@ function translateRaw(
             outputId: raw.outputId,
             step: stepOf(state, raw.outputId),
             text: raw.text,
+            audioStarted: raw.text !== "",
           },
         ],
       ];
@@ -320,6 +323,7 @@ function track(state: FakeState, event: DriverEvent): FakeState {
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
+    case "observation_result":
     case "provider_failure":
     case "tool_call":
     case "usage_reported":
@@ -395,6 +399,7 @@ function carryOut(state: FakeState, input: CarryOutInput): FakeCarryOut {
     commands: work.commands,
     clock: [],
     cut: work.cut,
+    delivered: [],
     warnings: [],
   };
 }
@@ -428,6 +433,7 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "output_words_produced":
     case "participant_text_final":
     case "participant_words_heard":
+    case "observation_result":
     case "provider_failure":
     case "usage_reported":
       return work;
@@ -435,9 +441,15 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
 }
 
 function applyMove(work: Work, move: SpeechMove): Work {
-  return move.kind === "cut"
-    ? cutOutput(work, move.outputId, true)
-    : createOutput(work, { kind: "reply" }, null);
+  switch (move.kind) {
+    case "cut":
+      return cutOutput(work, move.outputId, true);
+    case "speak":
+      return createOutput(work, { kind: "reply" }, null);
+    // The fake observes nothing, so the Run starts no design that does on it.
+    case "observe":
+      return work;
+  }
 }
 
 function createOutput(

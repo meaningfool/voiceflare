@@ -89,6 +89,9 @@ const diagnosticCatalog = {
     "The voice Gate's test options the Run applies; only a local build has them.",
   ),
   "conversation.transition": declared("The conversation moved into its closing, or to its end."),
+  "conversation.decision": declared(
+    "A turn decision the conversation's design made: the step active then, the turn's number on it, whether a deterministic rule or an observation decided, the observed values with the probability of true when given, and the outcome. It holds no participant's words and no prompt text.",
+  ),
   [closingAssessmentType]: declared(
     "The conversation's assessment of its closing, once the result froze.",
   ),

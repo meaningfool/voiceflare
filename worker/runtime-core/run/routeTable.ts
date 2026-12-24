@@ -36,7 +36,7 @@ type LifecycleCell =
 
 type CarryOutCell =
   | "releases the opening moves"
-  | "automatic reply"
+  | "automatic reply, unless replies are gated"
   | "cuts the output if interruption is allowed"
   | "answers the call"
   | "fresh, if not yet ended"
@@ -72,7 +72,7 @@ const routeTable = [
     translate: "yes",
     design: "unless ignored",
     lifecycle: "applies the proposal",
-    carryOut: "automatic reply",
+    carryOut: "automatic reply, unless replies are gated",
     record: "yes",
   },
   {
@@ -118,6 +118,25 @@ const routeTable = [
     design: "if offered and not cut",
     lifecycle: "applies the proposal",
     carryOut: "answers the call",
+    record: "yes",
+  },
+  {
+    event:
+      "Output delivery cut: how much of an output Carry out cut was delivered (execution, at the inbox's front)",
+    keys: ["output_delivery_cut"],
+    translate: "–",
+    design: "yes",
+    lifecycle: "applies the proposal",
+    carryOut: "yes",
+    record: "yes",
+  },
+  {
+    event: "Observation result, for the observation awaited (driver)",
+    keys: ["observation_result"],
+    translate: "yes",
+    design: "yes",
+    lifecycle: "applies the proposal",
+    carryOut: "yes",
     record: "yes",
   },
   {

@@ -23,7 +23,8 @@ This is a first version. The engine's core will be replaced in a later version.
 - A provider key for real interviews: OpenAI's, `OPENAI_API_KEY`, for OpenAI Realtime, a Google
   AI Studio key on its paid tier, `GEMINI_API_KEY`, for Gemini Live, or, for Cascade, one key for
   each of its parts' chosen providers: Soniox's, `SONIOX_API_KEY`, or Gradium's, `GRADIUM_API_KEY`,
-  for its speech, and Cerebras's, `CEREBRAS_API_KEY`, or OpenAI's for its model. Without them, the
+  for its speech, and Cerebras's, `CEREBRAS_API_KEY`, or OpenAI's for its model, and, for ordered
+  steps' decision model, Cerebras's, OpenAI's or TypeSafe's, `TYPESAFE_API_KEY`. Without them, the
   Lab runs, but it cannot start an interview on that provider.
 
 Every interview calls its provider with your key, at your account's prices. Google AI Studio's free
@@ -39,18 +40,19 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`
-and `GRADIUM_API_KEY` if it has not saved them yet; press Enter to skip one. Then it
-starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is deployed
-and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`, open that
-address. Ctrl-C stops it.
+`pnpm dev` first asks for `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SONIOX_API_KEY`, `CEREBRAS_API_KEY`,
+`GRADIUM_API_KEY` and `TYPESAFE_API_KEY` if it has not saved them yet; press Enter to skip one.
+Then it starts Runtime and the Lab on your machine with [Alchemy](https://alchemy.run). Nothing is
+deployed and nothing reaches a Cloudflare account. When it prints `Lab: http://localhost:8795`,
+open that address. Ctrl-C stops it.
 
 [Local development](docs/operations/local-dev.md) covers the keys in `.dev.vars` and `pnpm keys`,
 the local stages, and starting again with an empty Lab.
 
 ## A first interview
 
-The Lab's "Conversation and execution" list has three combinations, one per execution:
+The Lab's "Conversation and execution" list has four combinations: Provider-led on each
+execution, and Ordered steps on Cascade.
 
 - **Provider-led · Realtime**: the interviewer, OpenAI Realtime's one speech-to-speech model, leads
   the interview from its instructions, with audio going directly between your browser and OpenAI.
@@ -81,19 +83,53 @@ The Lab's "Conversation and execution" list has three combinations, one per exec
 
   Each part starts on its first provider whose key Runtime holds.
 
+**Ordered steps · Cascade** (`ordered-steps-input/v1`) runs on Cascade alone: Runtime
+leads the conversation through the Start's steps in order, deciding itself when each is done, and
+the model only speaks when Runtime asks, each reply offered no tool, so no word written for one step
+reaches the participant once the conversation moved on. When a turn needs judgment, a fourth part,
+the decision model, answers silently whether the step is complete and, when the Start allows it,
+whether the participant wants to stop, from the active step's conversation alone, from its prompt
+on, within the 3 s Runtime waits for it: Cerebras's `qwen-3.8-27b` (recommended) or OpenAI's
+`gpt-5.4-mini`, each at the reasoning effort `none`, or TypeSafe's Jev (`jev-latest`), a classifier
+that gives each answer's probability of being true, which counts as true from its `threshold`
+(0.5 recommended), each with settings of their own and the key of the provider chosen, which may
+differ from the model's. Its decision model's tokens count in the result's usage, and each turn's
+decision is logged without the participant's words. Its Cascade panel adds a fourth picker, the
+decision model's provider, with Jev's threshold when Jev is chosen; Provider-led · Cascade keeps its
+three parts, and refuses a decision model. Lab's direct runner (`/?mode=direct`) also starts it from
+a raw JSON Start, as the live voice suite does.
+
 Each panel offers what Runtime's catalog says its execution takes, and starts from the settings it
 recommends; the Language list offers the languages its providers support, English and French for
 each, and Cascade's voice list the voices that speak the language chosen. Every Start names all of
 the execution's settings and its language: Runtime picks none on its own, and refuses a Start that
 leaves one out.
 
-Each ends the interview by calling its `finish` tool. One form sets the interview up:
+A provider-led interviewer ends the interview by calling its `finish` tool. Its form sets the
+interview up:
 
 - the instructions, from the Lab's prompt library;
 - the `finish` tool's description;
 - an optional farewell: left blank, the interview closes with no farewell; set, that exact sentence
   is spoken once the interview ends;
 - the duration, and the closing's maximum duration.
+
+Ordered steps' form starts from Lab's starter, the everyday tool interview step by step, and sets:
+
+- optional instructions shared by every step;
+- when a step is complete and, optionally, when the participant wants to stop, which the decision
+  model judges;
+- an optional farewell, the starter's closing message to begin with;
+- the steps, in order, which you can add, remove and move: each with its ID, its instructions, the
+  participant turns it takes at most (a whole number, or unbounded) and, optionally, its own
+  descriptions in place of the flow's;
+- the duration, and an optional maximum closing duration (45 s when left blank).
+
+Start stays disabled, and the form says why, while Runtime would refuse its input, such as a step
+ID used twice or named `closing`, no step, or a step of more than one turn with no step complete
+description. Its instructions are its own: Lab's saved prompts serve provider-led alone. Each
+combination keeps its own form and Cascade settings, so that switching never carries one's farewell
+or decision model into another's Start.
 
 Without its key, a combination names it, as "Provider-led · Realtime (missing OPENAI_API_KEY)":
 you can still select it to see its settings and which key each of its parts lacks, but not start
@@ -103,7 +139,8 @@ it. Cascade names the key of each part's chosen provider. With the key set:
 2. Press Start Interview and allow the microphone.
 3. Talk with the interviewer. The interview ends when the interviewer finishes, when its time limit
    is reached, or when you press End Interview.
-4. Open Transcripts to read the transcript, the Runtime outcome and the ending reason.
+4. Open Transcripts to read the transcript, each turn's step, the Runtime outcome, the ending reason
+   and Runtime's usage, by component, provider and model.
 
 Every text the Lab offers, from the prompts to the tool descriptions, is in
 `src/apps/lab/content/`.
@@ -115,9 +152,10 @@ Every text the Lab offers, from the prompts to the tool descriptions, is in
   account.
 - `pnpm test:lab-smoke` boots the Lab in Chromium with no provider key, checks that it lists
   Realtime and Cascade as missing their keys, with their settings still shown and Start disabled,
-  and holds a whole Gemini Live call on a stand-in for Google.
+  shows ordered steps' editor and its decision model's picker, and holds a whole Gemini Live call
+  on a stand-in for Google, through the Lab's form and through its direct runner.
 - `pnpm test:voice` runs the live voice suite: real interviews on OpenAI Realtime, Gemini Live,
-  Cascade or all three. It is paid.
+  Cascade or all three, Cascade's with ordered steps' too. It is paid.
 
 On GitHub, the Checks workflow runs the first two on every pull request into `main`. The third
 runs only with the maintainer's approval: in the session itself for Gemini Live and Cascade, which
@@ -152,7 +190,9 @@ suite runs.
   (`realtime-v1`) and `WsMediaSession` for Gemini Live and Cascade (`ws-media-v1`), whose timers
   run on a clock the page can give it.
 - `src/apps/lab/`: the Lab page, whose Realtime and `ws-media-v1` clients share one loop
-  (`src/apps/lab/labParticipation.ts`) for the Run's start, events, presence, Ending and outcome.
+  (`src/apps/lab/labParticipation.ts`) for the Run's start, events, presence, Ending and outcome,
+  and its direct runner at `/?mode=direct` (`src/apps/lab/directRunner.ts`), which starts a
+  `ws-media-v1` Run from a raw JSON Start, with no form, for automated voice tests.
 
 ## Documentation
 

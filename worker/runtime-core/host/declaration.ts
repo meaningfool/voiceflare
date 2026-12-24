@@ -4,8 +4,18 @@
  * its part of the host and its entry in the Runtime's catalog (`HostedExecution`), and imports
  * nothing of an execution it does not declare: the full Runtime (`worker/runtime.local.ts`) and the
  * standalone one a deploy runs (`worker/runtime.ts`) declare provider-led on Realtime, on Gemini
- * Live and on Cascade, the pairings the catalog lists. The host starts only a declared
- * combination, and the Runtime's catalog lists only those (`selections.ts`).
+ * Live and on Cascade, and ordered steps on Cascade, the pairings the catalog lists. A combination
+ * is offered only when the catalog lists it and the execution supports what its design declares it
+ * needs, its reply mode and observing (`capabilitiesOf`), as the Run checks again at Start. The
+ * host starts only a declared combination, and the Runtime's catalog lists only those
+ * (`selections.ts`).
+ *
+ * What an execution offers depends on the combination: its parts, its settings, its usage and its
+ * check of a Start are those it offers a design with these needs (`ExecutionSelection.offer`), so
+ * that Cascade offers ordered steps, which observes, a fourth part, its decision model, and
+ * provider-led its three. Every reader of a Runtime's combinations, its catalog, its credentials,
+ * its input and connection checks, reads them from the combination's offer, through this one
+ * path.
  *
  * Piece: host
  * Implements: none
@@ -19,7 +29,8 @@ import type {
 import type { LanguageRefusal, ProviderLanguages } from "../../shared/contracts/languages.ts";
 import type { ConnectionSetup } from "../../shared/contracts/runtimeConnection.ts";
 import type { UsageDeclaration } from "../../shared/contracts/runtimeTerminalResult.ts";
-import { catalogLists, type Offer } from "../catalog.ts";
+import { capabilitiesOf, catalogLists, type DesignCapabilities, type Offer } from "../catalog.ts";
+import type { ExecutionCapabilities } from "../executions/contract/performer.ts";
 import type { HostBackground } from "./background.ts";
 import type { ExecutionDiagnostics } from "./diagnosticCatalog.ts";
 import type { ExecutionHosting } from "./execution.ts";
@@ -65,11 +76,8 @@ export type ExecutionStartRefusal =
   | "invalid_execution_settings"
   | LanguageRefusal;
 
-/** An execution's entry in the Runtime's catalog, at its first version. */
-export type ExecutionSelection = Readonly<{
-  id: string;
-  name: string;
-  connections: readonly ConnectionSetup[];
+/** What an execution offers one combination: what depends on the design it runs. */
+export type ExecutionOffer = Readonly<{
   /**
    * Its parts, each with the providers it may run on, their credentials, settings and languages:
    * the catalog lists them all, with whether the Runtime holds each credential, and the Runtime
@@ -82,12 +90,29 @@ export type ExecutionSelection = Readonly<{
    */
   settings: Readonly<{ schema: JsonObject; recommended: JsonObject }>;
   usage: readonly UsageDeclaration[];
-  warnings: readonly string[];
   /**
    * The check of a Start before any Run, as its part of the host decides at Start: the
    * credentials a Run with these settings needs, or why it refuses them.
    */
   check(start: ExecutionStartCheck): Result.Result<readonly string[], ExecutionStartRefusal>;
+}>;
+
+/** An execution's entry in the Runtime's catalog, at its first version. */
+export type ExecutionSelection = Readonly<{
+  id: string;
+  name: string;
+  /**
+   * What a design may need of it, as its execution declares it (`Execution.capabilities`): its
+   * reply modes, and whether it observes.
+   */
+  capabilities: ExecutionCapabilities;
+  connections: readonly ConnectionSetup[];
+  warnings: readonly string[];
+  /**
+   * What it offers a design that needs `needs`, a design it supports: its parts, settings, usage
+   * and check, which may differ by what the design needs, such as observing.
+   */
+  offer(needs: DesignCapabilities): ExecutionOffer;
 }>;
 
 /**
@@ -138,14 +163,22 @@ export class HostExecutions extends Context.Service<
 /** The conversations, with their identities, names and input contracts, in catalog order. */
 const conversations = [
   { id: "provider-led", name: "Provider-led", contract: "provider-led-input/v1" },
+  { id: "ordered-steps", name: "Ordered steps", contract: "ordered-steps-input/v1" },
 ] as const;
 
 type Conversation = (typeof conversations)[number];
 
 export type ConversationId = Conversation["id"];
 
-/** One combination a Runtime offers: a conversation on an execution. */
-export type Combination = Readonly<{ conversation: Conversation; execution: HostedExecution }>;
+/**
+ * One combination a Runtime offers: a conversation on an execution, with what the execution offers
+ * that conversation's design.
+ */
+export type Combination = Readonly<{
+  conversation: Conversation;
+  execution: HostedExecution;
+  offer: ExecutionOffer;
+}>;
 
 export type RuntimeDeclaration = Readonly<{
   /** Its combinations, an execution's together in the order the executions are first named. */
@@ -157,17 +190,41 @@ export type RuntimeDeclaration = Readonly<{
 }>;
 
 /**
+ * What the design of this input contract needs, when the execution supports it; null when it
+ * does not, or when the catalog has no such design.
+ */
+function supported(
+  capabilities: ExecutionCapabilities,
+  contract: string,
+): DesignCapabilities | null {
+  const needed = capabilitiesOf(contract);
+
+  return needed !== null &&
+    capabilities.replies.includes(needed.replies) &&
+    (!needed.observe || capabilities.observe)
+    ? needed
+    : null;
+}
+
+/**
  * Declares a Runtime: each conversation it offers, by its catalog id, with the executions it runs
- * that conversation on. A pairing the catalog does not list is not offered.
+ * that conversation on. A pairing the catalog does not list, or whose execution lacks what its
+ * design declares, is not offered.
  */
 export function declareRuntime(
   offered: Partial<Readonly<Record<ConversationId, readonly HostedExecution[]>>>,
 ): RuntimeDeclaration {
-  const offers = (conversation: Conversation, execution: HostedExecution) =>
+  /** What the design of `conversation` needs of `execution`, when it is offered there. */
+  const needsOf = (conversation: Conversation, execution: HostedExecution) =>
     catalogLists(execution.selection.id, conversation.contract) &&
     (offered[conversation.id] ?? []).some(
       ({ selection }) => selection.id === execution.selection.id,
-    );
+    )
+      ? supported(execution.selection.capabilities, conversation.contract)
+      : null;
+
+  const offers = (conversation: Conversation, execution: HostedExecution) =>
+    needsOf(conversation, execution) !== null;
 
   const named = conversations.flatMap((conversation) =>
     (offered[conversation.id] ?? []).filter((execution) => offers(conversation, execution)),
@@ -183,9 +240,13 @@ export function declareRuntime(
   if (first === undefined) throw new Error("a Runtime offers at least one combination");
 
   const combinations = executions.flatMap((execution) =>
-    conversations.flatMap((conversation) =>
-      offers(conversation, execution) ? [{ conversation, execution }] : [],
-    ),
+    conversations.flatMap((conversation): Combination[] => {
+      const needs = needsOf(conversation, execution);
+
+      return needs === null
+        ? []
+        : [{ conversation, execution, offer: execution.selection.offer(needs) }];
+    }),
   );
 
   return {

@@ -1,8 +1,8 @@
-// Soniox's, Gradium's, Cerebras's and OpenAI's endpoints on workerd, as their wires answer, for
-// Cascade's provider adapter tests (`providerAdapters.*.platform.test.ts`). Each request names its
-// scenario in its key (`Authorization: Bearer probe-key-<scenario>`, or Gradium's
-// `x-api-key: probe-key-<scenario>`); what each endpoint received is kept under it and read back
-// at `/evidence?scenario=<scenario>`:
+// Soniox's, Gradium's, Cerebras's, OpenAI's and TypeSafe's endpoints on workerd, as their wires
+// answer, for Cascade's provider adapter tests (`providerAdapters.*.platform.test.ts`). Each
+// request names its scenario in its key (`Authorization: Bearer probe-key-<scenario>`, or
+// Gradium's `x-api-key: probe-key-<scenario>`); what each endpoint received is kept under it and
+// read back at `/evidence?scenario=<scenario>`:
 //
 // - `/transcribe-websocket`, Soniox's speech-to-text: it reads the configuration, then the audio
 //   frames, hears what Soniox would hear so far after the first and the turn's end after the
@@ -13,7 +13,9 @@
 //   and terminates the stream; a cancel terminates it at once. For `tts-closed`, it closes the
 //   socket at the text's end instead, with a reason in its own words that repeats the key.
 // - `/v1/chat/completions`, Cerebras's Chat Completions: it streams a reply as server-sent events,
-//   or refuses it, as the scenario says.
+//   or refuses it, as the scenario says; for an `observe-cerebras` scenario, it answers an
+//   observation as one JSON completion, cut, malformed, busy once or twice, busy once late, or
+//   refused, as the scenario says.
 // - `/api/speech/asr`, Gradium's speech-to-text: it reads the setup and answers `ready`, then the
 //   audio, each frame in a message of its own; after the first it sends final words and a step
 //   that says the speaker goes on, after the second three steps that say they stopped; it answers
@@ -22,7 +24,19 @@
 //   text, and at its end speaks it in two messages of audio, a sample split between them, with
 //   each word timed, then ends the stream.
 // - `/v1/responses`, OpenAI Responses: it streams a response as server-sent events, or refuses it,
-//   as the scenario says.
+//   as the scenario says; for an `observe-openai` scenario, it answers an observation as one JSON
+//   response, incomplete, refused in its output, rate-limited once, rate-limited once late, or
+//   refused, as the scenario says.
+// - `/v1/systemone`, TypeSafe's System One: for an `observe-typesafe` scenario, it answers an
+//   observation as one System One response, each question's probability of true as a `noul`
+//   under a resolved model's name, or leaves a question out, gives a probability past 1, accounts
+//   no tokens, is busy once or twice, busy once late, rate-limited once, or refuses it with a `400`
+//   or a `422`, as the scenario says.
+//
+// An observation's scenario may also take its time to answer each request, which the retry policy
+// sets no clock against (`decisionModel.ts`): `-slow` answers after 2,800 ms, past the 2,550 ms an
+// observation once had, inside the 3,000 ms the Run waits for it; `-late` after 1,400 ms, which once
+// left a second attempt too little time.
 /** What an endpoint received: a request, a message, a frame of audio, or a stream's end. */
 type Received =
   | Readonly<{
@@ -229,9 +243,98 @@ const chunk = (delta: Delta, finishReason?: string) =>
 /** How many requests each scenario received, so that a retry can be answered otherwise. */
 const attempts = new Map<string, number>();
 
+/** How long an observation's scenario waits before it answers, by the ending of its name. */
+const observationDelays: readonly (readonly [string, number])[] = [
+  ["-slow", 2_800],
+  ["-late", 1_400],
+];
+
+const observationDelayMs = (scenario: string) =>
+  scenario.startsWith("observe-")
+    ? (observationDelays.find(([ending]) => scenario.endsWith(ending))?.[1] ?? 0)
+    : 0;
+
+/** The answer an observation's scenarios give: the step is complete, and nobody wants to stop. */
+const observed = '{"stepComplete":true,"wantsToStop":false}';
+
+/** A `noul` answer: the probability that the question is true. */
+const noul = (probability: number) => ({ type: "noul", noul: probability });
+
+/** TypeSafe's answer to an observation, as one System One response. */
+function systemOne(scenario: string): Response {
+  const attempt = (attempts.get(scenario) ?? 0) + 1;
+  attempts.set(scenario, attempt);
+
+  if (scenario === "observe-typesafe-refused")
+    return Response.json({ detail: "Unknown model: jev-latest" }, { status: 400 });
+
+  if (scenario === "observe-typesafe-invalid")
+    return Response.json(
+      { detail: [{ loc: ["body", "questions"], msg: "Field required", type: "missing" }] },
+      { status: 422 },
+    );
+
+  if (scenario === "observe-typesafe-limited" && attempt === 1)
+    return Response.json({ detail: "Too many requests" }, { status: 429 });
+
+  if (
+    scenario === "observe-typesafe-busy-twice" ||
+    ((scenario === "observe-typesafe-busy" || scenario === "observe-typesafe-busy-late") &&
+      attempt === 1)
+  )
+    return Response.json({ detail: "Service unavailable" }, { status: 503 });
+
+  const answers =
+    scenario === "observe-typesafe-unanswered"
+      ? { stepComplete: noul(0.75) }
+      : scenario === "observe-typesafe-improbable"
+        ? { stepComplete: noul(1.5), wantsToStop: noul(0.25) }
+        : { stepComplete: noul(0.75), wantsToStop: noul(0.25) };
+
+  return Response.json({
+    // The model that answered, by its own name rather than the alias asked.
+    model: "jev-2026-12-01",
+    answers,
+    ...(scenario === "observe-typesafe-unaccounted"
+      ? {}
+      : { usage: { input_tokens: 140, output_tokens: 2 } }),
+  });
+}
+
+/** Cerebras's answer to an observation, as one JSON completion. */
+function cerebrasObservation(scenario: string, attempt: number): Response {
+  if (scenario === "observe-cerebras-refused")
+    return Response.json({ code: "wrong_api_format" }, { status: 400 });
+
+  if (
+    scenario === "observe-cerebras-busy-twice" ||
+    ((scenario === "observe-cerebras-busy" || scenario === "observe-cerebras-busy-late") &&
+      attempt === 1)
+  )
+    return Response.json({ code: "service_unavailable" }, { status: 503 });
+
+  const content = scenario === "observe-cerebras-malformed" ? "The step is complete." : observed;
+
+  return Response.json({
+    id: "chatcmpl-1",
+    object: "chat.completion",
+    model: "qwen-3.8-27b",
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content },
+        finish_reason: scenario === "observe-cerebras-length" ? "length" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: 210, completion_tokens: 11, total_tokens: 221 },
+  });
+}
+
 function completion(scenario: string): Response {
   const attempt = (attempts.get(scenario) ?? 0) + 1;
   attempts.set(scenario, attempt);
+
+  if (scenario.startsWith("observe-cerebras")) return cerebrasObservation(scenario, attempt);
 
   if (scenario === "cerebras-quota")
     return Response.json({ code: "token_quota_exceeded" }, { status: 429 });
@@ -437,7 +540,44 @@ type ResponseStreamEvent =
 const responseEvent = (data: ResponseStreamEvent) =>
   `event: ${String(data.type)}\ndata: ${JSON.stringify(data)}\n\n`;
 
+/** OpenAI's answer to an observation, as one JSON response. */
+function openaiObservation(scenario: string, attempt: number): Response {
+  if (scenario === "observe-openai-refused")
+    return Response.json({ error: { code: "invalid_json_schema" } }, { status: 422 });
+
+  if (
+    (scenario === "observe-openai-limited" || scenario === "observe-openai-limited-late") &&
+    attempt === 1
+  )
+    return Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 });
+
+  const content =
+    scenario === "observe-openai-refusal"
+      ? [{ type: "refusal", refusal: "I can't help with that." }]
+      : [{ type: "output_text", text: observed, annotations: [] }];
+
+  return Response.json({
+    id: "resp_1",
+    object: "response",
+    status: scenario === "observe-openai-incomplete" ? "incomplete" : "completed",
+    ...(scenario === "observe-openai-incomplete"
+      ? { incomplete_details: { reason: "max_output_tokens" } }
+      : {}),
+    model: "gpt-5.4-mini-2026-03-17",
+    output: [
+      { type: "reasoning", id: "rs_1", summary: [] },
+      { type: "message", id: "msg_1", role: "assistant", status: "completed", content },
+    ],
+    usage: { input_tokens: 230, output_tokens: 12, total_tokens: 242 },
+  });
+}
+
 function response(scenario: string): Response {
+  const attempt = (attempts.get(scenario) ?? 0) + 1;
+  attempts.set(scenario, attempt);
+
+  if (scenario.startsWith("observe-openai")) return openaiObservation(scenario, attempt);
+
   if (scenario === "openai-refused")
     return Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 });
 
@@ -520,6 +660,10 @@ export default {
       body: body === null ? null : parsed(body),
     });
 
+    const delayMs = observationDelayMs(scenario);
+
+    if (delayMs > 0) await scheduler.wait(delayMs);
+
     if (url.pathname === "/transcribe-websocket") return recognition(scenario);
 
     if (url.pathname === "/tts-websocket") return synthesis(scenario);
@@ -531,6 +675,8 @@ export default {
     if (url.pathname === "/api/speech/tts") return gradiumSynthesis(scenario);
 
     if (url.pathname === "/v1/responses") return response(scenario);
+
+    if (url.pathname === "/v1/systemone") return systemOne(scenario);
 
     return new Response("not found", { status: 404 });
   },

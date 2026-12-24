@@ -18,10 +18,21 @@
  *   session, whose playhead says where each frame plays. `cancel_output` interrupts the reply,
  *   cancels the speech and clears the page.
  * - Each operation's usage is reported as it settles: a recognition stream's audio as it closes, a
- *   reply's tokens at its end, its speech's text and audio at its end or cut.
+ *   reply's tokens at its end, its speech's text and audio at its end or cut, an observation's
+ *   tokens with its answer.
  * - Ending's operations are the driver's own work: settling the last answer finalizes the
  *   recognition stream and answers with what it settled; the release closes every stream and the
  *   media session, which tells the page how the media ends. Stop never waits for a provider.
+ * - An observation (`observe`) asks the Run's decision model, Cerebras, OpenAI or TypeSafe's Jev,
+ *   silently, with no stream and no tool, through the one retry policy decision models share
+ *   (`withObservationRetry`): one is in flight at a time, in the driver's one slot. It reports its
+ *   start, which will report usage under `decision_model:<observationId>`, then its answers or its
+ *   failure. Its usage settles exactly once: with the decision model's tokens when it answers, and
+ *   as unknown, at once, when it fails, or stops first, cancelled (`cancel_observation`) when the
+ *   participant spoke again, replaced, or aborted by the release, which an observation that
+ *   expired or answered wrongly leaves to: the request in flight, or the wait before asking again,
+ *   is aborted then. A Run whose conversation does not observe has no decision model: an
+ *   observation fails at once, as `decision_model_unavailable`.
  *
  * Drivers decide nothing and never sequence.
  *
@@ -32,6 +43,10 @@
  */
 import { Effect, Redacted, Stream } from "effect";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
+import {
+  withObservationRetry,
+  type DecisionModelAnswered,
+} from "../../../providers/cascade/decisionModel.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
 import type { CascadeExecutionSettings } from "../../../providers/cascade/settings.ts";
 import type {
@@ -45,6 +60,9 @@ import type { RuntimeEndingStrategy } from "../../../shared/contracts/runtimeEnd
 import { pcm16DurationMs, wsMediaFormats } from "../../../shared/contracts/wsMedia.ts";
 import type { UsageReading } from "../contract/usage.ts";
 import type { CascadeCommand, CascadePart, CascadeRaw, ReplyRequest } from "./messages.ts";
+
+/** What an observation asks the decision model, as Carry out sends it. */
+type ObservationRequest = Extract<CascadeCommand, { op: "observe" }>["request"];
 
 /** What the driver tells the Run, and reads of it. */
 export type DriverPort = Readonly<{
@@ -64,10 +82,24 @@ export type DriverPort = Readonly<{
   observeRecognitionOpened: (stream: number, bufferedMs: number) => void;
   /** Diagnostics: a recognition stream closed, with the audio it was sent. */
   observeRecognitionClosed: (stream: number, audioMs: number) => void;
-  /** Diagnostics: a provider's operation could not start, or ended without the Run asking. */
-  observeLost: (part: CascadePart, outputId: string | null, code: string, reason: string) => void;
-  /** Diagnostics: the model's provider refused an attempt, asked again after the wait. */
-  observeRetry: (outputId: string, refusal: string, attempt: number, waitMs: number) => void;
+  /**
+   * Diagnostics: a provider's operation could not start, or ended without the Run asking, with the
+   * output or the observation it was for.
+   */
+  observeLost: (
+    part: CascadePart | "decision_model",
+    operation: Operation,
+    code: string,
+    reason: string,
+  ) => void;
+  /** Diagnostics: a model's provider refused an attempt, asked again after the wait. */
+  observeRetry: (
+    part: "language_model" | "decision_model",
+    operation: Operation,
+    refusal: string,
+    attempt: number,
+    waitMs: number,
+  ) => void;
   /** Diagnostics: an output's speech, once it ended. */
   observeOutputAudio: (
     outputId: string,
@@ -79,14 +111,21 @@ export type DriverPort = Readonly<{
   observePlayed: (outputId: string, driftMs: number | null) => void;
 }>;
 
+/** The output or the observation an operation was for, as diagnostics name it. */
+type Operation = Readonly<{ outputId: string | null; observationId: string | null }>;
+
+const forOutput = (outputId: string | null): Operation => ({ outputId, observationId: null });
+
 /**
- * What the Run's providers are reached with: each part's provider's key, the Start's settings,
- * which name each part's provider, and its language.
+ * What the Run's providers are reached with: each part's provider's key, the decision model's
+ * when its conversation observes, the Start's settings, which name each part's provider, and its
+ * language.
  */
 type CascadeSession = Readonly<{
   keys: Readonly<{
     speechInput: Redacted.Redacted<string>;
     languageModel: Redacted.Redacted<string>;
+    decisionModel: Redacted.Redacted<string> | null;
     speechOutput: Redacted.Redacted<string>;
   }>;
   settings: CascadeExecutionSettings;
@@ -148,6 +187,12 @@ type OutputWork = {
   cancelled: boolean;
 };
 
+/** The observation in flight: its id, and how to abort it. */
+type ActiveObservation = {
+  readonly observationId: string;
+  stop: (() => void) | null;
+};
+
 const inputRateHz = wsMediaFormats.input.sampleRateHz;
 const outputRateHz = wsMediaFormats.output.sampleRateHz;
 
@@ -164,6 +209,8 @@ export function cascadeDriver(
   let streams = 0;
   let recognition: Recognition | null = null;
   const outputs = new Map<string, OutputWork>();
+  /** The one observation in flight, if any. */
+  let activeObserve: ActiveObservation | null = null;
 
   const media = mediaSession({
     now: port.now,
@@ -199,7 +246,7 @@ export function cascadeDriver(
     send: (raw: CascadeRaw) => void,
   ) => {
     if (closed) return;
-    port.observeLost(part, outputId, code, reason);
+    port.observeLost(part, forOutput(outputId), code, reason);
     send({ type: "provider.lost", part, code });
   };
 
@@ -481,7 +528,13 @@ export function cascadeDriver(
     if (work.cancelled || closed) return;
 
     if (event.kind === "retry")
-      return port.observeRetry(work.outputId, event.refusal, event.attempt, event.waitMs);
+      return port.observeRetry(
+        "language_model",
+        forOutput(work.outputId),
+        event.refusal,
+        event.attempt,
+        event.waitMs,
+      );
 
     if (!work.replyStarted) {
       work.replyStarted = true;
@@ -587,12 +640,112 @@ export function cascadeDriver(
       });
   };
 
+  // Observations: one in flight at a time, silent, their usage settled once.
+
+  /** An observation's usage, settled under its key: the decision model's tokens, or unknown. */
+  const observationUsage = (observationId: string, usage: UsageReading): CascadeRaw => ({
+    type: "usage",
+    componentRole: "decision_model",
+    key: `decision_model:${observationId}`,
+    usage,
+  });
+
+  const decisionReading = (answered: DecisionModelAnswered): UsageReading =>
+    answered.usage === null || session?.settings.decisionModel === undefined
+      ? { status: "invalid" }
+      : valid(
+          cascadeUsage(
+            "decision_model",
+            session.settings.decisionModel.provider,
+            answered.usage.model,
+            {
+              input_text: answered.usage.inputTokens,
+              output_text: answered.usage.outputTokens,
+            },
+          ),
+        );
+
+  /**
+   * The observation in flight, if any, stops wherever it got, its request or its wait aborted,
+   * and its usage settles as unknown, at once.
+   */
+  const abortObservation = (send: (raw: CascadeRaw) => void) => {
+    const active = activeObserve;
+
+    if (active === null) return;
+    activeObserve = null;
+    active.stop?.();
+    send(observationUsage(active.observationId, { status: "invalid" }));
+  };
+
+  const observe = (observationId: string, request: ObservationRequest) => {
+    const decisionModel = session?.settings.decisionModel;
+    const apiKey = session?.keys.decisionModel ?? null;
+
+    if (closed || decisionModel === undefined || apiKey === null) {
+      port.queue({
+        type: "observation.failed",
+        observationId,
+        code: "decision_model_unavailable",
+      });
+
+      return;
+    }
+
+    // Carry out cancels the observation it replaces first; one still in flight stops here.
+    abortObservation(port.queue);
+    const active: ActiveObservation = { observationId, stop: null };
+    activeObserve = active;
+    port.queue({ type: "observation.started", observationId });
+
+    /** Whether this observation still owns the slot: nothing of one stopped is read. */
+    const current = () => activeObserve === active && !closed;
+
+    // The request starts once this command returns: nothing it reports re-enters the pass that
+    // asked for it.
+    const asked = withObservationRetry(
+      Effect.andThen(
+        Effect.yieldNow,
+        connection.observe({ apiKey, settings: decisionModel, request }),
+      ),
+      (failed, waitMs) => {
+        if (current())
+          port.observeRetry(
+            "decision_model",
+            { outputId: null, observationId },
+            failed.code,
+            1,
+            waitMs,
+          );
+      },
+    ).pipe(
+      Effect.match({
+        onFailure: (failed) => {
+          if (!current()) return;
+          activeObserve = null;
+          port.observeLost("decision_model", { outputId: null, observationId }, failed.code, "");
+          port.deliver(observationUsage(observationId, { status: "invalid" }));
+          port.deliver({ type: "observation.failed", observationId, code: failed.code });
+        },
+        onSuccess: (answered) => {
+          if (!current()) return;
+          activeObserve = null;
+          port.deliver(observationUsage(observationId, decisionReading(answered)));
+          port.deliver({ type: "observation.completed", observationId, answers: answered.answers });
+        },
+      }),
+    );
+
+    active.stop = port.fork(asked);
+  };
+
   /** Every stream closes; the page hears how the media ends when the Run released it. */
   const shut = (strategy?: RuntimeEndingStrategy) => {
     if (closed) return;
     forwarding = false;
 
     for (const work of outputs.values()) stopOutput(work, port.queue);
+    abortObservation(port.queue);
     closeRecognition(port.queue);
     closed = true;
     media.close(strategy);
@@ -652,6 +805,13 @@ export function cascadeDriver(
 
           return;
         }
+
+        case "observe":
+          return observe(command.observationId, command.request);
+        case "cancel_observation":
+          if (activeObserve?.observationId === command.observationId) abortObservation(port.queue);
+
+          return;
 
         case "ending":
           switch (command.operation) {

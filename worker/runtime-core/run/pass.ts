@@ -12,7 +12,11 @@
  * tool call reaches the Design only when the view its reply started from offered the tool and its
  * output was not cut, and a participant commit only when the execution did not ignore it as
  * spoken over the agent. Timers are routed by their owner and type, and each owner
- * sees only its own. The pass writes the execution handle as the Performer
+ * sees only its own. How much of each output Carry out cut was delivered goes to the front of the
+ * inbox, as a Design-only event no Translate sees, while the Design lives: the Design hears of the
+ * cut before anything else the message that caused it held. A Design's `observe` moves go to Carry
+ * out with its speech moves; the answers come back as their own event. The turn decision a Design
+ * made in the pass goes out in the pass's report, for the host to log, and is never stored. The pass writes the execution handle as the Performer
  * now holds it. The Record files the result warnings the execution reports with its
  * events and as it carries out directives, the usage it reports, how settling the
  * last answer came out, each output's first words, its whole text when the execution knows it
@@ -27,7 +31,7 @@
  * Piece: run
  * Implements: S2
  */
-import type { DesignEvent } from "../designs/api/design.ts";
+import type { Decision, DesignEvent } from "../designs/api/design.ts";
 import type { ProposalOf } from "../designs/api/proposal.ts";
 import type { DriverEvent, ResultWarning } from "../executions/contract/events.ts";
 import type { SpeechMove } from "../executions/contract/moves.ts";
@@ -62,7 +66,7 @@ import {
 } from "../record/record.ts";
 import type { DeliveredResult } from "../record/result.ts";
 import { clearTimer, setTimer, withoutOwner, type Clock } from "./clock.ts";
-import { routeKeyOf, type RouteKey, type RunEvent } from "./events.ts";
+import { routeKeyOf, type DeliveryEvent, type RouteKey, type RunEvent } from "./events.ts";
 import type { DesignFault, DesignHost, HostMove } from "./faultHarness.ts";
 import { takeNext, waitAtFront, type Inbox, type PassEntry } from "./inbox.ts";
 import {
@@ -105,6 +109,8 @@ type PassReport = Readonly<{
    * its code, or null for a lost connection; null when the pass heard none.
    */
   failure: Readonly<{ code: string | null }> | null;
+  /** The turn decision the Design made in this pass, checked; null when it made none. */
+  decision: Decision | null;
 }>;
 
 export type PassResult<Raw, Command> = Readonly<{
@@ -175,7 +181,13 @@ function runPass<Raw, Command>(
       write: null,
       recordChange: null,
       act: { commands: [], deliver: null },
-      report: { event: null, stages: s1.visited ? ["S1"] : [], fault: null, failure: null },
+      report: {
+        event: null,
+        stages: s1.visited ? ["S1"] : [],
+        fault: null,
+        failure: null,
+        decision: null,
+      },
     };
   }
 
@@ -216,6 +228,7 @@ function runPass<Raw, Command>(
       stages,
       fault: s2.fault,
       failure: failureOf(s1.event),
+      decision: s2.decision,
     },
   };
 }
@@ -273,6 +286,10 @@ function translateStage<Raw, Command>(
     }
 
     case "translated":
+      // What Carry out reported of an output it cut is no driver's: no Translate sees it.
+      if (entry.event.source !== "driver")
+        return { visited: false, memory, event: entry.event, playback: playbackOf(performer) };
+
       return performer === null
         ? { visited: false, memory, event: null, playback: silentPlayback }
         : tracked(memory, performer, entry.event, [], entry.from);
@@ -328,6 +345,7 @@ type S2 = Readonly<{
   proposal: ProposalOf<HostMove> | null;
   fault: DesignFault | null;
   disposition: ToolCallDisposition | null;
+  decision: Decision | null;
 }>;
 
 function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Phase): S2 {
@@ -340,6 +358,7 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
     proposal: null,
     fault: null,
     disposition,
+    decision: null,
   });
 
   const heard = event === null || !designHears(route) ? null : designEventOf(event);
@@ -365,6 +384,7 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
       proposal: { kind: "request", request: { kind: "fail", cause: "design_fault" } },
       fault: answer.fault,
       disposition: "to_design",
+      decision: null,
     };
 
   return {
@@ -373,6 +393,7 @@ function designStage<Raw, Command>(s1: S1<Raw, Command>, route: Route, phase: Ph
     proposal: answer.value.proposal,
     fault: null,
     disposition: "to_design",
+    decision: answer.value.decision,
   };
 }
 
@@ -389,6 +410,8 @@ function designEventOf(event: RunEvent): DesignEvent<unknown> | null {
     case "tool_call":
     case "output_started":
     case "output_ended":
+    case "output_delivery_cut":
+    case "observation_result":
       return event;
     case "timer_fired":
       if (event.timer.owner === "design")
@@ -492,10 +515,12 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
     case "acknowledgement":
     case "input_gate_opened":
     case "output_audio_complete":
+    case "output_delivery_cut":
     case "output_ended":
     case "output_started":
     case "output_text_final":
     case "output_words_produced":
+    case "observation_result":
     case "participant_text_final":
     case "participant_turn_ended":
     case "participant_words_heard":
@@ -505,8 +530,9 @@ function lifecycleEventOf(event: RunEvent): LifecycleEvent | null {
   }
 }
 
-// S4 Carry out: the Performer carries out speech moves and directives; the run arms design
-// timers in memory.
+// S4 Carry out: the Performer carries out speech and observation moves and directives; the run
+// arms design timers in memory, and puts what Carry out reported of the outputs it cut at the
+// front of the inbox while the Design lives.
 
 type S4<Raw, Command> = Readonly<{
   visited: boolean;
@@ -580,9 +606,21 @@ function carryOutStage<Raw, Command>(
         ? setTimer(clock, { at: request.at, timer: { ...request.timer, owner: "performer" } })
         : clearTimer(clock, "performer", request.timerId);
 
+  // How much of each output cut was delivered is the Design's alone: it waits at the inbox's very
+  // front while the Design lives, so the Design hears of the cut first.
+  const delivered: readonly DeliveryEvent[] =
+    lifecycle.phase === "live" && memory.design !== null
+      ? (carried?.delivered ?? []).map((delivery) => ({
+          source: "execution",
+          kind: "output_delivery_cut",
+          ...delivery,
+        }))
+      : [];
+  const inbox = delivered.length === 0 ? memory.inbox : waitAtFront(memory.inbox, delivered, null);
+
   return {
     visited: true,
-    memory: { ...memory, performer: carried?.performer ?? performer, clock },
+    memory: { ...memory, performer: carried?.performer ?? performer, clock, inbox },
     commands: carried?.commands ?? [],
     cut: carried?.cut ?? [],
     warnings: carried?.warnings ?? [],
@@ -590,7 +628,7 @@ function carryOutStage<Raw, Command>(
 }
 
 function isSpeechMove(move: HostMove): move is Extract<HostMove, SpeechMove> {
-  return move.kind === "speak" || move.kind === "cut";
+  return move.kind === "speak" || move.kind === "cut" || move.kind === "observe";
 }
 
 // S5 Record: files what this pass established; freezes the result once the Run has ended.
@@ -711,6 +749,10 @@ function recordFactOf(
     case "output_audio_complete":
     // Filed as a cut, with the text it had then (recordStage).
     case "output_cut":
+    // The Design's alone: Carry out filed the cut itself.
+    case "output_delivery_cut":
+    // The Design's alone: an observation files nothing.
+    case "observation_result":
     case "output_played":
     case "output_started":
     case "participant_started_speaking":

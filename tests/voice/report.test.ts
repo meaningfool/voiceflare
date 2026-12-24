@@ -29,7 +29,7 @@ describe("the evidence of a run", () => {
     );
     await writeFile(
       join(folder, "cascade.log"),
-      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op, Cerebras key csk-0123456789abcdefghij0123 and Gradium key gd_0123456789abcdefGHIJ_kl-m.n refused",
+      "Soniox key snx_ab12_0123456789abcdef.ghij-klmn_op, Cerebras key csk-0123456789abcdefghij0123, Gradium key gd_0123456789abcdefGHIJ_kl-m.n and TypeSafe key apikey_0123456789abcdefGHIJ_0123456789abcdef0123 refused",
     );
     await writeFile(join(nested, "capture.webm"), key);
 
@@ -42,7 +42,7 @@ describe("the evidence of a run", () => {
       "client secret [redacted] and Google key [redacted] in a finding",
     );
     expect(await readFile(join(folder, "cascade.log"), "utf8")).toBe(
-      "Soniox key [redacted], Cerebras key [redacted] and Gradium key [redacted] refused",
+      "Soniox key [redacted], Cerebras key [redacted], Gradium key [redacted] and TypeSafe key [redacted] refused",
     );
     expect(await readFile(join(nested, "capture.webm"), "utf8")).toBe(key);
   });
@@ -117,17 +117,39 @@ describe("the report", () => {
     const notRun = () => "not selected";
     const heading = (report: string) => report.split("\n")[0];
 
+    // Cascade also runs ordered steps' two scenarios, its own.
     expect(heading(formatReport(new Map(), ["cascade"], notRun))).toBe(
-      "### Live voice suite on `cascade` (soniox/cerebras/soniox): 0 of 6 scenarios passed",
+      "### Live voice suite on `cascade` (soniox/cerebras/soniox, decision model cerebras): 0 of 8 scenarios passed",
     );
     expect(
       heading(
         formatReport(new Map(), ["cascade"], notRun, {
           speechInput: "gradium",
-          languageModel: "openai",
+          languageModel: "cerebras",
+          decisionModel: "openai",
           speechOutput: "gradium",
         }),
       ),
-    ).toBe("### Live voice suite on `cascade` (gradium/openai/gradium): 0 of 6 scenarios passed");
+    ).toBe(
+      "### Live voice suite on `cascade` (gradium/cerebras/gradium, decision model openai): 0 of 8 scenarios passed",
+    );
+  });
+
+  it("lists and counts ordered steps' scenarios on Cascade alone, never on Realtime or Gemini Live", () => {
+    const notRun = () => "not selected";
+    const rows = (execution: "realtime" | "gemini-live" | "cascade") =>
+      formatReport(new Map(), [execution], notRun)
+        .split("\n")
+        .filter((line) => line.startsWith("| 5."));
+
+    expect(rows("realtime")).toEqual([]);
+    expect(rows("gemini-live")).toEqual([]);
+    expect(rows("cascade")).toEqual([
+      "| 5. Ordered steps move on step by step, with no leaked words | not run | not selected |",
+      "| 5. Ordered steps stop early when the participant asks | not run | not selected |",
+    ]);
+    expect(formatReport(new Map(), ["gemini-live"], notRun).split("\n")[0]).toBe(
+      "### Live voice suite on `gemini-live`: 0 of 6 scenarios passed",
+    );
   });
 });

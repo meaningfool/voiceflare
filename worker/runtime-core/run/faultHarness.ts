@@ -1,9 +1,11 @@
 /**
  * The fault harness, and the Design's host in memory (S2). Every call into custom code is
  * guarded: an exception from `start`, `on`, `view` or the declarations, a proposal or opening
- * moves outside the closed lists (including a timer body not of the design's timer type, or a
- * timer of no finite length), or a view that fails the strict view schema, is a fault, and a
- * fault fails the Run in the same pass. The input is the value the Run parsed from the design's contract, frozen once; the same
+ * moves outside the closed lists (including a timer body not of the design's timer type, a
+ * timer of no finite length, or an observation from a design that does not declare `observe`), a
+ * view that fails the strict view schema, or a turn decision outside its closed record, is a
+ * fault, and a fault fails the Run in the same pass. A turn decision that holds goes with the
+ * proposal, for the host to log. The input is the value the Run parsed from the design's contract, frozen once; the same
  * read-only value is passed to every call. The Design's state and its type parameters
  * are held in a closure, so nothing outside the Design can read them; the host is an
  * immutable value. The clock hands a design timer back unchanged; the host checks it against the
@@ -22,6 +24,7 @@ import {
   type DesignEvent,
   type Frozen,
 } from "../designs/api/design.ts";
+import { decisionProblems, type Decision } from "../designs/api/decision.ts";
 import type { MoveOf, ProposalOf, ProposalRules } from "../designs/api/proposal.ts";
 import type { View } from "../executions/contract/view.ts";
 import type { DeclaredLimits } from "../lifecycle/lifecycle.ts";
@@ -37,7 +40,12 @@ type Guarded<Value> =
 /** A move as the host hands it on: any design's, its timer body opaque to run/. */
 export type HostMove = MoveOf<unknown>;
 
-type DesignAnswer = Readonly<{ host: DesignHost; proposal: ProposalOf<HostMove> }>;
+type DesignAnswer = Readonly<{
+  host: DesignHost;
+  proposal: ProposalOf<HostMove>;
+  /** The turn decision the design made on the event, checked; null when it made none. */
+  decision: Decision | null;
+}>;
 
 /** A Design and its private state, as one immutable value: hand it an event, get the next one. */
 export interface DesignHost {
@@ -122,6 +130,9 @@ function hostOf<State, Input, Timer>(
       const proposal = checked("on", step.value.proposal, rules);
 
       if (!proposal.ok) return proposal;
+      const decision = checkedDecision(step.value.decision ?? null);
+
+      if (!decision.ok) return decision;
       const next = checkedView(design, step.value.state, input);
 
       if (!next.ok) return next;
@@ -131,6 +142,7 @@ function hostOf<State, Input, Timer>(
         value: {
           host: hostOf(design, step.value.state, input, next.value, rules),
           proposal: proposal.value,
+          decision: decision.value,
         },
       };
     },
@@ -147,6 +159,15 @@ function checked<M>(
   return problems.length === 0
     ? { ok: true, value: proposal }
     : { ok: false, fault: { stage, message: problems.join("; ") } };
+}
+
+function checkedDecision(decision: Decision | null): Guarded<Decision | null> {
+  if (decision === null) return { ok: true, value: null };
+  const problems = decisionProblems(decision);
+
+  return problems.length === 0
+    ? { ok: true, value: decision }
+    : { ok: false, fault: { stage: "on", message: problems.join("; ") } };
 }
 
 function checkedView<State, Input, Timer>(

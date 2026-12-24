@@ -6,6 +6,8 @@ import {
   cascadeHistories,
   cascadeInvariants,
   cascadePairings,
+  orderedStepsHistories,
+  orderedStepsPairings,
   type CascadeObserved,
 } from "./histories/cascade.testing.ts";
 import { coreInvariants } from "./histories/coreInvariants.testing.ts";
@@ -103,6 +105,13 @@ it.effect.each(everyExecution)(
   "%s · %s · Cascade · over generated histories on every design, the invariant every execution keeps holds",
   ([name, , options]) =>
     holdsOver(cascadeHistories, cascadePairings, coreInvariants[name], options),
+);
+
+// Ordered steps on Cascade, in tests of their own, so that each stays within Vitest's time limit.
+it.effect.each(everyExecution)(
+  "%s · %s · Cascade · ordered steps · over generated histories with and without interruption, the invariant every execution keeps holds",
+  ([name, , options]) =>
+    holdsOver(orderedStepsHistories, orderedStepsPairings, coreInvariants[name], options),
 );
 
 // Realtime: its own invariants.
@@ -260,10 +269,18 @@ function holdsOnCascade(invariant: Invariant<CascadeObserved>) {
   return holdsOver(cascadeHistories, cascadePairings, invariant);
 }
 
-function fedOnCascade(generated = cascadeHistories) {
-  return Effect.forEach(cascadePairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
+function fedOnCascade(generated = cascadeHistories, pairings = cascadePairings) {
+  return Effect.forEach(pairings, (pairing) => fedVariants(generated, pairing, runs)).pipe(
     Effect.map((fed) => fed.flatMap((variants) => [...variants])),
   );
+}
+
+/** The variants fed over every pairing on Cascade: provider-led's histories and ordered steps'. */
+function fedOnEveryCascadePairing(generated = cascadeHistories) {
+  return Effect.all([
+    fedOnCascade(generated),
+    fedOnCascade(orderedStepsHistories, orderedStepsPairings),
+  ]).pipe(Effect.map(([providerLed, ordered]) => [...providerLed, ...ordered]));
 }
 
 it.effect(
@@ -297,10 +314,10 @@ it.effect(
 );
 
 it.effect(
-  "the histories feed every message type the Cascade driver delivers at least once, over the seeded runs on every pairing",
+  "the histories feed every message type the Cascade driver delivers at least once, over the seeded runs on every pairing, provider-led's and ordered steps'",
   () =>
     Effect.gen(function* () {
-      expect(uncovered(cascadeCoverage, yield* fedOnCascade())).toEqual({
+      expect(uncovered(cascadeCoverage, yield* fedOnEveryCascadePairing())).toEqual({
         missing: [],
         unexpected: [],
       });
@@ -311,7 +328,7 @@ it.effect(
   "Cascade histories without the action that feeds a message type leave that type unfed, which fails the coverage",
   () =>
     Effect.gen(function* () {
-      const fed = yield* fedOnCascade(historiesWithout(cascadeHistories, "call"));
+      const fed = yield* fedOnEveryCascadePairing(historiesWithout(cascadeHistories, "call"));
 
       expect(uncovered(cascadeCoverage, fed)).toEqual({
         missing: ["reply.tool_call"],
@@ -319,3 +336,232 @@ it.effect(
       });
     }),
 );
+
+// Ordered steps on Cascade: Cascade's own invariants, and how observations stop being awaited.
+
+function holdsOnOrderedSteps(invariant: Invariant<CascadeObserved>) {
+  return holdsOver(orderedStepsHistories, orderedStepsPairings, invariant);
+}
+
+it.effect(
+  "interruption_enforcement · Invariant 8 · Cascade · ordered steps · over generated histories with and without interruption: allowed, speech over the agent counts and cuts every output playing; not allowed, the Runtime cuts nothing for speech, and speech over an output in flight is filed ignored and never heard by the Design",
+  () => holdsOnOrderedSteps(cascadeInvariants.interruption_enforcement),
+);
+
+it.effect(
+  "gate_opens_after_playback · Invariant 8 · Cascade · ordered steps · over generated histories, with interruption not allowed a recognition stream opens while live only once every output asked for was cut or played to its end at least the cushion before",
+  () => holdsOnOrderedSteps(cascadeInvariants.gate_opens_after_playback),
+);
+
+it.effect(
+  "cut_keeps_words_heard · Invariant 8 · Cascade · ordered steps · over generated histories, a cut output is filed with the words its speech's timestamps say played by the cut, its whole text without timestamps, and nothing before its audio started",
+  () => holdsOnOrderedSteps(cascadeInvariants.cut_keeps_words_heard),
+);
+
+it.effect(
+  "history_agrees_with_record · Cascade · ordered steps · over generated histories, the conversation each reply asks with holds the words the Record filed, and each observation's the words it filed under the active step alone, the agent's and the participant's, each turn on its own, in order",
+  () => holdsOnOrderedSteps(cascadeInvariants.history_agrees_with_record),
+);
+
+it.effect(
+  "opening_offers_no_tools · Cascade · ordered steps · over generated histories, no reply is offered a tool before the participant said anything",
+  () => holdsOnOrderedSteps(cascadeInvariants.opening_offers_no_tools),
+);
+
+it.effect(
+  "speech_cancels_observation · Cascade · ordered steps · over generated histories with and without interruption, speech that counts while live cancels the observation awaited at once",
+  () => holdsOnOrderedSteps(cascadeInvariants.speech_cancels_observation),
+);
+
+// Cascade's world, as the audit of #205's world fixes asked: what the Runtime holds, read from the
+// commands it sent, which the fake's own lists lag until it answers them; and winding down once the
+// release closed the driver.
+
+type CascadeHistory = Parameters<(typeof cascadePairings)[number]["run"]>[0];
+
+/** Cascade's providers as they behave when nothing goes wrong, the decision model answering. */
+const steadyCascade: CascadeHistory["answers"] = {
+  finalization: "settled",
+  refusesReply: null,
+  lost: { part: "speech_input", code: "soniox_closed_1011" },
+  observing: "answers",
+};
+
+/**
+ * Not allowed, the participant's first answer ends their turn, and the Runtime asks for the reply
+ * and closes the recognition stream in the same pass. Speech heard before the fake answers either
+ * command starts a commit the Runtime ignores, the reply being in flight; once the fake closed the
+ * stream, a leak continues that commit over the reply.
+ */
+const speechOverAReplyJustAskedFor: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "complete" },
+    { kind: "wait", ms: 1_700 },
+    { kind: "provider" },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+    { kind: "speech", leak: false },
+    { kind: "provider" },
+    { kind: "speech", leak: true },
+  ],
+  ending: { act: "none", at: "closing" },
+  settle: [],
+  answers: steadyCascade,
+};
+
+it("interruption_enforcement · Invariant 8 · Cascade · speech heard as the Runtime asks for a reply, before the fake answered it, is spoken over the agent and judged, its commit and the leak that continues it alike", () => {
+  const notAllowed = cascadePairings.find(
+    ({ design }) => design === "Provider-led without farewell",
+  );
+  const trace = notAllowed?.run(speechOverAReplyJustAskedFor);
+
+  /** The trace as it would be had the Runtime filed input-2 as a participant turn. */
+  const filedAsTurn = trace && {
+    ...trace,
+    final: {
+      ...trace.final,
+      record: {
+        ...trace.final.record,
+        transcript: trace.final.record.transcript.map((entry) =>
+          entry.role === "participant" && entry.commitId === "input-2"
+            ? { ...entry, ignored: false }
+            : entry,
+        ),
+      },
+    },
+  };
+
+  /**
+   * That trace with input-2 read as the fake's lagging list had it: its start over nothing and
+   * counted, and the leak that continues it over the reply, copying that.
+   */
+  const readLagging = filedAsTurn && {
+    ...filedAsTurn,
+    observed: {
+      ...filedAsTurn.observed,
+      speech: filedAsTurn.observed.speech.map((seen) =>
+        seen.commitId === "input-2" ? { ...seen, over: seen.continued, ignored: false } : seen,
+      ),
+    },
+  };
+
+  const leaked =
+    "input-2, spoken over the agent while live with interruption not allowed, was filed as a participant turn";
+
+  expect(
+    trace?.observed.speech.map(({ commitId, continued, over, ignored }) => ({
+      commitId,
+      continued,
+      over,
+      ignored,
+    })),
+  ).toEqual([
+    { commitId: "input-1", continued: false, over: false, ignored: false },
+    { commitId: "input-2", continued: false, over: true, ignored: true },
+    { commitId: "input-2", continued: true, over: true, ignored: true },
+  ]);
+  expect(trace && cascadeInvariants.interruption_enforcement.check(trace)).toBeNull();
+  expect(filedAsTurn && cascadeInvariants.interruption_enforcement.check(filedAsTurn)).toBe(leaked);
+  expect(readLagging && cascadeInvariants.interruption_enforcement.check(readLagging)).toBe(leaked);
+});
+
+/**
+ * Allowed, speech cuts the opening as it plays, and the participant's answer has the decision
+ * model asked; then speech again, over nothing, cancels that observation. The fake answered none of
+ * the Runtime's commands since the opening: it has not cancelled the opening yet.
+ */
+const speechAfterACutNotYetAnswered: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "wait", ms: 680 },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+    { kind: "speech", leak: false },
+  ],
+  ending: { act: "none", at: "closing" },
+  settle: [],
+  answers: steadyCascade,
+};
+
+it("interruption_enforcement · Invariant 8 · Cascade · ordered steps · an output the Runtime cut, before the fake answered the cut, no longer plays, and speech is held to cutting each output that does", () => {
+  const allowed = orderedStepsPairings.find(
+    ({ design }) => design === "Ordered steps with farewell, interruption allowed",
+  );
+  const trace = allowed?.run(speechAfterACutNotYetAnswered);
+
+  /** The trace as it would be had the Runtime cut another output than the opening playing. */
+  const cutAnother = trace && {
+    ...trace,
+    observed: {
+      ...trace.observed,
+      speech: trace.observed.speech.map((seen) =>
+        seen.commitId === "input-1" ? { ...seen, stopped: ["reply-2"] } : seen,
+      ),
+    },
+  };
+
+  expect(
+    trace?.observed.speech.map(({ commitId, playing, stopped, cancelled }) => ({
+      commitId,
+      playing,
+      stopped,
+      cancelled,
+    })),
+  ).toEqual([
+    { commitId: "input-1", playing: ["reply-1"], stopped: ["reply-1"], cancelled: false },
+    { commitId: "input-2", playing: [], stopped: [], cancelled: true },
+  ]);
+  expect(trace && cascadeInvariants.interruption_enforcement.check(trace)).toBeNull();
+  expect(cutAnother && cascadeInvariants.interruption_enforcement.check(cutAnother)).toBe(
+    "interruption is allowed, yet input-1, spoken over reply-1 while live, had the Runtime leave it playing",
+  );
+});
+
+/**
+ * Not allowed, the participant's answer has the decision model asked, and a Stop ends the Run
+ * before the fake answered anything since: the release closes the driver with that observation
+ * unanswered, the case that hung the deep oracle on seed 1382027123 (#205).
+ */
+const observationUnansweredAtTheRelease: CascadeHistory = {
+  opening: "live",
+  actions: [
+    { kind: "model", words: true },
+    { kind: "play", timestamps: true },
+    { kind: "complete" },
+    { kind: "wait", ms: 1_700 },
+    { kind: "provider" },
+    { kind: "speech", leak: false },
+    { kind: "turn_end", words: true },
+  ],
+  ending: { act: "stop", at: "now" },
+  settle: ["delivered"],
+  answers: steadyCascade,
+};
+
+it("Cascade · ordered steps · the release aborts the observation the decision model has not answered, so the history winds down to the Run's end with nothing of it arriving", () => {
+  const notAllowed = orderedStepsPairings.find(
+    ({ design }) => design === "Ordered steps without farewell",
+  );
+  const trace = notAllowed?.run(observationUnansweredAtTheRelease);
+
+  expect({
+    thrown: trace?.thrown,
+    stuck: trace?.stuck,
+    end: trace?.final.lifecycle.end?.reason,
+    asked: trace?.fed.includes("observation.started"),
+    answered: trace?.fed.some(
+      (variant) => variant.startsWith("observation.") && variant !== "observation.started",
+    ),
+  }).toStrictEqual({
+    thrown: null,
+    stuck: false,
+    end: "participant_stopped",
+    asked: true,
+    answered: false,
+  });
+});

@@ -4,7 +4,7 @@ import { Effect, Redacted, Result } from "effect";
 import type { HttpServerError } from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { ExecutionSelection, RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
+import type { ExecutionOffer, RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
 import type { RunControllerMethods } from "./runtime-core/host/operations.ts";
 import {
   checkSelectionInput,
@@ -49,11 +49,11 @@ const connectionRefused = (code: string) =>
   new RuntimeRefused({ status: isMissingCredentialsRefusal(code) ? 503 : 400, error: code });
 
 /**
- * The credentials an execution lacks to start: those of each of its parts on whose providers
- * Runtime holds no credential, set and not empty. None when each part has a provider whose
- * credential Runtime holds, as the catalog decides whether an execution can start.
+ * The credentials a combination lacks to start: those of each part its execution offers it on
+ * whose providers Runtime holds no credential, set and not empty. None when each part has a
+ * provider whose credential Runtime holds, as the catalog decides whether a combination can start.
  */
-const lackedCredentials = (selection: ExecutionSelection, credentials: HostCredentialValues) => {
+const lackedCredentials = (offer: ExecutionOffer, credentials: HostCredentialValues) => {
   const holds = (name: string) => {
     const credential = credentials[name];
 
@@ -62,7 +62,7 @@ const lackedCredentials = (selection: ExecutionSelection, credentials: HostCrede
 
   return [
     ...new Set(
-      selection.parts
+      offer.parts
         .filter(({ providers }) => !providers.some(({ credential }) => holds(credential)))
         .flatMap(({ providers }) => providers.map(({ credential }) => credential)),
     ),
@@ -71,21 +71,22 @@ const lackedCredentials = (selection: ExecutionSelection, credentials: HostCrede
 
 /**
  * The setup that checks a connection in `profile` before any Run selects a combination: that of
- * the first declared execution accepting the profile that can start. A profile no declared
- * execution accepts is refused with `connection_profile_unavailable`; one whose executions all
- * lack credentials, with `missingCredentialsRefusal` naming those the first of them lacks.
+ * the first declared combination whose execution accepts the profile and which can start. A
+ * profile no declared execution accepts is refused with `connection_profile_unavailable`; one
+ * whose combinations all lack credentials, with `missingCredentialsRefusal` naming those the first
+ * of them lacks.
  */
 const connectionSetupFor = (
   declaration: RuntimeDeclaration,
   profile: string,
   credentials: HostCredentialValues,
 ): Effect.Effect<ConnectionSetup, RuntimeRefused> => {
-  const accepting = declaration.executions.flatMap(({ selection }) => {
-    const setup = selection.connections.find((candidate) => candidate.profile === profile);
+  const accepting = declaration.combinations.flatMap(({ execution, offer }) => {
+    const setup = execution.selection.connections.find(
+      (candidate) => candidate.profile === profile,
+    );
 
-    return setup === undefined
-      ? []
-      : [{ setup, lacking: lackedCredentials(selection, credentials) }];
+    return setup === undefined ? [] : [{ setup, lacking: lackedCredentials(offer, credentials) }];
   });
 
   const startable = accepting.find(({ lacking }) => lacking.length === 0);

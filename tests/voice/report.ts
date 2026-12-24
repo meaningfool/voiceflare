@@ -8,7 +8,7 @@ import { Schema } from "effect";
 import {
   cascadeProvidersName,
   isKnownGap,
-  scenarios,
+  scenariosOf,
   selectCascadeProviders,
   type CascadeProviders,
   type ExecutionId,
@@ -47,10 +47,12 @@ const cell = (text: string) =>
 const header = ["| Scenario | Result | Finding |", "| --- | --- | --- |"];
 
 /**
- * The report: for each execution the run selected, in the suite's order, one row per scenario
- * with its result and finding, and the known gaps apart, outside the count; Cascade's names the
- * providers it ran on, its defaults unless the run chose others. A scenario without a result did
- * not run, for the reason `notRun` gives, if any.
+ * The report: for each execution the run selected, in the suite's order, one row per scenario it
+ * runs, every execution's and those scoped to it, such as ordered steps' on Cascade alone, with
+ * its result and finding, and the known gaps apart, outside the count; a scenario scoped to
+ * another execution is neither listed nor counted. Cascade's names the providers it ran on, its
+ * decision model's included, its defaults unless the run chose others. A scenario without a result
+ * did not run, for the reason `notRun` gives, if any.
  */
 export function formatReport(
   results: ReadonlyMap<string, ScenarioResult>,
@@ -83,8 +85,9 @@ function formatExecution(
     return `| ${scenario.title} | ${statusLabels[result.status]} (${minutes} min) | ${cell(result.finding)} |`;
   };
 
-  const checked = scenarios.filter((scenario) => !isKnownGap(scenario));
-  const gaps = scenarios.filter(isKnownGap);
+  const runs = scenariosOf(execution);
+  const checked = runs.filter((scenario) => !isKnownGap(scenario));
+  const gaps = runs.filter(isKnownGap);
   const passed = checked.filter((scenario) => resultOf(scenario)?.status === "passed");
 
   return [
@@ -107,7 +110,8 @@ function formatExecution(
 
 /**
  * Key-shaped text: OpenAI's API keys and ephemeral client secrets, Google's API keys, Soniox's API
- * keys, Cerebras's and Gradium's.
+ * keys, Cerebras's, Gradium's and TypeSafe's, whose keys start `apikey_`, then two runs of letters
+ * and digits joined by `_`.
  */
 const keyShapes = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
@@ -116,6 +120,7 @@ const keyShapes = [
   /\bsnx_[A-Za-z0-9._-]{16,}/g,
   /\bcsk-[A-Za-z0-9]{16,}/g,
   /\bgd_[A-Za-z0-9._-]{16,}/g,
+  /\bapikey_[A-Za-z0-9]{16,}_[A-Za-z0-9]{16,}/g,
 ];
 
 /** `text` with every secret in `secrets`, and anything shaped like a key, replaced. */

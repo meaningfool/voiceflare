@@ -1,4 +1,5 @@
 import type { ConversationSelection } from "../../../worker/shared/contracts/conversationSelection.ts";
+import type { ConnectionPayload } from "../../../worker/shared/contracts/runtimeConnection.ts";
 import type { InterviewPromptProvenance } from "./data/interviewPrompt";
 import type { LabRunEndReason } from "./data/labRunStore";
 import type { Transcript, TranscriptCompletionReviewStatus } from "../../shared/browser/transcript";
@@ -21,9 +22,14 @@ export type LabInterruption = "allowed" | "not_allowed";
  */
 export type LabLanguage = string;
 
-/** The interview a Lab client starts: the selected Conversation's fields and the run's limits. */
+/**
+ * The interview a Lab client starts: the selected Conversation's fields and the run's limits. A
+ * Start whose input is pre-built (`LabInterviewStartRequest.agentInput`) names no Conversation
+ * fields: its limits, `maxDurationMs` and `maximumClosingDurationMs`, are what the page waits for.
+ */
 export type LabInterviewConfig = {
-  instructions: string;
+  /** The agent's instructions, which the provider-led input builder requires. */
+  instructions?: string | undefined;
   finishToolDescription?: string | undefined;
   /** The closing's farewell; blank or absent, the closing speaks none. */
   farewell?: string | undefined;
@@ -39,9 +45,27 @@ export type LabInterviewRunIdentity = {
   startedAt: number;
 };
 
-export type LabInterviewStartRequest<Config extends LabInterviewConfig = LabInterviewConfig> = {
+/**
+ * A Start's input, pre-built by the caller and sent as it is: opaque JSON in any input format the
+ * selected combination accepts, which Runtime checks. Only a client whose Start carries opaque input
+ * takes one, the `ws-media-v1` client; the Realtime client's Start keeps its builder's typed input.
+ */
+export type LabOpaqueAgentInput = ConnectionPayload;
+
+export type LabInterviewStartRequest<
+  Config extends LabInterviewConfig = LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput = never,
+> = {
   signal?: AbortSignal;
   runtimeConfig: Config;
+  /**
+   * The Start's input as the caller built it, sent as it is, and then `runtimeConfig` needs no
+   * instructions. A `ws-media-v1` client's Start always carries one: Lab's page builds it with the
+   * selected Conversation's editor, the direct runner takes it as raw JSON. A client that takes
+   * none, Realtime's, builds its input from `runtimeConfig` with the Conversation's builder.
+   */
+  agentInput?: AgentInput | undefined;
+  /** The saved prompt the Start's instructions came from, when the page started from one. */
   promptProvenance?: InterviewPromptProvenance;
   onRunAllocated?: (runIdentity: LabInterviewRunIdentity) => void;
   onStatus?: LabInterviewStatusListener;
@@ -137,9 +161,15 @@ export type LabInterviewSession = {
   getTranscriptEvidence: () => LabInterviewTranscriptEvidence;
 };
 
-/** A Lab client, which starts with its own config, as the Realtime client does. */
-export type LabInterviewClient<Config extends LabInterviewConfig = LabInterviewConfig> = {
-  start: (request: LabInterviewStartRequest<Config>) => Promise<LabInterviewSession>;
+/**
+ * A Lab client, which starts with its own config, as the Realtime client does, and with a
+ * pre-built input only when it takes one (`AgentInput`).
+ */
+export type LabInterviewClient<
+  Config extends LabInterviewConfig = LabInterviewConfig,
+  AgentInput extends LabOpaqueAgentInput = never,
+> = {
+  start: (request: LabInterviewStartRequest<Config, AgentInput>) => Promise<LabInterviewSession>;
 };
 
 export type LabInterviewStatusChannel = {

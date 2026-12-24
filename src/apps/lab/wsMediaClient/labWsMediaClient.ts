@@ -7,11 +7,16 @@
  * media differ (`WsMediaSession`): the page honours `runtime.ending`'s strategy, so a graceful
  * completion lets the farewell already received finish playing, and the participant's Stop
  * silences the page at once, before the Stop request is sent.
+ *
+ * Its Start carries the input its caller pre-built, sent as it is: opaque JSON in any input format
+ * a `ws-media-v1` combination accepts, which Runtime checks. Lab's page and its direct runner share
+ * this one start path: the page builds the input with the selected Conversation's editor
+ * (`../InterviewLab.ts`), the direct runner (`../directRunner.ts`) takes it as raw JSON. A Start
+ * with no input is refused before the microphone is asked for.
  */
 import { browserClock, withClockTimeout } from "../../../browser/browserClock";
 import { WsMediaSession, type WsMediaPorts } from "../../../browser/wsMediaSession";
-import { findLabInterviewInputBuilder } from "../data/conversationPresets";
-import type { LabInterviewClient } from "../interviewClient";
+import type { LabInterviewClient, LabOpaqueAgentInput } from "../interviewClient";
 import { startLabParticipation, type LabParticipationSeams } from "../labParticipation";
 import {
   LabStartRefused,
@@ -28,7 +33,7 @@ export type LabWsMediaClientOptions = LabParticipationSeams &
     startWsMediaRun?: typeof startWsMediaRun;
   }>;
 
-export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig>;
+export type LabWsMediaClient = LabInterviewClient<LabWsMediaClientConfig, LabOpaqueAgentInput>;
 
 /** Lab's client for `ws-media-v1` Runs. */
 export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsMediaClient {
@@ -36,15 +41,13 @@ export function createLabWsMediaClient(options: LabWsMediaClientOptions): LabWsM
 
   return {
     start: (request) =>
-      startLabParticipation(
+      startLabParticipation<LabWsMediaClientConfig, LabOpaqueAgentInput>(
         options.labWorkerUrl,
         options,
         {
           liveDetail: "The live Interview is connected.",
-          inputBuilder:
-            request.runtimeConfig.selection === undefined
-              ? undefined
-              : findLabInterviewInputBuilder(request.runtimeConfig.selection),
+          // Every Start's input arrives pre-built.
+          inputBuilder: undefined,
           // A Start Lab or Runtime refused, whether or not Lab allocated a Run for it.
           refused: (error) => error instanceof LabStartRefused,
           endingStrategy: (announced) => announced,

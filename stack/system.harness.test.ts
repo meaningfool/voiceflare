@@ -1,6 +1,6 @@
 // The harness's shared stage, which runs the stack as `alchemy dev` runs it
-// (stack/harness.globalSetup.ts): Lab reaches Runtime
-// over its binding, Lab reads Runtime's catalog with every key held on the stand-ins' placeholders,
+// (stack/harness.globalSetup.ts): Lab reaches Runtime over its binding, Lab reads Runtime's
+// catalog, ordered steps on Cascade among it, with every key held on the stand-ins' placeholders,
 // Lab's prompts load, a Run started through Lab goes live, stops and leaves its result in Lab, and
 // Lab's startup deadline fails a Start that never goes live.
 import * as Effect from "effect/Effect";
@@ -54,23 +54,76 @@ test(
 
     // No combination runs on any exception: each is listed by the keys Runtime holds, as on its
     // providers, and the harness's stage binds a placeholder for each (stack/environment.ts).
+    // Ordered steps runs on Cascade alone, which offers it a fourth part, its decision model.
     expect(
-      selections.map(({ selection, parts }) => [
-        selection.execution.id,
-        parts.flatMap(({ providers }) => providers.map(({ provider, held }) => [provider, held])),
+      selections.map(({ id, parts }) => [
+        id,
+        parts.map(({ part, providers }) => [
+          part,
+          providers.map(({ provider, held }) => [provider, held]),
+        ]),
       ]),
     ).toEqual([
-      ["realtime", [["openai", true]]],
-      ["gemini-live", [["google", true]]],
+      ["provider-led-realtime", [["model", [["openai", true]]]]],
+      ["provider-led-gemini-live", [["model", [["google", true]]]]],
       [
-        "cascade",
+        "provider-led-cascade",
         [
-          ["soniox", true],
-          ["gradium", true],
-          ["cerebras", true],
-          ["openai", true],
-          ["soniox", true],
-          ["gradium", true],
+          [
+            "speechInput",
+            [
+              ["soniox", true],
+              ["gradium", true],
+            ],
+          ],
+          [
+            "languageModel",
+            [
+              ["cerebras", true],
+              ["openai", true],
+            ],
+          ],
+          [
+            "speechOutput",
+            [
+              ["soniox", true],
+              ["gradium", true],
+            ],
+          ],
+        ],
+      ],
+      [
+        "ordered-steps-cascade",
+        [
+          [
+            "speechInput",
+            [
+              ["soniox", true],
+              ["gradium", true],
+            ],
+          ],
+          [
+            "languageModel",
+            [
+              ["cerebras", true],
+              ["openai", true],
+            ],
+          ],
+          [
+            "decisionModel",
+            [
+              ["cerebras", true],
+              ["openai", true],
+              ["typesafe", true],
+            ],
+          ],
+          [
+            "speechOutput",
+            [
+              ["soniox", true],
+              ["gradium", true],
+            ],
+          ],
         ],
       ],
     ]);

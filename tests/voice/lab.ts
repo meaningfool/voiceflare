@@ -11,14 +11,31 @@ import type {
 } from "@meaningfool/browser-audio-testkit";
 import type { Page } from "@playwright/test";
 import { Schema } from "effect";
+import { decisionSchema } from "../../worker/runtime-core/designs/api/decision.ts";
 import type { DiagnosticRow } from "../../worker/runtime-core/host/diagnosticPage.ts";
 import { diagnosticPageSchema } from "../../worker/runtime-core/host/diagnosticPage.testing.ts";
+import {
+  conversationCatalogSchema,
+  type ConversationSelection,
+} from "../../worker/shared/contracts/conversationSelection.ts";
 import { gateTestOptionsDiagnostics } from "../../worker/shared/contracts/gateTestOptions.ts";
 import { LabRunDetail } from "../../worker/shared/contracts/labApi.ts";
-import type { Check, Clip, ProviderEvent, RuntimeCommand, Settlement, Turn } from "./checks.ts";
+import type { ConnectionPayload } from "../../worker/shared/contracts/runtimeConnection.ts";
+import type {
+  Check,
+  Clip,
+  Decision,
+  ProviderEvent,
+  RuntimeCommand,
+  RuntimeUsage,
+  Settlement,
+  Turn,
+} from "./checks.ts";
 import {
   executions,
+  orderedStepsCascade,
   selectCascadeProviders,
+  selectDecisionThreshold,
   type Execution,
   type ExecutionId,
 } from "./scenarios.ts";
@@ -34,6 +51,8 @@ export function origins(): Readonly<{ lab: string; runtime: string }> {
   return { lab, runtime };
 }
 
+// Each clip names how it was made: its provenance, its voice, and the model or the rate that
+// spoke it.
 const decodeManifest = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -41,6 +60,10 @@ const decodeManifest = Schema.decodeUnknownSync(
         Schema.Struct({
           id: Schema.String,
           text: Schema.String,
+          provenance: Schema.NonEmptyString,
+          voice: Schema.NonEmptyString,
+          model: Schema.optionalKey(Schema.NonEmptyString),
+          wordsPerMinute: Schema.optionalKey(Schema.Finite),
           durationSeconds: Schema.Finite,
           segments: Schema.Array(
             Schema.Struct({
@@ -55,10 +78,13 @@ const decodeManifest = Schema.decodeUnknownSync(
   ),
 );
 
-/** A recorded answer of ./audio, with the path of its WAV. */
+/**
+ * A recorded answer of ./audio, with the path of its WAV: a normal answer, a long one, or the
+ * participant asking to stop the interview early (`early-stop`).
+ */
 export async function loadClip(
-  id: "normal-answer" | "long-answer",
-): Promise<Clip & Readonly<{ path: string }>> {
+  id: "normal-answer" | "long-answer" | "early-stop",
+): Promise<Clip & Readonly<{ path: string; provenance: string; voice: string }>> {
   const manifest = decodeManifest(
     await readFile(new URL("./audio/manifest.json", import.meta.url), "utf8"),
   );
@@ -200,19 +226,113 @@ export async function prepareRun(
 }
 
 /**
- * Waits until Lab shows the Run in `phase`, within `timeoutMs`; fails at once if Lab shows it
+ * A Start of Lab's direct runner (src/apps/lab/directRunner.ts), which it reads as JSON: the
+ * combination, the input pre-built in any format the combination accepts, which Runtime checks,
+ * every execution setting, the interruption, the language, and the limits the page waits for. It
+ * names no saved prompt.
+ */
+export type DirectRunStart = Readonly<{
+  selection: ConversationSelection;
+  agentInput: ConnectionPayload;
+  executionSettings: Readonly<Record<string, Schema.Json>>;
+  interruption: "allowed" | "not_allowed";
+  language: string;
+  maxDurationMs: number;
+  maximumClosingDurationMs?: number;
+}>;
+
+/**
+ * Opens Lab's direct runner on Lab's own origin, `labOrigin`, at `/?mode=direct`, and types
+ * `start` as its Start JSON: any Conversation over `ws-media-v1`, with no form editor. The runner
+ * shows the Run as Lab's page does, so `startRun`, `clickEnd` and `waitForEnded` read it alike,
+ * and the page records its timeline, as `prepareRun`'s does, for `readTimeline`. It takes Lab's
+ * origin rather than reading `origins()`, which needs Runtime's origin too, so that the Lab smoke
+ * test, whose runner gives Lab's origin alone, drives it too.
+ */
+export async function prepareDirectRun(
+  page: Page,
+  labOrigin: string,
+  start: DirectRunStart,
+): Promise<void> {
+  await page.addInitScript({ content: timelineScript });
+  await page.goto(new URL("/?mode=direct", labOrigin).toString());
+  await page.getByLabel("Start JSON").fill(JSON.stringify(start));
+}
+
+const decodeCatalog = Schema.decodeUnknownSync(conversationCatalogSchema);
+
+/**
+ * Ordered steps' Start on Cascade, through Lab's direct runner: `input`, an
+ * `ordered-steps-input/v1` input, in English, with each of Cascade's four parts on the provider the
+ * run chose (`selectCascadeProviders`), at the settings Lab's catalog says it recommends, the model
+ * at the reasoning effort `CASCADE_REASONING_EFFORT` names, if any, and TypeSafe's Jev, when it
+ * decides, at the threshold `CASCADE_DECISION_THRESHOLD` names, if any
+ * (`selectDecisionThreshold`).
+ */
+export async function orderedStepsStart(
+  input: ConnectionPayload,
+  limits: Readonly<{
+    interruption: "allowed" | "not_allowed";
+    maxDurationMs: number;
+    maximumClosingDurationMs?: number;
+  }>,
+): Promise<DirectRunStart> {
+  const catalog = decodeCatalog(await getJson(`${origins().lab}/_api/conversation-selections`));
+  const entry = catalog.selections.find(({ id }) => id === orderedStepsCascade.id);
+
+  if (entry === undefined) throw new Error(`Lab's catalog lists no ${orderedStepsCascade.id}`);
+  const chosen = selectCascadeProviders(process.env);
+  const reasoningEffort = process.env.CASCADE_REASONING_EFFORT;
+  const threshold = selectDecisionThreshold(process.env, chosen);
+
+  const executionSettings = Object.fromEntries(
+    entry.parts.map(({ part, providers }) => {
+      const provider = Object.entries(chosen).find(([name]) => name === part)?.[1];
+      const declared = providers.find((candidate) => candidate.provider === provider);
+
+      if (declared === undefined)
+        throw new Error(`${orderedStepsCascade.id} offers no ${String(provider)} for ${part}`);
+
+      return [
+        part,
+        part === "languageModel" && reasoningEffort !== undefined && reasoningEffort !== ""
+          ? { ...declared.recommended, reasoningEffort }
+          : part === "decisionModel" && threshold !== null
+            ? { ...declared.recommended, threshold }
+            : declared.recommended,
+      ];
+    }),
+  );
+
+  return {
+    selection: orderedStepsCascade.selection,
+    agentInput: input,
+    executionSettings,
+    language: "en",
+    ...limits,
+  };
+}
+
+/**
+ * Waits until Lab shows the Run in `phase`, or failed, within `timeoutMs`; answers whether it
  * failed.
  */
-async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
-  const surface = page.getByTestId("lab-interview");
-
+async function reachPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
   await page
     .locator(
       `[data-testid="lab-interview"]:is([data-runtime-phase="${phase}"], [data-runtime-phase="failed"])`,
     )
     .waitFor({ timeout: timeoutMs });
 
-  if ((await surface.getAttribute("data-runtime-phase")) === "failed")
+  return (await page.getByTestId("lab-interview").getAttribute("data-runtime-phase")) === "failed";
+}
+
+/**
+ * Waits until Lab shows the Run in `phase`, within `timeoutMs`; fails at once if Lab shows it
+ * failed.
+ */
+async function waitForPhase(page: Page, phase: "live" | "ended", timeoutMs: number) {
+  if (await reachPhase(page, phase, timeoutMs))
     throw new Error(
       `Lab shows the Run failed: ${await page.getByRole("status").first().innerText()}`,
     );
@@ -232,6 +352,14 @@ export async function startRun(page: Page): Promise<string> {
 /** Waits until Lab shows the Run ended, within `timeoutMs`. */
 export function waitForEnded(page: Page, timeoutMs: number): Promise<void> {
   return waitForPhase(page, "ended", timeoutMs);
+}
+
+/**
+ * Waits until Lab shows the Run over, ended or failed, within `timeoutMs`, for a scenario that
+ * judges a failed Run by its record too, which says why it failed.
+ */
+export async function waitForOver(page: Page, timeoutMs: number): Promise<void> {
+  await reachPhase(page, "ended", timeoutMs);
 }
 
 /** Clicks End, the participant's Stop: when the click started and when it returned. */
@@ -281,9 +409,17 @@ export function agentQuiet(state: VoiceBrowserState, quietMs: number, now: numbe
 const microphoneOn = (state: VoiceBrowserState) =>
   state.track !== null && state.track.enabled && state.track.readyState === "live";
 
-/** Waits until the agent has finished speaking and the microphone is on for an answer. */
-export async function waitForAnswerTurn(session: VoiceBrowserSession): Promise<void> {
-  await waitFor("the agent to finish and the microphone to open", 60_000, async () => {
+/**
+ * Waits until the agent has finished speaking and the microphone is on for an answer: true then.
+ * With `over`, false as soon as it says no answer turn will come, such as a Run that began its
+ * closing, whose page switches the microphone off for good.
+ */
+export async function waitForAnswerTurn(
+  session: VoiceBrowserSession,
+  over?: () => Promise<boolean>,
+): Promise<boolean> {
+  return waitFor("the agent to finish and the microphone to open", 60_000, async () => {
+    if (over !== undefined && (await over())) return false;
     const state = await session.readState();
 
     return agentQuiet(state, 800, Date.now()) && microphoneOn(state) ? true : undefined;
@@ -319,6 +455,16 @@ const decodeTimeline = Schema.decodeUnknownSync(Schema.Array(TimelineEntry));
 /** The phases and Conversation states the page showed, in order, with their times. */
 export async function readTimeline(page: Page): Promise<readonly TimelineEntry[]> {
   return decodeTimeline(await page.evaluate("globalThis.__voiceTimeline ?? []"));
+}
+
+/**
+ * Whether the page showed that no answer turn will come: the Run's closing, which switches the
+ * microphone off for good, its end, or its failure.
+ */
+export function answerTurnsOver(timeline: readonly TimelineEntry[]): boolean {
+  return timeline.some(
+    (entry) => entry.farewell !== null || entry.phase === "ended" || entry.phase === "failed",
+  );
 }
 
 /** When the page first showed the Run live, and its closing. */
@@ -399,6 +545,32 @@ async function readDiagnostics(runtime: string, runId: string): Promise<Diagnost
   }
 }
 
+const decodeDecision = Schema.decodeUnknownSync(Schema.fromJsonString(decisionSchema), {
+  onExcessProperty: "error",
+});
+
+/**
+ * The turn decisions the Run logged, in order (`conversation.decision`), each read strictly
+ * against its closed record: a field outside it fails the read.
+ */
+export function decisionsOf(rows: readonly DiagnosticRow[]): readonly Decision[] {
+  return rows.flatMap((row) =>
+    row.kind === "conversation.decision" ? [decodeDecision(row.payload)] : [],
+  );
+}
+
+/** How many tool calls the Run handled, from its diagnostic log. */
+export function toolCallsOf(rows: readonly DiagnosticRow[]): number {
+  return rows.filter((row) => row.kind === "runtime.tool_call_handled").length;
+}
+
+/** Runtime's usage account of the Run, from the result Lab stored; null when it carries none. */
+export function runtimeUsageOf(detail: typeof LabRunDetail.Type): RuntimeUsage {
+  const result = detail.terminalResult;
+
+  return result !== undefined && "runtimeUsage" in result ? result.runtimeUsage : null;
+}
+
 /** The voice Gate's test options the Run applied, from its diagnostic log; null when none. */
 export function gateOptionsOf(rows: readonly DiagnosticRow[]) {
   const row = rows.find((candidate) => candidate.kind === "gate.test_options");
@@ -429,6 +601,26 @@ export function providerEventsOf(rows: readonly DiagnosticRow[]): ProviderEvent[
         ...(payload.responseId === undefined ? {} : { responseId: payload.responseId }),
         ...(payload.itemId === undefined ? {} : { itemId: payload.itemId }),
       };
+    });
+}
+
+const decodeLiveFailure = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ errorText: Schema.String, code: Schema.optional(Schema.String) }),
+  ),
+);
+
+/**
+ * The failures Runtime heard while the Run was live, in order (`runtime.live_degraded`), each its
+ * error text, with the provider's code when it names another.
+ */
+export function liveFailuresOf(rows: readonly DiagnosticRow[]): readonly string[] {
+  return rows
+    .filter((row) => row.kind === "runtime.live_degraded")
+    .map((row) => {
+      const { errorText, code } = decodeLiveFailure(row.payload);
+
+      return code === undefined || code === errorText ? errorText : `${errorText} (${code})`;
     });
 }
 
@@ -499,6 +691,7 @@ export async function readSettlement(runId: string) {
               endedAt: result.endedAt,
             },
     warnings: completion.warnings,
+    liveFailures: liveFailuresOf(diagnostics),
     turns,
   };
 
@@ -517,6 +710,8 @@ export type Evidence = {
   /** The requests the page cancelled itself, which are no error, such as its closed event stream. */
   cancelledRequests: readonly string[];
   plan?: RunPlan;
+  /** The Start a scenario gave Lab's direct runner, in place of a plan for Lab's page. */
+  start?: DirectRunStart;
   runId?: string;
   /** The testkit's account of the page's microphone, playback and clips, or why it has none. */
   browser?: VoiceBrowserState | string;

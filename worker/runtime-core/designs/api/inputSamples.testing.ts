@@ -1,8 +1,8 @@
 /**
  * Test support: one complete input per input format, keyed by the format a catalog entry declares
- * as its `inputContract`, and the provider-led input with and without a farewell. This is the
- * Runtime's own test content, not Lab's presets: it only has to be a valid input of its format,
- * and no model receives it.
+ * as its `inputContract`, the provider-led input with and without a farewell, and an ordered-steps
+ * input. This is the Runtime's own test content, not Lab's presets: it only has to be a valid input
+ * of its format, and no model receives it.
  *
  * Piece: designs/api (test support)
  * Implements: none
@@ -31,8 +31,27 @@ export const withFarewell = Object.freeze({
   farewell: sampleFarewell,
 });
 
+/**
+ * An ordered-steps input: shared instructions, a farewell, both questions described for the
+ * flow, and three steps: one turn, two turns, and unbounded.
+ */
+export const orderedSteps = Object.freeze({
+  contract: "ordered-steps-input/v1",
+  instructions: "Sample shared instructions.",
+  durationMs: 60_000,
+  farewell: sampleFarewell,
+  stepCompleteDescription: "Sample step complete description.",
+  wantsToStopDescription: "Sample wants to stop description.",
+  steps: [
+    { id: "intro", instructions: "Sample intro instructions." },
+    { id: "topic", instructions: "Sample topic instructions.", maxTurns: 2 },
+    { id: "open", instructions: "Sample open instructions.", maxTurns: "unbounded" },
+  ],
+});
+
 export const conversationInputSamples: Readonly<Record<string, Json>> = Object.freeze({
   "provider-led-input/v1": withoutFarewell,
+  "ordered-steps-input/v1": orderedSteps,
 });
 
 /** A sample input with its closing's maximum duration set. */

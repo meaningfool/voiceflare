@@ -10,9 +10,22 @@
  * - Recognition hears one built-in turn, once per Run: the first stream sent 400 ms of the page's
  *   audio hears "An answer the stand-in heard." and the turn's end. A finalization is answered at
  *   once.
+ * - Opt-in, when a reply's instructions hold `[stand-in:turns=<first>|<second>|…]`, recognition
+ *   hears those turns in order instead, one per stream, each once the stream was sent 400 ms of the
+ *   page's audio, and nothing more once the script is spoken: a multi-turn conversation, such as
+ *   ordered steps' progression through its steps. The opening's request, sent as the Run goes live,
+ *   comes before any stream can hear 400 ms.
  * - The model opens with a greeting, then answers each turn; when the instructions hold
  *   `[stand-in:finish]`, it calls `finish` with any reply whose request offers it, as a real model
  *   may, so the opening, which Runtime offers no tools, never calls it.
+ * - The decision model answers each observation, after a round trip, from the participant's last
+ *   turn alone: `stepComplete` is true when it holds "done", and `wantsToStop` when it holds
+ *   "stop", whatever their case; any other question is false. On TypeSafe's Jev, as Jev answers,
+ *   each question also has its probability of true, 0.875 when the word is there and 0.125 when it
+ *   is not, and is true when that reaches the settings' threshold. Each answer reports tokens on
+ *   the decision model's settings: 10 input tokens for each turn of the conversation it was sent,
+ *   so that what it was sent shows, and 4 output tokens. When that last turn holds "silent", it
+ *   never answers, as a provider that hangs, until the Run stops asking.
  * - Speech says each word as 200 ms of a quiet tone, sent faster than real time, as Soniox and
  *   Gradium do, with each word's timestamps, then ends.
  *
@@ -23,6 +36,8 @@
  */
 import { Effect, Layer, Stream } from "effect";
 import { CascadeConnector, type CascadeConnectorLayer } from "../connection.ts";
+import type { DecisionModelAnswered, DecisionModelRequest } from "../decisionModel.ts";
+import type { DecisionModelSettings } from "../settings.ts";
 import type { LanguageModelEvent } from "../languageModel.ts";
 import type {
   RecognitionLink,
@@ -35,8 +50,11 @@ import type {
 /** The marker in the instructions that has the model call `finish` with its answer. */
 const finishMarker = "[stand-in:finish]";
 
-/** What the stand-in hears the participant say, once. */
+/** What the stand-in hears the participant say, once, unless a script says otherwise. */
 const standInAnswer = "An answer the stand-in heard.";
+
+/** The marker in a reply's instructions that scripts the turns recognition hears, in order. */
+const turnsMarker = /\[stand-in:turns=([^\]]*)\]/u;
 
 /** The model's opening, and its answer to a turn. */
 const standInOpening = "Hello from the Cascade stand-in.";
@@ -73,26 +91,33 @@ function tone(): Uint8Array {
   return bytes;
 }
 
+/**
+ * One recognition stream: it hears the next turn `nextTurn` gives once it was sent 400 ms of the
+ * page's audio, at most once; none when no turn is left.
+ */
 function recognition(
   listener: RecognitionListener,
-  heard: () => boolean,
-  hear: () => void,
+  nextTurn: () => string | null,
 ): RecognitionLink {
   let closed = false;
   let sentMs = 0;
+  let heard = false;
 
   return {
     send: (pcm) => {
       if (closed) return false;
       sentMs += (pcm.byteLength / 2 / 16_000) * 1000;
 
-      if (sentMs >= hearAfterMs && !heard()) {
-        hear();
-        later(
-          0,
-          () => closed,
-          () => listener.heard([{ kind: "final", text: standInAnswer }, { kind: "endpoint" }]),
-        );
+      if (sentMs >= hearAfterMs && !heard) {
+        heard = true;
+        const text = nextTurn();
+
+        if (text !== null)
+          later(
+            0,
+            () => closed,
+            () => listener.heard([{ kind: "final", text }, { kind: "endpoint" }]),
+          );
       }
 
       return true;
@@ -188,32 +213,87 @@ function reply(
   ];
 }
 
+/** The participant's last turn in an observation's conversation, in lower case. */
+const lastWords = (request: DecisionModelRequest) =>
+  (request.history.findLast((turn) => turn.role === "participant")?.text ?? "").toLowerCase();
+
+/**
+ * The decision model's answers to an observation: each question from the participant's last turn,
+ * `stepComplete` true when it holds "done" and `wantsToStop` when it holds "stop"; on TypeSafe's
+ * Jev, with its probability of true, the answer true when it reaches the threshold.
+ */
+function decide(
+  request: DecisionModelRequest,
+  settings: DecisionModelSettings,
+): DecisionModelAnswered["answers"] {
+  const said = (word: string) => lastWords(request).includes(word);
+
+  return Object.fromEntries(
+    Object.keys(request.questions).map((name) => {
+      const value =
+        (name === "stepComplete" && said("done")) || (name === "wantsToStop" && said("stop"));
+
+      if (settings.provider !== "typesafe") return [name, { kind: "boolean" as const, value }];
+      const probability = value ? 0.875 : 0.125;
+
+      return [
+        name,
+        { kind: "boolean" as const, value: probability >= settings.threshold, probability },
+      ];
+    }),
+  );
+}
+
 /** Cascade's providers in memory, made once per Durable Object: one Run's. */
 export const cascadeStandIn: CascadeConnectorLayer = Layer.effect(
   CascadeConnector,
   Effect.sync(() => {
-    /** The one built-in turn was heard. */
-    let heard = false;
+    /** The turns recognition hears, in order: the built-in one unless a reply scripted others. */
+    let script: readonly string[] = [standInAnswer];
+    /** How many of them were heard. */
+    let heard = 0;
+
+    const nextTurn = () => {
+      const text = script[heard];
+
+      if (text === undefined) return null;
+      heard += 1;
+
+      return text;
+    };
 
     return CascadeConnector.of({
       openRecognition: ({ listener }) =>
-        Effect.succeed({
-          ok: true,
-          link: recognition(
-            listener,
-            () => heard,
-            () => {
-              heard = true;
-            },
-          ),
-        }),
+        Effect.succeed({ ok: true, link: recognition(listener, nextTurn) }),
       openSynthesis: ({ listener }) => Effect.succeed({ ok: true, link: synthesis(listener) }),
-      respond: ({ request }) =>
-        Stream.concat(
+      respond: ({ request }) => {
+        const scripted = turnsMarker.exec(request.instructions)?.[1];
+
+        // The opening's request scripts the turns before any is heard.
+        if (scripted !== undefined && heard === 0)
+          script = scripted.split("|").filter((turn) => turn.trim() !== "");
+
+        return Stream.concat(
           // A model answers after a round trip.
           Stream.drain(Stream.fromEffect(Effect.sleep(30))),
           Stream.fromIterable(reply(request)),
-        ),
+        );
+      },
+      observe: ({ settings, request }) =>
+        lastWords(request).includes("silent")
+          ? Effect.never
+          : // A decision model answers after a round trip.
+            Effect.andThen(
+              Effect.sleep(30),
+              Effect.succeed({
+                answers: decide(request, settings),
+                usage: {
+                  model: settings.model,
+                  inputTokens: 10 * request.history.length,
+                  outputTokens: 4,
+                },
+              }),
+            ),
     });
   }),
 );

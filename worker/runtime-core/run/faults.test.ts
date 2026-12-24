@@ -185,3 +185,52 @@ test("an input the design's strict contract does not accept refuses the start", 
 
   expect(refusals).toStrictEqual([["extra"], ["steps"]]);
 });
+
+test("an observation from a design that does not declare observing, or a turn decision outside its closed record, fails the Run in the same pass, and no decision is reported", () => {
+  const base = fakeDesign();
+
+  /** The fake design, answering a turn's end with this step instead. */
+  const answering = (
+    step: Omit<ReturnType<typeof base.on>, "state">,
+  ): ReturnType<typeof fakeDesign> => ({
+    ...base,
+    on: (state, event, input) =>
+      event.kind === "participant_turn_ended" ? { ...step, state } : base.on(state, event, input),
+  });
+
+  const outcomes = [
+    answering({
+      proposal: {
+        kind: "moves",
+        moves: [
+          {
+            kind: "observe",
+            observationId: "o",
+            questions: { done: { kind: "boolean", description: "<done>" } },
+          },
+        ],
+      },
+    }),
+    answering({
+      proposal: { kind: "moves", moves: [] },
+      decision: { step: "", turn: -1, source: "deterministic", outcome: "stay" },
+    }),
+  ].map((design) => {
+    const sim = scenarioOf(design);
+    goLive(sim);
+    sim.raw({ type: "turn_ended" });
+
+    return {
+      reason: sim.stored().lifecycle.end?.reason,
+      faults: sim
+        .stored()
+        .record.diagnostics.map(({ stage, message }) => [stage, message.split(":")[0]]),
+      decisions: sim.passes().flatMap(({ report }) => (report.decision === null ? [] : [report])),
+    };
+  });
+
+  expect(outcomes).toStrictEqual([
+    { reason: "runtime_failed", faults: [["on", "moves.0"]], decisions: [] },
+    { reason: "runtime_failed", faults: [["on", "step"]], decisions: [] },
+  ]);
+});

@@ -3,11 +3,20 @@
  * edge: streams in memory that record what they were sent and answer as each provider would. The
  * clock is the test's, and the driver's fibers run on Effect's own runtime.
  */
-import { Deferred, Effect, Fiber, Redacted, Stream } from "effect";
+import { Clock, Deferred, Effect, Fiber, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
+import {
+  DecisionModelFailed,
+  type DecisionModelAnswered,
+  type DecisionModelRequest,
+} from "../../../providers/cascade/decisionModel.ts";
 import type { LanguageModelEvent } from "../../../providers/cascade/languageModel.ts";
-import { cascadeRecommendedSettings } from "../../../providers/cascade/settings.ts";
+import {
+  cascadeRecommendedSettings,
+  openaiDecisionRecommended,
+} from "../../../providers/cascade/settings.ts";
 import type { Opening } from "../../../providers/cascade/socket.ts";
 import type {
   RecognitionLink,
@@ -23,6 +32,7 @@ import { providerLedDesign } from "../../designs/providerLed/design.ts";
 import { cascadeLabel, onCascade } from "../../run/cascade.testing.ts";
 import type { Interruption } from "../contract/interruption.ts";
 import { cascadeDriver, type DriverPort } from "./driver.ts";
+import type { UsageReading } from "../contract/usage.ts";
 import type { CascadeRaw } from "./messages.ts";
 
 type Recognition = {
@@ -40,12 +50,21 @@ type Synthesis = {
   cancelled: boolean;
 };
 
+/** One request to the decision model: what it was asked, and whether it was aborted. */
+type Observation = {
+  readonly request: DecisionModelRequest;
+  readonly key: string;
+  readonly answer: Deferred.Deferred<DecisionModelAnswered, DecisionModelFailed>;
+  aborted: boolean;
+};
+
 /** Cascade's providers in memory: each stream opens once the test lets it. */
 function providers(script: () => Stream.Stream<LanguageModelEvent, never>) {
   const recognitions: Recognition[] = [];
   const syntheses: Synthesis[] = [];
   const openings: Deferred.Deferred<void>[] = [];
   const requests: unknown[] = [];
+  const observations: Observation[] = [];
 
   const opened = <Link>(link: Link): Effect.Effect<Opening<Link>> =>
     Effect.gen(function* () {
@@ -115,6 +134,25 @@ function providers(script: () => Stream.Stream<LanguageModelEvent, never>) {
 
       return script();
     },
+    // Each request answers once the test settles it; interrupting it aborts it.
+    observe: (input) =>
+      Effect.gen(function* () {
+        const observation: Observation = {
+          request: input.request,
+          key: Redacted.value(input.apiKey),
+          answer: yield* Deferred.make<DecisionModelAnswered, DecisionModelFailed>(),
+          aborted: false,
+        };
+        observations.push(observation);
+
+        return yield* Deferred.await(observation.answer).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              observation.aborted = true;
+            }),
+          ),
+        );
+      }),
   };
 
   return {
@@ -122,6 +160,7 @@ function providers(script: () => Stream.Stream<LanguageModelEvent, never>) {
     recognitions,
     syntheses,
     requests,
+    observations,
     /** Lets every stream waiting to open open. */
     open: () => {
       for (const gate of openings.splice(0)) Effect.runSync(Deferred.succeed(gate, undefined));
@@ -161,13 +200,23 @@ const halfSecond = () => new Uint8Array(24_000);
 /** Lets the driver's fibers run as far as they can. */
 const settle = () => Effect.runPromise(Effect.yieldNow);
 
-/** The driver at its providers' edge, for the Run `run` stands for: its inbox and its clock. */
+/** The diagnostics the driver recorded, each as its arguments. */
+type Recorded = { lost: unknown[][]; retried: unknown[][] };
+
+/**
+ * The driver at its providers' edge, for the Run `run` stands for: its inbox and its clock; with
+ * OpenAI's decision model when its conversation observes; its own work on `clock` when one is
+ * given, such as the wait before an observation is asked again.
+ */
 function drivenFor(
   run: Pick<DriverPort, "deliver" | "queue" | "now">,
   script: () => Stream.Stream<LanguageModelEvent, never>,
+  observing = false,
+  clock: TestClock.TestClock | null = null,
 ) {
   const edge = providers(script);
   const attachment = page();
+  const recorded: Recorded = { lost: [], retried: [] };
 
   const driver = cascadeDriver(
     edge.connection,
@@ -176,7 +225,9 @@ function drivenFor(
       // The clock never moves on by itself: only the media session's cushion leaves.
       after: () => undefined,
       fork: (task) => {
-        const fiber = Effect.runFork(task);
+        const fiber = Effect.runFork(
+          clock === null ? task : Effect.provideService(task, Clock.Clock, clock),
+        );
 
         return () => {
           Effect.runFork(Fiber.interrupt(fiber));
@@ -185,8 +236,12 @@ function drivenFor(
       strategy: () => "graceful_agent_completion",
       observeRecognitionOpened: () => undefined,
       observeRecognitionClosed: () => undefined,
-      observeLost: () => undefined,
-      observeRetry: () => undefined,
+      observeLost: (...lost) => {
+        recorded.lost.push(lost);
+      },
+      observeRetry: (...retried) => {
+        recorded.retried.push(retried);
+      },
       observeOutputAudio: () => undefined,
       observePlayed: () => undefined,
     },
@@ -197,16 +252,23 @@ function drivenFor(
     keys: {
       speechInput: Redacted.make("soniox-key"),
       languageModel: Redacted.make("cerebras-key"),
+      decisionModel: observing ? Redacted.make("openai-key") : null,
       speechOutput: Redacted.make("soniox-key"),
     },
-    settings: cascadeRecommendedSettings,
+    settings: observing
+      ? { ...cascadeRecommendedSettings, decisionModel: openaiDecisionRecommended }
+      : cascadeRecommendedSettings,
     language: "fr",
   });
 
-  return { driver, edge, attachment };
+  return { driver, edge, attachment, recorded };
 }
 
-function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => Stream.empty) {
+function driven(
+  script: () => Stream.Stream<LanguageModelEvent, never> = () => Stream.empty,
+  observing = false,
+  clock: TestClock.TestClock | null = null,
+) {
   const delivered: CascadeRaw[] = [];
 
   return {
@@ -217,6 +279,8 @@ function driven(script: () => Stream.Stream<LanguageModelEvent, never> = () => S
         now: () => 10_000,
       },
       script,
+      observing,
+      clock,
     ),
     delivered,
   };
@@ -382,6 +446,255 @@ describe("Cascade's driver", () => {
       },
       expect.objectContaining({ type: "usage", key: "text_to_speech:reply-1" }),
     ]);
+  });
+
+  /** An observation of whether the step is complete, after one answer. */
+  const observation = (observationId: string) =>
+    ({
+      op: "observe",
+      observationId,
+      request: {
+        instructions: "<step instructions>",
+        history: [
+          { role: "agent", text: "Question?" },
+          { role: "participant", text: "Answer." },
+        ],
+        questions: { stepComplete: { kind: "boolean", description: "<complete>" } },
+      },
+    }) as const;
+
+  /** The decision model's usage for an observation, as the driver settles it. */
+  const decisionUsage = (observationId: string, usage: UsageReading): CascadeRaw => ({
+    type: "usage",
+    componentRole: "decision_model",
+    key: `decision_model:${observationId}`,
+    usage,
+  });
+
+  it("has no decision model when its conversation does not observe: an observation fails at once, reaching no provider, and cancelling one does nothing", () => {
+    const { driver, edge, delivered } = driven();
+
+    driver.command(observation("observation-1"));
+    driver.command({ op: "cancel_observation", observationId: "observation-1" });
+
+    expect({ delivered, observations: edge.observations }).toEqual({
+      delivered: [
+        {
+          type: "observation.failed",
+          observationId: "observation-1",
+          code: "decision_model_unavailable",
+        },
+      ],
+      observations: [],
+    });
+  });
+
+  it("asks the decision model silently, with its own key, then reports its start, its usage and its answers", async () => {
+    const { driver, edge, attachment, delivered } = driven(() => Stream.empty, true);
+    driver.attach(attachment.socket);
+    delivered.length = 0;
+
+    driver.command(observation("observation-1"));
+    // The request starts once the command returned.
+    expect(edge.observations).toEqual([]);
+    await settle();
+    const [asked] = edge.observations;
+    expect({ request: asked?.request, key: asked?.key }).toEqual({
+      request: observation("observation-1").request,
+      key: "openai-key",
+    });
+
+    if (asked !== undefined)
+      Effect.runSync(
+        Deferred.succeed(asked.answer, {
+          answers: { stepComplete: { kind: "boolean", value: true } },
+          usage: { model: "gpt-5.4-mini-2026-03-17", inputTokens: 80, outputTokens: 7 },
+        }),
+      );
+    await settle();
+    await settle();
+
+    expect(delivered).toEqual([
+      { type: "observation.started", observationId: "observation-1" },
+      decisionUsage("observation-1", {
+        status: "valid",
+        observations: [
+          {
+            componentRole: "decision_model",
+            provider: "openai",
+            model: "gpt-5.4-mini-2026-03-17",
+            measure: "input_text",
+            unit: "token",
+            quantity: 80,
+          },
+          {
+            componentRole: "decision_model",
+            provider: "openai",
+            model: "gpt-5.4-mini-2026-03-17",
+            measure: "output_text",
+            unit: "token",
+            quantity: 7,
+          },
+        ],
+      }),
+      {
+        type: "observation.completed",
+        observationId: "observation-1",
+        answers: { stepComplete: { kind: "boolean", value: true } },
+      },
+    ]);
+    // Nothing reached the page or the model: the observation is silent.
+    expect({ heard: attachment.heard, requests: edge.requests }).toEqual({
+      heard: [],
+      requests: [],
+    });
+  });
+
+  it("cancelled, aborts its request and settles its usage as unknown at once; its late answer is never read", async () => {
+    const { driver, edge, delivered } = driven(() => Stream.empty, true);
+    driver.command(observation("observation-1"));
+    await settle();
+    driver.command({ op: "cancel_observation", observationId: "observation-1" });
+
+    expect(delivered).toEqual([
+      { type: "observation.started", observationId: "observation-1" },
+      decisionUsage("observation-1", { status: "invalid" }),
+    ]);
+    await settle();
+    expect(edge.observations.map(({ aborted }) => aborted)).toEqual([true]);
+
+    // Cancelling another observation, or this one again, does nothing more.
+    driver.command({ op: "cancel_observation", observationId: "observation-2" });
+    driver.command({ op: "cancel_observation", observationId: "observation-1" });
+    expect(delivered).toHaveLength(2);
+  });
+
+  it("fails as the decision model failed, its usage unknown, and records the loss", async () => {
+    const { driver, edge, delivered, recorded } = driven(() => Stream.empty, true);
+    driver.command(observation("observation-1"));
+    await settle();
+    const [asked] = edge.observations;
+
+    if (asked !== undefined)
+      Effect.runSync(
+        Deferred.fail(
+          asked.answer,
+          new DecisionModelFailed({ code: "openai_observation_refused", transient: false }),
+        ),
+      );
+    await settle();
+    await settle();
+
+    expect(delivered).toEqual([
+      { type: "observation.started", observationId: "observation-1" },
+      decisionUsage("observation-1", { status: "invalid" }),
+      {
+        type: "observation.failed",
+        observationId: "observation-1",
+        code: "openai_observation_refused",
+      },
+    ]);
+    expect(recorded.lost).toEqual([
+      [
+        "decision_model",
+        { outputId: null, observationId: "observation-1" },
+        "openai_observation_refused",
+        "",
+      ],
+    ]);
+  });
+
+  it("aborts the observation in flight on the release, which an expired observation leaves to it, and settles its usage before the release answers", async () => {
+    const { driver, edge, delivered } = driven(() => Stream.empty, true);
+    driver.command(observation("observation-1"));
+    await settle();
+    delivered.length = 0;
+
+    driver.command({
+      op: "ending",
+      directiveId: "release",
+      operation: "release_session",
+      outputId: null,
+    });
+
+    expect(delivered).toEqual([
+      decisionUsage("observation-1", { status: "invalid" }),
+      { type: "ending.answered", directiveId: "release" },
+    ]);
+    await settle();
+    expect(edge.observations.map(({ aborted }) => aborted)).toEqual([true]);
+  });
+
+  it("released while it waits to ask again after a passing failure, as once the Run's wait for it expired, asks no second time and settles its usage as unknown at once", async () => {
+    /** An observation refused once with a `503`, on a clock of its own, released or not. */
+    const refusedOnce = async (released: boolean) => {
+      const clock = Effect.runSync(Effect.scoped(TestClock.make()));
+      const { driver, edge, delivered, recorded } = driven(() => Stream.empty, true, clock);
+      driver.command(observation("observation-1"));
+      await settle();
+      const [asked] = edge.observations;
+
+      if (asked !== undefined)
+        Effect.runSync(
+          Deferred.fail(
+            asked.answer,
+            new DecisionModelFailed({ code: "openai_http_503", transient: true }),
+          ),
+        );
+      await settle();
+      await settle();
+      delivered.length = 0;
+
+      if (released)
+        driver.command({
+          op: "ending",
+          directiveId: "release",
+          operation: "release_session",
+          outputId: null,
+        });
+      await Effect.runPromise(clock.adjust(150));
+      await settle();
+
+      return { delivered, asked: edge.observations.length, retried: recorded.retried };
+    };
+
+    const retried = [
+      [
+        "decision_model",
+        { outputId: null, observationId: "observation-1" },
+        "openai_http_503",
+        1,
+        150,
+      ],
+    ];
+
+    expect({ kept: await refusedOnce(false), released: await refusedOnce(true) }).toEqual({
+      // Nothing released it: the second attempt is asked 150 ms after the refusal.
+      kept: { delivered: [], asked: 2, retried },
+      released: {
+        delivered: [
+          decisionUsage("observation-1", { status: "invalid" }),
+          { type: "ending.answered", directiveId: "release" },
+        ],
+        asked: 1,
+        retried,
+      },
+    });
+  });
+
+  it("keeps one observation in flight: a new one stops the last, whose usage settles once", async () => {
+    const { driver, edge, delivered } = driven(() => Stream.empty, true);
+    driver.command(observation("observation-1"));
+    await settle();
+    driver.command(observation("observation-2"));
+    await settle();
+
+    expect(delivered).toEqual([
+      { type: "observation.started", observationId: "observation-1" },
+      decisionUsage("observation-1", { status: "invalid" }),
+      { type: "observation.started", observationId: "observation-2" },
+    ]);
+    expect(edge.observations.map(({ aborted }) => aborted)).toEqual([true, false]);
   });
 
   it("says the farewell straight to speech, with no model", async () => {

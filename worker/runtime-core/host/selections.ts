@@ -1,10 +1,12 @@
 /**
- * The Runtime's selections, as the Runtime worker serves them before any Run
- * (`/_runtime/conversation-selections` and the input check): the
+ * The Runtime's selections, as the Runtime worker serves them before any Run (its RPC method
+ * `listConversationSelections` and the input check): the
  * combinations the Runtime's entry declares (`declaration.ts`), with their ids, names,
- * selections, input contracts, connection profiles, usage and result warnings, every part of
- * their execution with its providers, each provider's settings and languages and whether the
- * Runtime holds its credential, and the Start's settings whole.
+ * selections, input contracts, connection profiles, usage and result warnings, every part their
+ * execution offers their design with its providers, each provider's settings and languages and
+ * whether the Runtime holds its credential, and the Start's settings whole. Each is read from the
+ * combination's offer (`ExecutionSelection.offer`): ordered steps on Cascade lists four parts, its
+ * decision model among them, and provider-led on Cascade three.
  * The catalog decides which design may run on which execution and checks the input with the
  * design's strict contract, as Start does; each execution checks the Start's settings and
  * language as its part of the host does, and needs the credentials of the providers they name.
@@ -64,12 +66,12 @@ function combinationOf(
   );
 }
 
-/** Every credential a declared execution's parts name: those the Runtime reads. */
+/** Every credential a declared combination's parts name: those the Runtime reads. */
 export function hostCredentialNames(declaration: RuntimeDeclaration): readonly ProviderKeyName[] {
   return [
     ...new Set(
-      declaration.executions.flatMap(({ selection }) =>
-        selection.parts.flatMap(({ providers }) => providers.map(({ credential }) => credential)),
+      declaration.combinations.flatMap(({ offer }) =>
+        offer.parts.flatMap(({ providers }) => providers.map(({ credential }) => credential)),
       ),
     ),
   ];
@@ -86,7 +88,7 @@ export function selectionCatalog(
 ): ConversationCatalog {
   return {
     selections: declaration.combinations.map((combination) => {
-      const { conversation, execution } = combination;
+      const { conversation, execution, offer } = combination;
       const { selection } = execution;
 
       return {
@@ -96,9 +98,9 @@ export function selectionCatalog(
         selection: selectionOf(combination),
         connectionProfiles: selection.connections.map(({ profile }) => profile),
         inputContract: conversation.contract,
-        usage: selection.usage.map((declared) => ({ ...declared })),
+        usage: offer.usage.map((declared) => ({ ...declared })),
         warnings: [...selection.warnings],
-        parts: selection.parts.map(({ part, providers }) => ({
+        parts: offer.parts.map(({ part, providers }) => ({
           part,
           providers: providers.map(
             ({ provider, credential, settingsSchema, recommended, languages }) => ({
@@ -111,7 +113,7 @@ export function selectionCatalog(
             }),
           ),
         })),
-        executionSettings: selection.settings,
+        executionSettings: offer.settings,
       };
     }),
   };
@@ -140,7 +142,7 @@ export function checkSelectionInput(
   const combination = combinationOf(declaration, check.selection);
 
   if (combination === undefined) return "conversation_selection_unavailable";
-  const { conversation, execution } = combination;
+  const { conversation, execution, offer } = combination;
 
   const checked = checkCatalogInput(
     execution.selection.id,
@@ -151,7 +153,7 @@ export function checkSelectionInput(
   if (checked === "catalog") return "conversation_selection_unavailable";
 
   if (checked === "input") return "invalid_conversation_input";
-  const started = execution.selection.check(check);
+  const started = offer.check(check);
 
   if (Result.isFailure(started)) return started.failure;
   const lacking = lacked(started.success, credentials);

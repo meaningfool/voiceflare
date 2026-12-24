@@ -81,7 +81,9 @@ const presenceReportEveryMs = 5_000;
 const passLimit = 1_000;
 
 function refusalDetail(refusal: Extract<Started<unknown, unknown>, { kind: "refused" }>): string {
-  return refusal.problems.join("; ");
+  return refusal.cause === "input"
+    ? refusal.problems.join("; ")
+    : `the execution lacks ${refusal.missing.join(", ")}`;
 }
 
 export function simulate<State, Input, Timer, Raw, Command>(

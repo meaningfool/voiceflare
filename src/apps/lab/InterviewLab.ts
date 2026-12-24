@@ -1,8 +1,4 @@
 import {
-  defaultFarewellFinishToolDescription,
-  defaultFinishToolDescription,
-} from "./content/presets";
-import {
   canStartLabConversation,
   labLanguages,
   labPartProvider,
@@ -16,6 +12,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { createInterviewPromptProvenance } from "./data/interviewPrompt";
+import type { LabInterviewInput } from "./data/conversationPresets";
 
 import type {
   LabInterviewConfig,
@@ -27,16 +24,16 @@ import type {
 } from "./interviewClient";
 import type { LabRealtimeClient } from "./realtimeClient/labRealtimeClient";
 import type { LabRunDetail, LabRunListItem, LabRunStore } from "./data/labRunStore";
-import { RUNTIME_WORKER_UNAVAILABLE_MESSAGE } from "./realtimeClient/realtimeSignaling";
 import type { LabPromptOption, LabPromptStore } from "./labPrompts";
 import { InterviewLabShell } from "./InterviewLabShell";
 import { LiveInterviewSurface, type LabMaxDurationPreset } from "./LiveInterviewSurface";
 import {
   defaultLabConversationEditor,
   findLabConversationEditor,
-  isLabConversationComplete,
+  type LabConversationDraft,
   type LabConversationEditor,
   type LabConversationFields,
+  type LabConversationFieldsChange,
   type LiveInterviewPromptState,
 } from "./conversationEditors";
 import {
@@ -66,15 +63,19 @@ import {
   type RealtimeSettingsChange,
 } from "./executionPanels";
 import { TranscriptReviewSurface } from "./TranscriptReviewSurface";
-import { isMissingCredentialsRefusal } from "../../../worker/shared/contracts/conversationSelection.ts";
+import {
+  createReadyRuntimeStatus,
+  createSetupFailedRuntimeStatus,
+  getLiveStatusContent,
+  getRuntimeStatusClass,
+  isRuntimeStarting,
+  toLabRuntimeStatus,
+} from "./labRuntimeStatus";
 import type { LabWsMediaClient } from "./wsMediaClient/labWsMediaClient";
-import { LabStartRefused } from "./wsMediaClient/wsMediaSignaling";
 
 export type InterviewLabSurface = "liveInterview" | "transcripts";
 
 type Surface = InterviewLabSurface;
-
-type SetupFailureInput = Error | string | undefined;
 
 type RuntimeFailureRecorder = {
   current: (() => Promise<void>) | null;
@@ -100,16 +101,22 @@ type AppState = {
   realtime: RealtimeRunSettings | null;
   /** The Gemini Live panel's values, from Gemini Live's entry once the catalog is read. */
   geminiLive: GeminiLiveRunSettings | null;
-  /** The Cascade panel's values, from its parts' providers in Cascade's entry. */
-  cascade: CascadeRunSettings | null;
+  /**
+   * The Cascade panel's values of each Cascade entry, by its id, from its parts' providers: each
+   * combination keeps its own, so one's settings and decision model never reach another's Start.
+   */
+  cascade: ReadonlyMap<string, CascadeRunSettings>;
+  /** The instructions of Lab's saved prompts, which every editor that offers them shares. */
   livePrompt: LiveInterviewPromptState;
   conversationOptions: readonly LabConversationOption[];
   selectedConversationId: string | null;
   conversationError: string | null;
-  finishToolDescription: string;
-  /** The closing's farewell; blank means none. */
-  farewell: string;
-  maximumClosingDurationMs: number;
+  /**
+   * Each combination's own Conversation fields, by its id, once edited: its farewell among them,
+   * so that no combination's farewell reaches another's Start. Before an entry is selected, the
+   * page's edits are kept under `""`.
+   */
+  drafts: ReadonlyMap<string, LabConversationDraft>;
   errorText: string | null;
 };
 
@@ -207,15 +214,10 @@ function modelSettings(
 }
 
 /**
- * The settings of each provider of Cascade's three parts, as the first Cascade entry in the
- * catalog declares them, those Lab can read; none without a Cascade entry.
+ * The settings of each provider of a Cascade entry's parts, as the entry declares them, those Lab
+ * can read: its three parts', and its decision model's when its conversation observes.
  */
-function cascadePartSettings(
-  options: readonly LabConversationOption[],
-): CascadePartSettings | null {
-  const entry = options.find(({ selection }) => selection.execution.id === "cascade");
-
-  if (entry === undefined) return null;
+function cascadePartSettings(entry: LabConversationOption): CascadePartSettings {
   const read = (part: string) =>
     labPartProviders(entry, part).flatMap((declared) => {
       const settings = readProviderSettings(declared);
@@ -226,11 +228,41 @@ function cascadePartSettings(
         : [{ provider, held, settings, ...(languages === undefined ? {} : { languages }) }];
     });
 
-  return {
+  const parts = {
     speechInput: read("speechInput"),
     languageModel: read("languageModel"),
     speechOutput: read("speechOutput"),
   };
+
+  return entry.parts.some(({ part }) => part === "decisionModel")
+    ? { ...parts, decisionModel: read("decisionModel") }
+    : parts;
+}
+
+/**
+ * The Cascade panel's values of each Cascade entry Lab can read, by its id: each part on the first
+ * provider whose key Runtime holds, at the settings each recommends.
+ */
+function cascadeRunSettings(
+  options: readonly LabConversationOption[],
+): ReadonlyMap<string, CascadeRunSettings> {
+  return new Map(
+    options.flatMap((option) => {
+      if (option.selection.execution.id !== "cascade") return [];
+      const values = createCascadeRunSettings(cascadePartSettings(option));
+
+      return values === null ? [] : [[option.id, values] as const];
+    }),
+  );
+}
+
+/** The map with one key's value set. */
+function withEntry<Value>(
+  map: ReadonlyMap<string, Value>,
+  key: string,
+  value: Value,
+): ReadonlyMap<string, Value> {
+  return new Map([...map, [key, value]]);
 }
 
 /** The panel values an execution's catalog entry gives, or none when it cannot be read. */
@@ -260,14 +292,12 @@ function createInitialAppState(livePromptOptions: readonly LabPromptOption[] = [
     selectedLanguage: preferredLabLanguage,
     realtime: null,
     geminiLive: null,
-    cascade: null,
+    cascade: new Map(),
     livePrompt: createLivePromptState(selectedPrompt),
     conversationOptions: [],
     selectedConversationId: null,
     conversationError: null,
-    finishToolDescription: defaultFinishToolDescription,
-    farewell: "",
-    maximumClosingDurationMs: 45_000,
+    drafts: new Map(),
     errorText: null,
   };
 }
@@ -288,192 +318,6 @@ function createLivePromptState(promptOption: LabPromptOption | null): LiveInterv
   };
 }
 
-function createReadyRuntimeStatus(): LabInterviewStatus {
-  return {
-    phase: "setup",
-    label: "Ready",
-    detail: "Start a local Interview when you are ready.",
-  };
-}
-
-function createSetupFailedRuntimeStatus(error?: SetupFailureInput): LabInterviewStatus {
-  const status: LabInterviewStatus = {
-    phase: "failed",
-    label: "Could Not Start Interview",
-    detail: getSetupFailureDetail(error),
-    failureKind: "setup",
-  };
-
-  const message = error instanceof Error ? error.message : error;
-
-  if (
-    message !== undefined &&
-    (isMissingCredentialsRefusal(message) || error instanceof LabStartRefused)
-  )
-    status.startRefusal = message;
-
-  return status;
-}
-
-function getSetupFailureDetail(error?: SetupFailureInput): string {
-  return isRuntimeWorkerUnavailableText(error)
-    ? RUNTIME_WORKER_UNAVAILABLE_MESSAGE
-    : "The Interview did not reach a usable live state. Runtime diagnostics are available outside normal Lab review.";
-}
-
-/**
- * The page's account of a Start Runtime refused: because it lacks a chosen provider's key, or
- * with the refusal it answered, such as input the selected combination cannot carry.
- */
-function describeStartRefusal(refusal: string): string {
-  if (!isMissingCredentialsRefusal(refusal)) return `Runtime refused the Start: ${refusal}.`;
-  const names = refusal.slice("missing_credentials:".length).split(",").join(", ");
-
-  return `Runtime refused the Start (${refusal}): it lacks ${names}, which the chosen providers need.`;
-}
-
-function getFailedRuntimeStatusDetail(status: LabInterviewStatus): string {
-  if (status.phase !== "failed") {
-    return status.detail;
-  }
-
-  if (status.startRefusal !== undefined) return describeStartRefusal(status.startRefusal);
-
-  return status.failureKind === "setup" &&
-    (isRuntimeWorkerUnavailableText(status.errorText) ||
-      isRuntimeWorkerUnavailableText(status.detail))
-    ? RUNTIME_WORKER_UNAVAILABLE_MESSAGE
-    : "The Interview did not reach the expected state. Runtime diagnostics are available outside normal Lab review.";
-}
-
-function isRuntimeWorkerUnavailableText(value: Error | string | undefined): boolean {
-  const text = value instanceof Error ? value.message : typeof value === "string" ? value : "";
-
-  return text.includes(RUNTIME_WORKER_UNAVAILABLE_MESSAGE);
-}
-
-function isRuntimeStarting(status: LabInterviewStatus): boolean {
-  return status.phase === "setup" && status.label !== "Ready";
-}
-
-function getRuntimeStatusClass(status: LabInterviewStatus): string {
-  switch (status.phase) {
-    case "setup":
-      if (status.label === "Ready") return "ready";
-
-      if (status.label === "Microphone Ready") return "microphoneReady";
-
-      return "openingRealtimeCall";
-    case "live":
-      return "live";
-    case "ending":
-      return "openingSideband";
-    case "ended":
-      return status.endStatus === "endedWithWarning" ? "completedWithWarning" : "microphoneReady";
-    case "failed":
-      return status.failureKind === "ending" ? "completionFailed" : "setupFailed";
-  }
-}
-
-type LabLiveStatusContent = {
-  label: string;
-  detail: string;
-};
-
-function getLiveStatusContent(status: LabInterviewStatus): LabLiveStatusContent {
-  switch (status.phase) {
-    case "setup":
-      return status.label === "Ready"
-        ? {
-            label: "Ready",
-            detail: "Start a local Interview when you are ready.",
-          }
-        : {
-            label: "Starting",
-            detail: "Lab is preparing the interview.",
-          };
-    case "live":
-      return {
-        label: "Live",
-        detail: "The Interview is live.",
-      };
-    case "ending":
-      return {
-        label: "Thank you",
-        detail: "Your participation is finished.",
-      };
-    case "ended":
-      return {
-        label: status.endStatus === "cancelled" ? "Cancelled" : "Thank you",
-        detail:
-          status.endStatus === "cancelled"
-            ? "The Interview was cancelled."
-            : "Your participation is finished.",
-      };
-    case "failed":
-      return {
-        label:
-          status.failureKind === "ending" ? "Could Not End Interview" : "Could Not Start Interview",
-        detail: getFailedRuntimeStatusDetail(status),
-      };
-  }
-}
-
-function toLabRuntimeStatus(status: LabInterviewStatus): LabInterviewStatus {
-  switch (status.phase) {
-    case "setup":
-      return {
-        phase: "setup",
-        label: status.label,
-        detail: status.detail,
-      };
-    case "live": {
-      const live: LabInterviewStatus = {
-        phase: "live",
-        label: status.label,
-        detail: status.detail,
-      };
-
-      if (status.conversation !== undefined) live.conversation = status.conversation;
-
-      return live;
-    }
-
-    case "ending":
-      return {
-        phase: "ending",
-        label: status.label,
-        detail: status.detail,
-      };
-    case "ended":
-      const endedStatus: LabInterviewStatus = {
-        phase: "ended",
-        label: status.label,
-        detail: status.detail,
-        endStatus: status.endStatus,
-      };
-
-      if (status.transcriptWarning !== undefined) {
-        endedStatus.transcriptWarning = status.transcriptWarning;
-      }
-
-      return endedStatus;
-    case "failed": {
-      const failed: LabInterviewStatus = {
-        phase: "failed",
-        label: status.label,
-        detail: getFailedRuntimeStatusDetail(status),
-        failureKind: status.failureKind,
-      };
-
-      // A Start refusal is a protocol code the page shows, not a debug fact.
-      if (status.startRefusal !== undefined) failed.startRefusal = status.startRefusal;
-
-      return failed;
-    }
-  }
-}
-
 function areLabRuntimeStatusesEqual(
   currentStatus: LabInterviewStatus,
   nextStatus: LabInterviewStatus,
@@ -481,8 +325,15 @@ function areLabRuntimeStatusesEqual(
   return JSON.stringify(currentStatus) === JSON.stringify(nextStatus);
 }
 
-/** Starts a run through the selected execution's client. */
-type LabExecutionStart = (request: LabInterviewStartRequest) => Promise<LabInterviewSession>;
+/**
+ * Starts a run through the selected execution's client, with the input the selected Conversation's
+ * editor built: a `ws-media-v1` client sends it as it is, and Realtime's builds its own from the
+ * editor's fields.
+ */
+type LabExecutionStart = (
+  request: LabInterviewStartRequest,
+  agentInput: LabInterviewInput,
+) => Promise<LabInterviewSession>;
 
 /**
  * The selected execution: its panel, whether its settings let a run start, and its client with
@@ -534,6 +385,7 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
             fields: conversationFields(),
             onFieldsChange: changeConversationFields,
             savedPrompts: {
+              offered: execution.panel.savedPrompts && selectedEditor().savedPrompts,
               options: state.livePromptOptions,
               selectedPromptId: state.selectedPromptId,
               onPromptChange: selectLivePrompt,
@@ -548,7 +400,7 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
             conversationError: state.conversationError,
             onConversationChange: selectConversation,
             canStartInterview:
-              conversationComplete() &&
+              conversationInput() !== null &&
               execution.ready &&
               selectedCanStart() &&
               !isRuntimeStarting(state.liveRuntimeStatus) &&
@@ -647,13 +499,14 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       const options = catalog.selections.filter(
         (entry) => findLabConversationEditor(entry) !== undefined,
       );
-      // Each panel starts from the settings its execution's entry recommends; Cascade's on the
-      // first provider of each part whose key Runtime holds.
-      const cascade = panelValues(cascadePartSettings(options), createCascadeRunSettings);
-      const chosen = (option: LabConversationOption | undefined) =>
-        option?.selection.execution.id === "cascade" && cascade !== null
-          ? cascadeChosenProviders(cascade)
-          : {};
+      // Each panel starts from the settings its execution's entry recommends; each Cascade entry's
+      // on the first provider of each of its parts whose key Runtime holds.
+      const cascade = cascadeRunSettings(options);
+      const chosen = (option: LabConversationOption | undefined) => {
+        const values = option === undefined ? undefined : cascade.get(option.id);
+
+        return values === undefined ? {} : cascadeChosenProviders(values);
+      };
       // The first entry Runtime can start; the first entry when it can start none.
       const selected =
         options.find((option) => canStartLabConversation(option, chosen(option))) ?? options[0];
@@ -665,7 +518,8 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
         selectedLanguage: language,
         realtime: panelValues(modelSettings(options, "realtime"), createRealtimeRunSettings),
         geminiLive: panelValues(modelSettings(options, "gemini-live"), createGeminiLiveRunSettings),
-        cascade: cascade === null ? null : applyCascadeLanguage(cascade, language),
+        cascade: withCascadeLanguage(cascade, selected?.id, language),
+        drafts: adoptUnselectedDraft(selected),
         conversationError:
           options.length === 0 ? "No supported conversation selections are available." : null,
       });
@@ -759,8 +613,37 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       setState({
         selectedLanguage: choice.value,
         // Cascade's voice follows the language.
-        cascade: state.cascade === null ? null : applyCascadeLanguage(state.cascade, choice.value),
+        cascade: withCascadeLanguage(state.cascade, state.selectedConversationId, choice.value),
       });
+  }
+
+  /** Each Cascade entry's values, the entry's voices following the language. */
+  function withCascadeLanguage(
+    cascade: ReadonlyMap<string, CascadeRunSettings>,
+    id: string | null | undefined,
+    language: LabLanguage,
+  ): ReadonlyMap<string, CascadeRunSettings> {
+    const values = id === null || id === undefined ? undefined : cascade.get(id);
+
+    return id === null || id === undefined || values === undefined
+      ? cascade
+      : withEntry(cascade, id, applyCascadeLanguage(values, language));
+  }
+
+  /**
+   * The drafts, the fields edited before any entry was selected becoming the selected entry's,
+   * when its editor is theirs.
+   */
+  function adoptUnselectedDraft(
+    selected: LabConversationOption | undefined,
+  ): ReadonlyMap<string, LabConversationDraft> {
+    const unselected = state.drafts.get("");
+
+    return selected === undefined ||
+      unselected === undefined ||
+      findLabConversationEditor(selected)?.inputContract !== unselected.contract
+      ? state.drafts
+      : withEntry(state.drafts, selected.id, unselected);
   }
 
   function changeRealtimeSettings(change: RealtimeSettingsChange): void {
@@ -778,26 +661,32 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
    * language stays while they support it, and the voice follows the language.
    */
   function changeCascadeSettings(change: CascadeSettingsChange): void {
-    if (state.cascade === null) return;
-    const cascade = applyCascadeSettingsChange(state.cascade, change, state.selectedLanguage);
+    const id = state.selectedConversationId;
+    const current = id === null ? undefined : state.cascade.get(id);
+
+    if (id === null || current === undefined) return;
+    const cascade = applyCascadeSettingsChange(current, change, state.selectedLanguage);
     const language = languageFor(
       selectedOption(),
       state.selectedLanguage,
       cascadeChosenProviders(cascade),
     );
 
-    setState({ selectedLanguage: language, cascade: applyCascadeLanguage(cascade, language) });
+    setState({
+      selectedLanguage: language,
+      cascade: withEntry(state.cascade, id, applyCascadeLanguage(cascade, language)),
+    });
   }
 
   function selectedOption(): LabConversationOption | undefined {
     return state.conversationOptions.find((option) => option.id === state.selectedConversationId);
   }
 
-  /** The providers the page chose for the selected entry's parts: Cascade's panel's. */
+  /** The providers the page chose for an entry's parts: its Cascade panel's. */
   function chosenProviders(option = selectedOption()): LabChosenProviders {
-    return option?.selection.execution.id === "cascade" && state.cascade !== null
-      ? cascadeChosenProviders(state.cascade)
-      : {};
+    const values = option === undefined ? undefined : state.cascade.get(option.id);
+
+    return values === undefined ? {} : cascadeChosenProviders(values);
   }
 
   /** Whether an entry is selected and Runtime reports it can start on the chosen providers. */
@@ -812,22 +701,15 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     return findLabConversationEditor(selectedOption()) ?? defaultLabConversationEditor;
   }
 
+  /** The selected entry's own fields: its editor's starting ones until they are edited. */
   function conversationFields(): LabConversationFields {
+    const editor = selectedEditor();
+    const draft = state.drafts.get(state.selectedConversationId ?? "");
+
     return {
       livePrompt: state.livePrompt,
-      finishToolDescription: state.finishToolDescription,
-      farewell: state.farewell,
-      maximumClosingDurationMs: state.maximumClosingDurationMs,
+      draft: draft?.contract === editor.inputContract ? draft : editor.initialDraft,
     };
-  }
-
-  /** Whether the selected Conversation's fields make a complete input: its editor's check. */
-  function conversationComplete(): boolean {
-    return isLabConversationComplete(
-      selectedEditor(),
-      conversationFields(),
-      state.selectedMaxDurationMs,
-    );
   }
 
   /**
@@ -866,18 +748,19 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
           start:
             wsClient === null
               ? null
-              : (request) =>
+              : (request, agentInput) =>
                   wsClient.start({
                     ...request,
                     runtimeConfig: { ...request.runtimeConfig, executionSettings },
+                    agentInput,
                   }),
         };
       }
 
       case "cascade": {
-        const values = state.cascade;
+        const values = state.cascade.get(option.id);
 
-        if (values === null) return unreadable(option.name);
+        if (values === undefined) return unreadable(option.name);
         const wsClient = dependencies.labWsMediaClient ?? null;
         // One group per part, its chosen provider's, as Runtime's catalog composes them.
         const executionSettings = cascadeExecutionSettings(values);
@@ -893,10 +776,11 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
           start:
             wsClient === null
               ? null
-              : (request) =>
+              : (request, agentInput) =>
                   wsClient.start({
                     ...request,
                     runtimeConfig: { ...request.runtimeConfig, executionSettings },
+                    agentInput,
                   }),
         };
       }
@@ -907,6 +791,9 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
         if (values === null) return unreadable(option.name);
         const client = labRealtimeClient;
         const realtimeSettings = { ...values.settings };
+        // Realtime's client builds its Start's input itself, from the editor's fields.
+        const clientConfig = selectedEditor().clientConfig;
+        const fields = conversationFields();
 
         return {
           panel: realtimeExecutionPanel({
@@ -918,12 +805,16 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
           }),
           ready: realtimeSettingsReady(values),
           start:
-            client === null
+            client === null || clientConfig === null
               ? null
               : (request) =>
                   client.start({
                     ...request,
-                    runtimeConfig: { ...request.runtimeConfig, realtimeSettings },
+                    runtimeConfig: {
+                      ...request.runtimeConfig,
+                      ...clientConfig(fields),
+                      realtimeSettings,
+                    },
                   }),
         };
       }
@@ -933,23 +824,14 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     }
   }
 
-  function changeConversationFields(change: Partial<LabConversationFields>): void {
-    const next: Partial<AppState> = { ...change };
-
-    if (change.farewell !== undefined && change.finishToolDescription === undefined) {
-      const hasFarewell = change.farewell.trim().length > 0;
-
-      if (hasFarewell && state.finishToolDescription === defaultFinishToolDescription) {
-        next.finishToolDescription = defaultFarewellFinishToolDescription;
-      } else if (
-        !hasFarewell &&
-        state.finishToolDescription === defaultFarewellFinishToolDescription
-      ) {
-        next.finishToolDescription = defaultFinishToolDescription;
-      }
-    }
-
-    setState(next);
+  /** Applies an edit: the saved prompt's instructions, or the selected entry's own fields. */
+  function changeConversationFields({ livePrompt, draft }: LabConversationFieldsChange): void {
+    setState({
+      ...(livePrompt === undefined ? {} : { livePrompt }),
+      ...(draft === undefined
+        ? {}
+        : { drafts: withEntry(state.drafts, state.selectedConversationId ?? "", draft) }),
+    });
   }
 
   /**
@@ -966,18 +848,33 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     setState({
       selectedConversationId: id,
       selectedLanguage: language,
-      cascade: state.cascade === null ? null : applyCascadeLanguage(state.cascade, language),
+      cascade: withCascadeLanguage(state.cascade, id, language),
     });
   }
 
-  function createRuntimeConfigFromLabRunSettings(): LabInterviewConfig {
+  /**
+   * The Start's config: the selected entry, the run's limits, the closing's as the input names it,
+   * and the participant's choices. The Conversation's fields travel in the input.
+   */
+  function createRuntimeConfigFromLabRunSettings(
+    agentInput: LabInterviewInput,
+  ): LabInterviewConfig {
     return {
-      ...selectedEditor().config(conversationFields()),
       selection: selectedOption()?.selection,
       maxDurationMs: state.selectedMaxDurationMs,
+      maximumClosingDurationMs: agentInput.maximumClosingDurationMs,
       interruption: state.selectedInterruption,
       language: state.selectedLanguage,
     };
+  }
+
+  /** The selected Conversation's input, as its editor builds it; none when its fields are incomplete. */
+  function conversationInput(): LabInterviewInput | null {
+    try {
+      return selectedEditor().build(conversationFields(), state.selectedMaxDurationMs);
+    } catch {
+      return null;
+    }
   }
 
   async function loadLabRuns(preferredRunId?: string): Promise<void> {
@@ -1065,8 +962,9 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
     const execution = selectedExecution();
 
     if (!execution.ready) return;
+    const agentInput = conversationInput();
 
-    if (!conversationComplete()) {
+    if (agentInput === null) {
       setState({
         liveRuntimeStatus: createSetupFailedRuntimeStatus(),
       });
@@ -1093,8 +991,14 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
       return;
     }
 
-    const selectedPrompt = getSelectedLivePromptOption();
-    const runtimeConfig = createRuntimeConfigFromLabRunSettings();
+    // Only a Conversation whose instructions come from Lab's saved prompts names the one its
+    // Start's instructions came from.
+    const savedPrompt =
+      execution.panel.savedPrompts && selectedEditor().savedPrompts
+        ? getSelectedLivePromptOption()
+        : null;
+    const instructions = state.livePrompt.status === "ready" ? state.livePrompt.prompt : null;
+    const runtimeConfig = createRuntimeConfigFromLabRunSettings(agentInput);
 
     const generation = ++liveStartGeneration;
     await cancelLiveRuntimeSession("Starting a new Interview.");
@@ -1161,12 +1065,12 @@ export function mountInterviewLab(dependencies: InterviewLabDependencies): Inter
         },
       };
 
-      if (selectedPrompt !== null)
+      if (savedPrompt !== null && instructions !== null)
         startRequest.promptProvenance = createInterviewPromptProvenance({
-          promptId: selectedPrompt.id,
-          content: startRequest.runtimeConfig.instructions,
+          promptId: savedPrompt.id,
+          content: instructions,
         });
-      const session = await startExecution(startRequest);
+      const session = await startExecution(startRequest, agentInput);
 
       if (generation !== liveStartGeneration) {
         await session.cancel("Lab view replaced.");

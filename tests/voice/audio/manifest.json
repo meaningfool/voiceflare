@@ -1,11 +1,12 @@
 {
-  "provenance": "Synthetic speech, not a recording of a person: macOS say with its Samantha voice at 180 words per minute, from meaningfool/eventpulse tests/voice-interview/audio at 6b2b01a. long-answer keeps the first 14 of its 36 phrases.",
-  "voice": "Samantha",
-  "wordsPerMinute": 180,
+  "provenance": "Synthetic speech, not recordings of a person: each clip names how it was made, with its voice.",
   "clips": [
     {
       "id": "normal-answer",
       "text": "The talks were clear and the room was quiet.",
+      "provenance": "Synthetic speech, not a recording of a person: macOS say with its Samantha voice at 180 words per minute, from meaningfool/eventpulse tests/voice-interview/audio at 6b2b01a.",
+      "voice": "Samantha",
+      "wordsPerMinute": 180,
       "durationSeconds": 2.0300416666666665,
       "segments": [
         {
@@ -18,6 +19,9 @@
     {
       "id": "long-answer",
       "text": "The morning started with a friendly welcome at reception. A helpful volunteer showed me the main meeting room. The signs made the building easy to move around. I found a comfortable seat near the front window. The first speaker explained the project in simple language. Her examples connected the ideas to ordinary working days. The slides were clear enough to read from anywhere. The microphone made every sentence easy for me to hear. A short demonstration showed how the new process worked. People asked thoughtful questions about using it at work. The speaker gave practical answers without rushing the discussion. I wrote several useful notes in my paper notebook. During the break I met people from another team. We compared the different problems our groups were solving.",
+      "provenance": "Synthetic speech, not a recording of a person: macOS say with its Samantha voice at 180 words per minute, from meaningfool/eventpulse tests/voice-interview/audio at 6b2b01a. It keeps the first 14 of its 36 phrases.",
+      "voice": "Samantha",
+      "wordsPerMinute": 180,
       "durationSeconds": 39.729625,
       "segments": [
         {
@@ -89,6 +93,21 @@
           "text": "We compared the different problems our groups were solving.",
           "startSeconds": 36.962583333333335,
           "endSeconds": 39.729625
+        }
+      ]
+    },
+    {
+      "id": "early-stop",
+      "text": "Actually, I need to stop the interview now. Please wrap up.",
+      "provenance": "Synthetic speech, not a recording of a person: Soniox real-time text-to-speech (wss://tts-rt.soniox.com/tts-websocket), one synthesis in English on 2026-12-22, as 24 kHz 16-bit mono PCM, saved as WAV with its audio unchanged.",
+      "model": "tts-rt-v2",
+      "voice": "Grace",
+      "durationSeconds": 3.328,
+      "segments": [
+        {
+          "text": "Actually, I need to stop the interview now. Please wrap up.",
+          "startSeconds": 0,
+          "endSeconds": 3.328
         }
       ]
     }

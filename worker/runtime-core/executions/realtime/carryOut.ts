@@ -222,6 +222,8 @@ function reactToEvent(work: Work, input: CarryOutInput): Work {
     case "output_text_final":
     case "output_words_produced":
     case "participant_words_heard":
+    // Realtime observes nothing: no observation is ever asked of it.
+    case "observation_result":
     case "provider_failure":
     case "usage_reported":
       return work;
@@ -269,9 +271,15 @@ function adoptView(work: Work, view: View | null, phase: CarryOutInput["phase"])
 }
 
 function applyMove(work: Work, move: SpeechMove): Work {
-  return move.kind === "cut"
-    ? cutOutput(work, move.outputId)
-    : queue(work, [...work.state.queued, { kind: "reply" }]);
+  switch (move.kind) {
+    case "cut":
+      return cutOutput(work, move.outputId);
+    case "speak":
+      return queue(work, [...work.state.queued, { kind: "reply" }]);
+    // Realtime does not observe, so the Run starts no design that does on it (`run/start.ts`).
+    case "observe":
+      return work;
+  }
 }
 
 function applyDirective(

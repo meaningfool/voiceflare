@@ -34,6 +34,12 @@ export type Settlement = Readonly<{
   }> | null;
   /** The warnings on Runtime's completion of the Run; null when it reported none. */
   warnings: readonly string[] | null;
+  /**
+   * The failures Runtime heard while the Run was live (`runtime.live_degraded`), such as a
+   * provider's timeout that failed the Run: each its error text, with the provider's code when it
+   * names one.
+   */
+  liveFailures: readonly string[];
   turns: readonly Turn[];
 }>;
 
@@ -174,6 +180,10 @@ const agent = (turns: readonly Turn[]) => turns.filter((turn) => turn.role === "
 const counted = (turns: readonly Turn[]) =>
   turns.filter((turn) => turn.role === "participant" && !turn.ignored);
 
+/** The failures Runtime heard live, for a settlement's finding that says why a Run went wrong. */
+const heardLive = ({ liveFailures }: Settlement) =>
+  liveFailures.length === 0 ? "" : `, failures heard live: ${liveFailures.join(", ")}`;
+
 /**
  * A clean settlement: Lab stored the Run as ended for `reason`, Runtime's result is completed for
  * it with a complete transcript, and Runtime's completion carries no warning.
@@ -204,7 +214,7 @@ function settledCleanly(settled: Settlement, reason: EndReason): Check {
       `expected ${reason}, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, ` +
       `result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, ` +
       `transcript ${result?.transcriptCompleteness ?? "unknown"}${incomplete}, ` +
-      `warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+      `warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}${heardLive(settled)}`,
   };
 }
 
@@ -863,7 +873,7 @@ function stoppedByParticipant(settled: Settlement, allowed: readonly string[]): 
     ok,
     finding: ok
       ? `settled as participant_stopped: completed, ${warnings?.join(", ") || "no warning"}`
-      : `expected participant_stopped, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}`,
+      : `expected participant_stopped, settled as Lab ${settled.labOutcome ?? "none"}/${settled.labEndReason ?? "none"}, result ${result?.outcome ?? "none"}/${result?.reason ?? "none"}, warnings ${warnings === null ? "unknown" : warnings.join(", ") || "none"}${heardLive(settled)}`,
   };
 }
 
@@ -1008,5 +1018,301 @@ export function judgeLeakDiscarded(
           ok: false,
           finding: `the leaked answer counted as a turn: ${countedAnswer.map((turn) => quoted(turn.text)).join(", ")}`,
         },
+  ];
+}
+
+/** A turn decision as Runtime logged it (`conversation.decision`): no word and no prompt text. */
+export type Decision = Readonly<{
+  step: string;
+  turn: number;
+  source: "deterministic" | "observation";
+  observations?: Readonly<
+    Partial<
+      Record<"stepComplete" | "wantsToStop", Readonly<{ value: boolean; probability?: number }>>
+    >
+  >;
+  outcome: "stay" | "advance" | "finish" | "reask_unheard";
+}>;
+
+/** One entry of Runtime's usage account, as its terminal result carries it. */
+export type UsageObservation = Readonly<{
+  componentRole: string;
+  provider: string;
+  model: string;
+  measure: string;
+  unit: string;
+  quantity: number;
+}>;
+
+/** Runtime's usage account of a Run (`runtimeUsage`); null when its result carries none. */
+export type RuntimeUsage = Readonly<{
+  completeness: string;
+  observations: readonly UsageObservation[];
+}> | null;
+
+/**
+ * One step of an ordered-steps Run as a scenario writes it: its id, the sentence it says, and the
+ * word of that sentence no other step says, whose presence in another step's output is a leak.
+ */
+type StepSentence = Readonly<{ id: string; sentence: string; keyword: string }>;
+
+/**
+ * The decision models that answer each question with its probability of true, which every
+ * decision they make logs: TypeSafe's Jev, a classifier. TypeSafe bills no output token, so its
+ * account of them may be 0, which Runtime's usage leaves out.
+ */
+const probabilisticDecisionModels: ReadonlySet<string> = new Set(["typesafe"]);
+
+/**
+ * The Run's decision model reported its tokens, on the provider the run chose, and Runtime's
+ * usage account is complete: every observation's usage settled. Its input tokens are always
+ * counted; its output tokens too, except on a provider that may account none
+ * (`probabilisticDecisionModels`).
+ */
+function decisionModelUsage(usage: RuntimeUsage, provider: string): Check {
+  if (usage === null) return { ok: false, finding: "Runtime's result carries no usage" };
+  const decided = usage.observations.filter(
+    ({ componentRole }) => componentRole === "decision_model",
+  );
+  const tokens = (measure: string) =>
+    decided.find((entry) => entry.measure === measure && entry.provider === provider)?.quantity ??
+    0;
+  const ok =
+    usage.completeness === "complete" &&
+    tokens("input_text") > 0 &&
+    (tokens("output_text") > 0 || probabilisticDecisionModels.has(provider)) &&
+    decided.every((entry) => entry.provider === provider);
+
+  return {
+    ok,
+    finding: ok
+      ? `decision model on ${provider}: ${tokens("input_text")} input and ${tokens("output_text")} output tokens, usage complete`
+      : `expected the decision model's tokens on ${provider} and complete usage; usage ${usage.completeness}, decision model ${decided.map((entry) => `${entry.provider} ${entry.measure} ${entry.quantity}`).join(", ") || "none"}`,
+  };
+}
+
+/**
+ * On a decision model that gives each answer's probability of true, every value an observation
+ * decided on was logged with it, finite from 0 to 1, whether the value is true or false.
+ */
+function probabilitiesLogged(decisions: readonly Decision[]): Check {
+  const observed = decisions.flatMap((decision) =>
+    decision.source === "observation"
+      ? Object.entries(decision.observations ?? {}).map(([name, value]) => ({
+          name: `${decision.step} turn ${decision.turn} ${name}`,
+          value,
+        }))
+      : [],
+  );
+  const without = observed.filter(
+    ({ value }) =>
+      value.probability === undefined ||
+      !Number.isFinite(value.probability) ||
+      value.probability < 0 ||
+      value.probability > 1,
+  );
+
+  if (observed.length === 0) return { ok: false, finding: "no observed value logged" };
+
+  return without.length === 0
+    ? {
+        ok: true,
+        finding: `each observed value logged its probability of true: ${observed.map(({ name, value }) => `${name} ${String(value.value)} at ${String(value.probability)}`).join(", ")}`,
+      }
+    : {
+        ok: false,
+        finding: `observed values logged without their probability of true: ${without.map(({ name }) => name).join(", ")}`,
+      };
+}
+
+/** The checks only a decision model that gives probabilities has: each one logged. */
+const probabilityChecks = (decisions: readonly Decision[], provider: string): Check[] =>
+  probabilisticDecisionModels.has(provider) ? [probabilitiesLogged(decisions)] : [];
+
+/** No reply was offered a tool: the Run handled no tool call. */
+function noToolCalled(toolCalls: number): Check {
+  return toolCalls === 0
+    ? { ok: true, finding: "no reply offered a tool, and none called" }
+    : {
+        ok: false,
+        finding: `the Run handled ${toolCalls} tool call(s): a reply was offered a tool`,
+      };
+}
+
+/** The fields a turn decision may hold, and those of its observed values. */
+const decisionFields = new Set(["step", "turn", "source", "observations", "outcome"]);
+const observedFields = new Set(["value", "probability"]);
+
+/**
+ * Each decision is the closed record Runtime logs: only its own fields, the step one of the Run's
+ * steps by its id, and every observed value a boolean with at most its probability, so that no
+ * participant's word and no step's sentence has a place in it.
+ */
+function decisionsHoldNoWords(
+  decisions: readonly Decision[],
+  steps: readonly StepSentence[],
+): Check {
+  const ids = new Set(steps.map((step) => step.id));
+  const open = decisions.filter(
+    (decision) =>
+      !Object.keys(decision).every((field) => decisionFields.has(field)) ||
+      !ids.has(decision.step) ||
+      Object.entries(decision.observations ?? {}).some(
+        ([name, value]) =>
+          (name !== "stepComplete" && name !== "wantsToStop") ||
+          !Object.keys(value).every((field) => observedFields.has(field)),
+      ),
+  );
+
+  if (decisions.length === 0) return { ok: false, finding: "no turn decision logged" };
+
+  return open.length === 0
+    ? { ok: true, finding: `${decisions.length} turn decision(s) logged, closed, holding no words` }
+    : { ok: false, finding: `turn decisions outside their closed record: ${JSON.stringify(open)}` };
+}
+
+/**
+ * Each step's agent turns say that step's sentence and no other step's keyword, and the steps'
+ * outputs come in their order, then the closing.
+ */
+function stepsInOrderWithNoLeak(turns: readonly Turn[], steps: readonly StepSentence[]): Check {
+  const spoken = agent(turns).filter((turn) => turn.step !== "closing");
+  const order = steps.map((step) => step.id);
+  const indices = spoken.map((turn) => order.indexOf(turn.step ?? ""));
+  const inOrder = indices.every((index, at) => index >= 0 && index >= (indices[at - 1] ?? 0));
+  const leaks = spoken.flatMap((turn) => {
+    const own = steps.find((step) => step.id === turn.step);
+
+    if (own === undefined) return [];
+
+    return steps
+      .filter((step) => step.id !== own.id)
+      .map((other) => transcriptCharacters(other.keyword))
+      .filter((word) => transcriptCharacters(turn.text).split(" ").includes(word))
+      .map((word) => `${quoted(word)} in ${turn.step ?? "none"}'s ${quoted(turn.text)}`);
+  });
+  const unsaid = steps.filter(
+    (step) =>
+      spoken.some((turn) => turn.step === step.id) &&
+      !spoken.some((turn) => turn.step === step.id && wordRecall(step.sentence, turn.text) >= 0.75),
+  );
+
+  if (!inOrder)
+    return {
+      ok: false,
+      finding: `the agent's outputs did not follow the steps' order: ${spoken.map((turn) => turn.step ?? "none").join(", ")}`,
+    };
+
+  if (leaks.length > 0)
+    return { ok: false, finding: `words leaked across steps: ${leaks.join("; ")}` };
+
+  if (unsaid.length > 0)
+    return {
+      ok: false,
+      finding: `no output of ${unsaid.map((step) => step.id).join(", ")} says its sentence`,
+    };
+
+  return {
+    ok: true,
+    finding: `the agent spoke ${[...new Set(spoken.map((turn) => turn.step))].join(" then ")} in order, each step's sentence, no word of another step`,
+  };
+}
+
+/** Each step had its outputs: the conversation went through every one of them. */
+function everyStepSpoken(turns: readonly Turn[], steps: readonly StepSentence[]): Check {
+  const missing = steps.filter((step) => !agent(turns).some((turn) => turn.step === step.id));
+
+  return missing.length === 0
+    ? { ok: true, finding: `every step spoken: ${steps.map((step) => step.id).join(", ")}` }
+    : { ok: false, finding: `no output of ${missing.map((step) => step.id).join(", ")}` };
+}
+
+/** What an ordered-steps scenario observed of its Run, beside its settlement. */
+type OrderedStepsObserved = Readonly<{
+  settled: Settlement;
+  steps: readonly StepSentence[];
+  decisions: readonly Decision[];
+  usage: RuntimeUsage;
+  /** The decision model's provider the run chose. */
+  decisionProvider: string;
+  toolCalls: number;
+  farewell: string | null;
+  announced: readonly string[];
+}>;
+
+/**
+ * 5. Ordered steps moved on step by step: each answer counted under its step, the decision model
+ * asked at least once and its answer moving a step on, the last step finishing with the farewell,
+ * no word of a step in another's outputs, no reply offered a tool, every decision logged without
+ * words, on TypeSafe's Jev each observed value with its probability of true, and the decision
+ * model's tokens accounted.
+ */
+export function judgeOrderedStepsProgression(
+  observed: OrderedStepsObserved & Readonly<{ answer: string }>,
+): Check[] {
+  const { settled, steps, decisions } = observed;
+  const observedDecisions = decisions.filter((decision) => decision.source === "observation");
+  const last = decisions.at(-1);
+  const progressed =
+    observedDecisions.length > 0 &&
+    decisions.some((decision) => decision.outcome === "advance") &&
+    last?.outcome === "finish" &&
+    last.step === steps.at(-1)?.id;
+
+  return [
+    settledCleanly(settled, "agent_requested_end"),
+    answerCounted(settled.turns, observed.answer),
+    everyStepSpoken(settled.turns, steps),
+    stepsInOrderWithNoLeak(settled.turns, steps),
+    {
+      ok: progressed,
+      finding: `turn decisions: ${decisions.map((decision) => `${decision.step} ${decision.source} ${decision.outcome}`).join(", ") || "none"}`,
+    },
+    decisionsHoldNoWords(decisions, steps),
+    ...probabilityChecks(decisions, observed.decisionProvider),
+    noToolCalled(observed.toolCalls),
+    decisionModelUsage(observed.usage, observed.decisionProvider),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
+  ];
+}
+
+/**
+ * 5. Ordered steps stopped early: the participant's request to stop counted, the decision model
+ * answered that they want to stop and the conversation finished on that answer, with the farewell,
+ * before any later step spoke; on TypeSafe's Jev, each observed value logged with its probability
+ * of true.
+ */
+export function judgeOrderedStepsEarlyStop(
+  observed: OrderedStepsObserved & Readonly<{ request: string }>,
+): Check[] {
+  const { settled, steps, decisions } = observed;
+  const [first] = steps;
+  const later = steps
+    .slice(1)
+    .filter((step) => agent(settled.turns).some((turn) => turn.step === step.id));
+  const stopped = decisions.find(
+    (decision) =>
+      decision.source === "observation" &&
+      decision.observations?.wantsToStop?.value === true &&
+      decision.outcome === "finish",
+  );
+
+  return [
+    settledCleanly(settled, "agent_requested_end"),
+    answerCounted(settled.turns, observed.request),
+    stopped === undefined
+      ? {
+          ok: false,
+          finding: `no decision finished on the participant wanting to stop: ${decisions.map((decision) => `${decision.step} ${decision.source} ${decision.outcome}`).join(", ") || "none"}`,
+        }
+      : { ok: true, finding: `finished on ${stopped.step}'s turn ${stopped.turn}: wants to stop` },
+    later.length === 0 && first !== undefined
+      ? { ok: true, finding: `stopped on ${first.id}, no later step spoken` }
+      : { ok: false, finding: `later steps spoke: ${later.map((step) => step.id).join(", ")}` },
+    decisionsHoldNoWords(decisions, steps),
+    ...probabilityChecks(decisions, observed.decisionProvider),
+    noToolCalled(observed.toolCalls),
+    decisionModelUsage(observed.usage, observed.decisionProvider),
+    farewell({ turns: settled.turns, farewell: observed.farewell, announced: observed.announced }),
   ];
 }

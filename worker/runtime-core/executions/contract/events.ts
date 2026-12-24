@@ -28,6 +28,12 @@
  * - An output the provider cut on its own, before it played to its end, is reported cut, with the
  *   text it had then: the Record marks it cut and keeps that text (#10). OpenAI's Realtime
  *   WebRTC call clears the audio playing when it hears speech, even with `interrupt_response` off.
+ * - An output's end says whether any of its audio started, so an output that ended with no audio
+ *   is never taken as heard.
+ * - An observation the Run asked for (`observe`) is answered once, with typed values under the
+ *   names of the questions it asked, and only while it is still the one awaited: an execution
+ *   reports no answer to an observation it cancelled, and its failure or expiry is a provider
+ *   failure.
  *
  * Piece: executions/contract
  * Implements: none
@@ -36,6 +42,19 @@ import type { ResultWarning } from "../../../shared/contracts/resultWarnings.ts"
 import type { OutputUsage, UsageEvidence } from "./usage.ts";
 
 export type { ResultWarning };
+
+/**
+ * One typed answer to an observation's question: a boolean, with, optionally, the probability of
+ * `true` the decision model gave, finite in [0, 1], kept even when the value is `false`.
+ */
+export type ObservationAnswer = Readonly<{
+  kind: "boolean";
+  value: boolean;
+  probability?: number;
+}>;
+
+/** An observation's answers, by the names of the questions it asked. */
+export type ObservationAnswers = Readonly<Record<string, ObservationAnswer>>;
 
 /** How the execution reports one of Ending's operations: done, failed, or unknown. */
 export type EndingOutcome = "done" | "failed" | "uncertain";
@@ -123,6 +142,8 @@ export type DriverEvent =
       outputId: string;
       step: string;
       text: string;
+      /** Whether any of its audio started: an output that ended with none was never heard. */
+      audioStarted: boolean;
     }>
   | Readonly<{ source: "driver"; kind: "output_played"; outputId: string }>
   /**
@@ -176,6 +197,13 @@ export type DriverEvent =
       /** The output whose reply this usage settles, with its output tokens; null for any other. */
       output: OutputUsage | null;
     }>
+  /** The answers to the observation the Run awaits, by the names of the questions it asked. */
+  | Readonly<{
+      source: "driver";
+      kind: "observation_result";
+      observationId: string;
+      answers: ObservationAnswers;
+    }>
   | Readonly<{ source: "driver"; kind: "provider_failure"; code: string }>
   | Readonly<{ source: "driver"; kind: "connection_lost" }>;
 
@@ -198,6 +226,7 @@ export const driverEventKinds = [
   "input_gate_opened",
   "ending_operation_outcome",
   "usage_reported",
+  "observation_result",
   "provider_failure",
   "connection_lost",
 ] as const satisfies readonly DriverEvent["kind"][];

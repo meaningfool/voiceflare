@@ -1,7 +1,7 @@
 /**
  * Test support: the Design test harness, a design run as the pure functions it is, without
  * audio, a Run or an execution (requirement 5). It parses the input with the design's contract,
- * freezes it, and checks every proposal and view the way a Run does, so a test sees
+ * freezes it, and checks every proposal, view and turn decision the way a Run does, so a test sees
  * exactly what a Run would accept; it also exposes the state, which only a design's own tests may read.
  *
  * Piece: designs/api (test support)
@@ -9,10 +9,12 @@
  */
 import { Result } from "effect";
 import type { RuntimeStartExecution } from "../../../shared/contracts/runtimeStart.ts";
+import { decisionProblems } from "./decision.ts";
 import {
   deepFreeze,
   rulesOf,
   viewProblems,
+  type Decision,
   type Design,
   type DesignEvent,
   type Frozen,
@@ -24,6 +26,8 @@ import { decodeStrictly } from "./strict.ts";
 type HarnessStep<Timer> = Readonly<{
   proposal: ProposalOf<MoveOf<Timer>>;
   view: View;
+  /** The turn decision the design made on the event; null when it made none. */
+  decision: Decision | null;
 }>;
 
 export interface DesignHarness<State, Timer> {
@@ -65,9 +69,12 @@ export function designHarness<State, Input, Timer>(
     on(event) {
       const step = design.on(state, event, input);
       checked(proposalProblems(step.proposal, rules));
+      const decision = step.decision ?? null;
+
+      if (decision !== null) checked(decisionProblems(decision));
       state = step.state;
 
-      return { proposal: step.proposal, view: view() };
+      return { proposal: step.proposal, view: view(), decision };
     },
   };
 }

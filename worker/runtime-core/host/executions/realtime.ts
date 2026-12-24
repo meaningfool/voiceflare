@@ -80,7 +80,7 @@ import { readHandle } from "../../executions/realtime/handle.ts";
 import { procedureOfEventId } from "../../executions/realtime/procedures.ts";
 import type { RealtimeCommand, RealtimeRaw } from "../../executions/realtime/messages.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
-import { realtimeExecution } from "../../executions/realtime/performer.ts";
+import { realtimeCapabilities, realtimeExecution } from "../../executions/realtime/performer.ts";
 import { timerAt } from "../../lifecycle/lifecycle.ts";
 import type { UnclosedFragments } from "../hostDiagnostics.ts";
 import { HostBackground } from "../background.ts";
@@ -89,6 +89,7 @@ import { executionDiagnostic } from "../diagnosticCatalog.ts";
 import { ProviderFailed, RequestConflict, RequestInvalid, Unavailable } from "../errors.ts";
 import type { Phase } from "../../lifecycle/phases.ts";
 import type {
+  ExecutionOffer,
   ExecutionSelection,
   ExecutionStartCheck,
   ExecutionStartRefusal,
@@ -724,13 +725,10 @@ const realtimeSettings = {
 };
 
 /**
- * Realtime's entry in the Runtime's catalog: one part, the Realtime model, on OpenAI's API, whose
- * settings are the Start's whole.
+ * What Realtime offers in the Runtime's catalog: one part, the Realtime model, on OpenAI's API,
+ * whose settings are the Start's whole.
  */
-const realtimeSelection: ExecutionSelection = {
-  id: "realtime",
-  name: "Realtime",
-  connections: [realtimeConnectionSetup],
+const realtimeOffer: ExecutionOffer = {
   parts: [
     {
       part: "model",
@@ -747,8 +745,20 @@ const realtimeSelection: ExecutionSelection = {
   ],
   settings: realtimeSettings,
   usage: realtimeUsageDeclarations,
-  warnings: realtimeResultWarnings,
   check: (start) => Result.map(readStart(start), () => realtimeCredentials),
+};
+
+/**
+ * Realtime's entry: it offers the one design it supports, provider-led, the same whatever it
+ * needs.
+ */
+const realtimeSelection: ExecutionSelection = {
+  id: "realtime",
+  name: "Realtime",
+  capabilities: realtimeCapabilities,
+  connections: [realtimeConnectionSetup],
+  warnings: realtimeResultWarnings,
+  offer: () => realtimeOffer,
 };
 
 /**

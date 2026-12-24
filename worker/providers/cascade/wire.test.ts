@@ -8,13 +8,16 @@ import { cerebrasRequestBody, readCompletionData } from "./cerebrasWire.ts";
 import {
   cascadeModelSummary,
   cascadeRecommendedSettings,
+  cerebrasDecisionRecommended,
   cerebrasRecommended,
   decodeCascadeExecutionSettings,
   gradiumSpeechInputRecommended,
   gradiumSpeechOutputRecommended,
+  openaiDecisionRecommended,
   openaiRecommended,
   sonioxSpeechInputRecommended,
   sonioxSpeechOutputRecommended,
+  typesafeDecisionRecommended,
 } from "./settings.ts";
 import {
   readRecognitionMessage,
@@ -268,7 +271,7 @@ describe("Cerebras's Chat Completions", () => {
 
 describe("Cascade's execution settings", () => {
   it("takes every setting of every part, and names their providers and models together", () => {
-    const settings = decodeCascadeExecutionSettings(cascadeRecommendedSettings);
+    const settings = decodeCascadeExecutionSettings(cascadeRecommendedSettings, false);
 
     expect(settings).toEqual(cascadeRecommendedSettings);
     expect(cascadeModelSummary(cascadeRecommendedSettings)).toBe(
@@ -283,16 +286,19 @@ describe("Cascade's execution settings", () => {
       speechOutput: gradiumSpeechOutputRecommended,
     };
 
-    expect(decodeCascadeExecutionSettings(second)).toEqual(second);
+    expect(decodeCascadeExecutionSettings(second, false)).toEqual(second);
     expect(cascadeModelSummary(second)).toBe(
       "gradium/default · openai/gpt-5.4-mini-2026-03-17 · gradium/default",
     );
     // Any part on either provider.
     expect(
-      decodeCascadeExecutionSettings({
-        ...cascadeRecommendedSettings,
-        speechOutput: second.speechOutput,
-      }),
+      decodeCascadeExecutionSettings(
+        {
+          ...cascadeRecommendedSettings,
+          speechOutput: second.speechOutput,
+        },
+        false,
+      ),
     ).toEqual({ ...cascadeRecommendedSettings, speechOutput: second.speechOutput });
   });
 
@@ -378,6 +384,67 @@ describe("Cascade's execution settings", () => {
       },
     ],
   ])("refuses %s", (_case, requested) => {
-    expect(decodeCascadeExecutionSettings(requested)).toBeNull();
+    expect(decodeCascadeExecutionSettings(requested, false)).toBeNull();
+  });
+
+  it("takes a decision model only for a conversation that observes, on Cerebras or OpenAI, and names it among the parts", () => {
+    const observing = { ...cascadeRecommendedSettings, decisionModel: cerebrasDecisionRecommended };
+    const mixed = { ...cascadeRecommendedSettings, decisionModel: openaiDecisionRecommended };
+
+    expect(decodeCascadeExecutionSettings(observing, true)).toEqual(observing);
+    expect(decodeCascadeExecutionSettings(mixed, true)).toEqual(mixed);
+    expect(cascadeModelSummary(mixed)).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · openai/gpt-5.4-mini-2026-03-17 · soniox/tts-rt-v2",
+    );
+    // Provider-led takes no decision model; ordered steps needs one.
+    expect(decodeCascadeExecutionSettings(observing, false)).toBeNull();
+    expect(decodeCascadeExecutionSettings(cascadeRecommendedSettings, true)).toBeNull();
+  });
+
+  it("takes TypeSafe's Jev as the decision model at any threshold from 0 to 1, recommending 0.5, and names it among the parts", () => {
+    const jev = { ...cascadeRecommendedSettings, decisionModel: typesafeDecisionRecommended };
+
+    expect(typesafeDecisionRecommended).toEqual({
+      provider: "typesafe",
+      model: "jev-latest",
+      threshold: 0.5,
+    });
+
+    for (const threshold of [0, 0.25, 0.5, 0.875, 1]) {
+      const settings = {
+        ...cascadeRecommendedSettings,
+        decisionModel: { ...typesafeDecisionRecommended, threshold },
+      };
+
+      expect(decodeCascadeExecutionSettings(settings, true)).toEqual(settings);
+    }
+
+    expect(cascadeModelSummary(jev)).toBe(
+      "soniox/stt-rt-v6 · cerebras/qwen-3.8-27b · typesafe/jev-latest · soniox/tts-rt-v2",
+    );
+    expect(decodeCascadeExecutionSettings(jev, false)).toBeNull();
+  });
+
+  it.each([
+    ["Cerebras at low", { ...cerebrasDecisionRecommended, reasoningEffort: "low" }],
+    ["OpenAI at minimal", { ...openaiDecisionRecommended, reasoningEffort: "minimal" }],
+    ["OpenAI at low", { ...openaiDecisionRecommended, reasoningEffort: "low" }],
+    ["no reasoning effort", { provider: "cerebras", model: "qwen-3.8-27b" }],
+    ["an output cap", { ...cerebrasDecisionRecommended, maxCompletionTokens: 64 }],
+    ["Gradium", { provider: "gradium", model: "default", reasoningEffort: "none" }],
+    ["TypeSafe with no threshold", { provider: "typesafe", model: "jev-latest" }],
+    ["TypeSafe below 0", { ...typesafeDecisionRecommended, threshold: -0.1 }],
+    ["TypeSafe past 1", { ...typesafeDecisionRecommended, threshold: 1.5 }],
+    ["TypeSafe with a threshold as text", { ...typesafeDecisionRecommended, threshold: "0.5" }],
+    ["TypeSafe's preview model", { ...typesafeDecisionRecommended, model: "jev-preview" }],
+    [
+      "TypeSafe with a reasoning effort",
+      { ...typesafeDecisionRecommended, reasoningEffort: "none" },
+    ],
+    ["Cerebras with a threshold", { ...cerebrasDecisionRecommended, threshold: 0.5 }],
+  ])("refuses a decision model %s", (_case, decisionModel) => {
+    expect(
+      decodeCascadeExecutionSettings({ ...cascadeRecommendedSettings, decisionModel }, true),
+    ).toBeNull();
   });
 });
