@@ -613,10 +613,12 @@ Notes on the largest stages:
   maintainer's decisions on [#132](https://github.com/meaningfool/voiceflare/issues/132)) replace
   the workerd case of the observation's 2,550 ms with one of the policy's time, six observations
   waiting at once, under 3 s as before, and add one stack test of about 5 s, a decision model that
-  never answers, in ordered steps' file, which starts once another steady file is done and ends
-  before Cascade's.
-  In one 4-CPU session on 2026-12-24, base `f233e31` against it: `test:run` 67.0 s and 78.4 s,
-  `test:stack` 62.9 s and 69.6 s, the Lab smoke test 33 s and 39 s.
+  never answers, which waits out the Run's 3 s. In ordered steps' file, it makes that file end
+  about 5 s after Cascade's, where both ended together before, and the restart test starts that
+  much later: in one 4-CPU session on 2026-12-24, base `f233e31` against it, over two rounds,
+  `test:stack` took 62.9 and 63.6 s before and 69.6 and 69.4 s with it, `test:run` 67.0 and
+  73.2 s before and 78.4 and 72.0 s with it, within its noise, and the Lab smoke test, which it
+  does not change, 33 and 31.9 s before and 39 and 35.0 s with it.
 
 ### The rules
 
