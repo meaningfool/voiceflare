@@ -35,7 +35,7 @@
  * failing, or never answering, so the 3 s wait expires. When it was asked none it has not settled,
  * the participant first answers what was said, as `call` has them do on provider-led. Its own invariants are Cascade's, and two
  * more judge the observations: speech that counts cancels the one awaited, and each one's
- * conversation agrees with the Record as each reply's does.
+ * conversation is the active step's alone, as the Record held it by the pass that asked it.
  *
  * Piece: run (test support)
  * Implements: none
@@ -51,6 +51,7 @@ import type { CascadeCommand, CascadePart, CascadeRaw } from "../../executions/c
 import type { ObservationAnswer } from "../../executions/contract/events.ts";
 import type { Interruption } from "../../executions/contract/interruption.ts";
 import type { Phase } from "../../lifecycle/phases.ts";
+import type { TranscriptEntry } from "../../record/record.ts";
 import {
   cascadeLabel,
   fakeCascade,
@@ -915,22 +916,27 @@ export const cascadeInvariants = {
   },
 
   /**
-   * The conversation each reply asks the model with, and each observation asks the decision model
-   * with, agrees with the Record: the agent's words in it are the words the Record filed for its
-   * outputs, played or cut, in order, and the participant's are its counted turns' words, each
-   * turn on its own, in order.
+   * The conversation each reply asks the model with agrees with the Record: the agent's words in
+   * it are the words the Record filed for its outputs, played or cut, in order, and the
+   * participant's are its counted turns' words, each turn on its own, in order. Each observation
+   * asks the decision model with the active step's part of it alone (the maintainer's decision of
+   * 2026-12-24): the words the Record held, by the pass that asked it, under the step it filed the
+   * participant's last counted turn under, the agent's and the participant's, each in order, and
+   * nothing of an earlier step.
    */
   history_agrees_with_record: {
     check: (trace) => {
+      const spoken = (entries: readonly TranscriptEntry[], role: "agent" | "participant") =>
+        entries.flatMap((entry) =>
+          entry.role === role &&
+          entry.text.trim() !== "" &&
+          (entry.role === "agent" || !entry.ignored)
+            ? [entry]
+            : [],
+        );
       const filed = trace.final.record.transcript;
-      const agent = filed.flatMap((entry) =>
-        entry.role === "agent" && entry.text.trim() !== "" ? [entry.text] : [],
-      );
-      const participant = filed.flatMap((entry) =>
-        entry.role === "participant" && !entry.ignored && entry.text.trim() !== ""
-          ? [entry.text]
-          : [],
-      );
+      const agent = spoken(filed, "agent").map(({ text }) => text);
+      const participant = spoken(filed, "participant").map(({ text }) => text);
 
       return firstFailure(commandsOf(trace.observed), ({ command, index, at }) => {
         if (command.op !== "respond" && command.op !== "observe") return null;
@@ -938,14 +944,26 @@ export const cascadeInvariants = {
         const said = (role: "agent" | "participant") =>
           history.filter((turn) => turn.role === role).map(({ text }) => text);
 
-        const agrees = (asked: readonly string[], kept: readonly string[]) =>
-          asked.every((text, position) => kept[position] === text);
+        if (command.op === "respond") {
+          const agrees = (asked: readonly string[], kept: readonly string[]) =>
+            asked.every((text, position) => kept[position] === text);
 
-        const asker = command.op === "respond" ? command.outputId : command.observationId;
+          return agrees(said("agent"), agent) && agrees(said("participant"), participant)
+            ? null
+            : `pass ${String(index)} at ${String(at)} ms: ${command.outputId} asked the model with a conversation the Record does not hold`;
+        }
 
-        return agrees(said("agent"), agent) && agrees(said("participant"), participant)
+        const held = trace.observed.passes[index]?.stored.record.transcript ?? [];
+        const step = spoken(held, "participant").at(-1)?.step ?? null;
+        const onStep = (role: "agent" | "participant") =>
+          spoken(held, role).flatMap((entry) => (entry.step === step ? [entry.text] : []));
+        const same = (asked: readonly string[], kept: readonly string[]) =>
+          asked.length === kept.length && asked.every((text, position) => kept[position] === text);
+
+        return same(said("agent"), onStep("agent")) &&
+          same(said("participant"), onStep("participant"))
           ? null
-          : `pass ${String(index)} at ${String(at)} ms: ${asker} asked the model with a conversation the Record does not hold`;
+          : `pass ${String(index)} at ${String(at)} ms: ${command.observationId} asked the decision model with a conversation other than step ${String(step)}'s in the Record`;
       });
     },
   },

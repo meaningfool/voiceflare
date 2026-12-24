@@ -405,6 +405,34 @@ from `languageModel`:
     whatever is left of them, a timeout still final. The one retry after `150 ms` still needs
     `1,200 ms` left once it waited: `1,200 ms` is now the least a retry must have, not every
     attempt's cap. This amends the same rule in Slice 3 below.
+  - **Update 2026-12-24, the maintainer's decisions after reviewing
+    [#215](https://github.com/meaningfool/voiceflare/pull/215), superseding the 2026-12-22
+    note:**
+    - **One clock.** The Run's `3,000 ms` `Wait` is the only clock on an observation. The
+      driver-level wrapper keeps no observation budget, no per-attempt timeout and no retry
+      minimum, and `decision_model_timeout` is gone. An attempt takes as long as it takes. The
+      `Wait`'s expiry fails the Run as `observation_timeout`, and the release aborts the request in
+      flight or the wait before a retry, settling `decision_model:<observationId>` as `invalid`
+      before freeze. The one retry, `150 ms` after an unbilled transient `429`, `5xx` or connect
+      failure, is asked whenever that failure comes; a retry that cannot finish is cut off by the
+      `Wait`. Terminal failures stay final and unretried. This amends the same rule in Slice 3
+      below.
+    - **The active step's conversation alone.** The decision model's `history` holds only the
+      active step's turns: from its opening prompt on, a re-asked prompt and the participant's
+      turns on it included, the first step's from the call's start. Cascade marks where the active
+      step starts in its history whenever the view's step label changes. The instructions, the
+      questions and descriptions, the providers' wire formats, the speaking model's history,
+      `CascadeState.history`, `RecordInput`, `storedVersion`, `RuntimeTerminalResult` and
+      `provider-led` are unchanged. This amends the observation's history in Slice 2 below, whose
+      oracle check now holds `respond` to the whole Record and `observe` to the active step's part
+      of it.
+    - **Known limit: an unbounded step stays uncapped.** A step with `maxTurns: "unbounded"` keeps
+      sending the decision model every turn of the step, however long the step runs. Within such a
+      step, the decision model's input grows with each exchange: its tokens, its latency and, on
+      TypeSafe's Jev, its distance to the long-context limit. A long enough step could miss the
+      Run's `3,000 ms` `Wait` and end the Run as `runtime_failed`. The maintainer chose to leave it
+      uncapped for now, because unbounded steps are meant for short clarifications. A cap, such as
+      the last N turns of the step, can be added later if real calls show long unbounded steps.
 - Usage accounting: Translate emits `expected` for `decision_model:<observationId>` when `observe`
   starts, and the driver settles that exact key once with `{ status: "valid", ... }` on success or
   `{ status: "invalid" }` on barge-in abort, timeout, Stop, failure, or shutdown, matching

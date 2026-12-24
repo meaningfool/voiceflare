@@ -8,9 +8,9 @@
 // each question as a `noul` one with the caller's description, with no framing; the answers with
 // their tokens, Jev's each true from the threshold with its probability of true kept, and the
 // model that answered; one retry after a `429` or a `5xx` and none after a second; the failures
-// that end an observation for good; and the observation's 2,550 ms, which bound its attempts
-// together: each attempt may take what is left of them, and a passing failure is asked again,
-// after 150 ms, only while 1,200 ms would still be left.
+// that end an observation for good; and the policy's time, which it keeps no clock for: an answer
+// is read however late it comes, and a passing failure is asked again 150 ms later however late it
+// comes, the Run's 3,000 ms wait being the one bound.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { providersPlatform, type ProvidersPlatform } from "./testing/providersPlatform.ts";
 
@@ -296,57 +296,85 @@ describe("TypeSafe's Jev as the decision model on workerd", () => {
   });
 });
 
-describe("the decision models' observation budget on workerd", () => {
-  // The observations wait on the providers' clock at once, so the test takes the longest of them.
-  // TypeSafe's Jev asks through the same policy as the language models.
-  it("waits past 1,200 ms for an answer, fails one past 2,550 ms as timed out, and asks no second time once too little is left", async () => {
-    const [slow, overrun, late, typesafeSlow, typesafeOverrun, typesafeLate] = await Promise.all([
-      observe("observe-openai-slow", "openai"),
-      observe("observe-cerebras-overrun", "cerebras"),
-      observe("observe-cerebras-busy-late", "cerebras"),
-      observe("observe-typesafe-slow", "typesafe"),
-      observe("observe-typesafe-overrun", "typesafe"),
-      observe("observe-typesafe-busy-late", "typesafe"),
-    ]);
+describe("the decision models' time on workerd", () => {
+  // The observations wait on the providers' clock at once, so the test takes the longest of them,
+  // under 3 s. TypeSafe's Jev asks through the same policy as the language models.
+  it("reads an answer past the 2,550 ms an observation once had, and asks again 150 ms after a passing failure that came too late for a retry once", async () => {
+    const [cerebrasSlow, openaiSlow, typesafeSlow, cerebrasLate, openaiLate, typesafeLate] =
+      await Promise.all([
+        observe("observe-cerebras-slow", "cerebras"),
+        observe("observe-openai-slow", "openai"),
+        observe("observe-typesafe-slow", "typesafe"),
+        observe("observe-cerebras-busy-late", "cerebras"),
+        observe("observe-openai-limited-late", "openai"),
+        observe("observe-typesafe-busy-late", "typesafe"),
+      ]);
 
-    expect({ slow, overrun, late, typesafeSlow, typesafeOverrun, typesafeLate }).toEqual({
-      slow: {
-        answered: {
-          answers,
-          usage: { model: "gpt-5.4-mini-2026-03-17", inputTokens: 230, outputTokens: 12 },
-        },
-        askedAgain: [],
+    const cerebrasAnswered = {
+      answered: {
+        answers,
+        usage: { model: "qwen-3.8-27b", inputTokens: 210, outputTokens: 11 },
       },
-      overrun: { failed: "decision_model_timeout", transient: false, askedAgain: [] },
-      late: { failed: "cerebras_http_503", transient: true, askedAgain: [] },
-      typesafeSlow: {
-        answered: {
-          answers: {
-            stepComplete: { kind: "boolean", value: true, probability: 0.75 },
-            wantsToStop: { kind: "boolean", value: false, probability: 0.25 },
-          },
-          usage: typesafeUsage,
-        },
-        askedAgain: [],
+    };
+    const openaiAnswered = {
+      answered: {
+        answers,
+        usage: { model: "gpt-5.4-mini-2026-03-17", inputTokens: 230, outputTokens: 12 },
       },
-      typesafeOverrun: { failed: "decision_model_timeout", transient: false, askedAgain: [] },
-      // 1,400 ms in, waiting 150 ms would leave less than the 1,200 ms a second attempt needs.
-      typesafeLate: { failed: "typesafe_http_503", transient: true, askedAgain: [] },
+    };
+    const typesafeAnswered = {
+      answered: {
+        answers: {
+          stepComplete: { kind: "boolean", value: true, probability: 0.75 },
+          wantsToStop: { kind: "boolean", value: false, probability: 0.25 },
+        },
+        usage: typesafeUsage,
+      },
+    };
+
+    expect({
+      cerebrasSlow,
+      openaiSlow,
+      typesafeSlow,
+      cerebrasLate,
+      openaiLate,
+      typesafeLate,
+    }).toEqual({
+      // Each answered 2,800 ms after its one request.
+      cerebrasSlow: { ...cerebrasAnswered, askedAgain: [] },
+      openaiSlow: { ...openaiAnswered, askedAgain: [] },
+      typesafeSlow: { ...typesafeAnswered, askedAgain: [] },
+      // Each refused 1,400 ms in, asked again 150 ms later, and answered 1,400 ms after that.
+      cerebrasLate: {
+        ...cerebrasAnswered,
+        askedAgain: [{ code: "cerebras_http_503", waitMs: 150 }],
+      },
+      openaiLate: { ...openaiAnswered, askedAgain: [{ code: "openai_http_429", waitMs: 150 }] },
+      typesafeLate: {
+        ...typesafeAnswered,
+        askedAgain: [{ code: "typesafe_http_503", waitMs: 150 }],
+      },
     });
     expect([
+      await platform.received("observe-cerebras-slow"),
       await platform.received("observe-openai-slow"),
-      await platform.received("observe-cerebras-overrun"),
-      await platform.received("observe-cerebras-busy-late"),
       await platform.received("observe-typesafe-slow"),
-      await platform.received("observe-typesafe-overrun"),
+      await platform.received("observe-cerebras-busy-late"),
+      await platform.received("observe-openai-limited-late"),
       await platform.received("observe-typesafe-busy-late"),
     ]).toEqual([
+      [cerebrasRequest("observe-cerebras-slow")],
       [openaiRequest("observe-openai-slow")],
-      [cerebrasRequest("observe-cerebras-overrun")],
-      [cerebrasRequest("observe-cerebras-busy-late")],
       [typesafeRequest("observe-typesafe-slow")],
-      [typesafeRequest("observe-typesafe-overrun")],
-      [typesafeRequest("observe-typesafe-busy-late")],
+      [
+        cerebrasRequest("observe-cerebras-busy-late"),
+        cerebrasRequest("observe-cerebras-busy-late"),
+      ],
+      [openaiRequest("observe-openai-limited-late"), openaiRequest("observe-openai-limited-late")],
+      [
+        typesafeRequest("observe-typesafe-busy-late"),
+        typesafeRequest("observe-typesafe-busy-late"),
+      ],
     ]);
   });
 });

@@ -3,7 +3,8 @@
  * edge: streams in memory that record what they were sent and answer as each provider would. The
  * clock is the test's, and the driver's fibers run on Effect's own runtime.
  */
-import { Deferred, Effect, Fiber, Redacted, Stream } from "effect";
+import { Clock, Deferred, Effect, Fiber, Redacted, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import type { CascadeConnection } from "../../../providers/cascade/connection.ts";
 import {
@@ -204,12 +205,14 @@ type Recorded = { lost: unknown[][]; retried: unknown[][] };
 
 /**
  * The driver at its providers' edge, for the Run `run` stands for: its inbox and its clock; with
- * OpenAI's decision model when its conversation observes.
+ * OpenAI's decision model when its conversation observes; its own work on `clock` when one is
+ * given, such as the wait before an observation is asked again.
  */
 function drivenFor(
   run: Pick<DriverPort, "deliver" | "queue" | "now">,
   script: () => Stream.Stream<LanguageModelEvent, never>,
   observing = false,
+  clock: TestClock.TestClock | null = null,
 ) {
   const edge = providers(script);
   const attachment = page();
@@ -222,7 +225,9 @@ function drivenFor(
       // The clock never moves on by itself: only the media session's cushion leaves.
       after: () => undefined,
       fork: (task) => {
-        const fiber = Effect.runFork(task);
+        const fiber = Effect.runFork(
+          clock === null ? task : Effect.provideService(task, Clock.Clock, clock),
+        );
 
         return () => {
           Effect.runFork(Fiber.interrupt(fiber));
@@ -262,6 +267,7 @@ function drivenFor(
 function driven(
   script: () => Stream.Stream<LanguageModelEvent, never> = () => Stream.empty,
   observing = false,
+  clock: TestClock.TestClock | null = null,
 ) {
   const delivered: CascadeRaw[] = [];
 
@@ -274,6 +280,7 @@ function driven(
       },
       script,
       observing,
+      clock,
     ),
     delivered,
   };
@@ -616,6 +623,63 @@ describe("Cascade's driver", () => {
     ]);
     await settle();
     expect(edge.observations.map(({ aborted }) => aborted)).toEqual([true]);
+  });
+
+  it("released while it waits to ask again after a passing failure, as once the Run's wait for it expired, asks no second time and settles its usage as unknown at once", async () => {
+    /** An observation refused once with a `503`, on a clock of its own, released or not. */
+    const refusedOnce = async (released: boolean) => {
+      const clock = Effect.runSync(Effect.scoped(TestClock.make()));
+      const { driver, edge, delivered, recorded } = driven(() => Stream.empty, true, clock);
+      driver.command(observation("observation-1"));
+      await settle();
+      const [asked] = edge.observations;
+
+      if (asked !== undefined)
+        Effect.runSync(
+          Deferred.fail(
+            asked.answer,
+            new DecisionModelFailed({ code: "openai_http_503", transient: true }),
+          ),
+        );
+      await settle();
+      await settle();
+      delivered.length = 0;
+
+      if (released)
+        driver.command({
+          op: "ending",
+          directiveId: "release",
+          operation: "release_session",
+          outputId: null,
+        });
+      await Effect.runPromise(clock.adjust(150));
+      await settle();
+
+      return { delivered, asked: edge.observations.length, retried: recorded.retried };
+    };
+
+    const retried = [
+      [
+        "decision_model",
+        { outputId: null, observationId: "observation-1" },
+        "openai_http_503",
+        1,
+        150,
+      ],
+    ];
+
+    expect({ kept: await refusedOnce(false), released: await refusedOnce(true) }).toEqual({
+      // Nothing released it: the second attempt is asked 150 ms after the refusal.
+      kept: { delivered: [], asked: 2, retried },
+      released: {
+        delivered: [
+          decisionUsage("observation-1", { status: "invalid" }),
+          { type: "ending.answered", directiveId: "release" },
+        ],
+        asked: 1,
+        retried,
+      },
+    });
   });
 
   it("keeps one observation in flight: a new one stops the last, whose usage settles once", async () => {

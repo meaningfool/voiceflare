@@ -2,7 +2,8 @@
  * The Cascade Performer's state, in memory only: the view the Design wants; every output,
  * from when Carry out asked for it, with what it is (a reply or the farewell), how far it got, its
  * whole text once known, when its audio starts playing and the words of its speech with when each
- * plays; the conversation the model reads; whether the recognition stream hears the participant,
+ * plays; the conversation the model reads, and where the active step's part of it starts, which is
+ * all the decision model reads; whether the recognition stream hears the participant,
  * and, when the Run does not allow interruption, whether the input gate's cushion after the
  * agent's last output passed; the participant's speech heard and not yet committed, and the
  * commits, each with the step current then and whether it was spoken over the agent; the
@@ -91,6 +92,11 @@ export type CascadeState = Readonly<{
   outputs: readonly CascadeOutput[];
   /** The conversation the model reads, in order. */
   history: readonly CascadeTurn[];
+  /**
+   * Where the active step's conversation starts in `history`, the conversation the decision model
+   * reads: its length when the view's step last changed, so the call's start on the first step.
+   */
+  stepFrom: number;
   /** A recognition stream hears the participant. */
   listening: boolean;
   /**
@@ -136,6 +142,7 @@ export function initialState(settings: CascadeSettings, replies: ReplyMode): Cas
     wentLive: false,
     outputs: [],
     history: [],
+    stepFrom: 0,
     listening: false,
     gateOpen: true,
     gateTimed: false,

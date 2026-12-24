@@ -359,7 +359,7 @@ it.effect(
 );
 
 it.effect(
-  "history_agrees_with_record · Cascade · ordered steps · over generated histories, the conversation each reply and each observation asks with holds the words the Record filed, the agent's and the participant's, each turn on its own, in order",
+  "history_agrees_with_record · Cascade · ordered steps · over generated histories, the conversation each reply asks with holds the words the Record filed, and each observation's the words it filed under the active step alone, the agent's and the participant's, each turn on its own, in order",
   () => holdsOnOrderedSteps(cascadeInvariants.history_agrees_with_record),
 );
 
