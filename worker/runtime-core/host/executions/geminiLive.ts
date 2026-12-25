@@ -51,17 +51,15 @@ import {
 } from "../../../providers/geminiLive/usage.ts";
 import {
   decodeGeminiLiveExecutionSettings,
+  decodeGeminiLiveSessionSettings,
   geminiLiveExecutionSettingsSchema,
   geminiLiveLanguageCodes,
   geminiLiveLanguages,
   geminiLiveRecommendedSettings,
   type GeminiLiveExecutionSettings,
+  type GeminiLiveSessionSettings,
 } from "../../../providers/geminiLive/settings.ts";
-import {
-  geminiLiveModel,
-  geminiLiveModelName,
-  type GeminiTurnSettings,
-} from "../../../providers/geminiLive/wire.ts";
+import { geminiLiveModel, type GeminiTurnSettings } from "../../../providers/geminiLive/wire.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
 import { checkProviderLanguage, unsupportedLanguage } from "../../../shared/contracts/languages.ts";
 import {
@@ -118,25 +116,6 @@ const [geminiKeyName] = geminiLiveCredentials;
 const geminiLiveSessionLimitMs = 600_000;
 
 /**
- * A Run's prepared settings, as its Start keeps them: the model, and Gemini's language code, any
- * language tag Gemini names.
- */
-const GeminiLiveSettings = Schema.Struct({
-  model: Schema.Literal(geminiLiveModelName),
-  voiceName: Schema.String,
-  languageCode: Schema.NonEmptyString,
-  turns: Schema.Struct({
-    activityHandling: Schema.Literals(["START_OF_ACTIVITY_INTERRUPTS", "NO_INTERRUPTION"]),
-    endOfSpeechSensitivity: Schema.Literals(["END_SENSITIVITY_LOW", "END_SENSITIVITY_HIGH"]),
-    silenceDurationMs: Schema.Int,
-  }),
-});
-
-type GeminiLiveSettings = typeof GeminiLiveSettings.Type;
-
-const decodeSettings = Schema.decodeUnknownSync(GeminiLiveSettings, { onExcessProperty: "error" });
-
-/**
  * Gemini Live's check of a Start's settings and language, at Start and in the catalog's input check
  * alike: every setting it declares, and a language it supports, whatever its case, as Gemini names
  * it (`geminiLiveLanguageCodes`).
@@ -167,7 +146,7 @@ function prepareSettings(
   languageCode: string,
   interruption: Interruption,
   chosen: GeminiLiveExecutionSettings,
-): GeminiLiveSettings {
+): GeminiLiveSessionSettings {
   const turns: GeminiTurnSettings = {
     activityHandling:
       interruption === "allowed" ? "START_OF_ACTIVITY_INTERRUPTS" : "NO_INTERRUPTION",
@@ -182,7 +161,7 @@ function prepareSettings(
  * What the Start's reply reports of the settings Gemini's session was set up with, which Lab keeps
  * for the run page: the model, with no output cap, since Gemini Live sets none.
  */
-function summarizeSettings(settings: GeminiLiveSettings) {
+function summarizeSettings(settings: GeminiLiveSessionSettings) {
   return {
     model: settings.model,
     thinkingLevel: "MINIMAL",
@@ -488,7 +467,7 @@ function geminiLiveHost(
               failure: new RequestConflict({ code: "runtime_controller_start_failed" }),
               acceptance: "accepted",
             });
-          const settings = decodeSettings(kept.settings);
+          const settings = decodeGeminiLiveSessionSettings(kept.settings);
           const apiKey = geminiKey() ?? Redacted.make("");
           const gated = services.gate();
 

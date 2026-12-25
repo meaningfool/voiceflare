@@ -252,8 +252,9 @@ const Start = Schema.Struct({
   settings: Schema.Json,
   /** Whether the participant may interrupt the agent, as Start set it or by default. */
   interruption: Schema.Literals(["allowed", "not_allowed"]),
+  /** Read back through `decodeRetainedDeliveryTarget` (`runtimeDelivery.ts`), which names one. */
   deliveryTarget: Schema.NullOr(
-    Schema.Struct({ integration: Schema.String, context: Schema.Json }),
+    Schema.Struct({ integration: Schema.NonEmptyString, context: Schema.Json }),
   ),
   startupExpiresAt: Schema.Number,
   createdAt: Schema.Number,
@@ -272,9 +273,12 @@ const Start = Schema.Struct({
 const Envelope = Schema.Struct({
   runId: Schema.String,
   executionId: Schema.String,
-  /** Read back through `decodeRetainedDeliveryTarget` (`runtimeDelivery.ts`), as the Start's is. */
+  /**
+   * Read back through `decodeRetainedDeliveryTarget` (`runtimeDelivery.ts`), as the Start's is: a
+   * target that names no integration is refused here, as it would be there.
+   */
   deliveryTarget: Schema.NullOr(
-    Schema.Struct({ integration: Schema.String, context: Schema.Json }),
+    Schema.Struct({ integration: Schema.NonEmptyString, context: Schema.Json }),
   ),
   workerVersion: Schema.NullOr(Schema.String),
   createdAt: Schema.Number,

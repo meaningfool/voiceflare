@@ -403,7 +403,10 @@ Exact classification across all 31 kinds, 21 `operational` and 10 `trace`:
     `purgeTtlMs === null`. `store.load()` returns `settled: boolean`, and `HostedRun.endUndecodable`
     skips `failedDelivery` whenever `settled === true`, preventing duplicate contradictory
     `completeRun(outcome: "lost")` callbacks on already-settled Runs whose rows later fall out of
-    the rolling window.
+    the rolling window. Since [#229](https://github.com/meaningfool/voiceflare/issues/229), the pass
+    that settles a Run's delivery stores the marker in its own write (`PassWrite.settledAt` in
+    `store.writePass`), in the transaction that stores its Lifecycle, and `store.markSettled(at)`
+    stays for a failed Run's delivery and for restore.
   - `store.load()` includes `run_envelope` in its empty check:
     `if (envelopeRow === null && failureRow === null && startRow === null) return { kind: "empty" }`.
   - `store.load()` decodes `run_envelope`, `run_start`, and `run_call` independently. If

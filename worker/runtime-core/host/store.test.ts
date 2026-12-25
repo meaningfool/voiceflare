@@ -133,6 +133,25 @@ describe("the Run's store", () => {
     },
   );
 
+  it("a Run whose envelope names a delivery target with no integration is reported by it, and named by its Start, whose target names one", () => {
+    const { store, sql } = storedRun();
+
+    sql.exec(
+      `UPDATE run_envelope SET row = replace(row, '"integration":"application"', '"integration":""')`,
+    );
+    const loaded = store.load();
+
+    expect(loaded).toMatchObject({
+      kind: "undecodable",
+      undecodable: { kind: "envelope", version: "1" },
+      envelope: null,
+      start,
+      call: { callId: "rtc_run_1" },
+    });
+    expect(reasonOf(loaded)).toContain('["integration"]');
+    expect(namedBy({ envelope: null, start })).toEqual(envelope);
+  });
+
   it("an object left with an envelope alone holds a Run, not nothing; with neither it nor a Start that decodes, nothing names it", () => {
     const { store, sql } = storedRun();
 
@@ -234,6 +253,35 @@ describe("the Run's store", () => {
     expect(() => store.create({ ...start, runId: "run-2" }, created(), null)).toThrow();
     expect(stored()).toEqual(first);
     expect(store.load()).toMatchObject({ start: { runId: "run-1" } });
+  });
+
+  it("a pass that settles the Run's delivery stores its marker in its own transaction: both commit, or neither does", () => {
+    const { store, sql } = storedRun();
+    const lifecycleRow = () => sql.exec("SELECT row FROM run_lifecycle").toArray();
+    const before = lifecycleRow();
+    const settling = {
+      lifecycle: { ...created().lifecycle, phase: "delivered" as const },
+      recordChange: answered("item-1"),
+      settledAt: 3_000,
+    };
+
+    const allow = refuseTable(sql, "run_settled");
+    expect(() => store.writePass(settling)).toThrow("run_settled");
+    expect({ lifecycle: lifecycleRow(), record: tablesOf(sql).includes("run_record") }).toEqual({
+      lifecycle: before,
+      record: false,
+    });
+    expect(store.load()).toMatchObject({ kind: "run", settled: false });
+
+    allow();
+    store.writePass(settling);
+    expect(store.load()).toMatchObject({
+      kind: "run",
+      stored: { lifecycle: { phase: "delivered" } },
+      changes: [answered("item-1")],
+      settled: true,
+    });
+    expect(sql.exec("SELECT * FROM run_settled").toArray()).toEqual([{ id: 1, settled_at: 3_000 }]);
   });
 
   it("a Run's settled delivery is one row, kept from the first time and read apart from every other row", () => {

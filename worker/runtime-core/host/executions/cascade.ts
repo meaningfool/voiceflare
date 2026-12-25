@@ -57,6 +57,7 @@ import {
   cerebrasRecommended,
   cerebrasSettingsSchema,
   decodeCascadeExecutionSettings,
+  decodeCascadePreparedSettings,
   gradiumSpeechInputLanguages,
   gradiumSpeechInputRecommended,
   gradiumSpeechInputSettingsSchema,
@@ -75,6 +76,7 @@ import {
   typesafeDecisionModelSettingsSchema,
   typesafeDecisionRecommended,
   type CascadeExecutionSettings,
+  type CascadePreparedSettings,
   type SpeechInputSettings,
   type SpeechOutputSettings,
 } from "../../../providers/cascade/settings.ts";
@@ -125,20 +127,6 @@ import { throughCascadeGate } from "./cascadeGate.ts";
 /** Cascade's catalog id. */
 const executionId = "cascade";
 
-/**
- * A Run's prepared settings, as its Start keeps them: every part's, the decision model's when its
- * conversation observes, and the providers' language.
- */
-const CascadePrepared = Schema.Struct({
-  ...cascadeExecutionSettingsSchema.fields,
-  decisionModel: Schema.optionalKey(cascadeObservingSettingsSchema.fields.decisionModel),
-  language: Schema.NonEmptyString,
-});
-
-type CascadePrepared = typeof CascadePrepared.Type;
-
-const decodePrepared = Schema.decodeUnknownSync(CascadePrepared, { onExcessProperty: "error" });
-
 /** The languages the speech-to-text's provider hears. */
 const speechInputLanguages = (settings: SpeechInputSettings) =>
   settings.provider === "soniox" ? sonioxLanguages : gradiumSpeechInputLanguages;
@@ -162,7 +150,7 @@ const observesOn = (contract: string) => capabilitiesOf(contract)?.observe === t
 function readStart(
   start: Pick<ExecutionStartCheck, "executionSettings" | "language">,
   observes: boolean,
-): Result.Result<CascadePrepared, ExecutionStartRefusal> {
+): Result.Result<CascadePreparedSettings, ExecutionStartRefusal> {
   const chosen = decodeCascadeExecutionSettings(start.executionSettings, observes);
 
   if (chosen === null) return Result.fail("invalid_execution_settings");
@@ -215,7 +203,7 @@ function turnDetectionOf(settings: SpeechInputSettings) {
  * What the Start's reply reports of the settings the Run's providers use, which Lab keeps for the
  * run page: the three parts' providers and models as one model, with no output cap of its own.
  */
-function summarizeSettings(settings: CascadePrepared) {
+function summarizeSettings(settings: CascadePreparedSettings) {
   return {
     model: cascadeModelSummary(settings),
     ...turnDetectionOf(settings.speechInput),
@@ -434,7 +422,7 @@ function cascadeHost(
       connect: (kept) =>
         Effect.gen(function* () {
           const now = Effect.clockWith((clock) => clock.currentTimeMillis);
-          const settings = decodePrepared(kept.settings);
+          const settings = decodeCascadePreparedSettings(kept.settings);
           const gated = services.gate();
 
           if (gated !== null) {

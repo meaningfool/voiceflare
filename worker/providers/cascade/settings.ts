@@ -250,6 +250,29 @@ export type CascadeExecutionSettings = typeof cascadeExecutionSettingsSchema.Typ
   Readonly<{ decisionModel?: DecisionModelSettings }>;
 
 /**
+ * A Run's prepared settings, as its Start stores them: every part's, the decision model's when its
+ * conversation observes, and the providers' language. Runtime reads them back when it opens the
+ * Run's providers. A change to their shape moves the stored Start's version
+ * (`worker/runtime-core/host/storedState.ts`), whose test pins them.
+ */
+const cascadePreparedSettingsSchema = Schema.Struct({
+  ...cascadeExecutionSettingsSchema.fields,
+  decisionModel: Schema.optionalKey(cascadeObservingSettingsSchema.fields.decisionModel),
+  language: Schema.NonEmptyString,
+});
+
+export type CascadePreparedSettings = typeof cascadePreparedSettingsSchema.Type;
+
+const decodeStored = Schema.decodeUnknownSync(cascadePreparedSettingsSchema, {
+  onExcessProperty: "error",
+});
+
+/** A Run's prepared settings as Runtime stored them. Settings it does not accept throw. */
+export function decodeCascadePreparedSettings(value: unknown): CascadePreparedSettings {
+  return decodeStored(value);
+}
+
+/**
  * Soniox speech-to-text's recommended settings, a starting point for an interview, whose
  * participant often pauses mid-answer to think, from Soniox's docs
  * (https://soniox.com/docs/stt/rt/endpoint-detection, https://soniox.com/docs/stt/models):

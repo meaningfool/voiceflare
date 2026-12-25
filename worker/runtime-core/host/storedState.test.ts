@@ -5,9 +5,30 @@
  * them all, so that a shape that changes without moving its table's version fails a test or the
  * type check. Once a table moves, its rows here become its next version's, and the version they are
  * pinned at now becomes its `previous`, as a frozen schema of its own.
+ *
+ * A stored Start holds its execution's prepared settings as JSON, which that execution reads back
+ * with a decoder of its own. They are pinned the same way, for each execution on each conversation
+ * it runs, and read by that execution's real decoder: settings whose shape changes without moving
+ * the Start's version fail here, before a deploy ends every Run in progress over it.
  */
 import { describe, expect, it } from "vitest";
 import { Schema } from "effect";
+import {
+  decodeCascadePreparedSettings,
+  type CascadePreparedSettings,
+  type DecisionModelSettings,
+  type LanguageModelSettings,
+  type SpeechInputSettings,
+  type SpeechOutputSettings,
+} from "../../providers/cascade/settings.ts";
+import {
+  decodeGeminiLiveSessionSettings,
+  type GeminiLiveSessionSettings,
+} from "../../providers/geminiLive/settings.ts";
+import {
+  decodeRealtimeSessionSettings,
+  type RealtimeSessionSettings,
+} from "../../providers/openaiRealtime/preparedModelSession.ts";
 import {
   applicationDeliveryTarget,
   decodeRetainedDeliveryTarget,
@@ -53,6 +74,209 @@ const envelope = {
   createdAt: 1_000,
 } satisfies Whole<StoredEnvelope>;
 
+type RealtimeTurnDetection = RealtimeSessionSettings["inputAudio"]["turnDetection"];
+
+/** Realtime's prepared settings, as its Start stores them (`prepareRealtimeSettings`). */
+const realtimeSettings = {
+  model: "gpt-realtime-2.1",
+  reasoning: { effort: "low" },
+  outputModalities: ["audio"],
+  toolChoice: "auto",
+  maxOutputTokens: 700,
+  truncation: "auto",
+  inputAudio: {
+    noiseReduction: { type: "far_field" },
+    transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
+    turnDetection: {
+      type: "semantic_vad",
+      eagerness: "low",
+      threshold: 0.5,
+      createResponse: true,
+      interruptResponse: false,
+    },
+  },
+  outputAudio: { voice: "marin", speed: 1 },
+  include: ["<included>"],
+  tracing: { workflow_name: "<workflow>" },
+} satisfies Whole<RealtimeSessionSettings>;
+
+const reasoningEfforts: Every<NonNullable<RealtimeSessionSettings["reasoning"]>["effort"]> = {
+  none: true,
+  minimal: true,
+  low: true,
+  medium: true,
+  high: true,
+  xhigh: true,
+};
+
+const {
+  eagerness: _eagerness,
+  threshold: _threshold,
+  ...plainTurns
+} = realtimeSettings.inputAudio.turnDetection;
+
+/** Realtime's settings with each value a field may hold, one at a time. */
+const realtimeVariants = [
+  realtimeSettings,
+  {
+    ...realtimeSettings,
+    reasoning: null,
+    outputModalities: ["audio", "text"],
+    toolChoice: "none",
+    maxOutputTokens: "inf",
+    truncation: "disabled",
+    inputAudio: {
+      ...realtimeSettings.inputAudio,
+      turnDetection: plainTurns satisfies RealtimeTurnDetection,
+    },
+    include: [],
+    tracing: null,
+  },
+  {
+    ...realtimeSettings,
+    outputModalities: ["text"],
+    toolChoice: { type: "function", name: "finish" },
+  },
+  ...namesOf(reasoningEfforts).map((effort) => ({ ...realtimeSettings, reasoning: { effort } })),
+] satisfies readonly Schema.Json[];
+
+/** Gemini Live's prepared settings, as its Start stores them. */
+const geminiLiveSettings = {
+  model: "gemini-4-live",
+  voiceName: "Kore",
+  languageCode: "en-US",
+  turns: {
+    activityHandling: "NO_INTERRUPTION",
+    endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+    silenceDurationMs: 2_000,
+  },
+} satisfies Whole<GeminiLiveSessionSettings>;
+
+type GeminiTurns = GeminiLiveSessionSettings["turns"];
+
+const activityHandlings: Every<GeminiTurns["activityHandling"]> = {
+  START_OF_ACTIVITY_INTERRUPTS: true,
+  NO_INTERRUPTION: true,
+};
+
+const sensitivities: Every<GeminiTurns["endOfSpeechSensitivity"]> = {
+  END_SENSITIVITY_LOW: true,
+  END_SENSITIVITY_HIGH: true,
+};
+
+/** Gemini Live's settings with each value a field may hold, one at a time. */
+const geminiLiveVariants = [
+  geminiLiveSettings,
+  ...namesOf(activityHandlings).map((activityHandling) => ({
+    ...geminiLiveSettings,
+    turns: { ...geminiLiveSettings.turns, activityHandling },
+  })),
+  ...namesOf(sensitivities).map((endOfSpeechSensitivity) => ({
+    ...geminiLiveSettings,
+    turns: { ...geminiLiveSettings.turns, endOfSpeechSensitivity },
+  })),
+] satisfies readonly Schema.Json[];
+
+/** Each provider of each of Cascade's parts, with its settings. */
+const speechInputs = {
+  soniox: {
+    provider: "soniox",
+    model: "stt-rt-v6",
+    endpointSensitivity: -0.3,
+    maxEndpointDelayMs: 3_000,
+    endpointLatencyAdjustmentLevel: 0,
+  },
+  gradium: {
+    provider: "gradium",
+    model: "default",
+    delayInFrames: 10,
+    turnHorizon: 1,
+    turnThreshold: 0.6,
+    turnSteps: 3,
+  },
+} satisfies EveryOf<SpeechInputSettings, "provider">;
+
+const languageModels = {
+  cerebras: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+  openai: { provider: "openai", model: "gpt-5.4-mini-2026-03-17", reasoningEffort: "low" },
+} satisfies EveryOf<LanguageModelSettings, "provider">;
+
+const decisionModels = {
+  cerebras: { provider: "cerebras", model: "qwen-3.8-27b", reasoningEffort: "none" },
+  openai: { provider: "openai", model: "gpt-5.4-mini-2026-03-17", reasoningEffort: "none" },
+  typesafe: { provider: "typesafe", model: "jev-latest", threshold: 0.5 },
+} satisfies EveryOf<DecisionModelSettings, "provider">;
+
+const speechOutputs = {
+  soniox: { provider: "soniox", model: "tts-rt-v2", voice: "Adrian" },
+  gradium: { provider: "gradium", model: "default", voice: "Everly" },
+} satisfies EveryOf<SpeechOutputSettings, "provider">;
+
+/** Cascade's prepared settings, as its Start stores them for a provider-led conversation. */
+const cascadeSettings = {
+  speechInput: speechInputs.soniox,
+  languageModel: languageModels.cerebras,
+  speechOutput: speechOutputs.soniox,
+  language: "en",
+} satisfies Whole<Omit<CascadePreparedSettings, "decisionModel">>;
+
+/** And for an ordered-steps conversation, which observes: its decision model's too. */
+const observingSettings = {
+  ...cascadeSettings,
+  decisionModel: decisionModels.cerebras,
+} satisfies Whole<CascadePreparedSettings>;
+
+/** Cascade's settings on each provider of each part, one part at a time. */
+const cascadeVariants = [
+  cascadeSettings,
+  ...Object.values(speechInputs).map((speechInput) => ({ ...cascadeSettings, speechInput })),
+  ...Object.values(languageModels).map((languageModel) => ({ ...cascadeSettings, languageModel })),
+  ...Object.values(speechOutputs).map((speechOutput) => ({ ...cascadeSettings, speechOutput })),
+] satisfies readonly Schema.Json[];
+
+const observingVariants = [
+  observingSettings,
+  ...Object.values(decisionModels).map((decisionModel) => ({
+    ...observingSettings,
+    decisionModel,
+  })),
+] satisfies readonly Schema.Json[];
+
+/**
+ * Each execution on each conversation it runs: the Start's selection and contract, the settings its
+ * Start stores, and the decoder its execution reads them back with.
+ */
+const storedSettings = [
+  {
+    execution: "realtime",
+    conversation: "provider-led",
+    contract: "provider-led-input/v1",
+    decode: decodeRealtimeSessionSettings,
+    settings: realtimeVariants,
+  },
+  {
+    execution: "gemini-live",
+    conversation: "provider-led",
+    contract: "provider-led-input/v1",
+    decode: decodeGeminiLiveSessionSettings,
+    settings: geminiLiveVariants,
+  },
+  {
+    execution: "cascade",
+    conversation: "provider-led",
+    contract: "provider-led-input/v1",
+    decode: decodeCascadePreparedSettings,
+    settings: cascadeVariants,
+  },
+  {
+    execution: "cascade",
+    conversation: "ordered-steps",
+    contract: "ordered-steps-input/v1",
+    decode: decodeCascadePreparedSettings,
+    settings: observingVariants,
+  },
+] as const;
+
 const start = {
   runId: "run-1",
   exchangeId: "exchange-1",
@@ -62,7 +286,7 @@ const start = {
   },
   contract: "provider-led-input/v1",
   input: { instructions: "<instructions>" },
-  settings: { model: "<model>" },
+  settings: realtimeSettings,
   interruption: "not_allowed",
   deliveryTarget: { integration: "application", context: { runId: "run-1" } },
   startupExpiresAt: 31_000,
@@ -286,6 +510,17 @@ const pinned: Readonly<Record<StoredKind, readonly Readonly<Record<string, Schem
     { ...start, deliveryTarget: null, reply: null, workerVersion: null, diagnosticsContext: {} },
     ...Object.values(replies).map((reply) => ({ ...start, reply })),
     ...namesOf(interruptions).map((interruption) => ({ ...start, interruption })),
+    ...storedSettings.flatMap(({ execution, conversation, contract, settings }) =>
+      settings.map((each) => ({
+        ...start,
+        selection: {
+          conversation: { id: conversation, version: 1 },
+          execution: { id: execution, version: 1 },
+        },
+        contract,
+        settings: each,
+      })),
+    ),
   ],
   lifecycle: [
     lifecycle,
@@ -384,6 +619,44 @@ describe("the host's stored shapes", () => {
       }
     },
   );
+
+  it.each(storedSettings)(
+    "the settings $execution stores in the Start of a $conversation conversation are pinned: its own decoder reads each as it is",
+    ({ decode, settings }) => {
+      for (const each of settings) expect(decode(each)).toEqual(each);
+    },
+  );
+
+  it.each(storedSettings)(
+    "the settings $execution stores in the Start of a $conversation conversation are read strictly: one with a field they do not declare, or none of theirs, is refused, saying which",
+    ({ decode, settings: [each] }) => {
+      expect(() => decode({ ...each, resumed: true })).toThrow("resumed");
+      expect(() => decode({})).toThrow();
+    },
+  );
+
+  it("a stored envelope or Start refuses a delivery target that names no integration, as reading it back would", () => {
+    const unnamed = { integration: "", context: { runId: "run-1" } };
+
+    const refusals = [
+      defaultStoredCodecs.envelope.refusalOf(
+        JSON.stringify({
+          kind: "envelope",
+          version: 1,
+          value: { ...envelope, deliveryTarget: unnamed },
+        }),
+      ),
+      defaultStoredCodecs.start.refusalOf(
+        JSON.stringify({ kind: "start", version: 1, value: { ...start, deliveryTarget: unnamed } }),
+      ),
+    ];
+
+    expect(refusals).toEqual([
+      expect.stringContaining('["deliveryTarget"]["integration"]'),
+      expect.stringContaining('["deliveryTarget"]["integration"]'),
+    ]);
+    expect(() => decodeRetainedDeliveryTarget(JSON.stringify(unnamed))).toThrow();
+  });
 
   it("a fence is stored at version 1, naming the run id refused", () => {
     expect(JSON.parse(encodeFence({ runId: "run-1" }))).toEqual({
@@ -584,5 +857,17 @@ describe("a rolling codec", () => {
 
     expect(at(1)).not.toThrow();
     expect(at(2, 1)).not.toThrow();
+  });
+
+  it("past version 1, is never made without the version before it, whose rows a Run in progress over the deploy still holds", () => {
+    const alone = (version: number) => () =>
+      rollingCodec({ name: "note", current: { version, schema: Note } });
+
+    for (const version of [2, 3, 12]) {
+      expect(alone(version)).toThrow(RangeError);
+      expect(alone(version)).toThrow(`version ${String(version - 1)}`);
+    }
+
+    expect(alone(1)).not.toThrow();
   });
 });

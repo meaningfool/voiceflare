@@ -119,10 +119,14 @@ export const namedBy = (
  */
 type SaveTally = Readonly<{ saves: number; bytes: number; largest: number; rowsWritten: number }>;
 
-/** One pass's write: the Lifecycle when it changed, the Record change when it changed. */
+/**
+ * One pass's write: the Lifecycle when it changed, the Record change when it changed, and, for the
+ * pass that settled the Run's delivery, when it did, whose marker the same transaction stores.
+ */
 type PassWrite = Readonly<{
   lifecycle: LifecycleState | null;
   recordChange: RecordInput | null;
+  settledAt?: number;
 }>;
 
 export type RunStoreService = Readonly<{
@@ -132,7 +136,10 @@ export type RunStoreService = Readonly<{
    * Record's first change. Throws when it fails, as on an object that already holds an envelope.
    */
   create(start: StoredStart, stored: Stored, recordChange: RecordInput | null): number;
-  /** One pass's write, as one transaction; returns the bytes written. Throws when it fails. */
+  /**
+   * One pass's write, as one transaction, the settled marker of a pass that settled the Run's
+   * delivery included; returns the bytes written. Throws when it fails, and then stores none of it.
+   */
   writePass(write: PassWrite): number;
   /** The Start with the reply its exchange answered, for a repeated exchange. */
   keepStart(start: StoredStart): void;
@@ -141,7 +148,8 @@ export type RunStoreService = Readonly<{
   keepFailure(failure: StoredFailure): void;
   /**
    * Stores that the Run's terminal delivery settled at `at`: delivered, refused for good or out of
-   * time. The first is kept. Throws when the write fails.
+   * time, where no pass's write does (`PassWrite.settledAt`), as for a failed Run. The first is
+   * kept. Throws when the write fails.
    */
   markSettled(at: number): void;
   /**
@@ -317,6 +325,10 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       tables().has("run_settled") &&
       storage.sql.exec("SELECT 1 FROM run_settled").toArray().length > 0;
 
+    /** Stores the settled marker, unless one is: the first is kept. */
+    const settle = (at: number) =>
+      exec("INSERT OR IGNORE INTO run_settled (id, settled_at) VALUES (1, ?)", at);
+
     /** The purge is read again when next asked for, as the storage then holds it. */
     const clearPurge = () => {
       if (tables().has("run_purge")) exec("DELETE FROM run_purge");
@@ -434,15 +446,19 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           write.lifecycle === null ? null : codecs.lifecycle.encode(write.lifecycle);
         const change =
           write.recordChange === null ? null : codecs.record_change.encode(write.recordChange);
+        const { settledAt } = write;
         writing(
           [
             ...(lifecycle === null ? [] : ["run_lifecycle" as const]),
             ...(change === null ? [] : ["run_record" as const]),
+            ...(settledAt === undefined ? [] : ["run_settled" as const]),
           ],
           () => {
             if (lifecycle !== null) put("run_lifecycle", lifecycle);
 
             if (change !== null) append(change);
+
+            if (settledAt !== undefined) settle(settledAt);
           },
         );
 
@@ -458,9 +474,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
         keep("run_failure", codecs.failure.encode(failure));
       },
       markSettled(at) {
-        writing(["run_settled"], () =>
-          exec("INSERT OR IGNORE INTO run_settled (id, settled_at) VALUES (1, ?)", at),
-        );
+        writing(["run_settled"], () => settle(at));
       },
       keepFence(fence, purgeAt) {
         // The first fence stays: the first run id fenced is kept.

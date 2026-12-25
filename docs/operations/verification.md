@@ -132,15 +132,23 @@ stops at the first failure:
 
    It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
    their version: a live Run whose Start does not decode has its call hung up and its `lost` result
-   delivered, on the execution and to the application its envelope names, on each execution; one
-   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not is
-   reported by it, and named by its Start; and one whose result was already delivered sends no other.
+   delivered, on the execution and to the application its envelope names, on each execution, and so
+   does a live Realtime Run whose Start decodes but whose settings Realtime no longer reads; one
+   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not, or
+   names a delivery target with no integration, is reported by it, and named by its Start; and one
+   whose result was already delivered sends no other and hangs up no call. A failed Run's result
+   whose delivery fails with a defect goes again at each retry's wait, then expires and settles,
+   leaving its object to its purge; and the pass that settles a Run's delivery stores its settled
+   marker in the transaction that stores its Lifecycle.
    A live Run whose object wakes on the next release, each of its tables one version on, ends by its
    restart and delivers every word this one stored, its rows left as they were; back on this release
    from the next, it ends as undecodable and is still told of. The next release's codecs are made in
    `host.worker.testing.ts`. `worker/runtime-core/host/storedState.test.ts` pins in Node the JSON each
-   table holds at its version, so that a stored shape that changes without moving it fails, there or
-   in `pnpm typecheck`, and checks which versions a codec reads.
+   table holds at its version, the settings each execution stores in its Start on each conversation
+   it runs included, which that execution's own decoder reads, so that a stored shape that changes
+   without moving it fails, there or in `pnpm typecheck`, and checks which versions a codec reads
+   and that one past version 1 is never made without the version before it. `store.test.ts` there
+   checks that a settling pass's marker commits with the rest of its write, or none of it does.
 
    `host.platform.test.ts` also holds what a Run records to where each kind's declaration sends it.
    The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`
@@ -595,26 +603,30 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on 2026-12-24, in one 4-CPU cloud session, on `main` at `3d28c4b` and with production's
-telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) merged with it, each stage
-alone, with the dependencies installed and nothing for `typecheck` to reuse, the two test stages
-twice. The times leave out the checkout and the install, which the budget counts:
+Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `cbe8905` and with the hardening
+of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)) merged with it,
+each stage alone, with the dependencies installed and nothing for `typecheck` to reuse, the two
+test stages twice. The times leave out the checkout and the install, which the budget counts. This
+session ran slower than earlier ones: `3d28c4b` with #221 took about 133 s in another session
+(below), and #228's own session measured `cbe8905`'s code at about 153 s.
 
-| Stage                | `3d28c4b`       | With #221       |
+| Stage                | `cbe8905`       | With #229       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 5.9 s           | 5.9 s           |
-| `architecture:check` | 7.9 s           | 7.9 s           |
-| `effect:check`       | 1.1 s           | 1.1 s           |
-| `knip:check`         | 2.2 s           | 2.1 s           |
-| `worker:types:check` | 3.5 s           | 3.3 s           |
-| `typecheck`          | 4.3 s           | 4.4 s           |
-| `build`              | 1.2 s           | 1.2 s           |
-| `test:run`           | 47.4 and 51.2 s | 53.4 and 54.8 s |
-| `test:stack`         | 54.1 and 52.4 s | 54.4 and 52.5 s |
-| **Total**            | **~129 s**      | **~133 s**      |
+| `lint`               | 9.7 s           | 10.8 s          |
+| `architecture:check` | 12.7 s          | 13.1 s          |
+| `effect:check`       | 1.9 s           | 1.6 s           |
+| `knip:check`         | 3.6 s           | 3.4 s           |
+| `worker:types:check` | 5.0 s           | 5.0 s           |
+| `typecheck`          | 8.7 s           | 8.4 s           |
+| `build`              | 1.9 s           | 2.0 s           |
+| `test:run`           | 74.7 and 87.0 s | 96.1 and 92.9 s |
+| `test:stack`         | 74.5 and 73.5 s | 71.7 and 75.3 s |
+| **Total**            | **~198 s**      | **~212 s**      |
 
-On the same machine the Lab smoke test took 33.0 and 24.0 s on `3d28c4b`, and 25.4 and 23.9 s with
-#221, its page's build and its stage included.
+The difference is `test:run`'s shuffled order, not #229: run on the same seed, `1798186123063`,
+`test:run` took 82.9 and 86.0 s on `cbe8905` and 81.3 and 82.3 s with #229. On the same machine
+the Lab smoke test took 38.6 and 36.0 s on `cbe8905`, and 36.0 and 35.4 s with #229, its page's
+build and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -698,9 +710,13 @@ Notes on the largest stages:
   15.0 s before and 16.4 and 17.8 s with them, and `test:run` 73.6 s before and 74.2 s with them,
   within its noise.
 - Production's telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) adds 24 tests
-  to `test:run`, whose times are in the table above. In that session, alone, the host's file on
-  workerd took 11.5 and 11.4 s on `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files
-  that hold its other tests 1.0 and 1.1 s before and 1.7 and 1.5 s with it.
+  to `test:run`. In one 4-CPU session on 2026-12-24, each stage alone, `pnpm check`'s stages took
+  about 129 s on `3d28c4b` and 133 s with it: `test:run` 47.4 and 51.2 s before and 53.4 and
+  54.8 s with it, `test:stack` 54.1 and 52.4 s before and 54.4 and 52.5 s with it, and every other
+  stage within 0.2 s of its time before; the Lab smoke test took 33.0 and 24.0 s before and 25.4
+  and 23.9 s with it. In that session, alone, the host's file on workerd took 11.5 and 11.4 s on
+  `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files that hold its other tests 1.0
+  and 1.1 s before and 1.7 and 1.5 s with it.
 - The purge's races, its retry alarm, a warm object's counts and a fence's TTL
   ([#228](https://github.com/meaningfool/voiceflare/issues/228)) add 23 tests to `test:run`, 5 of
   them on workerd. In one 4-CPU session on 2026-12-25, base `7009a65` against it, the host's file on
@@ -709,6 +725,14 @@ Notes on the largest stages:
   and 66.8 s before and 60.3, 63.1 and 78.2 s with it, within its noise, `pnpm check`'s stages one
   by one about 180 s before and 153 s with it, and the Lab smoke test, which it does not change,
   31.4 and 28.9 s before and 32.4 and 30.9 s with it.
+- The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
+  adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
+  session, alone and in turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4
+  and 23.1 s with it: its new case of a delivery that fails with a defect moves the alarm four
+  times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
+  Before #228 merged, in another 4-CPU session on 2026-12-25, `pnpm check`'s stages took about
+  183 s on `7009a65` and 179 s with it, the host's file on workerd 18.9 and 17.1 s before and 18.8
+  and 20.3 s with it, and the Lab smoke test 32.0 and 29.1 s before and 33.6 and 32.6 s with it.
 
 ### The rules
 

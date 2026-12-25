@@ -27,7 +27,10 @@ Its comments, lint messages and tests cite these rules by number, such as `Invar
    across deploys, and runaway provider billing.
 5. **Stored state is versioned and strictly decoded.** Every stored row carries a schema version
    decoded strictly with Effect Schema. An undecodable row ends the Run loudly as `runtime_failed`
-   rather than resetting or guessing. _Why:_ prevents silent state corruption across deploys.
+   rather than resetting or guessing. The host's control metadata, which every release reads
+   whatever else of a Run it can decode, is the one exception: the purge's schedule (`run_purge`)
+   and the settled marker (`run_settled`) carry no version, and the acceptance fence (`run_fence`)
+   counts by its presence alone. _Why:_ prevents silent state corruption across deploys.
 6. **Lifecycle owns phases, deadlines, and termination.** Conversation logic can only propose
    `close` or `fail`. Only Lifecycle changes phase, enforces every hard timeout (connect,
    audio-ready, presence grace, silence limit, time limit, closing cap, Ending cutoff, provider
