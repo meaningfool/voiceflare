@@ -761,10 +761,10 @@ Notes on the largest stages:
   71.7 s with it, and the host's file on workerd alone 18.1 and 17.6 s before and 22.7 and 22.5 s
   with it: Realtime's and Gemini Live's 120 turns take about 1 s each, and ordered steps' 30 judged
   turns on Cascade about 4 s, each waiting on its stand-in's simulated providers once its question
-  played. On GitHub's runner, 120 judged turns there had taken that file from about 19 s to 55 s,
-  past the oracle's file, and `test:run` from 69 s to 90 s; with 30, the file took 28 s, beside the
-  oracle's 42 s, and the `pnpm check` job 239 s, within its budget though `test:run`, at 100 s,
-  was slower than its usual 57 to 84 s.
+  played. On GitHub's runner, 120 judged turns there had taken that file from about 13 to 19 s to
+  55 s, past the oracle's file, and `test:run` from 57 to 84 s to 90 s; with 30, over two runs, the
+  file took 28 and 36 s, beside the oracle's 42 and 36 s, `test:run` 100 and 80 s, and the
+  `pnpm check` job 239 and 194 s, within its budget.
 
 ### The rules
 
