@@ -25,8 +25,8 @@
  * object still in memory then starts over, as empty as its storage, its services' counts included.
  * A Start in flight puts the purge off. From the deletion's first step, and while a purge that
  * failed waits to be tried again, the object is purging: it answers no state, refuses everything
- * else as `runtime_controller_purging`, so an expired Run never answers again, and neither reads
- * nor schedules anything of the storage it deletes. When the platform refused the alarm for the
+ * else as `runtime_controller_purging`, so an expired Run never answers again, and neither restores
+ * nor schedules anything from the storage it deletes. When the platform refused the alarm for the
  * next attempt too, each call the object takes asks for it again, or tries the deletion itself
  * once it is due, so that an object in memory is never left purging with nothing to wake it.
  *
