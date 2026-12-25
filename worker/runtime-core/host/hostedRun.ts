@@ -42,9 +42,9 @@
  * settlement, as a settled Run's restart or a failed Start's once its Run settled, and before its
  * object resets on a write that latched. No record holds text Runtime did not write: a failure is
  * named by Runtime's own codes, and a tool call by a tool the design declared, or `undeclared`. The
- * log opens with what ran (`run.started`), and each
- * pass has a record naming the provider message it handled, if any, the commands it sent and what it
- * filed in the Record; a pass that only took in a fragment of a provider message has none. A turn
+ * log opens with what ran (`run.started`), and each pass has a record naming the provider message
+ * it handled, if any, the commands it sent and what it filed in the Record; a pass that only took
+ * in a fragment of a provider message has none. A turn
  * decision the Design made in a pass goes to the log as `conversation.decision`, whether or not the
  * pass wrote anything; it is never stored. Diagnostics go to the Run's log alone: the
  * browser's event stream carries only the declared live events (`liveEventNames` in

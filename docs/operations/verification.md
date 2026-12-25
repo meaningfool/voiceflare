@@ -154,7 +154,8 @@ stops at the first failure:
    The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`
    answers them. A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone,
    each a JSON line on the stream its severity names, with nothing that was said or prompted in it,
-   even when it reports a stored row that no longer decodes, and under its run id, which its envelope
+   even when it reports a stored row that no longer decodes, on the log stream once its Run's
+   delivery had settled and on the error stream before, and under its run id, which its envelope
    still gives when its Start does not decode; it keeps no `diagnostic_log` table, answers 404 on
    `/diagnostics`, and its `run.summary` counts the rows the storage itself counted; a refused Start
    leaves one line, no table and no alarm, on the error stream when the refusal is the Runtime's own
@@ -619,30 +620,28 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `cbe8905` and with the hardening
-of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)) merged with it,
-each stage alone, with the dependencies installed and nothing for `typecheck` to reuse, the two
-test stages twice. The times leave out the checkout and the install, which the budget counts. This
-session ran slower than earlier ones: `3d28c4b` with #221 took about 133 s in another session
-(below), and #228's own session measured `cbe8905`'s code at about 153 s.
+Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `bef98e9`, with #228 and #229,
+and with production's lines kept free of text Runtime did not write
+([#230](https://github.com/meaningfool/voiceflare/issues/230)), each stage alone, with the
+dependencies installed and nothing for `typecheck` to reuse, the two test stages twice. The times
+leave out the checkout and the install, which the budget counts.
 
-| Stage                | `cbe8905`       | With #229       |
+| Stage                | `bef98e9`       | With #230       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 9.7 s           | 10.8 s          |
-| `architecture:check` | 12.7 s          | 13.1 s          |
-| `effect:check`       | 1.9 s           | 1.6 s           |
-| `knip:check`         | 3.6 s           | 3.4 s           |
-| `worker:types:check` | 5.0 s           | 5.0 s           |
-| `typecheck`          | 8.7 s           | 8.4 s           |
-| `build`              | 1.9 s           | 2.0 s           |
-| `test:run`           | 74.7 and 87.0 s | 96.1 and 92.9 s |
-| `test:stack`         | 74.5 and 73.5 s | 71.7 and 75.3 s |
-| **Total**            | **~198 s**      | **~212 s**      |
+| `lint`               | 10.0 s          | 9.6 s           |
+| `architecture:check` | 12.2 s          | 12.0 s          |
+| `effect:check`       | 1.6 s           | 1.5 s           |
+| `knip:check`         | 3.2 s           | 3.1 s           |
+| `worker:types:check` | 4.8 s           | 4.4 s           |
+| `typecheck`          | 8.4 s           | 7.9 s           |
+| `build`              | 1.6 s           | 1.6 s           |
+| `test:run`           | 91.4 and 96.7 s | 83.7 and 92.7 s |
+| `test:stack`         | 71.8 and 68.6 s | 63.7 and 63.9 s |
+| **Total**            | **~206 s**      | **~192 s**      |
 
-The difference is `test:run`'s shuffled order, not #229: run on the same seed, `1798186123063`,
-`test:run` took 82.9 and 86.0 s on `cbe8905` and 81.3 and 82.3 s with #229. On the same machine
-the Lab smoke test took 38.6 and 36.0 s on `cbe8905`, and 36.0 and 35.4 s with #229, its page's
-build and its stage included.
+The difference is the stages' noise, not #230, which changes no stack test: see #230's note below.
+On the same machine the Lab smoke test took 35.8 and 32.2 s on `bef98e9`, and 33.7 and 32.0 s with
+#230, its page's build and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -742,13 +741,25 @@ Notes on the largest stages:
   by one about 180 s before and 153 s with it, and the Lab smoke test, which it does not change,
   31.4 and 28.9 s before and 32.4 and 30.9 s with it.
 - The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
-  adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
-  session, alone and in turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4
-  and 23.1 s with it: its new case of a delivery that fails with a defect moves the alarm four
-  times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
+  adds 17 tests to `test:run`, five of them on workerd. In one 4-CPU session on 2026-12-25, each
+  stage alone, `pnpm check`'s stages took about 198 s on `cbe8905` and 212 s with it, the
+  difference `test:run`'s shuffled order: 74.7 and 87.0 s before and 96.1 and 92.9 s with it, and,
+  on the same seed, `1798186123063`, 82.9 and 86.0 s before and 81.3 and 82.3 s with it; the Lab
+  smoke test took 38.6 and 36.0 s before and 36.0 and 35.4 s with it. In that session, alone and in
+  turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4 and 23.1 s with it:
+  its new case of a delivery that fails with a defect moves the alarm four times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
   Before #228 merged, in another 4-CPU session on 2026-12-25, `pnpm check`'s stages took about
   183 s on `7009a65` and 179 s with it, the host's file on workerd 18.9 and 17.1 s before and 18.8
   and 20.3 s with it, and the Lab smoke test 32.0 and 29.1 s before and 33.6 and 32.6 s with it.
+- Production's lines kept free of text Runtime did not write, their severity and flushes, and a
+  long call's lines within a quarter of the 256 KB a request may log
+  ([#230](https://github.com/meaningfool/voiceflare/issues/230)) add 41 tests to `test:run`, six of
+  them on workerd, among them three calls of 120 turns, whose times are in the table above. In that
+  session, alone and in turn, the host's file on workerd took 18.1 and 17.6 s on `bef98e9` and 36.6
+  and 37.2 s with it: ordered steps' call on Cascade waits about 17 s on its stand-in's simulated
+  providers, each of its 120 turns answered once its question played, while Realtime's and Gemini
+  Live's take about 1 s each. That file runs beside the oracle's, which takes longer, so
+  `test:run` took no longer.
 
 ### The rules
 

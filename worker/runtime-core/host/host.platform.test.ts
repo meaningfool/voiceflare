@@ -4473,6 +4473,29 @@ describe("The Run's telemetry, in production and locally, through the host", () 
     },
   );
 
+  it("Realtime · production's line of a stored row that no longer decodes, once the Run's delivery had settled, goes to the log stream: a wake with nothing left to tell", async () => {
+    const runId = "settled-undecodable-production-log";
+    await answeredAndStopped(runId);
+    expect(await settledAt(runId)).toEqual([now]);
+    await rewriteRows(runId, "run_lifecycle", () => "{");
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({ completion: { outcome: "failed" } });
+
+    expect(
+      (await telemetry(runId))
+        .filter(({ entry }) => entry.kind === "run.stored_state_undecodable")
+        .map(({ stream, entry: { version, payload } }) => ({
+          stream,
+          version,
+          kind: payload.kind,
+          claimed: payload.version,
+          settled: payload.settled,
+        })),
+    ).toEqual([
+      { stream: "log", version: 3, kind: "lifecycle", claimed: "unknown", settled: true },
+    ]);
+  });
+
   it("Realtime · production's lines still name a Run whose Start no longer decodes, by its envelope: the one that says it failed, its hang-up's and its delivery's", async () => {
     const runId = "unread-start-production-log";
     await setClock(runId, now);
@@ -4824,7 +4847,7 @@ describe("Production's lines over a long, busy call", () => {
      * it, so that each answer is heard and judged by the decision model; the page stays present.
      */
     const questionHeard = async (questions: number) => {
-      await expect.poll(spoken, { interval: 2 }).toBe(questions);
+      await expect.poll(spoken, { interval: 2, timeout: 5_000 }).toBe(questions);
       await answer(runtime.reportPresence(runId, true));
       await advance(runId, 3_000);
     };
@@ -4834,7 +4857,7 @@ describe("Production's lines over a long, busy call", () => {
     for (let turn = 1; turn <= longCallTurns; turn += 1) {
       // 400 ms of the page's audio, in its 20 ms frames: the stand-in hears the next turn.
       for (let frame = 0; frame < 20; frame += 1) media.send(new ArrayBuffer(640));
-      await expect.poll(decisions, { interval: 2 }).toBe(turn);
+      await expect.poll(decisions, { interval: 2, timeout: 5_000 }).toBe(turn);
 
       if (turn < longCallTurns) await questionHeard(turn + 1);
     }
