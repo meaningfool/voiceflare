@@ -3,7 +3,8 @@
  * write it sets the alarm at the earliest timer the clock holds, stored or in memory, or clears
  * it when none is set. It never waits for the platform inside a pass: the request goes out at
  * once, in the pass's own synchronous step, and a refusal is reported when it arrives, so the
- * next pass sets the alarm again. It counts the requests it sent, for the Run's summary.
+ * next pass sets the alarm again. It counts the requests it sent, for the Run's summary, since
+ * the object last started over: a purge of an object still in memory forgets them (`reset`).
  * The object retains each request until the platform answers it, and the alarm waits for them
  * before it returns (`background.ts`).
  *
@@ -14,7 +15,9 @@
  * The purge (`purgeDueStorage`) deletes the alarm, then everything the object stored. It runs
  * before anything reads the object's Run: as the object opens (`hostLayer.ts`), so that an expired
  * Run is never restored, even one whose rows no longer decode, and as the alarm wakes an object
- * still in memory (`hostRun.ts`). One that fails is logged and tried again an hour later.
+ * still in memory (`hostRun.ts`). One that fails is logged and tried again an hour later; when the
+ * platform refuses the alarm for that attempt too, the object asks for it again, or tries the
+ * deletion itself, at each call it takes meanwhile (`hostRun.ts`).
  *
  * The object's alarm handler runs through `wake`, which first forgets the alarm that fired: the
  * platform no longer holds it. The platform may fire before the host's clock reaches the time asked
@@ -36,11 +39,14 @@ class PurgeFailed extends Data.TaggedError("PurgeFailed")<{ readonly cause: unkn
 /** How long a purge that failed, or that could not be scheduled, waits before it is tried again. */
 export const purgeRetryMs = 60 * 60 * 1_000;
 
-/** What came of a purge: none was due, the storage is gone, or it is tried again at `retryAt`. */
+/**
+ * What came of a purge: none was due, the storage is gone, or it is tried again at `retryAt`, with
+ * whether the platform took the alarm for that attempt (`armed`).
+ */
 type PurgeOutcome =
   | Readonly<{ status: "keep" }>
   | Readonly<{ status: "purged" }>
-  | Readonly<{ status: "retry_scheduled"; retryAt: number }>;
+  | Readonly<{ status: "retry_scheduled"; retryAt: number; armed: boolean }>;
 
 /** A request of the platform's alarm, whose refusal is logged. */
 const requested = (request: () => Promise<void>, refused: Effect.Effect<void> = Effect.void) =>
@@ -51,9 +57,25 @@ const requested = (request: () => Promise<void>, refused: Effect.Effect<void> = 
   );
 
 /**
+ * Sets the alarm for a failed deletion's next attempt, at `retryAt`: whether the platform took it.
+ * A refusal is logged.
+ */
+export const armPurgeRetry = (ctx: HostState, retryAt: number): Effect.Effect<boolean> =>
+  Effect.tryPromise({
+    try: () => ctx.storage.setAlarm(Math.ceil(retryAt)),
+    catch: (cause) => new AlarmRefused({ cause }),
+  }).pipe(
+    Effect.as(true),
+    Effect.catchTag("AlarmRefused", ({ cause }) =>
+      Effect.as(Effect.logError("The Run's alarm was refused", cause), false),
+    ),
+  );
+
+/**
  * Deletes everything the object stored, and its alarm, when the purge it holds is due at `now`.
  * With none due it answers at once, having only read. The alarm goes first: what is deleted never
- * leaves an alarm behind. A deletion that fails is logged and left to the alarm an hour on.
+ * leaves an alarm behind. A deletion that fails is logged and left to the alarm an hour on, which
+ * the platform may refuse as well.
  */
 export const purgeDueStorage = (ctx: HostState, now: number): Effect.Effect<PurgeOutcome> =>
   Effect.suspend(() => {
@@ -76,9 +98,9 @@ export const purgeDueStorage = (ctx: HostState, now: number): Effect.Effect<Purg
             "The Run's expired storage could not be deleted; it is tried again in an hour",
             cause,
           );
-          yield* requested(() => ctx.storage.setAlarm(Math.ceil(retryAt)));
+          const armed = yield* armPurgeRetry(ctx, retryAt);
 
-          return { status: "retry_scheduled", retryAt } satisfies PurgeOutcome;
+          return { status: "retry_scheduled", retryAt, armed } satisfies PurgeOutcome;
         }),
       ),
     );
@@ -101,8 +123,13 @@ export class RunAlarm extends Context.Service<
      * and returns once the work in flight has settled.
      */
     wake(due: Effect.Effect<void>): Effect.Effect<void>;
-    /** How many times this instance set or cleared the alarm. */
+    /** How many times this instance set or cleared the alarm since the object last started over. */
     requests(): number;
+    /**
+     * The object's storage was deleted while it stayed in memory: forgets the alarm it asked for,
+     * the requests it counted and the purge it put off, as a new instance would know none.
+     */
+    reset(): void;
   }>
 >()("runtime-core/host/RunAlarm") {
   static readonly layer = Layer.effect(
@@ -130,6 +157,11 @@ export class RunAlarm extends Context.Service<
 
       return RunAlarm.of({
         requests: () => requests,
+        reset: () => {
+          armed = undefined;
+          requests = 0;
+          nextPurgeAttemptAt = null;
+        },
         purgeDueAt,
         postponePurge: (at) => {
           nextPurgeAttemptAt = at;

@@ -99,7 +99,9 @@ export type RunMethods = {
   /**
    * Whether Runtime accepted a Start whose answer the application did not get. With no Run
    * accepted for the run id, the answer is final: Runtime stores a fence, so no later Start for it
-   * is accepted while the fence is kept.
+   * is accepted while the fence is kept, for the whole purge TTL from this answer, whatever the
+   * object had scheduled before. A required stop of a Start never accepted (`stopFailedStart`)
+   * stores the same fence.
    */
   resolveStartAcceptance: (runId: string) => Answer<"accepted" | "not_accepted">;
   /**

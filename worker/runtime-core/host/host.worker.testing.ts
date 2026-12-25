@@ -11,8 +11,9 @@
 //   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
 //   (`/probe/gemini`).
 // - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
-//   So is the object's state, whose deletion the test makes fail, and which says how many rows the
-//   storage counted for the store's statements. The test says when an object next wakes on the next
+//   So is the object's state, whose deletion the test makes fail or holds until it lets it go, whose
+//   alarm the test makes refuse, and which says how many rows the storage counted for the store's
+//   statements. The test says when an object next wakes on the next
 //   release, whose tables have each moved one version on (`/probe/next-release`).
 // - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
 //   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
@@ -172,6 +173,28 @@ const evidence = new Map<string, Evidence>();
 const failNextWrite = new Set<string>();
 /** The Runs whose object's storage refuses to be deleted, until the test says otherwise. */
 const refuseDeletion = new Set<string>();
+/** The Runs whose object's storage refuses any alarm, until the test says otherwise. */
+const refuseAlarm = new Set<string>();
+
+/** A deletion the test holds: it settles `reached` once it waits, and goes on once let go. */
+type HeldDeletion = Readonly<{
+  reached: Promise<void>;
+  reach: () => void;
+  released: Promise<void>;
+  release: () => void;
+}>;
+
+/** The Runs whose object's next deletion waits until the test lets it go. */
+const heldDeletions = new Map<string, HeldDeletion>();
+
+function heldDeletion(): HeldDeletion {
+  let reach = () => {};
+  let release = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+
+  return { reached, reach, released, release };
+}
 /** The Runs whose object wakes on the next release, which reads this one's rows and writes its own. */
 const nextRelease = new Set<string>();
 /** How each Run's receiver answers, as the test set it; `stores` by default. */
@@ -559,7 +582,10 @@ const recordingEveryKind = (
 });
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  /** The object's own state, whose storage refuses its deletion while the test says so. */
+  /**
+   * The object's own state, whose storage refuses its deletion or any alarm while the test says
+   * so, and holds its deletion until the test lets it go.
+   */
   protected override state(): HostState {
     const { ctx } = this;
     const { storage } = ctx;
@@ -580,9 +606,19 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           },
         },
         transactionSync: (body) => storage.transactionSync(body),
-        setAlarm: (at) => storage.setAlarm(at),
+        setAlarm: async (at) => {
+          if (refuseAlarm.has(name)) throw new Error("storage refused the alarm");
+          await storage.setAlarm(at);
+        },
         deleteAlarm: () => storage.deleteAlarm(),
         deleteAll: async () => {
+          const held = heldDeletions.get(name);
+
+          if (held !== undefined) {
+            held.reach();
+            await held.released;
+          }
+
           if (refuseDeletion.has(name)) throw new Error("storage refused the deletion");
           await storage.deleteAll();
         },
@@ -711,6 +747,26 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
       case "/probe/refuse-deletion":
         if (url.searchParams.get("on") === "1") refuseDeletion.add(name);
         else refuseDeletion.delete(name);
+
+        return Response.json({ ok: true });
+      case "/probe/refuse-alarm":
+        if (url.searchParams.get("on") === "1") refuseAlarm.add(name);
+        else refuseAlarm.delete(name);
+
+        return Response.json({ ok: true });
+      case "/probe/hold-deletion": {
+        // Holds the object's next deletion, or lets the one held go.
+        if (url.searchParams.get("on") === "1") heldDeletions.set(name, heldDeletion());
+        else {
+          heldDeletions.get(name)?.release();
+          heldDeletions.delete(name);
+        }
+
+        return Response.json({ ok: true });
+      }
+      case "/probe/deletion-reached":
+        // Answers once the deletion held waits for the test.
+        await heldDeletions.get(name)?.reached;
 
         return Response.json({ ok: true });
       case "/probe/row": {

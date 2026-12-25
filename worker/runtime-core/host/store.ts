@@ -18,7 +18,9 @@
  *
  * `run_purge` holds when the object's whole storage is deleted (`alarm.ts`), one unversioned row:
  * every later version of Runtime must read it, even over a Run it can no longer decode. A row that
- * does not decode is due at once, so that no object keeps its storage for good.
+ * does not decode is due at once, so that no object keeps its storage for good. A fence, stored
+ * with a schedule of its own, puts the row off to it and never brings it forward, so that the fence
+ * holds for its whole TTL.
  *
  * The store counts what it saves for the Run: each transaction or statement that writes, the bytes
  * of the rows it holds, and the rows the storage says it wrote, which Cloudflare bills, so the Run's
@@ -142,8 +144,12 @@ export type RunStoreService = Readonly<{
    * time. The first is kept. Throws when the write fails.
    */
   markSettled(at: number): void;
-  /** Stores the acceptance fence: no later Start is accepted on this object. */
-  keepFence(fence: StoredFence): void;
+  /**
+   * Stores the acceptance fence: no later Start is accepted on this object. With `purgeAt`, the
+   * object's purge is scheduled no earlier than it in the same transaction, a schedule already
+   * stored put off to it, so that the fence holds for the whole TTL. Throws when the write fails.
+   */
+  keepFence(fence: StoredFence, purgeAt: number | null): void;
   /** Whether a fence is stored; its presence alone refuses a Start. */
   fenced(): boolean;
   /** What this object saved since it woke: each write, a transaction or a statement. */
@@ -151,15 +157,18 @@ export type RunStoreService = Readonly<{
   /** When the object's storage is to be deleted; null when no purge is scheduled. */
   purgeAt(): number | null;
   /**
-   * Schedules the purge at `at`, unless one is: a schedule is never moved. Whether one is stored
-   * now: a write that fails is logged, never thrown.
+   * Schedules the purge at `at`, unless one is: only a fence moves a schedule (`keepFence`).
+   * Whether one is stored now: a write that fails is logged, never thrown.
    */
   trySchedulePurge(at: number): Effect.Effect<boolean>;
   /** Cancels the purge scheduled, as a Run's creation does in its own transaction. */
   clearPurge(): void;
   /** Whether the object holds any table, the store's or another's, SQLite's and workerd's aside. */
   hasUserTables(): boolean;
-  /** The object's storage was deleted behind the store: it forgets the tables and purge it knew. */
+  /**
+   * The object's storage was deleted behind the store: it forgets the tables and purge it knew,
+   * and what it saved, so that the next Run's summary counts its own saves alone.
+   */
   reset(): void;
 }>;
 
@@ -453,12 +462,22 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
           exec("INSERT OR IGNORE INTO run_settled (id, settled_at) VALUES (1, ?)", at),
         );
       },
-      keepFence(fence) {
+      keepFence(fence, purgeAt) {
         // The first fence stays: the first run id fenced is kept.
         const row = encodeFence(fence);
-        writing(["run_fence"], () =>
-          exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row),
-        );
+        writing(purgeAt === null ? ["run_fence"] : ["run_fence", "run_purge"], () => {
+          exec("INSERT OR IGNORE INTO run_fence (id, row) VALUES (1, ?)", row);
+
+          if (purgeAt === null) return;
+          // Put off, never brought forward; a schedule that does not decode was due at once.
+          const scheduled = storedPurgeAt(storage.sql);
+          exec(
+            "INSERT OR REPLACE INTO run_purge (id, purge_at) VALUES (1, ?)",
+            Math.max(scheduled ?? purgeAt, purgeAt),
+          );
+        });
+
+        if (purgeAt !== null) purge = undefined;
         counted(row.length);
       },
       fenced() {
@@ -496,6 +515,7 @@ export class RunStore extends Context.Service<RunStore, RunStoreService>()(
       reset() {
         known = undefined;
         purge = undefined;
+        tally = { saves: 0, bytes: 0, largest: 0, rowsWritten: 0 };
       },
     });
   });

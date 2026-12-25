@@ -117,10 +117,19 @@ stops at the first failure:
    workerd to what it stores and for how long: an object nothing was stored in has no table and no
    alarm; everything one stored is deleted 7 days after its Run's delivery settled, its Start was
    refused or its run id was fenced, whether it stayed in memory or not and even when its rows no
-   longer decode, with no hang-up and no delivery; and while the storage refuses its deletion it
-   answers no state, 503 to everything else, and is tried again every hour.
+   longer decode, with no hang-up and no delivery; a fence holds for 7 days from its last answer,
+   putting off a purge an earlier refusal scheduled; a Start refused while the storage is being
+   deleted reads and schedules nothing of it, and what the object stores next has a purge of its
+   own; while the storage refuses its deletion it answers no state, 503 to everything else, and is
+   tried again every hour, and when the platform refuses the alarm for that attempt too, each call
+   asks for it again, and one past its time deletes the storage itself; and a Run started on an
+   object purged in memory reports its own saves, rows and alarm requests.
    `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
-   schedules, puts off and cancels that purge.
+   schedules, puts off and cancels that purge, and the same races, with a deletion the test holds,
+   and a call OpenAI names once its Start stopped waiting for it, which is hung up and stored
+   nowhere, even once its object was purged or another Run took it; `worker/runtimeHost.test.ts`
+   runs a host on the Layers `runtimeEntry` makes, its `purgeTtlMs` in place of its layers'
+   retention either way.
 
    It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
    their version: a live Run whose Start does not decode has its call hung up and its `lost` result

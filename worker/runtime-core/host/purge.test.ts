@@ -8,7 +8,7 @@
  * fires only when the test fires it. The purge over workerd's storage is `host.platform.test.ts`'s.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Logger, Redacted } from "effect";
+import { Effect, Fiber, Layer, Logger, Redacted, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { ProviderWebSocket } from "../../providers/openaiRealtime/openaiRealtimeDriver.ts";
 import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
@@ -28,9 +28,11 @@ import {
 import { declareRuntime } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { hostedRealtimeOn } from "./executions/realtime.ts";
+import { hostDiagnostics } from "./hostDiagnostics.ts";
 import { hostLayer, localHostLayers, openHost, type HostLayers } from "./hostLayer.ts";
 import { memoryHostState } from "./memoryState.testing.ts";
-import { HostDelivery, HostRetention, type HostState } from "./services.ts";
+import { HostDelivery, HostPlatform, HostRetention, type HostState } from "./services.ts";
+import { RunStore } from "./store.ts";
 import { capturedWorkersLogs } from "./telemetrySink.testing.ts";
 
 const startedAt = Date.UTC(2040, 0, 1);
@@ -72,16 +74,19 @@ const created = providerSuccess({
 
 const hangUp = async () => providerSuccess({ status: 204, upstreamRequestId: "req_hangup" });
 
+/** OpenAI refusing a side connection for good. */
+const sideRefused = async () =>
+  providerFailure({
+    stage: "session_setup",
+    code: "sideband_connect_failed",
+    providerStatus: 503,
+    retryable: false,
+  });
+
 /** An OpenAI whose side connection is refused for good: the Run it started ends at once. */
 const endsAtOnce: RealtimeDriverScript = {
   createCall: async () => created,
-  connectSideband: async () =>
-    providerFailure({
-      stage: "session_setup",
-      code: "sideband_connect_failed",
-      providerStatus: 503,
-      retryable: false,
-    }),
+  connectSideband: sideRefused,
   hangUp,
 };
 
@@ -657,6 +662,401 @@ describe("What a purge leaves", () => {
 
         expect(purged).toEqual(nothing);
         expect(heldBy(state)).toEqual(nothing);
+      }),
+  );
+});
+
+/** A Run's summary, as the catalog declares it. */
+const decodeSummary = Schema.decodeUnknownSync(hostDiagnostics["run.summary"]);
+
+/** A call's identity, as OpenAI's driver reports it to `onCallIdentified`. */
+const identityOf = (callId: string) => ({
+  status: 201,
+  responseContentType: "application/sdp",
+  sessionLocation: `https://provider.test/${callId}`,
+  sessionId: callId,
+  upstreamRequestId: "req_call",
+});
+
+/** What the object's storage refuses while the test says so, and a deletion the test holds. */
+type Refusals = { deletion: boolean; alarm: boolean; hold: (() => Promise<void>) | null };
+
+/**
+ * `memory` as an object's state whose storage refuses its deletion, or any alarm, while `refusals`
+ * say so, and whose deletion first waits for the test when it holds it.
+ */
+function refusingWhen(memory: Memory, refusals: Refusals): Memory {
+  return {
+    ...memory,
+    storage: {
+      ...memory.storage,
+      setAlarm: async (at) => {
+        if (refusals.alarm) throw new Error("storage refused the alarm");
+        await memory.storage.setAlarm(at);
+      },
+      deleteAll: async () => {
+        await refusals.hold?.();
+
+        if (refusals.deletion) throw new Error("storage refused the deletion");
+        await memory.storage.deleteAll();
+      },
+    },
+  };
+}
+
+/** The call the object's Run stores, as a store opened on it reads it: none without a Run. */
+const storedCallOf = (state: Memory) =>
+  Effect.map(
+    RunStore.make().pipe(Effect.provideService(HostPlatform, { ctx: state, env: {} })),
+    (store) => {
+      const loaded = store.load();
+
+      return loaded.kind === "run" ? (loaded.call?.callId ?? null) : null;
+    },
+  );
+
+/** A refusal as the caller reads it: its status and code. */
+const refusalOf = ({ status, error }: Readonly<{ status: number; error?: string }>) => ({
+  status,
+  error,
+});
+
+const purging = { status: 503, error: "runtime_controller_purging" };
+
+/** When the object's purge is scheduled, as its storage holds it: one time, or none. */
+const purgeRows = (state: Memory) =>
+  heldBy(state).tables.includes("run_purge")
+    ? state.storage.sql
+        .exec("SELECT purge_at FROM run_purge")
+        .toArray()
+        .map(({ purge_at }) => purge_at)
+    : [];
+
+describe("A purge and the calls an object in memory takes meanwhile", () => {
+  it.effect(
+    "Realtime · a Start refused while the expired storage is being deleted reads and schedules nothing of it, and what the object stores once it is gone has a purge of its own",
+    () =>
+      Effect.gen(function* () {
+        const memory = memoryHostState();
+        const deleting = gate();
+        const refusals: Refusals = { deletion: false, alarm: false, hold: null };
+        const state = refusingWhen(memory, refusals);
+        let authorizing = true;
+        const delivery: RuntimeDelivery = {
+          ...storingDelivery(),
+          authorize: () =>
+            authorizing
+              ? Effect.void
+              : Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unauthorized" })),
+        };
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, { delivery, layers: keepingLog });
+        yield* host.methods.startRun(startBody);
+        yield* settled(state);
+
+        const purgeAt = startedAt + ttlMs;
+        refusals.hold = () => deleting.pass();
+        yield* TestClock.setTime(purgeAt);
+        const purge = yield* Effect.forkChild(state.alarm.fire(host.wake), {
+          startImmediately: true,
+        });
+        yield* Effect.promise(() => deleting.reached);
+
+        const later = { ...startBody, startupExpiresAt: purgeAt + 30_000 };
+        const refused = [
+          refusalOf(yield* Effect.flip(host.methods.startRun(later))),
+          refusalOf(
+            yield* Effect.flip(
+              host.methods.continueConnection(runId, { exchangeId: later.connection.exchangeId }),
+            ),
+          ),
+        ];
+        const whileDeleting = heldBy(state).alarm;
+        deleting.open();
+        yield* Fiber.join(purge);
+        const purged = heldBy(state);
+
+        // A refused Start's record is all the object holds then, until its own purge.
+        authorizing = false;
+        yield* TestClock.setTime(purgeAt + 1_000);
+        yield* Effect.flip(host.methods.startRun(later));
+        const recorded = { ...heldBy(state), purgeAt: purgeRows(state) };
+
+        // A fence stored after it holds for its own TTL.
+        yield* TestClock.setTime(purgeAt + 2_000);
+        const acceptance = yield* host.methods.resolveStartAcceptance(runId);
+
+        expect({ refused, whileDeleting, purged }).toEqual({
+          refused: [purging, purging],
+          whileDeleting: null,
+          purged: nothing,
+        });
+        expect(recorded).toEqual({
+          tables: ["diagnostic_log", "run_purge"],
+          alarm: purgeAt + 1_000 + ttlMs,
+          purgeAt: [purgeAt + 1_000 + ttlMs],
+        });
+        expect({ acceptance, ...heldBy(state), purgeAt: purgeRows(state) }).toEqual({
+          acceptance: "not_accepted",
+          tables: ["diagnostic_log", "run_fence", "run_purge"],
+          alarm: purgeAt + 2_000 + ttlMs,
+          purgeAt: [purgeAt + 2_000 + ttlMs],
+        });
+      }),
+  );
+
+  it.effect(
+    "Realtime · while the storage refuses its deletion and the alarm for the next attempt, each call asks for that alarm again, and one past the attempt's time deletes the storage itself",
+    () =>
+      Effect.gen(function* () {
+        const memory = memoryHostState();
+        const refusals: Refusals = { deletion: true, alarm: false, hold: null };
+        const state = refusingWhen(memory, refusals);
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state);
+        yield* host.methods.startRun(startBody);
+        yield* settled(state);
+        const kept = heldBy(state).tables;
+
+        const purgeAt = startedAt + ttlMs;
+        const hour = 60 * 60 * 1_000;
+        refusals.alarm = true;
+        yield* alarmAt(state, host, purgeAt);
+        const wedged = heldBy(state).alarm;
+
+        // A call while the platform still refuses any alarm is refused, and leaves none.
+        yield* TestClock.setTime(purgeAt + 60_000);
+        const stillRefused = refusalOf(yield* Effect.flip(host.methods.startRun(startBody)));
+        const stillNone = heldBy(state).alarm;
+
+        // Once the platform takes alarms again, the next call, a read of the state, asks for it.
+        refusals.alarm = false;
+        const read = yield* host.methods.readState(runId);
+        const rearmed = heldBy(state);
+
+        // That attempt fails too, and its own next attempt's alarm is refused as well.
+        refusals.alarm = true;
+        yield* alarmAt(state, host, purgeAt + hour);
+        const wedgedAgain = heldBy(state).alarm;
+
+        // Past that attempt's time, with nothing to wake it, a call deletes the storage first.
+        refusals.deletion = false;
+        refusals.alarm = false;
+        const recoveredAt = purgeAt + 2 * hour;
+        yield* TestClock.setTime(recoveredAt);
+        const started = yield* host.methods.startRun({
+          ...startBody,
+          startupExpiresAt: recoveredAt + 30_000,
+        });
+        yield* settled(state);
+
+        expect({ wedged, stillRefused, stillNone, read, rearmed, wedgedAgain }).toEqual({
+          wedged: null,
+          stillRefused: purging,
+          stillNone: null,
+          read: null,
+          rearmed: { tables: kept, alarm: purgeAt + hour },
+          wedgedAgain: null,
+        });
+        expect({ acceptance: started.acceptance, settled: settledAt(state) }).toEqual({
+          acceptance: "accepted",
+          settled: [recoveredAt],
+        });
+        expect(heldBy(state).alarm).toBe(recoveredAt + ttlMs);
+      }).pipe(Effect.provide(Logger.layer([]))),
+  );
+
+  it.effect(
+    "Realtime · a purge whose schedule the storage moved since the object read it deletes nothing, and the object still answers for its Run",
+    () =>
+      Effect.gen(function* () {
+        const { state, host } = yield* afterRun();
+        const movedTo = startedAt + 2 * ttlMs;
+        state.storage.sql.exec("UPDATE run_purge SET purge_at = ?", movedTo);
+        yield* alarmAt(state, host, startedAt + ttlMs);
+
+        expect((yield* host.methods.readState(runId))?.phase).toBe("ended");
+        expect({ alarm: heldBy(state).alarm, purgeAt: purgeRows(state) }).toEqual({
+          alarm: movedTo,
+          purgeAt: [movedTo],
+        });
+      }),
+  );
+});
+
+describe("What an object purged in memory starts over with", () => {
+  it.effect(
+    "Realtime · a Run started on an object purged in memory counts its own saves, rows and alarm requests from zero",
+    () =>
+      Effect.gen(function* () {
+        const log = capturedWorkersLogs();
+        const { state, host } = yield* afterRun({ layers: { diagnosticLog: log.layer } });
+        const purgeAt = startedAt + ttlMs;
+        yield* alarmAt(state, host, purgeAt);
+        yield* host.methods.startRun({ ...startBody, startupExpiresAt: purgeAt + 30_000 });
+        yield* settled(state);
+
+        const costs = log.lines.flatMap(({ entry }) => {
+          if (entry.kind !== "run.summary") return [];
+          const { saves, savedBytes, largestSave, sqlRowsWritten, alarmRequests } = decodeSummary(
+            entry.payload,
+          );
+
+          return [{ saves, savedBytes, largestSave, sqlRowsWritten, alarmRequests }];
+        });
+
+        // Both Runs did the same: the second's counts are its own alone.
+        expect(costs).toHaveLength(2);
+        expect(costs[0]?.saves).toBeGreaterThan(0);
+        expect(costs[0]?.sqlRowsWritten).toBeGreaterThan(0);
+        expect(costs[0]?.alarmRequests).toBeGreaterThan(0);
+        expect(costs[1]).toEqual(costs[0]);
+      }),
+  );
+
+  it.effect(
+    "an attempt put off past the purge is forgotten once the storage a failed deletion left behind is gone: the next purge falls at its own time",
+    () =>
+      Effect.gen(function* () {
+        const memory = memoryHostState();
+        const lost = { deletion: false };
+        // The storage goes, and the deletion is reported as failed all the same.
+        const state: Memory = {
+          ...memory,
+          storage: {
+            ...memory.storage,
+            deleteAll: async () => {
+              await memory.storage.deleteAll();
+
+              if (lost.deletion) throw new Error("storage reported the deletion as failed");
+            },
+          },
+        };
+        const minute = 60_000;
+        const layers: HostLayers = { retention: HostRetention.withTtl(minute) };
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, { layers });
+        yield* host.methods.startRun(startBody);
+        yield* settled(state);
+
+        lost.deletion = true;
+        yield* alarmAt(state, host, startedAt + minute);
+        const retried = heldBy(state);
+
+        // The platform may fire early: the object then finds its storage gone.
+        lost.deletion = false;
+        const restartedAt = startedAt + 2 * minute;
+        yield* alarmAt(state, host, restartedAt);
+        yield* host.methods.startRun({ ...startBody, startupExpiresAt: restartedAt + 30_000 });
+        yield* settled(state);
+
+        expect(retried).toEqual({ tables: [], alarm: startedAt + minute + 60 * minute });
+        expect(heldBy(state).alarm).toBe(restartedAt + minute);
+      }).pipe(Effect.provide(Logger.layer([]))),
+  );
+});
+
+describe("A fence stored on an object whose purge is already scheduled", () => {
+  it.effect.each([
+    { earlier: "a refused Start's record", fenceAfter: ttlMs - 1_000 },
+    { earlier: "a refused Start's record, its purge already past due", fenceAfter: ttlMs + 1_000 },
+  ])("Realtime · puts the purge $earlier scheduled off to its own whole TTL", ({ fenceAfter }) =>
+    Effect.gen(function* () {
+      const state = memoryHostState();
+      yield* TestClock.setTime(startedAt);
+      const host = yield* hostOver(state, {
+        layers: keepingLog,
+        delivery: {
+          ...storingDelivery(),
+          authorize: () =>
+            Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unauthorized" })),
+        },
+      });
+      yield* Effect.flip(host.methods.startRun(startBody));
+      const scheduled = purgeRows(state);
+
+      const fencedAt = startedAt + fenceAfter;
+      yield* TestClock.setTime(fencedAt);
+      const acceptance = yield* host.methods.stopFailedStart(runId);
+      const fenced = { ...heldBy(state), purgeAt: purgeRows(state) };
+
+      // Its TTL less a second on, the fence still holds.
+      yield* alarmAt(state, host, fencedAt + ttlMs - 1_000);
+      const before = heldBy(state).tables;
+      yield* alarmAt(state, host, fencedAt + ttlMs);
+
+      expect({ scheduled, acceptance: acceptance.acceptance, fenced }).toEqual({
+        scheduled: [startedAt + ttlMs],
+        acceptance: "not_accepted",
+        fenced: {
+          tables: ["diagnostic_log", "run_fence", "run_purge"],
+          alarm: fencedAt + ttlMs,
+          purgeAt: [fencedAt + ttlMs],
+        },
+      });
+      expect(before).toEqual(fenced.tables);
+      expect(heldBy(state)).toEqual(nothing);
+    }),
+  );
+});
+
+describe("Realtime · a call OpenAI names once its creation stopped waiting", () => {
+  it.effect.each([
+    { after: "its object was purged", reused: false },
+    { after: "another Run started on its purged object", reused: true },
+  ])(
+    "Realtime · named after its Start failed and $after, it is hung up and stored nowhere",
+    ({ reused }) =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        let late: ((identity: ReturnType<typeof identityOf>) => unknown) | undefined;
+        const hangups: Readonly<{ callId: string; runId: string | null }>[] = [];
+        const script: RealtimeDriverScript = {
+          createCall: async (input) => {
+            // The first creation stops waiting before OpenAI names its call.
+            if (late === undefined) {
+              late = input.onCallIdentified;
+
+              return providerFailure({
+                stage: "call_creation",
+                code: "provider_call_request_failed",
+                retryable: true,
+              });
+            }
+            await input.onCallIdentified?.(identityOf("rtc_purge"));
+
+            return created;
+          },
+          connectSideband: sideRefused,
+          hangUp: async (input) => {
+            hangups.push({ callId: input.callId, runId: input.runId });
+
+            return hangUp();
+          },
+        };
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, { script });
+        const failed = refusalOf(yield* Effect.flip(host.methods.startRun(startBody)));
+        yield* settled(state);
+
+        const purgeAt = startedAt + ttlMs;
+        yield* alarmAt(state, host, purgeAt);
+
+        if (reused) {
+          yield* host.methods.startRun({ ...startBody, startupExpiresAt: purgeAt + 30_000 });
+          yield* settled(state);
+        }
+        const before = { ...heldBy(state), hangups: [...hangups] };
+
+        yield* Effect.promise(async () => late?.(identityOf("rtc_late")));
+        yield* settled(state);
+
+        expect(failed).toEqual({ status: 502, error: "provider_call_failed" });
+        expect({ ...heldBy(state), hangups }).toEqual({
+          ...before,
+          hangups: [...before.hangups, { callId: "rtc_late", runId }],
+        });
+        expect(yield* storedCallOf(state)).toBe(reused ? "rtc_purge" : null);
       }),
   );
 });
