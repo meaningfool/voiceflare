@@ -154,16 +154,34 @@ stops at the first failure:
    The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`
    answers them. A Run hosted as a deployed Runtime hosts it emits the 21 `operational` ones alone,
    each a JSON line on the stream its severity names, with nothing that was said or prompted in it,
-   even when it reports a stored row that no longer decodes, and under its run id, which its envelope
+   even when it reports a stored row that no longer decodes, on the log stream once its Run's
+   delivery had settled and on the error stream before, and under its run id, which its envelope
    still gives when its Start does not decode; it keeps no `diagnostic_log` table, answers 404 on
    `/diagnostics`, and its `run.summary` counts the rows the storage itself counted; a refused Start
-   leaves one line, no table and no alarm. Gemini Live's transcript fragments are counted by the
-   message that closes them, or by the summary. In Node, `diagnosticLog.test.ts` there checks what a
-   log an application hosts in production's place is handed and when it is told the Run settled, that
-   a sink that throws changes nothing of the Run, and, in a process of its own, the lines production
-   writes to its real console; `store.test.ts` checks that the rows the summary reports are those of
-   every statement the store writes; and `executions/geminiLive.test.ts` checks which message closes
-   which fragments.
+   leaves one line, no table and no alarm, on the error stream when the refusal is the Runtime's own
+   (5xx), such as an application unavailable for its authorization. No line carries text Runtime did
+   not write ([#230](https://github.com/meaningfool/voiceflare/issues/230)): a tool the design never
+   declared is named `undeclared`, whatever the model called it, and a write the storage refused
+   by its SQLite code alone, which tells the log before the object resets. A long, busy call keeps
+   its lines within a quarter of Cloudflare's 256 KB per request
+   ([#220](https://github.com/meaningfool/voiceflare/issues/220)): 120 turns on Realtime and on
+   Gemini Live, each answered by a call of a tool the design never declared, and ordered steps'
+   turns on Cascade, each heard and judged by TypeSafe's Jev on both its questions, with each
+   answer's probability, 30 of them played and the other 90 of a 120-turn call counted at the
+   largest decision's line. A Start refused while the object's expired storage waits for its
+   deletion leaves its line too, and nothing in the storage. Gemini Live's transcript fragments are
+   counted by the message that closes them, or by the summary. In Node, `diagnosticLog.test.ts`
+   there checks what a log an application hosts in production's place is handed and when it is told
+   the Run settled, a record that follows the last settlement included, as a failed Start's after its
+   Run settled and a settled Run's restart, that a failed Run nothing names keeps its records, a
+   Start it refuses included, that a sink that throws changes nothing of the Run, the stream each
+   failed Start's line goes to, by its status, and each undecodable row's, by whether its Run had
+   settled, that no line repeats an authorization's, a defect's, a receiver's or a corrupted row's
+   words, and, in a process of its own, the lines production writes to its real console;
+   `delivery.test.ts` checks that a failed delivery is named by Runtime's codes alone; `purge.test.ts`
+   checks that a Start refused while the storage cannot be deleted writes nothing and asks for no
+   alarm; `store.test.ts` checks that the rows the summary reports are those of every statement the
+   store writes; and `executions/geminiLive.test.ts` checks which message closes which fragments.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini
@@ -603,30 +621,29 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `cbe8905` and with the hardening
-of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)) merged with it,
-each stage alone, with the dependencies installed and nothing for `typecheck` to reuse, the two
-test stages twice. The times leave out the checkout and the install, which the budget counts. This
-session ran slower than earlier ones: `3d28c4b` with #221 took about 133 s in another session
-(below), and #228's own session measured `cbe8905`'s code at about 153 s.
+Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `bef98e9`, with #228 and #229,
+and with production's lines kept free of text Runtime did not write
+([#230](https://github.com/meaningfool/voiceflare/issues/230)), each stage alone, with the
+dependencies installed and nothing for `typecheck` to reuse, the two test stages twice. The times
+leave out the checkout and the install, which the budget counts.
 
-| Stage                | `cbe8905`       | With #229       |
+| Stage                | `bef98e9`       | With #230       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 9.7 s           | 10.8 s          |
-| `architecture:check` | 12.7 s          | 13.1 s          |
-| `effect:check`       | 1.9 s           | 1.6 s           |
-| `knip:check`         | 3.6 s           | 3.4 s           |
-| `worker:types:check` | 5.0 s           | 5.0 s           |
-| `typecheck`          | 8.7 s           | 8.4 s           |
-| `build`              | 1.9 s           | 2.0 s           |
-| `test:run`           | 74.7 and 87.0 s | 96.1 and 92.9 s |
-| `test:stack`         | 74.5 and 73.5 s | 71.7 and 75.3 s |
-| **Total**            | **~198 s**      | **~212 s**      |
+| `lint`               | 10.0 s          | 7.3 s           |
+| `architecture:check` | 12.2 s          | 9.2 s           |
+| `effect:check`       | 1.6 s           | 1.2 s           |
+| `knip:check`         | 3.2 s           | 2.6 s           |
+| `worker:types:check` | 4.8 s           | 3.7 s           |
+| `typecheck`          | 8.4 s           | 6.9 s           |
+| `build`              | 1.6 s           | 1.3 s           |
+| `test:run`           | 91.4 and 96.7 s | 81.2 and 65.2 s |
+| `test:stack`         | 71.8 and 68.6 s | 62.9 and 59.9 s |
+| **Total**            | **~206 s**      | **~167 s**      |
 
-The difference is `test:run`'s shuffled order, not #229: run on the same seed, `1798186123063`,
-`test:run` took 82.9 and 86.0 s on `cbe8905` and 81.3 and 82.3 s with #229. On the same machine
-the Lab smoke test took 38.6 and 36.0 s on `cbe8905`, and 36.0 and 35.4 s with #229, its page's
-build and its stage included.
+The session ran faster when #230 was measured, about a fifth faster at every stage #230 does not
+change: see #230's note below for `test:run`, base and head taken in turn. On the same machine the
+Lab smoke test took 35.8 and 32.2 s on `bef98e9`, and 28.8 and 31.1 s with #230, its page's build
+and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -726,13 +743,28 @@ Notes on the largest stages:
   by one about 180 s before and 153 s with it, and the Lab smoke test, which it does not change,
   31.4 and 28.9 s before and 32.4 and 30.9 s with it.
 - The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
-  adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
-  session, alone and in turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4
-  and 23.1 s with it: its new case of a delivery that fails with a defect moves the alarm four
-  times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
+  adds 17 tests to `test:run`, five of them on workerd. In one 4-CPU session on 2026-12-25, each
+  stage alone, `pnpm check`'s stages took about 198 s on `cbe8905` and 212 s with it, the
+  difference `test:run`'s shuffled order: 74.7 and 87.0 s before and 96.1 and 92.9 s with it, and,
+  on the same seed, `1798186123063`, 82.9 and 86.0 s before and 81.3 and 82.3 s with it; the Lab
+  smoke test took 38.6 and 36.0 s before and 36.0 and 35.4 s with it. In that session, alone and in
+  turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4 and 23.1 s with it:
+  its new case of a delivery that fails with a defect moves the alarm four times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
   Before #228 merged, in another 4-CPU session on 2026-12-25, `pnpm check`'s stages took about
   183 s on `7009a65` and 179 s with it, the host's file on workerd 18.9 and 17.1 s before and 18.8
   and 20.3 s with it, and the Lab smoke test 32.0 and 29.1 s before and 33.6 and 32.6 s with it.
+- Production's lines kept free of text Runtime did not write, their severity and flushes, and a
+  long call's lines within a quarter of the 256 KB a request may log
+  ([#230](https://github.com/meaningfool/voiceflare/issues/230)) add 41 tests to `test:run`, six of
+  them on workerd, among them three long calls, whose times are in the table above. In that
+  session, base and head taken in turn, `test:run` took 80.2 and 79.1 s on `bef98e9` and 78.6 and
+  71.7 s with it, and the host's file on workerd alone 18.1 and 17.6 s before and 22.7 and 22.5 s
+  with it: Realtime's and Gemini Live's 120 turns take about 1 s each, and ordered steps' 30 judged
+  turns on Cascade about 4 s, each waiting on its stand-in's simulated providers once its question
+  played. On GitHub's runner, 120 judged turns there had taken that file from about 13 to 19 s to
+  55 s, past the oracle's file, and `test:run` from 57 to 84 s to 90 s; with 30, over two runs, the
+  file took 28 and 36 s, beside the oracle's 42 and 36 s, `test:run` 100 and 80 s, and the
+  `pnpm check` job 239 and 194 s, within its budget.
 
 ### The rules
 

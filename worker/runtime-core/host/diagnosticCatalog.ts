@@ -33,16 +33,21 @@
  * version 3 since it counts the rows its saves wrote and what became of its records, whatever log
  * keeps them (#221). Realtime's `realtime.provider_event_observed` is at version 3 since an error's
  * free-text `message` left its payload (#196), and Gemini Live's `gemini_live.provider_message`
- * since it carries the transcript fragments it closes (#221).
+ * since it carries the transcript fragments it closes (#221). Six kinds are at version 3 since no
+ * text Runtime did not write reaches their payloads (#230): `runtime.start_failed`,
+ * `run.write_failed`, `runtime.publication_blocked` and `runtime.publication_expired` carry codes of
+ * Runtime's own in place of an exception's or an application's words, `runtime.tool_call_handled`
+ * names only a tool the Run's design declared, and `run.stored_state_undecodable` names only a
+ * version that is a whole number, and whether the Run had settled.
  *
  * Piece: host
  * Implements: none
  * I/O: none; the declarations of what the diagnostic log takes (`diagnosticLog.ts`).
  */
-import type { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { closingAssessmentType } from "../../shared/contracts/conversationRecords.ts";
 import type { gateTestOptionsDiagnostics } from "../../shared/contracts/gateTestOptions.ts";
-import type { hostDiagnostics } from "./hostDiagnostics.ts";
+import { hostDiagnostics } from "./hostDiagnostics.ts";
 
 /**
  * Where a kind's records go: an `operational` one to a deployed Runtime's Workers Logs, and a
@@ -54,8 +59,9 @@ export type DiagnosticVisibility = "operational" | "trace";
 export type DiagnosticSeverity = "info" | "error";
 
 /**
- * One declared kind, whose records carry `Payload`: its version, what one record of it says, where
- * its records go, and how loud they are, the same for each or as its payload tells.
+ * One declared kind, whose records carry `Payload`, as its declaration is written: its version, what
+ * one record of it says, where its records go, and how loud they are, the same for each or as its
+ * payload tells.
  */
 type DiagnosticDeclaration<Payload> = Readonly<{
   version: number;
@@ -63,6 +69,38 @@ type DiagnosticDeclaration<Payload> = Readonly<{
   visibility: DiagnosticVisibility;
   severity: DiagnosticSeverity | ((payload: Payload) => DiagnosticSeverity);
 }>;
+
+/** How loud a record is, told from whatever payload it carries (`toldBy`). */
+type ToldSeverity = (payload: unknown) => DiagnosticSeverity;
+
+/**
+ * One declared kind as a Run's log reads it, whatever its payload: its severity the same for each
+ * record, or told from the record's payload by the kind's own schema.
+ */
+type DeclaredKind = Readonly<{
+  version: number;
+  about: string;
+  visibility: DiagnosticVisibility;
+  severity: DiagnosticSeverity | ToldSeverity;
+}>;
+
+/**
+ * A severity told from a record's payload as `schema`, its kind's own, reads it: `tell` sees the
+ * payload as its kind declares it. A payload the schema does not read, which no record of the kind
+ * carries, is told as an error, so that it is seen.
+ */
+function toldBy<Payload extends Schema.Top>(
+  schema: Payload,
+  tell: (payload: Payload["Type"]) => DiagnosticSeverity,
+): ToldSeverity {
+  const typed = Schema.toType(schema);
+
+  return (payload: unknown) =>
+    Option.match(Schema.decodeUnknownOption(typed)(payload), {
+      onNone: () => "error",
+      onSome: tell,
+    });
+}
 
 /**
  * Every kind's payload schema the host records, by type alone: the host's and the voice Gate's,
@@ -76,10 +114,11 @@ export type DiagnosticKind = keyof DiagnosticSchemas;
 /** The payload a record of `Kind` carries, as its schema accepts it. */
 export type DiagnosticPayload<Kind extends DiagnosticKind> = DiagnosticSchemas[Kind]["Type"];
 
-/** Every kind a Run's diagnostic log takes from the host. */
-const diagnosticCatalog: {
-  readonly [Kind in DiagnosticKind]: DiagnosticDeclaration<DiagnosticPayload<Kind>>;
-} = {
+/**
+ * Every kind a Run's diagnostic log takes from the host. A kind whose severity its payload tells
+ * reads it by its own schema (`toldBy`).
+ */
+const diagnosticCatalog: { readonly [Kind in DiagnosticKind]: DeclaredKind } = {
   "run.started": {
     version: 4,
     about:
@@ -95,16 +134,18 @@ const diagnosticCatalog: {
     severity: "info",
   },
   "run.stored_state_undecodable": {
-    version: 2,
+    version: 3,
     about:
-      "The Run's stored state no longer decodes, so the Run ends as runtime_failed: the shape, its version and why.",
+      "The Run's stored state no longer decodes, so the Run ends as runtime_failed: the shape, the version its row claims, why, and whether its delivery had already settled. A settled Run's is a wake with nothing left to tell, not an error.",
     visibility: "operational",
-    severity: "error",
+    severity: toldBy(hostDiagnostics["run.stored_state_undecodable"], ({ settled }) =>
+      settled ? "info" : "error",
+    ),
   },
   "run.write_failed": {
-    version: 2,
+    version: 3,
     about:
-      "A pass's state write threw: nothing of that pass went out, and the Run ends from its last stored state.",
+      "A pass's state write threw: nothing of that pass went out, and the Run ends from its last stored state. The failure is classified, never the storage's own words.",
     visibility: "operational",
     severity: "error",
   },
@@ -136,11 +177,13 @@ const diagnosticCatalog: {
     severity: "info",
   },
   "runtime.start_failed": {
-    version: 2,
+    version: 3,
     about:
-      "A Start's /connection answer was a refusal or a defect: its code and status, the acceptance answered, and the first startup stage not reached. A refusal is an answer like another; a defect is an error.",
+      "A Start's /connection answer was a refusal or a defect: its code and status, the acceptance answered, the first startup stage not reached, and, for an application unavailable for its authorization, why in Runtime's own codes. A client's refusal (4xx) is an answer like another; a defect, or a refusal of the Runtime's own (5xx), is an error.",
     visibility: "operational",
-    severity: ({ failure }) => (failure === "defect" ? "error" : "info"),
+    severity: toldBy(hostDiagnostics["runtime.start_failed"], ({ failure, status }) =>
+      failure === "defect" || status >= 500 ? "error" : "info",
+    ),
   },
   "runtime.live_degraded": {
     version: 2,
@@ -149,20 +192,23 @@ const diagnosticCatalog: {
     severity: "error",
   },
   "runtime.publication_blocked": {
-    version: 2,
-    about: "The application refused the Run's result for good.",
+    version: 3,
+    about:
+      "The application refused the Run's result for good: why, in Runtime's own delivery codes, never the application's words.",
     visibility: "operational",
     severity: "error",
   },
   "runtime.publication_expired": {
-    version: 2,
-    about: "The Run's result could not be delivered before its delivery limit.",
+    version: 3,
+    about:
+      "The Run's result could not be delivered before its delivery limit: its last attempt's failure, in Runtime's own delivery codes.",
     visibility: "operational",
     severity: "error",
   },
   "runtime.tool_call_handled": {
-    version: 2,
-    about: "A tool call the model made, and what the Run did with it.",
+    version: 3,
+    about:
+      "A tool call the model made, and what the Run did with it: the tool's name when the Run's design declared it, else undeclared.",
     visibility: "operational",
     severity: "info",
   },
@@ -193,23 +239,29 @@ const diagnosticCatalog: {
   },
 };
 
-/** One kind an execution declares, with its payload's schema. */
-type ExecutionDiagnostic<Payload extends Schema.Top> = DiagnosticDeclaration<Payload["Type"]> &
+/** One kind an execution declares, as a Run's log reads it, with its payload's schema. */
+type ExecutionDiagnostic<Payload extends Schema.Top> = DeclaredKind &
   Readonly<{ payload: Payload }>;
 
 /**
  * An execution's own kinds, by name, which its part of the host records beside the host's
  * (`declaration.ts`). Its kinds are its own: they name none the catalog declares.
  */
-export type ExecutionDiagnostics = Readonly<
-  Record<string, DiagnosticDeclaration<never> & Readonly<{ payload: Schema.Top }>>
->;
+export type ExecutionDiagnostics = Readonly<Record<string, ExecutionDiagnostic<Schema.Top>>>;
 
-/** An execution's kind, declared as the host's are, with the schema its records' payload takes. */
+/**
+ * An execution's kind, declared as the host's are, with the schema its records' payload takes: a
+ * severity it tells from its payload sees the payload as that schema reads it (`toldBy`).
+ */
 export function executionDiagnostic<Payload extends Schema.Top>(
-  declaration: ExecutionDiagnostic<Payload>,
+  declaration: DiagnosticDeclaration<Payload["Type"]> & Readonly<{ payload: Payload }>,
 ): ExecutionDiagnostic<Payload> {
-  return declaration;
+  const { severity, payload } = declaration;
+
+  return {
+    ...declaration,
+    severity: typeof severity === "function" ? toldBy(payload, severity) : severity,
+  };
 }
 
 /** A kind an execution's part records: one the catalog declares, or one of its own. */
@@ -232,24 +284,20 @@ type DeclaredRecord = Readonly<{
   severity: DiagnosticSeverity;
 }>;
 
-const catalog: ReadonlyMap<string, DiagnosticDeclaration<never>> = new Map(
-  Object.entries(diagnosticCatalog),
-);
+const catalog: ReadonlyMap<string, DeclaredKind> = new Map(Object.entries(diagnosticCatalog));
 
 /**
  * What `kind`'s declaration says of a record carrying `payload`: the catalog's, else the
  * execution's own (`own`). The compiler admits only a declared kind with its own payload; any other
- * kind is a defect.
+ * kind is a defect. Each declaration tells its severity from any payload, by its kind's own schema
+ * (`toldBy`), so the lookup needs to know nothing of the payload's type.
  */
 export function declaredRecord<Own extends ExecutionDiagnostics, Kind extends RecordedKind<Own>>(
   kind: Kind,
   payload: RecordedPayload<Own, Kind>,
   own: Own,
 ): DeclaredRecord {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: `kind` names the declaration `payload` was typed for; TypeScript does not correlate the two through the lookup.
-  const declaration = (catalog.get(kind) ?? own[kind]) as
-    | DiagnosticDeclaration<RecordedPayload<Own, Kind>>
-    | undefined;
+  const declaration: DeclaredKind | undefined = catalog.get(kind) ?? own[kind];
 
   if (declaration === undefined) throw new Error(`undeclared diagnostic kind ${kind}`);
   const { version, visibility, severity } = declaration;

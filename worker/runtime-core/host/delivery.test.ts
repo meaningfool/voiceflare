@@ -304,17 +304,17 @@ describe("the receipts and failures delivery reads", () => {
     {
       failure: "a receiver's exception",
       cause: new Error("receiver failed"),
-      outcome: { outcome: "temporary_failure", error: "receiver failed" },
+      outcome: { outcome: "temporary_failure", error: "callback_failed" },
     },
     {
       failure: "an overloaded receiver Cloudflare marks not retryable",
       cause: Object.assign(new Error("busy"), { overloaded: true, retryable: false }),
-      outcome: { outcome: "temporary_failure", error: "busy" },
+      outcome: { outcome: "temporary_failure", error: "callback_overloaded" },
     },
     {
       failure: "a failure Cloudflare marks not retryable",
       cause: Object.assign(new Error("gone"), { retryable: false }),
-      outcome: { outcome: "permanent_refusal", error: "gone" },
+      outcome: { outcome: "permanent_refusal", error: "callback_permanent_refusal" },
     },
     {
       failure: "a retryable failure without a message",
@@ -332,7 +332,7 @@ describe("the receipts and failures delivery reads", () => {
       outcome: { outcome: "temporary_failure", error: "callback_failed" },
     },
   ])(
-    "a transport failure keeps its message and is final only when Cloudflare says it is not retryable: $failure",
+    "a transport failure is named by Cloudflare's properties alone, never by its message, and is final only when Cloudflare says it is not retryable: $failure",
     ({ cause, outcome }) =>
       Effect.gen(function* () {
         const { delivery } = transport(() =>
@@ -340,6 +340,81 @@ describe("the receipts and failures delivery reads", () => {
         );
 
         expect(yield* deliverResult(delivery, plan(completed, false), 4_000)).toEqual(outcome);
+      }),
+  );
+});
+
+/**
+ * Words a receiver could echo when it refuses what it was sent, a transcript's among them, which no
+ * code an attempt comes to may repeat (#230).
+ */
+const sentinel = "SENTINEL the participant said this";
+
+describe("what an attempt that failed comes to, whatever the receiver said", () => {
+  it.effect.each([
+    {
+      said: "an exception whose message echoes what it refused",
+      reply: () => unanswered(new Error(sentinel)),
+      outcome: "temporary_failure",
+      error: "callback_failed",
+    },
+    {
+      said: "an overloaded receiver's exception",
+      reply: () => unanswered(Object.assign(new Error(sentinel), { overloaded: true })),
+      outcome: "temporary_failure",
+      error: "callback_overloaded",
+    },
+    {
+      said: "a final exception",
+      reply: () => unanswered(Object.assign(new Error(sentinel), { retryable: false })),
+      outcome: "permanent_refusal",
+      error: "callback_permanent_refusal",
+    },
+    {
+      said: "a refusal naming its own error",
+      reply: () => Effect.fail(new ApplicationRefused({ status: 422, error: sentinel })),
+      outcome: "permanent_refusal",
+      error: "callback_http_422",
+    },
+    {
+      said: "a receipt whose status is its own words",
+      reply: () => receipt(sentinel),
+      outcome: "permanent_refusal",
+      error: "callback_invalid_receipt",
+    },
+    {
+      said: "a receipt whose status is one the delivery contract's receivers answer",
+      reply: () => receipt("conflict"),
+      outcome: "permanent_refusal",
+      error: "callback_conflict",
+    },
+  ] satisfies ReadonlyArray<
+    Readonly<{ said: string; reply: () => Answer; outcome: string; error: string }>
+  >)(
+    "a result's attempt is named by one of Runtime's codes, never by the receiver's words: $said",
+    ({ reply, outcome: answered, error }) =>
+      Effect.gen(function* () {
+        const { delivery } = transport(reply);
+
+        const outcome = yield* deliverResult(delivery, plan(completed, false), 4_000);
+
+        expect({ outcome, echoed: JSON.stringify(outcome).includes("SENTINEL") }).toEqual({
+          outcome: { outcome: answered, error },
+          echoed: false,
+        });
+      }),
+  );
+
+  it.effect(
+    "a lost result's receipt, which no status may answer, is named by one of Runtime's codes, never by its status's words",
+    () =>
+      Effect.gen(function* () {
+        const { delivery } = transport(() => receipt(sentinel));
+
+        expect(yield* deliverResult(delivery, plan(lost, false), 4_000)).toEqual({
+          outcome: "permanent_refusal",
+          error: "callback_invalid_receipt",
+        });
       }),
   );
 });

@@ -742,6 +742,86 @@ const purgeRows = (state: Memory) =>
 
 describe("A purge and the calls an object in memory takes meanwhile", () => {
   it.effect(
+    "Realtime · a Start refused while the expired storage cannot be deleted is one error line of production's, and the object runs no write and asks for no alarm for it",
+    () =>
+      Effect.gen(function* () {
+        const refusals: Refusals = { deletion: false, alarm: false, hold: null };
+        const refusing = refusingWhen(memoryHostState(), refusals);
+        /** The statements that write and the alarms asked for, counted as the object runs them. */
+        const touched = { writes: 0, alarms: 0 };
+        const state: Memory = {
+          ...refusing,
+          storage: {
+            ...refusing.storage,
+            sql: {
+              exec: (query, ...bindings) => {
+                if (!/^\s*SELECT\b/iu.test(query)) touched.writes += 1;
+
+                return refusing.storage.sql.exec(query, ...bindings);
+              },
+            },
+            setAlarm: async (at) => {
+              touched.alarms += 1;
+              await refusing.storage.setAlarm(at);
+            },
+          },
+        };
+        const { layer, lines } = capturedWorkersLogs();
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, { layers: { diagnosticLog: layer } });
+        yield* host.methods.startRun(startBody);
+        yield* settled(state);
+
+        const purgeAt = startedAt + ttlMs;
+        refusals.deletion = true;
+        yield* alarmAt(state, host, purgeAt);
+        yield* settled(state);
+        const before = { held: heldBy(state), lines: lines.length, ...touched };
+
+        yield* TestClock.setTime(purgeAt + 1_000);
+        const later = { ...startBody, startupExpiresAt: purgeAt + 30_000 };
+        const refused = refusalOf(yield* Effect.flip(host.methods.startRun(later)));
+        yield* settled(state);
+
+        expect({
+          refused,
+          held: heldBy(state),
+          writes: touched.writes - before.writes,
+          alarms: touched.alarms - before.alarms,
+          lines: lines.slice(before.lines),
+        }).toEqual({
+          refused: purging,
+          held: before.held,
+          writes: 0,
+          alarms: 0,
+          lines: [
+            {
+              stream: "error",
+              entry: {
+                service: "voiceflare-runtime",
+                runId,
+                at: purgeAt + 1_000,
+                kind: "runtime.start_failed",
+                version: 3,
+                payload: {
+                  source: "runtime_controller",
+                  runId,
+                  operation: "connection",
+                  exchangeId: later.connection.exchangeId,
+                  error: "runtime_controller_purging",
+                  status: 503,
+                  failure: "refusal",
+                  acceptance: "unresolved",
+                  stage: "runtimeAccepted",
+                },
+              },
+            },
+          ],
+        });
+      }),
+  );
+
+  it.effect(
     "Realtime · a Start refused while the expired storage is being deleted reads and schedules nothing of it, and what the object stores once it is gone has a purge of its own",
     () =>
       Effect.gen(function* () {

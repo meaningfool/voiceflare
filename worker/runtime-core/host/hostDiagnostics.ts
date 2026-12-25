@@ -15,6 +15,8 @@ import {
 } from "../../shared/contracts/conversationRecords.ts";
 import { startupObservationSchema } from "../../shared/contracts/startupDiagnostics.ts";
 import { decisionSchema } from "../designs/api/decision.ts";
+import { deliveryFailureCode } from "./delivery.ts";
+import { unavailableReason } from "./errors.ts";
 
 const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const time = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -29,6 +31,26 @@ const degradationSource = Schema.Union([
   Schema.Literals(["runtime_controller", "provider"]),
   Schema.TemplateLiteral([Schema.String, "_execution"]),
 ]);
+
+/**
+ * The version a stored row claims, as the store reads it without trusting the row: a whole number,
+ * `unknown` when it names none, or `invalid` when it names anything else (`claimedVersion`).
+ */
+const claimedVersion = Schema.String.check(Schema.isPattern(/^(?:unknown|invalid|-?\d{1,16})$/u));
+
+/**
+ * Why a pass's state write failed, classified: the SQLite result code the storage's failure names,
+ * such as `sqlite_full`, or `storage_write_failed`; never the failure's own words.
+ */
+const writeFailure = Schema.String.check(
+  Schema.isPattern(/^(?:storage_write_failed|sqlite_[a-z_]{1,40})$/u),
+);
+
+/**
+ * A tool's name as a tool call's record names it: one the Run's design declared, whose names are
+ * code-like (`designs/api/design.ts`), or `undeclared` for any other the model called.
+ */
+const toolName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]*$/u));
 
 /** One provider message whose fragments arrived but which never closed, such as a transcript. */
 const unclosedFragments = Schema.Struct({
@@ -74,7 +96,7 @@ const conversationTransition = providerLedDiagnostics["conversation.transition"]
 const position = Schema.NullOr(conversationPositionSchema);
 
 const toolCall = {
-  toolName: Schema.String,
+  toolName,
   toolCallId: Schema.NullOr(Schema.NonEmptyString),
   responseId: Schema.NullOr(Schema.NonEmptyString),
   argumentsBytes: Schema.NullOr(count),
@@ -130,10 +152,13 @@ export const hostDiagnostics = {
   }),
   "run.stored_state_undecodable": Schema.Struct({
     kind: Schema.String,
-    version: Schema.String,
+    version: claimedVersion,
+    /** Why its codec refused it: the paths and the shapes it expected, never the row's values. */
     reason: Schema.String,
+    /** Whether the Run's delivery had settled before: a wake with nothing left to tell. */
+    settled: Schema.Boolean,
   }),
-  "run.write_failed": Schema.Struct({ message: Schema.String }),
+  "run.write_failed": Schema.Struct({ message: writeFailure }),
   "run.participant_speech_ignored": Schema.Struct({
     commitId: Schema.String,
     step: Schema.String,
@@ -185,8 +210,12 @@ export const hostDiagnostics = {
     failure: Schema.Literals(["refusal", "defect"]),
     acceptance: Schema.Literals(["accepted", "not_accepted", "unresolved"]),
     stage: Schema.String,
-    /** A defect's message, or why an application gave its authorization no answer. */
-    message: optionalText,
+    /**
+     * Why an application was unavailable for the Start's authorization, in Runtime's own codes. Any
+     * other failure has none: its code says all a record may, and a defect's own words never reach
+     * it.
+     */
+    message: Schema.optional(unavailableReason),
   }),
   "runtime.live_degraded": Schema.Struct({
     source: degradationSource,
@@ -197,13 +226,13 @@ export const hostDiagnostics = {
   }),
   "runtime.publication_blocked": Schema.Struct({
     disposition: Schema.Literal("blocked_nonretryable_callback"),
-    error: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(deliveryFailureCode),
     source: Schema.Literal("runtime_controller"),
   }),
   "runtime.publication_expired": Schema.Struct({
     cutoffAt: time,
     attemptCount: count,
-    lastError: Schema.NullOr(Schema.String),
+    lastError: Schema.NullOr(deliveryFailureCode),
     source: Schema.Literal("runtime_controller"),
   }),
   "runtime.tool_call_handled": toolCallHandled,

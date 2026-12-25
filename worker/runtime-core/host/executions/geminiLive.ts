@@ -61,6 +61,7 @@ import {
 } from "../../../providers/geminiLive/settings.ts";
 import { geminiLiveModel, type GeminiTurnSettings } from "../../../providers/geminiLive/wire.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
+import { diagnosticCode } from "../../../shared/diagnosticPayload.ts";
 import { checkProviderLanguage, unsupportedLanguage } from "../../../shared/contracts/languages.ts";
 import {
   connectionPayloadSchema,
@@ -413,7 +414,10 @@ function geminiLiveHost(
         observePlayed: (outputId, driftMs) =>
           context.record("gemini_live.output_played", clockNow(), { outputId, driftMs }),
         observeLost: (code, reason) =>
-          context.record("gemini_live.session_lost", clockNow(), { code, reason }),
+          context.record("gemini_live.session_lost", clockNow(), {
+            code: diagnosticCode(code),
+            reason,
+          }),
       },
       // Named for the Run: Google's session has no name of its own on the wire.
       () => sessionId ?? executionId,
@@ -511,7 +515,8 @@ function geminiLiveHost(
                 Effect.sync(() =>
                   context.record("gemini_live.session_opened", at, {
                     model: geminiLiveModel,
-                    version,
+                    // Google's name for the version, kept only with a code's shape (#230).
+                    version: version === null ? null : diagnosticCode(version),
                     voiceName: settings.voiceName,
                     activityHandling: settings.turns.activityHandling,
                     endOfSpeechSensitivity: settings.turns.endOfSpeechSensitivity,
@@ -580,7 +585,11 @@ function geminiLiveHost(
       toolCall: () => null,
       degradation: (code, phase) =>
         phase === "live" && code !== null && code.startsWith("gemini_")
-          ? { kind: "session_failed", source: "gemini_live_execution", errorText: code }
+          ? {
+              kind: "session_failed",
+              source: "gemini_live_execution",
+              errorText: diagnosticCode(code),
+            }
           : null,
       attach: (request) =>
         Effect.sync(() => {

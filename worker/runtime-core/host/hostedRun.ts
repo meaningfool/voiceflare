@@ -38,9 +38,13 @@
  * the only retry schedule. Each change of the transcript goes out as a live revision, best effort,
  * and so does the readiness callback; the object retains both. Every diagnostic is of a kind the
  * catalog declares (`diagnosticCatalog.ts`) and goes to the Run's log (`diagnosticLog.ts`), which is
- * told each time the Run settles (`flush`). The log opens with what ran (`run.started`), and each
- * pass has a record naming the provider message it handled, if any, the commands it sent and what it
- * filed in the Record; a pass that only took in a fragment of a provider message has none. A turn
+ * told each time the Run settles (`flush`), and again after a record that follows its last
+ * settlement, as a settled Run's restart or a failed Start's once its Run settled, and before its
+ * object resets on a write that latched. No record holds text Runtime did not write: a failure is
+ * named by Runtime's own codes, and a tool call by a tool the design declared, or `undeclared`. The
+ * log opens with what ran (`run.started`), and each pass has a record naming the provider message
+ * it handled, if any, the commands it sent and what it filed in the Record; a pass that only took
+ * in a fragment of a provider message has none. A turn
  * decision the Design made in a pass goes to the log as `conversation.decision`, whether or not the
  * pass wrote anything; it is never stored. Diagnostics go to the Run's log alone: the
  * browser's event stream carries only the declared live events (`liveEventNames` in
@@ -101,14 +105,21 @@ import {
 } from "./diagnosticCatalog.ts";
 import type { FiledEntry } from "./hostDiagnostics.ts";
 import { RunDiagnosticLog, type DiagnosticLogContext } from "./diagnosticLog.ts";
-import { deliverResult, deliverSnapshot, type AttemptOutcome } from "./delivery.ts";
+import {
+  deliverResult,
+  deliverSnapshot,
+  type AttemptOutcome,
+  type DeliveryFailureCode,
+} from "./delivery.ts";
 import {
   DeliveryRefused,
   RequestConflict,
   RequestInvalid,
   RunNotStarted,
   isDeliveryRefusal,
+  unavailableReasonOf,
   type RequestFailure,
+  type UnavailableReason,
 } from "./errors.ts";
 import type { Degradation, ExecutionHosting, HostedContext, StartFailure } from "./execution.ts";
 import {
@@ -231,10 +242,10 @@ export type ConnectionFailure = Readonly<{
   /** The acceptance answered; a defect's answer names none. */
   acceptance: StartFailure["acceptance"] | null;
   /**
-   * A defect's message, or why an application gave its authorization no answer; any other
-   * refusal's code says all there is.
+   * Why an application gave its authorization no answer, in Runtime's own codes; any other
+   * failure's code says all a record may, a defect's included, whose own words never reach it.
    */
-  message: string | null;
+  message: UnavailableReason | null;
 }>;
 
 /**
@@ -346,6 +357,48 @@ function keptPayload<Payload>(payload: Payload): DiagnosticData {
     : sanitized;
 }
 
+/**
+ * `runtime.start_failed`'s payload for a failure `/connection` answered, at the first startup stage
+ * not reached, with the acceptance it answered or, for a defect, the one the Run's state gives.
+ */
+function startFailedPayload(
+  answered: ConnectionFailure,
+  acceptance: StartFailure["acceptance"],
+  stage: string,
+): DiagnosticPayload<"runtime.start_failed"> {
+  const payload: DiagnosticPayload<"runtime.start_failed"> = {
+    source: "runtime_controller",
+    runId: answered.runId,
+    operation: "connection",
+    exchangeId: answered.exchangeId,
+    error: answered.error,
+    status: answered.status,
+    failure: answered.failure,
+    acceptance: answered.acceptance ?? acceptance,
+    stage,
+  };
+
+  // An unanswered authorization's record names why, in Runtime's codes.
+  return answered.message === null ? payload : { ...payload, message: answered.message };
+}
+
+/** The SQLite result code a storage failure's message names, such as `SQLITE_FULL`. */
+const sqliteResultCode = /\bSQLITE_([A-Z_]{1,40})\b/u;
+
+/**
+ * A storage write's failure as `run.write_failed` names it: the SQLite result code its message
+ * names, as `sqlite_full`, else `storage_write_failed`. The message itself is never kept: it may
+ * echo what the write held (#230).
+ */
+function writeFailureOf(message: string): string {
+  const named = sqliteResultCode.exec(message)?.[1];
+
+  return named === undefined ? "storage_write_failed" : `sqlite_${named.toLowerCase()}`;
+}
+
+/** The name a tool call's record gives a tool the Run's design never declared (#230). */
+const undeclaredTool = "undeclared";
+
 /** The id a fact filed in the Record names, if it names one. */
 function factId(fact: RecordFact): string | null {
   switch (fact.kind) {
@@ -443,6 +496,9 @@ function failedResult(
   };
 }
 
+/** The kinds of a host that records no execution's own, as while no Run is hosted. */
+const noOwnDiagnostics = {};
+
 /** The refusal of a request a failed Run cannot take, such as a Start: it was accepted, and ended. */
 const runFailed = () => new RequestConflict({ code: "runtime_controller_run_failed" });
 
@@ -470,6 +526,13 @@ export class HostedRuns extends Context.Service<
       hosting: ExecutionHosting<Raw, Command, Own>,
       diagnostics: Own,
     ) => Effect.Effect<HostedRun>;
+    /**
+     * Records a failure `/connection` answered while the object holds no Run and reads nothing of
+     * its storage, as while it is purging (`hostRun.ts`): `runtime.start_failed` goes to the Run's
+     * log under the Start's run id, the log is asked to write nothing, and nothing is stored or
+     * scheduled for it.
+     */
+    refusedWhilePurging(answered: ConnectionFailure): Effect.Effect<void>;
   }>
 >()("runtime-core/host/HostedRuns") {
   static readonly make = Effect.gen(function* () {
@@ -488,6 +551,26 @@ export class HostedRuns extends Context.Service<
     return HostedRuns.of({
       on: (reconcile, storesCalls) => (hosting, diagnostics) =>
         runOn(services, reconcile, storesCalls, hosting, diagnostics),
+      refusedWhilePurging: (answered) =>
+        Effect.gen(function* () {
+          // A repeated exchange names no Start to record it under.
+          if (answered.start === null) return;
+          const { execution, conversation } = answered.start.selection;
+          const payload = startFailedPayload(answered, "not_accepted", "runtimeAccepted");
+
+          services.diagnosticLog.record({
+            runId: answered.runId,
+            at: yield* Clock.currentTimeMillis,
+            kind: "runtime.start_failed",
+            ...declaredRecord("runtime.start_failed", payload, noOwnDiagnostics),
+            payload: keptPayload(payload),
+            context: {
+              executionId: execution.id,
+              conversationId: conversation.id,
+              workerVersion: services.credentials.workerVersion,
+            },
+          });
+        }),
     });
   });
 
@@ -556,7 +639,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     /** The source the last Stop's request named, for `runtime.ending`. */
     let stopSource: string | null = null;
     let presenceSeen = false;
-    let lastDeliveryError: string | null = null;
+    let lastDeliveryError: DeliveryFailureCode | null = null;
     /**
      * The delivery of a failed Run's result (`failedResult`), which no Lifecycle schedules: `due`
      * when an attempt should go out, `sending` while one does, `settled` once one delivered it,
@@ -572,6 +655,16 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     let failedAttempts = 0;
     /** What the Run cost in saves, recorded once its result froze. */
     const summary = createRunSummary();
+    /**
+     * The tools the Run's design declared, in any view it gave so far: a tool call's record names
+     * one of these, and calls any other name the model wrote `undeclared` (#230).
+     */
+    const declaredTools = new Set<string>();
+
+    /** Takes in the tools the view of `current` offers. */
+    const declaredBy = (current: Run<Raw, Command>) => {
+      for (const tool of current.memory.design?.view.tools ?? []) declaredTools.add(tool.name);
+    };
 
     const now = Clock.currentTimeMillis;
 
@@ -687,6 +780,20 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     /** When the Run next needs the alarm; a failed Run has no clock, only its delivery's time. */
     const dueAt = () =>
       run === null ? failedDueAt : nextDueAt(run.memory.clock, run.stored.lifecycle.timers);
+
+    /**
+     * Whether nothing is left to do here: no Run was created, or the one that was has ended or
+     * failed and its result's delivery is no longer pending.
+     */
+    const idle = () => {
+      if (latched) return false;
+
+      if (run !== null) return deliverySettled(run.stored.lifecycle);
+
+      return failed === null
+        ? start === null
+        : failedDelivery === "none" || failedDelivery === "settled";
+    };
 
     /**
      * The Run's state. A failed Run that nothing names any more is the Run `asked` names: each
@@ -901,11 +1008,14 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           record("run.participant_speech_ignored", at, ignored);
         const fact = result.recordChange?.fact;
 
+        declaredBy(before);
+        declaredBy(result.run);
+
         if (fact?.kind === "tool_call") {
           const call = execution.toolCall(fact.callId);
           const before = conversationPosition(was, stepBefore);
           record("runtime.tool_call_handled", at, {
-            toolName: fact.name,
+            toolName: declaredTools.has(fact.name) ? fact.name : undeclaredTool,
             toolCallId: fact.callId,
             responseId: call?.responseId ?? null,
             argumentsBytes: call?.bytes ?? null,
@@ -979,12 +1089,18 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         }
       });
 
+    /**
+     * A pass's write failed with `message`: the pass latches, its failure recorded as its class
+     * alone (`writeFailureOf`), and the log told before the object resets, since nothing of this
+     * life follows.
+     */
     const latch = (message: string, at: number) =>
       Effect.gen(function* () {
         latched = true;
-        record("run.write_failed", at, { message });
+        record("run.write_failed", at, { message: writeFailureOf(message) });
         diagnosticLog.write();
         yield* execution.close;
+        diagnosticLog.flush();
         // The next wake handles the Run from its last stored state, through the restart path.
         ctx.abort("run_write_failed");
       });
@@ -1280,7 +1396,8 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         store.keepFailure(failure);
         failed = failure;
         foundFailed(loaded);
-        record("run.stored_state_undecodable", at, undecodable);
+        // A Run whose delivery settled before has nothing left to tell: its wake is no error.
+        record("run.stored_state_undecodable", at, { ...undecodable, settled: loaded.settled });
         diagnosticLog.write();
         publish("runtime.ending", at, failedEndingPayload(at));
 
@@ -1370,6 +1487,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
             if (lateCall !== null) yield* execution.releaseLate(lateCall, loaded.start.runId);
 
+            // A wake of a Run that had settled records its restart after its last settlement: the
+            // log is told again, since nothing follows it.
+            if (idle()) diagnosticLog.flush();
+
             return;
           }
         }
@@ -1457,9 +1578,11 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             if (refusal === "runtime_delivery_unavailable") {
               const why = error instanceof Error ? error.cause : undefined;
 
+              // Why, in Runtime's codes alone: the platform's or the application's words may echo
+              // anything, and the record never holds them.
               const failure = new DeliveryRefused({
                 code: refusal,
-                reason: why instanceof Error ? why.message : String(why),
+                reason: unavailableReasonOf(why instanceof Error ? why.message : String(why)),
               });
 
               yield* Effect.logWarning(
@@ -1575,15 +1698,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
 
     return {
       started: () => start !== null,
-      idle: () => {
-        if (latched) return false;
-
-        if (run !== null) return deliverySettled(run.stored.lifecycle);
-
-        return failed === null
-          ? start === null
-          : failedDelivery === "none" || failedDelivery === "settled";
-      },
+      idle,
       dueAt,
       restore,
       start: startRun,
@@ -1778,35 +1893,34 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           const at = yield* now;
 
           // A failure before any Run is recorded under the Start that failed; with neither, as for
-          // a repeated exchange, there is nothing to record it under.
+          // a repeated exchange, there is nothing to record it under. A failed Run that nothing
+          // names any more keeps its records its own: a Start it refused never takes them over.
           if (named === null) {
             if (answered.start === null) return;
             const { execution, conversation } = answered.start.selection;
-            refused = {
-              runId: answered.runId,
-              executionId: execution.id,
-              conversationId: conversation.id,
-            };
+
+            if (failed === null)
+              refused = {
+                runId: answered.runId,
+                executionId: execution.id,
+                conversationId: conversation.id,
+              };
           }
 
-          const payload: DiagnosticPayload<"runtime.start_failed"> = {
-            source: "runtime_controller",
-            runId: answered.runId,
-            operation: "connection",
-            exchangeId: answered.exchangeId,
-            error: answered.error,
-            status: answered.status,
-            failure: answered.failure,
-            acceptance: answered.acceptance ?? (named === null ? "not_accepted" : "accepted"),
-            stage: unreachedStage(),
-          };
+          record(
+            "runtime.start_failed",
+            at,
+            startFailedPayload(
+              answered,
+              named === null ? "not_accepted" : "accepted",
+              unreachedStage(),
+            ),
+          );
 
-          // A defect's record names its message, and an unanswered authorization's its reason.
-          if (answered.message === null) record("runtime.start_failed", at, payload);
-          else record("runtime.start_failed", at, { ...payload, message: answered.message });
-
-          // A refused Start's record is its last: no Run follows to write it.
-          if (named === null && refused !== null) diagnosticLog.flush();
+          // A refused Start's record is its last, and so is one that follows the last settlement of
+          // a Run, such as a connection that failed once its Run had ended: nothing follows to tell
+          // the log.
+          if (named === null || idle()) diagnosticLog.flush();
         }),
     };
   });

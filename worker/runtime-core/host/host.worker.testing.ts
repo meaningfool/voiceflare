@@ -1,7 +1,7 @@
 // The Runtime Worker of the host's composition on workerd (host.platform.test.ts): Runtime's real
-// methods for its application, serving provider-led on Realtime, Gemini Live and Cascade, with the
-// host as the Run's controller (`TestHost`). Each Run's object keeps the evidence the test reads, by
-// its run id:
+// methods for its application, serving provider-led on Realtime, Gemini Live and Cascade, and
+// ordered steps on Cascade, with the host as the Run's controller (`TestHost`). Each Run's object
+// keeps the evidence the test reads, by its run id:
 //
 // - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
 //   process takes over. A Run's name chooses how OpenAI answers it (`refused-call`, `connecting`,
@@ -10,14 +10,16 @@
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 //   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
 //   (`/probe/gemini`).
-// - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
+// - The Run's store is production's, observed: each write's bytes, and a write the test makes fail,
+//   whose error names a SQLite code beside words of the write's own.
 //   So is the object's state, whose deletion the test makes fail or holds until it lets it go, whose
 //   alarm the test makes refuse, and which says how many rows the storage counted for the store's
 //   statements and which statements each transaction ran. The test says when an object next wakes
 //   on the next release, whose tables have each moved one version on (`/probe/next-release`).
-// - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
-//   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
-//   the test reads (`/probe/telemetry`).
+// - The Run's log is the local Runtime's, observed: each record the Run recorded, and when the log
+//   was told the Run settled. A Run named for it (`production-log`) is hosted as a deployed Runtime
+//   hosts it, its log Workers Logs', whose lines the test reads (`/probe/telemetry`), with each record
+//   the Run handed it. `/probe/recorded-count` counts a kind's records alone.
 // - A Run named for it (`every-kind`) records each kind the host and the executions declare.
 // - The application's receivers are a stand-in at the delivery transport: it records each
 //   delivery and answers as the test sets, as a receiver that stores what it gets by default, or
@@ -90,11 +92,18 @@ const onScript = (runEvidence: Evidence) => {
   return hostedGeminiLiveOn({ connection });
 };
 
+/** Ordered steps, which runs on Cascade alone, on its stand-in. */
+const orderedStepsOnStandIn = () => [hostedCascadeOn({ connection: cascadeStandIn })];
+
 /**
- * Provider-led on Realtime, Gemini Live and Cascade, as the composition's Runtime lists it; each
- * Run's host serves Realtime on the OpenAI its name scripts (`TestHost`).
+ * Provider-led on Realtime, Gemini Live and Cascade, and ordered steps on Cascade, as the
+ * composition's Runtime lists them; each Run's host serves Realtime on the OpenAI its name scripts
+ * (`TestHost`).
  */
-const served = declareRuntime({ "provider-led": [hostedRealtimeOn(), ...onStandIns()] });
+const served = declareRuntime({
+  "provider-led": [hostedRealtimeOn(), ...onStandIns()],
+  "ordered-steps": orderedStepsOnStandIn(),
+});
 
 /** The test's time, which every host reads once the first object opened. */
 let clockAt: number | null = null;
@@ -157,6 +166,11 @@ type Evidence = {
   /** The delivery target each authorization and each delivery was given, in order. */
   targets: unknown[];
   recorded: (Omit<Recorded, "payload"> & Counted & Readonly<{ payload: string }>)[];
+  /**
+   * How many records the Run had recorded each time its local log was told the Run settled
+   * (`flush`), in order.
+   */
+  flushes: number[];
   /** The lines production's log emitted, in order. */
   lines: (TelemetryLine & Counted)[];
   /** Has Gemini say a server message to a `scripted-gemini` Run. */
@@ -176,6 +190,9 @@ const storeRows = ({ statements }: Evidence) =>
 const evidence = new Map<string, Evidence>();
 /** The Runs whose next state write the storage refuses. */
 const failNextWrite = new Set<string>();
+
+/** What a refused write's error says it held, which no record repeats (#230). */
+const refusedWriteWords = "<what the participant said in the refused write>";
 /** The Runs whose object's storage refuses to be deleted, until the test says otherwise. */
 const refuseDeletion = new Set<string>();
 /** The Runs whose object's storage refuses any alarm, until the test says otherwise. */
@@ -222,6 +239,7 @@ function evidenceOf(name: string): Evidence {
     deliveries: [],
     targets: [],
     recorded: [],
+    flushes: [],
     lines: [],
     gemini: null,
     lateIdentity: null,
@@ -436,7 +454,9 @@ const storeFor = (name: string, runEvidence: Evidence) =>
       RunStore.of({
         ...real,
         writePass(write) {
-          if (failNextWrite.delete(name)) throw new Error("storage refused the write");
+          // The storage's words name its SQLite code, and may echo what the write held.
+          if (failNextWrite.delete(name))
+            throw new Error(`SQLITE_FULL: database or disk is full, holding ${refusedWriteWords}`);
           const bytes = real.writePass(write);
           runEvidence.writes.push(bytes);
 
@@ -512,7 +532,10 @@ const deliveryFor = (name: string, runEvidence: Evidence) =>
       }),
   });
 
-/** The local Runtime's log, with its reader, which also keeps each record the Run recorded. */
+/**
+ * The local Runtime's log, with its reader, which also keeps each record the Run recorded and when
+ * it was told the Run settled.
+ */
 const observedLog = (runEvidence: Evidence) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -532,16 +555,44 @@ const observedLog = (runEvidence: Evidence) =>
             });
             real.record(entry);
           },
+          flush() {
+            runEvidence.flushes.push(runEvidence.recorded.length);
+            real.flush();
+          },
         }),
       );
     }),
   );
 
-/** Production's log, each of its lines kept as it is emitted. */
+/**
+ * Production's log, each of its lines kept as it is emitted, and each record the Run handed it kept
+ * too, whatever production made of it, as the local log's are.
+ */
 const productionLog = (runEvidence: Evidence) =>
-  capturedWorkersLogs((line) =>
-    runEvidence.lines.push({ ...line, storeRows: storeRows(runEvidence) }),
-  ).layer;
+  Layer.effect(
+    RunDiagnosticLog,
+    Effect.gen(function* () {
+      const real = yield* RunDiagnosticLog;
+
+      return RunDiagnosticLog.of({
+        ...real,
+        record(entry) {
+          runEvidence.recorded.push({
+            ...entry,
+            payload: JSON.stringify(entry.payload),
+            storeRows: storeRows(runEvidence),
+          });
+          real.record(entry);
+        },
+      });
+    }),
+  ).pipe(
+    Layer.provide(
+      capturedWorkersLogs((line) =>
+        runEvidence.lines.push({ ...line, storeRows: storeRows(runEvidence) }),
+      ).layer,
+    ),
+  );
 
 /** The kinds an execution's part declares, as it hands them over with the Run it makes. */
 const ownKinds = (execution: HostedExecution) =>
@@ -559,8 +610,25 @@ const ownKinds = (execution: HostedExecution) =>
     return own;
   });
 
-/** What an `every-kind` Run records under each declared kind, whatever the kind declares. */
+/**
+ * What an `every-kind` Run records under each declared kind, whatever the kind declares: a kind whose
+ * severity its payload tells reads no payload of its own here, and is told as an error.
+ */
 const everyKindPayload = { failure: "defect", every: "kind" };
+
+/** A refused Start's record, a client's refusal, as its kind declares it, marked as the others are. */
+const everyKindRefusal = {
+  source: "runtime_controller",
+  runId: "every-kind",
+  operation: "connection",
+  exchangeId: "exchange-every-kind",
+  error: "runtime_start_not_accepted",
+  status: 409,
+  failure: "refusal",
+  acceptance: "not_accepted",
+  stage: "runtimeAccepted",
+  every: "kind",
+};
 
 /**
  * `execution` with the kinds of `others` beside its own, whose Run, once its Start is answered,
@@ -588,7 +656,7 @@ const recordingEveryKind = (
             ...[hostDiagnostics, gateTestOptionsDiagnostics, declared].flatMap((kinds) =>
               Object.keys(kinds).map((kind) => [kind, everyKindPayload] as const),
             ),
-            ["runtime.start_failed", { ...everyKindPayload, failure: "refusal" }],
+            ["runtime.start_failed", everyKindRefusal],
           ];
 
           return on<Raw, Command, ExecutionDiagnostics>((context) => {
@@ -693,6 +761,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
         name.includes("every-kind") ? recordingEveryKind(realtime, others) : realtime,
         ...others,
       ],
+      "ordered-steps": orderedStepsOnStandIn(),
     });
 
     return hostLayer(state, env, declaration, {
@@ -734,6 +803,12 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
       case "/probe/writes":
         // The bytes of each write the store made for the Run, in order.
         return Response.json(runEvidence.writes);
+      case "/probe/recorded-count": {
+        // How many records of a kind the Run recorded, read alone.
+        const kind = url.searchParams.get("kind");
+
+        return Response.json(runEvidence.recorded.filter((record) => record.kind === kind).length);
+      }
       case "/probe/evidence":
         return Response.json({
           commands: runEvidence.sides.flatMap((each) => each.commands),
@@ -748,6 +823,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           deliveries: runEvidence.deliveries,
           targets: runEvidence.targets,
           recorded: runEvidence.recorded,
+          flushes: runEvidence.flushes,
           transactions: runEvidence.transactions,
           alarmAt: await this.ctx.storage.getAlarm(),
         });

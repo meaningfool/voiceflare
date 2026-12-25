@@ -5,7 +5,7 @@
  * Piece: host
  * Implements: none
  */
-import { Data, Match } from "effect";
+import { Data, Match, Option, Schema } from "effect";
 
 /** The request is malformed (400). */
 export class RequestInvalid extends Data.TaggedError("RequestInvalid")<{ readonly code: string }> {}
@@ -21,6 +21,29 @@ export class RequestConflict extends Data.TaggedError("RequestConflict")<{
 }> {}
 
 /**
+ * Why an application was unavailable for a Start's authorization, in Runtime's own codes: it did
+ * not answer within the admission's bound, it refused for now with this status, or it gave no
+ * answer at all, whatever the platform said of it.
+ */
+export const unavailableReason = Schema.Union([
+  Schema.Literals(["runtime_delivery_admission_timeout", "application_unanswered"]),
+  Schema.TemplateLiteral(["application_refused_", Schema.Int]),
+]);
+
+export type UnavailableReason = typeof unavailableReason.Type;
+
+/**
+ * Why an application was unavailable, from what its authorization's failure says: one of Runtime's
+ * codes, or `application_unanswered` for any other text, which may be the platform's or the
+ * application's own words and never reaches a record (#230).
+ */
+export const unavailableReasonOf = (said: string): UnavailableReason =>
+  Option.getOrElse(
+    Schema.decodeUnknownOption(unavailableReason)(said),
+    (): UnavailableReason => "application_unanswered",
+  );
+
+/**
  * The delivery target was refused, with the status for its code, or the application was
  * unavailable for its authorization (`runtime_delivery_unavailable`, 503, #1243): it did not
  * answer, or refused for now, with the reason.
@@ -33,7 +56,7 @@ export class DeliveryRefused extends Data.TaggedError("DeliveryRefused")<{
     | "runtime_delivery_admission_expired"
     | "runtime_delivery_unavailable";
   /** Why the application was unavailable, for the record; any other refusal has none. */
-  readonly reason?: string;
+  readonly reason?: UnavailableReason;
 }> {}
 
 /**
@@ -75,7 +98,7 @@ export function failureStatus(failure: RequestFailure): number {
 }
 
 /** Why a failure was answered, beyond its code: the reason an application was unavailable. */
-export function failureReason(failure: RequestFailure): string | null {
+export function failureReason(failure: RequestFailure): UnavailableReason | null {
   return failure instanceof DeliveryRefused ? (failure.reason ?? null) : null;
 }
 

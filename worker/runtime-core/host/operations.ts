@@ -100,13 +100,6 @@ const refusalOf = (failure: RequestFailure) =>
 /** What the host refuses a defect with, on any operation. */
 const defectRefusal = () => new RuntimeRefused({ status: 500, error: "runtime_controller_failed" });
 
-/** A defect's message, for its record: the error's own, or the value as text. */
-function defectMessage(cause: Cause.Cause<unknown>): string {
-  const defect = cause.reasons.find(Cause.isDieReason)?.defect;
-
-  return defect instanceof Error ? defect.message : String(defect);
-}
-
 /**
  * One operation, answered: its value, or its refusal. An interruption is no defect: it goes on
  * to the caller.
@@ -145,8 +138,8 @@ export function hostOperations(
   /**
    * A Start or a repeated exchange: `/connection`. Each failure it answers is
    * recorded as `runtime.start_failed` (`hostedRun.ts`): a refusal with the code and status it
-   * answers, and a defect, logged once with its full Cause, with its message and the defect
-   * answer.
+   * answers, and a defect, logged once with its full Cause, with the defect answer. The record
+   * names a defect's message never: an exception's words may be anyone's (#230).
    */
   const connection = (
     runId: string,
@@ -193,7 +186,7 @@ export function hostOperations(
               status: 500,
               failure: "defect",
               acceptance: null,
-              message: defectMessage(cause),
+              message: null,
             });
 
             return yield* defectRefusal();

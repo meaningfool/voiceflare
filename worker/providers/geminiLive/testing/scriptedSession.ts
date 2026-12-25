@@ -38,6 +38,12 @@ export const scriptedMessage = Schema.Struct({
       turnComplete: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** The model's calls of tools, by their ids and names, as Gemini frames them. */
+  toolCall: Schema.optionalKey(
+    Schema.Struct({
+      functionCalls: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    }),
+  ),
 });
 
 export type ScriptedMessage = typeof scriptedMessage.Type;

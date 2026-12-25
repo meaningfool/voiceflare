@@ -87,6 +87,7 @@ import {
   credentialOf,
 } from "../../../providers/cascade/usage.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
+import { diagnosticCode } from "../../../shared/diagnosticPayload.ts";
 import { checkProviderLanguage } from "../../../shared/contracts/languages.ts";
 import {
   connectionPayloadSchema,
@@ -355,12 +356,14 @@ function cascadeHost(
           context.record("cascade.recognition_opened", clockNow(), { stream, bufferedMs }),
         observeRecognitionClosed: (stream, audioMs) =>
           context.record("cascade.recognition_closed", clockNow(), { stream, audioMs }),
+        // A code may carry a provider's own, such as Soniox's error type: one with no code's shape
+        // is kept as none (#230).
         observeLost: (part, operation, code, reason) =>
           context.record("cascade.provider_lost", clockNow(), {
             part,
             outputId: operation.outputId,
             observationId: operation.observationId,
-            code,
+            code: diagnosticCode(code),
             reason,
           }),
         observeRetry: (part, operation, refusal, attempt, waitMs) =>
@@ -368,7 +371,7 @@ function cascadeHost(
             part,
             outputId: operation.outputId,
             observationId: operation.observationId,
-            refusal,
+            refusal: diagnosticCode(refusal),
             attempt,
             waitMs,
           }),
@@ -523,7 +526,7 @@ function cascadeHost(
       toolCall: () => null,
       degradation: (code, phase) =>
         phase === "live" && code !== null && code !== "started_timeout"
-          ? { kind: "session_failed", source: "cascade_execution", errorText: code }
+          ? { kind: "session_failed", source: "cascade_execution", errorText: diagnosticCode(code) }
           : null,
       attach: (request) =>
         Effect.sync(() => {

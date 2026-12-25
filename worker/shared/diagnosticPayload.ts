@@ -15,6 +15,18 @@ export type DiagnosticData =
 
 const maxDiagnosticStringLength = 500;
 
+/** A code's shape: letters, digits and `_ . : / -`, with no space, from 1 to 100 characters. */
+const diagnosticCodeShape = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/u;
+
+/**
+ * A code a record keeps that may come from outside the Runtime, such as a provider's error code or
+ * the model version it names: the code itself when it has a code's shape, and `unrecognized` for
+ * anything else, so that no free text a third party put in its place reaches a record.
+ */
+export function diagnosticCode(code: string): string {
+  return diagnosticCodeShape.test(code) ? code : "unrecognized";
+}
+
 const sensitiveDiagnosticKeys = new Set([
   "authorization",
   "cookie",

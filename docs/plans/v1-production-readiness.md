@@ -290,6 +290,11 @@ alongside its version and description:
 - `severity`: `"info"` or `"error"`, or a pure payload classifier `(payload: Payload) => "info" | "error"`
   so `runtime.start_failed` routes `failure === "defect"` to `console.error` and normal `400`/`403`/`409`
   refusals to `console.log`. All other 30 kinds use a static `"info"` or `"error"` literal.
+  Since [#230](https://github.com/meaningfool/voiceflare/issues/230), `runtime.start_failed` also
+  routes every `status >= 500` refusal to `console.error`, and `run.stored_state_undecodable` tells
+  its severity from its payload too: `info` for a Run whose delivery had settled, else `error`. A
+  classifier reads the payload through its kind's own schema, and six kinds moved to version 3,
+  each marked below.
 
 Rule for future executions: mark an event `operational` when it tracks Run lifecycle boundaries,
 provider session open or loss, retries, tool calls, conversation transitions or decisions, delivery
@@ -298,39 +303,44 @@ frames, or routine per-turn media and playback summaries.
 
 Exact classification across all 31 kinds, 21 `operational` and 10 `trace`:
 
-| Owner       | Kind                               | Version | Visibility    | Severity                             |
-| ----------- | ---------------------------------- | ------- | ------------- | ------------------------------------ |
-| Host        | `run.started`                      | 4       | `operational` | `info`                               |
-| Host        | `run.restarted`                    | 2       | `operational` | `info`                               |
-| Host        | `run.stored_state_undecodable`     | 2       | `operational` | `error`                              |
-| Host        | `run.write_failed`                 | 2       | `operational` | `error`                              |
-| Host        | `run.participant_speech_ignored`   | 2       | `operational` | `info`                               |
-| Host        | `run.summary`                      | 3       | `operational` | `info`                               |
-| Host        | `runtime.startup`                  | 2       | `operational` | `info`                               |
-| Host        | `runtime.start_failed`             | 2       | `operational` | `defect -> error`, `refusal -> info` |
-| Host        | `runtime.live_degraded`            | 2       | `operational` | `error`                              |
-| Host        | `runtime.publication_blocked`      | 2       | `operational` | `error`                              |
-| Host        | `runtime.publication_expired`      | 2       | `operational` | `error`                              |
-| Host        | `runtime.tool_call_handled`        | 2       | `operational` | `info`                               |
-| Host        | `conversation.transition`          | 2       | `operational` | `info`                               |
-| Host        | `conversation.decision`            | 2       | `operational` | `info`                               |
-| Host        | `conversation.closing_assessment`  | 2       | `operational` | `info`                               |
-| Host        | `run.pass`                         | 2       | `trace`       | `info`                               |
-| Host        | `gate.test_options`                | 2       | `trace`       | `info`                               |
-| Realtime    | `realtime.close_finished`          | 2       | `operational` | `info`                               |
-| Realtime    | `realtime.provider_event_observed` | 3       | `trace`       | `info`                               |
-| Gemini Live | `gemini_live.session_opened`       | 2       | `operational` | `info`                               |
-| Gemini Live | `gemini_live.session_lost`         | 2       | `operational` | `error`                              |
-| Gemini Live | `gemini_live.provider_message`     | 3       | `trace`       | `info`                               |
-| Gemini Live | `gemini_live.turn_audio`           | 2       | `trace`       | `info`                               |
-| Gemini Live | `gemini_live.output_played`        | 2       | `trace`       | `info`                               |
-| Cascade     | `cascade.session_opened`           | 3       | `operational` | `info`                               |
-| Cascade     | `cascade.provider_lost`            | 3       | `operational` | `error`                              |
-| Cascade     | `cascade.model_retry`              | 3       | `operational` | `info`                               |
-| Cascade     | `cascade.recognition_opened`       | 2       | `trace`       | `info`                               |
-| Cascade     | `cascade.recognition_closed`       | 2       | `trace`       | `info`                               |
-| Cascade     | `cascade.output_audio`             | 2       | `trace`       | `info`                               |
-| Cascade     | `cascade.output_played`            | 2       | `trace`       | `info`                               |
+| Owner       | Kind                               | Version | Visibility    | Severity                           |
+| ----------- | ---------------------------------- | ------- | ------------- | ---------------------------------- |
+| Host        | `run.started`                      | 4       | `operational` | `info`                             |
+| Host        | `run.restarted`                    | 2       | `operational` | `info`                             |
+| Host        | `run.stored_state_undecodable`     | 3 \*    | `operational` | `settled -> info`, else `error` \* |
+| Host        | `run.write_failed`                 | 3 \*    | `operational` | `error`                            |
+| Host        | `run.participant_speech_ignored`   | 2       | `operational` | `info`                             |
+| Host        | `run.summary`                      | 3       | `operational` | `info`                             |
+| Host        | `runtime.startup`                  | 2       | `operational` | `info`                             |
+| Host        | `runtime.start_failed`             | 3 \*    | `operational` | `defect` or `5xx -> error` \*      |
+| Host        | `runtime.live_degraded`            | 2       | `operational` | `error`                            |
+| Host        | `runtime.publication_blocked`      | 3 \*    | `operational` | `error`                            |
+| Host        | `runtime.publication_expired`      | 3 \*    | `operational` | `error`                            |
+| Host        | `runtime.tool_call_handled`        | 3 \*    | `operational` | `info`                             |
+| Host        | `conversation.transition`          | 2       | `operational` | `info`                             |
+| Host        | `conversation.decision`            | 2       | `operational` | `info`                             |
+| Host        | `conversation.closing_assessment`  | 2       | `operational` | `info`                             |
+| Host        | `run.pass`                         | 2       | `trace`       | `info`                             |
+| Host        | `gate.test_options`                | 2       | `trace`       | `info`                             |
+| Realtime    | `realtime.close_finished`          | 2       | `operational` | `info`                             |
+| Realtime    | `realtime.provider_event_observed` | 3       | `trace`       | `info`                             |
+| Gemini Live | `gemini_live.session_opened`       | 2       | `operational` | `info`                             |
+| Gemini Live | `gemini_live.session_lost`         | 2       | `operational` | `error`                            |
+| Gemini Live | `gemini_live.provider_message`     | 3       | `trace`       | `info`                             |
+| Gemini Live | `gemini_live.turn_audio`           | 2       | `trace`       | `info`                             |
+| Gemini Live | `gemini_live.output_played`        | 2       | `trace`       | `info`                             |
+| Cascade     | `cascade.session_opened`           | 3       | `operational` | `info`                             |
+| Cascade     | `cascade.provider_lost`            | 3       | `operational` | `error`                            |
+| Cascade     | `cascade.model_retry`              | 3       | `operational` | `info`                             |
+| Cascade     | `cascade.recognition_opened`       | 2       | `trace`       | `info`                             |
+| Cascade     | `cascade.recognition_closed`       | 2       | `trace`       | `info`                             |
+| Cascade     | `cascade.output_audio`             | 2       | `trace`       | `info`                             |
+| Cascade     | `cascade.output_played`            | 2       | `trace`       | `info`                             |
+
+\* Since [#230](https://github.com/meaningfool/voiceflare/issues/230): no payload of these kinds
+carries text Runtime did not write. A failure is named by Runtime's own codes, a tool the Run's
+design never declared is `undeclared`, a stored version that is no whole number is `invalid`, and
+`run.stored_state_undecodable` says whether the Run had settled.
 
 #### 3. Workers Logs sink, `TelemetryLogSink`, `run.summary` v3, and host-side Gemini Live folding
 
