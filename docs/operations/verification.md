@@ -117,10 +117,18 @@ stops at the first failure:
    workerd to what it stores and for how long: an object nothing was stored in has no table and no
    alarm; everything one stored is deleted 7 days after its Run's delivery settled, its Start was
    refused or its run id was fenced, whether it stayed in memory or not and even when its rows no
-   longer decode, with no hang-up and no delivery; and while the storage refuses its deletion it
-   answers no state, 503 to everything else, and is tried again every hour.
-   `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there check in Node what
-   schedules, puts off and cancels that purge.
+   longer decode, with no hang-up and no delivery; a fence holds for 7 days from its last answer,
+   putting off a purge an earlier refusal scheduled; a Start refused while the storage is being
+   deleted reads and schedules nothing of it, and what the object stores next has a purge of its
+   own; while the storage refuses its deletion it answers no state, 503 to everything else, and is
+   tried again every hour, and when the platform refuses the alarm for that attempt too, each call
+   asks for it again, and one past its time deletes the storage itself; a call OpenAI names once its
+   Start stopped waiting for it, after its object was purged and another Run took it, is hung up and
+   stored nowhere; and a Run started on an object purged in memory reports its own saves, rows and
+   alarm requests. `worker/runtime-core/host/purge.test.ts` and `overlappingStarts.test.ts` there
+   check in Node what schedules, puts off and cancels that purge, and the same cases, with a
+   deletion the test holds; `worker/runtimeHost.test.ts` runs a host on the Layers `runtimeEntry`
+   makes, its `purgeTtlMs` in place of its layers' retention either way.
 
    It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
    their version: a live Run whose Start does not decode has its call hung up and its `lost` result
@@ -707,6 +715,14 @@ Notes on the largest stages:
   and 23.9 s with it. In that session, alone, the host's file on workerd took 11.5 and 11.4 s on
   `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files that hold its other tests 1.0
   and 1.1 s before and 1.7 and 1.5 s with it.
+- The purge's races, its retry alarm, a warm object's counts and a fence's TTL
+  ([#228](https://github.com/meaningfool/voiceflare/issues/228)) add 23 tests to `test:run`, 5 of
+  them on workerd. In one 4-CPU session on 2026-12-25, base `7009a65` against it, the host's file on
+  workerd took 16.2 and 15.2 s before and 16.8 and 15.5 s with it, and the host's Node files that
+  hold its other tests 3.0 and 2.7 s before and 3.1 and 3.0 s with it; `test:run` took 79.8, 80.0
+  and 66.8 s before and 60.3, 63.1 and 78.2 s with it, within its noise, `pnpm check`'s stages one
+  by one about 180 s before and 153 s with it, and the Lab smoke test, which it does not change,
+  31.4 and 28.9 s before and 32.4 and 30.9 s with it.
 - The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
   adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
   session, alone and in turn, the host's file on workerd took 18.9 and 17.1 s on `7009a65` and 18.8

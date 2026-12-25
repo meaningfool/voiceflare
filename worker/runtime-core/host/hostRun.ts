@@ -20,11 +20,15 @@
  * delivered, blocked, expired or failed, a fence, a refused Start's record in the local log, or
  * tables of an earlier version), has everything it stored deleted once its Runtime's TTL elapsed
  * (`HostRetention`). One rule schedules it (`reconcile`), applied wherever the object may have become
- * idle, and never moves a schedule: only a Run's creation cancels one (`store.ts`). The alarm wakes
- * for it, and an object still in memory then starts over, as empty as its storage. A Start in flight
- * puts the purge off. While a purge that failed waits to be tried again, the object is purging: it
- * answers no state, and refuses everything else as `runtime_controller_purging`, so an expired Run
- * never answers again.
+ * idle, and never moves a schedule: only a fence puts one off, to its own TTL, so that it holds for
+ * all of it, and only a Run's creation cancels one (`store.ts`). The alarm wakes for it, and an
+ * object still in memory then starts over, as empty as its storage, its services' counts included.
+ * A Start in flight puts the purge off. From the deletion's first step, and while a purge that
+ * failed waits to be tried again, the object is purging: it answers no state, refuses everything
+ * else as `runtime_controller_purging`, so an expired Run never answers again, and neither restores
+ * nor schedules anything from the storage it deletes. When the platform refused the alarm for the
+ * next attempt too, each call the object takes asks for it again, or tries the deletion itself
+ * once it is due, so that an object in memory is never left purging with nothing to wake it.
  *
  * Piece: host
  * Implements: none
@@ -34,7 +38,7 @@ import { Clock, Context, Effect, Layer } from "effect";
 import type { RuntimeConnectionResult } from "../../shared/contracts/runtimeConnection.ts";
 import type { HostedStartRequest } from "../../shared/contracts/runtimeDelivery.ts";
 import type { RuntimeStopEndReason } from "../../shared/runtimeControllerCallback.ts";
-import { purgeDueStorage, purgeRetryMs, RunAlarm } from "./alarm.ts";
+import { armPurgeRetry, purgeDueStorage, purgeRetryMs, RunAlarm } from "./alarm.ts";
 import { HostExecutions, type ExecutionSelection } from "./declaration.ts";
 import { RunDiagnosticLog } from "./diagnosticLog.ts";
 import { RequestConflict, RunNotStarted, Unavailable, type RequestFailure } from "./errors.ts";
@@ -56,9 +60,10 @@ export type HostRunService = Readonly<{
   restore: Effect.Effect<void>;
   /**
    * Called instead of `restore` when the object woke expired and its storage could not be deleted:
-   * it is purging until the alarm deletes it, from `nextPurgeAttemptAt` on.
+   * it is purging until the alarm deletes it, from `nextPurgeAttemptAt` on, with whether the
+   * platform took the alarm for that attempt (`armed`).
    */
-  keepPurging(nextPurgeAttemptAt: number): void;
+  keepPurging(nextPurgeAttemptAt: number, armed: boolean): void;
   /** Fails while the object is purging, when any operation but a read of the state is refused. */
   available: Effect.Effect<void, Unavailable>;
   start(request: HostedStartRequest): Effect.Effect<RuntimeConnectionResult, StartFailure>;
@@ -141,6 +146,13 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     let starting = 0;
     /** The object's storage is expired and not deleted yet: nothing of it is served. */
     let purging = false;
+    /** Whether a deletion of the storage is under way: nothing starts another meanwhile. */
+    let deleting = false;
+    /**
+     * While purging, once a deletion failed: when it is tried again, and whether the platform holds
+     * the alarm for that attempt; null otherwise.
+     */
+    let retry: Readonly<{ at: number; armed: boolean }> | null = null;
 
     /** Whether the object holds no active Run and no delivery due. */
     const settled = () => hosted === null || hosted.idle();
@@ -175,10 +187,11 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
 
     /**
      * As `reconcile`, where no pass sets the alarm: an object with nothing to purge, empty or still
-     * at work, keeps the alarm it has, or none.
+     * at work, keeps the alarm it has, or none. A purging object reads nothing of its storage, which
+     * may be going: the deletion sets the alarm itself.
      */
     const retain = Effect.suspend(() =>
-      (purgeTtlMs !== null && unscheduled()) || alarm.purgeDueAt() !== null
+      !purging && ((purgeTtlMs !== null && unscheduled()) || alarm.purgeDueAt() !== null)
         ? reconcile(hosted?.dueAt() ?? null)
         : Effect.void,
     );
@@ -190,52 +203,6 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       store.reset();
       diagnosticLog.reset();
     };
-
-    const keepPurging = (nextPurgeAttemptAt: number) => {
-      purging = true;
-      forget();
-      alarm.postponePurge(nextPurgeAttemptAt);
-    };
-
-    /**
-     * Deletes the object's storage when its purge is due, unless something is still in progress
-     * here, which puts the purge off. Whether the purge was the alarm's whole work. The object is
-     * purging from the deletion's first step, so nothing is taken in that it would delete.
-     */
-    const purgeWhenDue = Effect.uninterruptible(
-      Effect.gen(function* () {
-        const at = yield* Clock.currentTimeMillis;
-        const dueAt = alarm.purgeDueAt();
-
-        // The storage a failed deletion left behind may be gone all the same.
-        if (dueAt === null) purging = false;
-
-        if (dueAt === null || at < dueAt) return false;
-
-        if (!idle()) {
-          alarm.postponePurge(at + purgePostponementMs);
-
-          return false;
-        }
-
-        purging = true;
-        forget();
-        const purge = yield* purgeDueStorage(ctx, at);
-
-        if (purge.status === "retry_scheduled") alarm.postponePurge(purge.retryAt);
-        else purging = false;
-
-        return true;
-      }),
-    );
-
-    const available = Effect.suspend(() => (purging ? Effect.fail(beingPurged) : Effect.void));
-
-    /** As `available`, for a Start: whether its run id was accepted here is not known any more. */
-    const acceptingStarts = Effect.mapError(available, (failure): StartFailure => ({
-      failure,
-      acceptance: "unresolved",
-    }));
 
     /**
      * A Run on the execution found, by its Start's or its stored rows' execution; when none is,
@@ -254,6 +221,150 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         : hosting.runOn(hostedRuns.on(reconcile, hosting.storesCalls));
     };
 
+    const keepPurging = (nextPurgeAttemptAt: number, armed: boolean) => {
+      purging = true;
+      forget();
+      alarm.postponePurge(nextPurgeAttemptAt);
+      retry = { at: nextPurgeAttemptAt, armed };
+    };
+
+    /** A Run found in storage restarts; an object with none schedules the purge of what it holds. */
+    const restoreStored = Effect.gen(function* () {
+      const loaded = store.load();
+
+      // No Run, but maybe a fence, a refused Start's record or an earlier version's tables.
+      if (loaded.kind === "empty") return yield* retain;
+      const named = namedBy(loaded);
+
+      // A Run whose envelope and Start no longer decode is released by the execution that stores
+      // a call before its Start is decoded: only that call can still name what to hang up.
+      const run = yield* hostedOn(({ selection, storesCalls }) =>
+        named === null ? storesCalls : selection.id === named.executionId,
+      );
+      hosted = run;
+      yield* run.restore(loaded);
+      yield* retain;
+    });
+
+    /**
+     * Deletes the object's storage, its purge due at `at`. The object is purging from the
+     * deletion's first step, and forgets its Run, so nothing is taken in that it would delete, and
+     * nothing reads the storage while it goes. Once it is gone the object starts over, its services
+     * as new; a deletion that fails waits for its next attempt. Whether the deletion was the whole
+     * work: a purge the storage no longer holds due deletes nothing, and the object reads its Run
+     * again from what it stores, as when it wakes.
+     */
+    const deleteStorage = (at: number) =>
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          purging = true;
+          deleting = true;
+          retry = null;
+          forget();
+          const purge = yield* purgeDueStorage(ctx, at).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                deleting = false;
+              }),
+            ),
+          );
+
+          switch (purge.status) {
+            case "retry_scheduled":
+              alarm.postponePurge(purge.retryAt);
+              retry = { at: purge.retryAt, armed: purge.armed };
+
+              return true;
+            case "purged":
+              purging = false;
+              // What was read of the storage while it went is gone with it.
+              forget();
+              alarm.reset();
+
+              return true;
+            case "keep":
+              purging = false;
+              yield* restoreStored;
+
+              return false;
+          }
+        }),
+      );
+
+    /**
+     * While purging with no alarm for the deletion's next attempt, the platform having refused it:
+     * asks for it again, or tries the deletion once it is due. Each call the object takes runs it.
+     */
+    const recover = Effect.suspend(() => {
+      if (retry === null || retry.armed || deleting) return Effect.void;
+      const { at: retryAt } = retry;
+
+      return Effect.flatMap(Clock.currentTimeMillis, (at) =>
+        at >= retryAt
+          ? Effect.asVoid(deleteStorage(at))
+          : Effect.map(armPurgeRetry(ctx, retryAt), (armed) => {
+              if (retry?.at === retryAt) retry = { at: retryAt, armed };
+            }),
+      );
+    });
+
+    /**
+     * Deletes the object's storage when its purge is due, unless something is still in progress
+     * here, which puts the purge off. Whether the purge was the alarm's whole work.
+     */
+    const purgeWhenDue = Effect.uninterruptible(
+      Effect.gen(function* () {
+        // The deletion under way sets the alarm itself, once it ends.
+        if (deleting) return true;
+        const at = yield* Clock.currentTimeMillis;
+
+        // The alarm that fired was the next attempt's: the platform holds it no more.
+        if (retry !== null) retry = { ...retry, armed: false };
+        const dueAt = alarm.purgeDueAt();
+
+        // The storage a failed deletion left behind may be gone all the same.
+        if (dueAt === null && purging) {
+          purging = false;
+          retry = null;
+          alarm.reset();
+        }
+
+        if (dueAt === null) return false;
+
+        if (at < dueAt) {
+          // Fired early, as the platform may: the next attempt's alarm is asked for again.
+          if (!purging) return false;
+          yield* recover;
+
+          return true;
+        }
+
+        if (!idle()) {
+          alarm.postponePurge(at + purgePostponementMs);
+
+          return false;
+        }
+
+        return yield* deleteStorage(at);
+      }),
+    );
+
+    /** Fails while the object is purging, once it tried to recover the deletion's next attempt. */
+    const available = Effect.suspend(() =>
+      purging
+        ? Effect.andThen(
+            recover,
+            Effect.suspend(() => (purging ? Effect.fail(beingPurged) : Effect.void)),
+          )
+        : Effect.void,
+    );
+
+    /** As `available`, for a Start: whether its run id was accepted here is not known any more. */
+    const acceptingStarts = Effect.mapError(available, (failure): StartFailure => ({
+      failure,
+      acceptance: "unresolved",
+    }));
+
     /** Whatever the Run answers, or what the host answers before any Run or while purging. */
     const withRun = <A, E>(
       answer: (run: HostedRun) => Effect.Effect<A, E>,
@@ -262,10 +373,14 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
         hosted === null ? Effect.fail(notStarted) : answer(hosted),
       );
 
-    /** With no Run here the answer is final: the fence is stored at once (`hostedRun.ts`). */
+    /**
+     * With no Run here the answer is final: the fence is stored at once (`hostedRun.ts`), and holds
+     * for the TTL from now, whatever purge the object had scheduled before.
+     */
     const fence = (runId: string) =>
       Effect.gen(function* () {
-        store.keepFence({ runId });
+        const at = yield* Clock.currentTimeMillis;
+        store.keepFence({ runId }, purgeTtlMs === null ? null : at + purgeTtlMs);
         yield* retain;
 
         return "not_accepted" as const;
@@ -315,22 +430,7 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
     return HostRun.of({
       available,
       keepPurging,
-      restore: Effect.gen(function* () {
-        const loaded = store.load();
-
-        // No Run, but maybe a fence, a refused Start's record or an earlier version's tables.
-        if (loaded.kind === "empty") return yield* retain;
-        const named = namedBy(loaded);
-
-        // A Run whose envelope and Start no longer decode is released by the execution that stores
-        // a call before its Start is decoded: only that call can still name what to hang up.
-        const run = yield* hostedOn(({ selection, storesCalls }) =>
-          named === null ? storesCalls : selection.id === named.executionId,
-        );
-        hosted = run;
-        yield* run.restore(loaded);
-        yield* retain;
-      }),
+      restore: restoreStored,
       start: (request) =>
         Effect.flatMap(acceptingStarts, () => {
           starting += 1;
@@ -371,7 +471,11 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
           yield* hosted === null ? reconcile(null) : hosted.wake;
         }),
       ),
-      state: (runId) => (hosted === null ? Effect.succeed(null) : hosted.state(runId)),
+      state: (runId) =>
+        Effect.andThen(
+          recover,
+          Effect.suspend(() => (hosted === null ? Effect.succeed(null) : hosted.state(runId))),
+        ),
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),
       // A refused Start's record may be all its object holds, where its log keeps it there; in

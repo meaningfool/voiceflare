@@ -74,8 +74,9 @@ needed:
   Live's single-session limit of under 10 minutes for a conversation and its closing together.
 - The purge of what a Run's Durable Object stored, transcript included, 7 days after its result's
   delivery settled, its Start was refused or its run id was fenced (`purgeTtlMs` in
-  `worker/runtimeHost.ts`, from a minute to 365 days, or never), and the hour before a deletion that
-  failed is tried again. The local Runtime purges nothing.
+  `worker/runtimeHost.ts`, from a minute to 365 days, or never), a fence holding for the whole TTL
+  from its last answer, and the hour before a deletion that failed is tried again. The local
+  Runtime purges nothing.
 - The six end reasons (`agent_requested_end`, `timebox_reached`, `participant_stopped`,
   `participant_disconnected`, `runtime_failed`, and `participant_silent`, which only a Run whose
   Start set a silence limit can end with).

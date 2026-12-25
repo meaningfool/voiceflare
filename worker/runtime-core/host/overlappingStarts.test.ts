@@ -308,6 +308,10 @@ const tablesOf = (state: ReturnType<typeof memoryHostState>) =>
     .toArray()
     .map(({ name }) => name);
 
+/** When the object's purge is scheduled, as its storage holds it. */
+const purgeAtOf = (state: ReturnType<typeof memoryHostState>) =>
+  state.storage.sql.exec("SELECT purge_at FROM run_purge").toArray()[0]?.purge_at;
+
 /**
  * An object an earlier Start was refused on, whose purge falls due, and whose alarm fires, while a
  * second Start waits for its confirmation. The object keeps its log in its storage: production's,
@@ -364,7 +368,7 @@ describe("Realtime · a Start in flight when the object's purge falls due", () =
   );
 
   it.effect(
-    "Realtime · a fence stored meanwhile stays and refuses the Start, and goes with the purge once put off",
+    "Realtime · a fence stored meanwhile stays, refuses the Start and puts the purge due off to its own TTL",
     () =>
       Effect.gen(function* () {
         const { host, state, calls, second, starting, dueAt } = yield* purgeDueMidStart;
@@ -381,9 +385,20 @@ describe("Realtime · a Start in flight when the object's purge falls due", () =
           calls: [],
           tables: ["diagnostic_log", "run_fence", "run_purge"],
         });
-        expect(state.alarm.at()).toBe(dueAt + 60_000);
+        expect({ purgeAt: purgeAtOf(state), alarm: state.alarm.at() }).toEqual({
+          purgeAt: dueAt + ttlMs,
+          alarm: dueAt + ttlMs,
+        });
 
+        // Once the minute the purge was put off by has passed, the fence is still there.
         yield* TestClock.setTime(dueAt + 60_000);
+        yield* state.alarm.fire(host.wake);
+        expect({ tables: tablesOf(state), alarm: state.alarm.at() }).toEqual({
+          tables: ["diagnostic_log", "run_fence", "run_purge"],
+          alarm: dueAt + ttlMs,
+        });
+
+        yield* TestClock.setTime(dueAt + ttlMs);
         yield* state.alarm.fire(host.wake);
         expect({ tables: tablesOf(state), alarm: state.alarm.at() }).toEqual({
           tables: [],
@@ -395,7 +410,7 @@ describe("Realtime · a Start in flight when the object's purge falls due", () =
 
 describe("Realtime · an object lost with a Start in flight", () => {
   it.effect(
-    "Realtime · a fence stored while the Start waits for its confirmation still has its purge scheduled, once the alarm wakes the object",
+    "Realtime · a fence stored while the Start waits for its confirmation is stored with its purge, which an object lost then keeps",
     () =>
       Effect.gen(function* () {
         const waiting = confirmation();
@@ -405,7 +420,8 @@ describe("Realtime · an object lost with a Start in flight", () => {
         yield* host.methods.stopFailedStart(runId);
         const lost = { tables: tablesOf(state), alarm: state.alarm.at() };
 
-        // Its next life, which the alarm opens, knows no Start: the first one's never ended.
+        // Its next life knows no Start, the first one's never ended, and keeps the fence's purge,
+        // though its alarm fires early.
         yield* TestClock.setTime(startedAt + 60_000);
         const woken = yield* openHost(
           state,
@@ -416,8 +432,8 @@ describe("Realtime · an object lost with a Start in flight", () => {
         yield* state.alarm.fire(woken.wake);
 
         expect({ lost, alarm: state.alarm.at() }).toEqual({
-          lost: { tables: ["run_fence"], alarm: startedAt + 60_000 },
-          alarm: startedAt + 60_000 + ttlMs,
+          lost: { tables: ["run_fence", "run_purge"], alarm: startedAt + ttlMs },
+          alarm: startedAt + ttlMs,
         });
       }),
   );

@@ -32,9 +32,14 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { Rpc } from "alchemy/Rpc";
 import type { RuntimeDeclaration } from "./runtime-core/host/declaration.ts";
-import { hostLayer, openHost, type HostLayers } from "./runtime-core/host/hostLayer.ts";
+import {
+  entryLayers,
+  hostLayer,
+  openHost,
+  type HostLayers,
+} from "./runtime-core/host/hostLayer.ts";
 import { hostCredentialNames } from "./runtime-core/host/selections.ts";
-import { HostRetention, type HostEnvironment } from "./runtime-core/host/services.ts";
+import type { HostEnvironment } from "./runtime-core/host/services.ts";
 import type { ApplicationCallbacks } from "./runtime/applicationCallbacks.ts";
 import type { RuntimeKeys } from "./runtime/types.ts";
 import { deliveryCallbacks } from "./runtimeApplicationDelivery.ts";
@@ -107,8 +112,9 @@ export type RuntimeEntryOptions<ApplicationRequirements, PropsRequirements> = Re
    * Everything it stored is then deleted, and only the application's `confirmRun` still guards
    * against a late Start of the same run id. A whole number from 60,000 (a minute) to
    * 31,536,000,000 (365 days), or null to keep everything for good; any other value throws here.
-   * It takes the place of `layers.retention`; unset, that one's, or 7 days. An object already
-   * scheduled keeps its schedule.
+   * It takes the place of `layers.retention`, `null` included; unset, that one's, or 7 days
+   * (`entryLayers`). An object already scheduled keeps its schedule, unless a fence stored then puts
+   * it off to the fence's own TTL.
    */
   purgeTtlMs?: number | null;
   /**
@@ -410,8 +416,7 @@ export const runtimeEntry = <ApplicationRequirements = never, PropsRequirements 
   localReads = false,
   allowedOrigins = [],
 }: RuntimeEntryOptions<ApplicationRequirements, PropsRequirements>) => {
-  const hostLayers =
-    purgeTtlMs === undefined ? layers : { ...layers, retention: HostRetention.withTtl(purgeTtlMs) };
+  const hostLayers = entryLayers(layers, purgeTtlMs);
 
   return Runtime.make(
     props,
