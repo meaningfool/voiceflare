@@ -90,3 +90,31 @@ export function decodeGeminiLiveExecutionSettings(
 ): GeminiLiveExecutionSettings | null {
   return Option.getOrNull(decodeRequested(JSON.stringify(requested)));
 }
+
+/**
+ * A Run's prepared settings, as its Start stores them: the model, its voice, Gemini's language
+ * code, any language tag Gemini names, and how Gemini takes the participant's turns. Runtime reads
+ * them back when it opens Gemini's session. A change to their shape moves the stored Start's
+ * version (`worker/runtime-core/host/storedState.ts`), whose test pins them.
+ */
+const geminiLiveSessionSettingsSchema = Schema.Struct({
+  model: Schema.Literal(geminiLiveModelName),
+  voiceName: Schema.String,
+  languageCode: Schema.NonEmptyString,
+  turns: Schema.Struct({
+    activityHandling: Schema.Literals(["START_OF_ACTIVITY_INTERRUPTS", "NO_INTERRUPTION"]),
+    endOfSpeechSensitivity: Schema.Literals(["END_SENSITIVITY_LOW", "END_SENSITIVITY_HIGH"]),
+    silenceDurationMs: Schema.Int,
+  }),
+});
+
+export type GeminiLiveSessionSettings = typeof geminiLiveSessionSettingsSchema.Type;
+
+const decodeStored = Schema.decodeUnknownSync(geminiLiveSessionSettingsSchema, {
+  onExcessProperty: "error",
+});
+
+/** A Run's prepared settings as Runtime stored them. Settings it does not accept throw. */
+export function decodeGeminiLiveSessionSettings(value: unknown): GeminiLiveSessionSettings {
+  return decodeStored(value);
+}

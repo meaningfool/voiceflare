@@ -267,6 +267,8 @@ const evidenceSchema = Schema.Struct({
       storeRows: Schema.Int,
     }),
   ),
+  /** The store's statements each transaction ran, one list per transaction, in order. */
+  transactions: Schema.Array(Schema.Array(Schema.String)),
   alarmAt: Schema.Number.pipe(Schema.NullOr),
 });
 
@@ -1007,6 +1009,20 @@ async function rewriteRows(runId: string, table: string, rewrite: (row: string) 
   await probe(runId, `row?table=${table}`, { method: "POST", body: rewrite(row ?? "") });
 }
 
+/** A stored row, its content read as JSON, whatever its table. */
+const storedRowSchema = Schema.Struct({
+  kind: Schema.String,
+  version: Schema.Number,
+  value: Schema.Record(Schema.String, Schema.Json),
+});
+
+/** A stored Start's row with settings its execution does not read: none of theirs. */
+function withoutSettings(row: string) {
+  const stored = storedRowSchema.pipe(read)(JSON.parse(row));
+
+  return JSON.stringify({ ...stored, value: { ...stored.value, settings: {} } });
+}
+
 /** The record of the row that ended the Run as undecodable; undefined when none did. */
 async function undecodableRow(runId: string) {
   return (await diagnostics(runId)).find(({ type }) => type === "run.stored_state_undecodable")
@@ -1606,6 +1622,44 @@ describe("Realtime · restarts and storage", () => {
     ]);
   }, 15_000);
 
+  it("Realtime · a live Run whose Start's settings no longer decode as Realtime reads them ends as runtime_failed, naming its Start, hangs up its exact call and delivers its result, both as its envelope names them", async () => {
+    const runId = "host-undecodable-settings";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    const authorized = (await evidence(runId)).targets.length;
+
+    // The Start's row still decodes: only its execution's settings do not.
+    await rewriteRows(runId, "run_start", withoutSettings);
+    await evict(runId);
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    const undecodable = await undecodableRow(runId);
+    expect(undecodable).toMatchObject({ kind: "start", version: "1" });
+    expect(undecodable?.reason).toEqual(expect.stringContaining('["model"]'));
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_undecodable_settings"]);
+    const { hangupRuns, targets } = await evidence(runId);
+    expect({ hangupRuns, target: targets.slice(authorized) }).toEqual({
+      hangupRuns: [runId],
+      target: [{ integration: "application", context: { runId } }],
+    });
+
+    // Its failure is stored: its object's next life answers as the failed Run, and sends no other.
+    await evict(runId);
+    expect(await state(runId)).toMatchObject({ completion: { endReason: "runtime_failed" } });
+    expect({
+      failures: (await rows(runId, "run_failure")).length,
+      results: completions(await evidence(runId)),
+      hangups: (await evidence(runId)).hangups,
+    }).toEqual({ failures: 1, results: [result], hangups: ["rtc_host_undecodable_settings"] });
+  }, 15_000);
+
   it("Realtime · a Run whose envelope no longer decodes is reported by it, and its Start names it still: its call is hung up as its own and its result delivered", async () => {
     const runId = "host-undecodable-envelope";
     await setClock(runId, now);
@@ -1626,6 +1680,33 @@ describe("Realtime · restarts and storage", () => {
       .poll(async () => (await evidence(runId)).hangups)
       .toEqual(["rtc_host_undecodable_envelope"]);
     expect((await evidence(runId)).hangupRuns).toEqual([runId]);
+  }, 15_000);
+
+  it("Realtime · a Run whose envelope names a delivery target with no integration is reported by it, and its Start names it still: its result goes to the Start's target", async () => {
+    const runId = "host-unnamed-integration";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    const authorized = (await evidence(runId)).targets.length;
+    await rewriteRows(runId, "run_envelope", (row) =>
+      row.replace('"integration":"application"', '"integration":""'),
+    );
+    await evict(runId);
+
+    expect(await state(runId)).toMatchObject({
+      phase: "ended",
+      completion: { endReason: "runtime_failed" },
+    });
+    const undecodable = await undecodableRow(runId);
+    expect(undecodable).toMatchObject({ kind: "envelope", version: "1" });
+    expect(undecodable?.reason).toEqual(expect.stringContaining('["integration"]'));
+    const result = failedResultOf(runId, await storedFailureAt(runId), "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    expect((await evidence(runId)).targets.slice(authorized)).toEqual([
+      { integration: "application", context: { runId } },
+    ]);
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual(["rtc_host_unnamed_integration"]);
   }, 15_000);
 
   it("Realtime · a Run neither whose envelope nor whose Start decodes still hangs up its exact call, and delivers nothing, since nothing says to whom", async () => {
@@ -1716,6 +1797,40 @@ describe("Realtime · restarts and storage", () => {
       .toBe(failedAt + 2_000 + purgeTtlMs);
   }, 15_000);
 
+  it("Realtime · a failed Run's result whose delivery fails with a defect is never left in flight: it goes again at each retry's wait, then expires and settles, leaving the object to its purge", async () => {
+    const runId = "host-failed-defect";
+    await setClock(runId, now);
+    await goLive(runId, providerLedSelection, withoutFarewellInput());
+    await rewriteRows(runId, "run_lifecycle", () => "{");
+    await probe(runId, "receiver?answers=defect");
+    await evict(runId);
+
+    expect(await state(runId)).toMatchObject({ phase: "ended" });
+    const failedAt = await storedFailureAt(runId);
+    const result = failedResultOf(runId, failedAt, "lost");
+    await expect.poll(async () => completions(await evidence(runId))).toEqual([result]);
+    // Failed for now, it is due again at the retry's wait.
+    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(failedAt + 2_000);
+
+    // Each attempt fails the same way, at waits of 2, 4 and 8 s, until the next would come 30 s
+    // or more after the failure: the fifth, 22 s after it.
+    for (const wait of [2_000, 4_000, 8_000, 8_000]) await advance(runId, wait);
+
+    expect(completions(await evidence(runId))).toEqual([result, result, result, result, result]);
+    expect(
+      (await diagnostics(runId)).find(({ type }) => type === "runtime.publication_expired")
+        ?.payload,
+    ).toMatchObject({
+      cutoffAt: failedAt + 30_000,
+      attemptCount: 5,
+      lastError: "delivery_defect",
+    });
+    await expect.poll(async () => settledAt(runId)).toEqual([failedAt + 22_000]);
+    await expect
+      .poll(async () => (await evidence(runId)).alarmAt)
+      .toBe(failedAt + 22_000 + purgeTtlMs);
+  }, 15_000);
+
   it("Realtime · a Run whose Lifecycle no longer decodes and that never got its call delivers a failed-start result: it never went live", async () => {
     const runId = "host-undecodable-refused-call";
     await setClock(runId, now);
@@ -1782,35 +1897,59 @@ describe("Realtime · restarts and storage", () => {
   }, 15_000);
 
   it.each([
-    ["Start", "host-settled-start", "run_start"],
-    ["Lifecycle", "host-settled-lifecycle", "run_lifecycle"],
-    ["envelope", "host-settled-envelope", "run_envelope"],
+    ["Start", "host-settled-start", "run_start", () => "{"],
+    ["Lifecycle", "host-settled-lifecycle", "run_lifecycle", () => "{"],
+    ["envelope", "host-settled-envelope", "run_envelope", () => "{"],
+    ["Start's settings", "host-settled-settings", "run_start", withoutSettings],
   ] as const)(
-    "Realtime · a Run whose result was already delivered sends no other once its %s no longer decodes, in that life of its object or a later one",
-    async (_what, runId, table) => {
+    "Realtime · a Run whose result was already delivered sends no other, and hangs up no call, once its %s no longer decodes, in that life of its object or a later one",
+    async (_what, runId, table, rewrite) => {
       await answeredAndStopped(runId);
-      const delivered = (await evidence(runId)).deliveries;
+      const { deliveries: delivered, hangups } = await evidence(runId);
       const [completed] = completions(await evidence(runId));
       expect(completed).toMatchObject({ outcome: "completed" });
       expect(await settledAt(runId)).toEqual([now]);
 
-      await rewriteRows(runId, table, () => "{");
+      await rewriteRows(runId, table, rewrite);
       await setClockAsleep(now + 5_000);
 
       for (const _life of ["first", "second"]) {
         await evict(runId);
         // It answers as the failed Run it is now, and an alarm past the whole retry window is due
-        // nothing.
+        // nothing. Its call ended with it: OpenAI is not asked to hang it up again.
         expect(await state(runId)).toMatchObject({
           phase: "ended",
           completion: { outcome: "failed", endReason: "runtime_failed" },
         });
         await advance(runId, 60_000);
-        expect((await evidence(runId)).deliveries).toEqual(delivered);
+        const after = await evidence(runId);
+        expect({ deliveries: after.deliveries, hangups: after.hangups }).toEqual({
+          deliveries: delivered,
+          hangups,
+        });
       }
     },
     15_000,
   );
+
+  it("Realtime · the pass that settles a Run's delivery stores its settled marker in the transaction that stores its Lifecycle", async () => {
+    const runId = "host-settling-pass";
+    await answeredAndStopped(runId);
+    expect(await settledAt(runId)).toEqual([now]);
+
+    const settling = (await evidence(runId)).transactions.filter((ran) =>
+      ran.some((query) => query.includes("run_settled")),
+    );
+
+    expect(settling).toEqual([
+      [
+        "CREATE TABLE IF NOT EXISTS run_settled (id INTEGER PRIMARY KEY CHECK (id = 1), settled_at INTEGER NOT NULL)",
+        "INSERT OR REPLACE INTO run_lifecycle (id, row) VALUES (1, ?)",
+        "INSERT OR IGNORE INTO run_settled (id, settled_at) VALUES (1, ?)",
+      ],
+    ]);
+    expect(await storedLifecycle(runId)).toMatchObject({ phase: "delivered" });
+  }, 15_000);
 
   it("Realtime · a lost result its receiver refuses as a conflict, holding another it had stored, is recorded as blocked, with no retry", async () => {
     const runId = "host-lost-conflict";

@@ -19,7 +19,8 @@
  *   no release wrote.
  * - Its `upcast` is pure: it makes the current content from the previous alone.
  * - The `previous` it had, at N - 2, leaves with it: deploy it once no Run that the release before
- *   last started is still in progress. The rows a settled Run leaves, kept for days, may stop
+ *   last started is still in progress. A table past version 1 always has a `previous`: the codec
+ *   refuses to be made without one. The rows a settled Run leaves, kept for days, may stop
  *   decoding then, and the Run is told of no more all the same (`run_settled` in `store.ts`).
  *
  * Piece: host
@@ -85,7 +86,9 @@ function requireVersion(name: string, version: number) {
 
 /**
  * The codec of the table `name`: `current` is the version it writes, and `previous`, once the table
- * has moved from version 1, the one right before it, which it still reads.
+ * has moved from version 1, the one right before it, which it still reads. A table past version 1
+ * with no `previous` is refused as it is made: it would drop the rows of the release before it,
+ * which a Run in progress over the deploy still holds.
  */
 export function rollingCodec<Content, Previous = never>({
   name,
@@ -97,6 +100,11 @@ export function rollingCodec<Content, Previous = never>({
   previous?: PreviousVersion<Previous, Content>;
 }>): RollingCodec<Content> {
   requireVersion(name, current.version);
+
+  if (current.version > 1 && previous === undefined)
+    throw new RangeError(
+      `${name}: version ${current.version} still reads the rows of version ${current.version - 1}, so it needs that version as its previous`,
+    );
   const row = versionedRow(name, current);
   const encodeRow = Schema.encodeSync(row);
   const decodeCurrent = Schema.decodeUnknownSync(row, strict);

@@ -12,14 +12,16 @@
 //   (`/probe/gemini`).
 // - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
 //   So is the object's state, whose deletion the test makes fail, and which says how many rows the
-//   storage counted for the store's statements. The test says when an object next wakes on the next
-//   release, whose tables have each moved one version on (`/probe/next-release`).
+//   storage counted for the store's statements and which statements each transaction ran. The test
+//   says when an object next wakes on the next release, whose tables have each moved one version on
+//   (`/probe/next-release`).
 // - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
 //   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
 //   the test reads (`/probe/telemetry`).
 // - A Run named for it (`every-kind`) records each kind the host and the executions declare.
 // - The application's receivers are a stand-in at the delivery transport: it records each
-//   delivery and answers as the test sets, as a receiver that stores what it gets by default. A
+//   delivery and answers as the test sets, as a receiver that stores what it gets by default, or
+//   with a defect of the transport itself. A
 //   Run's name may make its authorization fail (`authorization-refused`,
 //   `authorization-unanswered`, `authorization-broken`).
 // - The host's clock is the test's: it reads the time the test set (`/probe/clock`), and the test
@@ -161,6 +163,8 @@ type Evidence = {
   gemini: ((message: ScriptedMessage) => void) | null;
   /** The cursors of the store's statements, which the storage counts the rows written on. */
   statements: Readonly<{ rowsWritten: number }>[];
+  /** The store's statements each transaction ran, one list per transaction, in order. */
+  transactions: string[][];
 };
 
 /** The rows the storage says the store's statements wrote so far. */
@@ -197,6 +201,7 @@ function evidenceOf(name: string): Evidence {
     lines: [],
     gemini: null,
     statements: [],
+    transactions: [],
   };
   evidence.set(name, created);
 
@@ -400,7 +405,8 @@ const storeFor = (name: string, runEvidence: Evidence) =>
 
 /**
  * The application's receivers, as a stand-in at the delivery transport: it records each delivery
- * and answers as the test set it, by default as a receiver that stores what it gets. A Run named
+ * and answers as the test set it, by default as a receiver that stores what it gets, or fails with
+ * a defect, as a transport that broke would, without any answer of the receiver's. A Run named
  * for it has its authorization fail as the delivery composition fails it: refused with a code the
  * host's contract names, unanswered by the application, or answered with a receipt that breaks
  * its contract.
@@ -455,6 +461,8 @@ const deliveryFor = (name: string, runEvidence: Evidence) =>
             return yield* new ApplicationRefused({ status: 503 });
           case "refuses":
             return yield* new ApplicationRefused({ status: 409, error: "conflict" });
+          case "defect":
+            return yield* Effect.die(new Error("the delivery transport broke"));
         }
 
         return storedAnswer(callback, delivered);
@@ -559,13 +567,18 @@ const recordingEveryKind = (
 });
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  /** The object's own state, whose storage refuses its deletion while the test says so. */
+  /**
+   * The object's own state, whose storage refuses its deletion while the test says so, and which
+   * keeps the statements each transaction ran.
+   */
   protected override state(): HostState {
     const { ctx } = this;
     const { storage } = ctx;
     const name = ctx.id.name ?? "";
 
-    const { statements } = evidenceOf(name);
+    const { statements, transactions } = evidenceOf(name);
+    /** The statements of the transaction running, if one is. */
+    let running: string[] | null = null;
 
     return {
       storage: {
@@ -574,12 +587,25 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
             const cursor = storage.sql.exec(query, ...bindings);
 
             // The local log's own statements are no save of the Run's.
-            if (!query.includes("diagnostic_log")) statements.push(cursor);
+            if (!query.includes("diagnostic_log")) {
+              statements.push(cursor);
+              running?.push(query);
+            }
 
             return cursor;
           },
         },
-        transactionSync: (body) => storage.transactionSync(body),
+        transactionSync: (body) => {
+          const ran: string[] = [];
+          running = ran;
+
+          try {
+            return storage.transactionSync(body);
+          } finally {
+            running = null;
+            transactions.push(ran);
+          }
+        },
         setAlarm: (at) => storage.setAlarm(at),
         deleteAlarm: () => storage.deleteAlarm(),
         deleteAll: async () => {
@@ -668,6 +694,7 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           deliveries: runEvidence.deliveries,
           targets: runEvidence.targets,
           recorded: runEvidence.recorded,
+          transactions: runEvidence.transactions,
           alarmAt: await this.ctx.storage.getAlarm(),
         });
       case "/probe/telemetry":

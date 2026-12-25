@@ -493,7 +493,7 @@ describe("What an object keeps of a delivery that settled", () => {
   );
 
   it.effect(
-    "Realtime · a marker the storage refuses resets the object, as any pass's write does, and its next life stores it",
+    "Realtime · a settling pass whose marker the storage refuses stores none of its write and resets the object, as any pass's write does; its next life sends the same result again at its retry, and settles then",
     () =>
       Effect.gen(function* () {
         const memory = memoryHostState();
@@ -513,15 +513,23 @@ describe("What an object keeps of a delivery that settled", () => {
 
         allow();
         const { results, delivery } = receiving();
-        yield* hostOver(state, { delivery });
+        const woken = yield* hostOver(state, { delivery });
+        yield* settled(state);
+        // The delivery's retry, which the pass whose write was refused would have cleared.
+        const { alarm: retryAt } = heldBy(state);
+        const before = [...results];
+        yield* alarmAt(state, woken, retryAt ?? startedAt);
         yield* settled(state);
 
         // A life of the object whose storage still refuses it answers for the Run all the same.
         expect(refused).toEqual({ aborted: ["run_write_failed"], marked: [], phase: "ended" });
         expect(aborted).toEqual(refused.aborted);
-        expect(settledAt(state)).toEqual([startedAt]);
-        expect(results).toEqual([]);
-        expect(heldBy(state).alarm).toBe(startedAt + ttlMs);
+        expect(before).toEqual([]);
+        expect(retryAt).toBeGreaterThan(startedAt);
+        expect(retryAt).toBeLessThan(startedAt + 30_000);
+        expect(results).toEqual([expect.objectContaining({ runId })]);
+        expect(settledAt(state)).toEqual([retryAt]);
+        expect(heldBy(state).alarm).toBe((retryAt ?? startedAt) + ttlMs);
       }).pipe(Effect.provide(Logger.layer([]))),
   );
 

@@ -12,14 +12,17 @@
  * the restart path as `runtime_failed`.
  *
  * A Durable Object that wakes with a Run in storage has lost the Run's memory: it handles a
- * restart first, which a fresh Performer answers from the stored execution handle
- *. Stored state that no longer decodes ends the Run as `runtime_failed`, with a
- * diagnostic naming the shape, its version and the reason; the Run is never resumed. The Run's
- * pinned envelope, or its Start when the envelope does not decode, still names it (`namedBy`): its
- * stored call is hung up, and its result goes to its delivery target (`failedResult`), `lost`
- * once the Run may have gone live, and `failed_to_start` when it never got its call. A Run whose
- * delivery had settled before is told of no more. The stored failure seals the object for good: it
- * answers as the ended Run, even when neither row decodes, takes no Start and stores no fence.
+ * restart first, which a fresh Performer answers from the stored execution handle. Stored state
+ * that no longer decodes, the settings its Start stored as its execution reads them included, ends
+ * the Run as `runtime_failed`, with a diagnostic naming the shape, its version and the reason; the
+ * Run is never resumed. The Run's pinned envelope, or its Start when the envelope does not decode,
+ * still names it (`namedBy`): its stored call is hung up, and its result goes to its delivery
+ * target (`failedResult`), `lost` once the Run may have gone live, and `failed_to_start` when it
+ * never got its call. A Run whose delivery had settled before is told of no more, and its call,
+ * which ended with it, is not hung up again. An attempt of that result that fails with a defect
+ * fails for now, so that it never stays in flight: it goes again until its cutoff, and then
+ * settles. The stored failure seals the object for good: it answers as the ended Run, even when
+ * neither row decodes, takes no Start and stores no fence.
  *
  * A Stop carries the end reason of the request that asked for it: `/complete` names it,
  * and an application's required stop gives `runtime_failed`; `runtime.ending` names each cause's
@@ -45,17 +48,18 @@
  * operation answers, a refusal or a defect, is recorded as `runtime.start_failed`, under the run id
  * of the Start that failed when no Run was created (#1243).
  *
- * Once its result's delivery is no longer pending, the Run stores that it settled
+ * Once its result's delivery is no longer pending, the Run stores that it settled, in the
+ * transaction of the pass that settled it (`PassWrite.settledAt`), or on its own for a failed Run
  * (`RunStore.markSettled`), so that no later life of its object tells of it again. It then has
- * nothing left to do (`idle`), and the
- * host schedules the deletion of all the object stored (`hostRun.ts`). The Run sets the alarm
+ * nothing left to do (`idle`), and the host schedules the deletion of all the object stored
+ * (`hostRun.ts`). The Run sets the alarm
  * through the host for that reason (`reconcile`), after its passes and its delivery's attempts.
  *
  * Piece: host
  * Implements: none
  * I/O: the Run's storage, alarm, delivery callbacks and browser event stream.
  */
-import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer } from "effect";
+import { Cause, Clock, Context, Data, Effect, Exit, Fiber, Layer, Result } from "effect";
 import { decodeApplicationStartupDisposition } from "../../shared/contracts/applicationStartup.ts";
 import {
   decodeRetainedDeliveryTarget,
@@ -128,6 +132,7 @@ import { conversationTransition } from "./conversationTransition.ts";
 import { speechIgnoredBy } from "./ignoredSpeech.ts";
 import { createRunSummary } from "./runSummary.ts";
 import {
+  defaultStoredCodecs,
   envelopeOf,
   type StoredDiagnosticsContext,
   type StoredEnvelope,
@@ -137,6 +142,14 @@ import {
 
 /** A storage write threw: a pass's latches. */
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly cause: unknown }> {}
+
+/**
+ * The execution a stored Start runs on could not be made from it: the settings it stored no longer
+ * decode as its execution reads them.
+ */
+class SettingsUndecodable extends Data.TaggedError("SettingsUndecodable")<{
+  readonly reason: string;
+}> {}
 
 /** The delivery host's authorization of the Start's target did not succeed. */
 class AuthorizationFailed extends Data.TaggedError("AuthorizationFailed")<{
@@ -995,20 +1008,17 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             if (result.write !== null) {
               const lifecycle = result.run.stored.lifecycle;
 
+              // A pass that settles the delivery stores its marker in the same transaction as its
+              // Lifecycle: both commit, or neither does and the pass latches, so that no life of
+              // the object finds one without the other.
               const written = yield* Effect.exit(
                 Effect.try({
-                  try: () => {
-                    const saved = store.writePass({
+                  try: () =>
+                    store.writePass({
                       lifecycle: lifecycle === current.stored.lifecycle ? null : lifecycle,
                       recordChange: result.recordChange,
-                    });
-
-                    // In the pass's own synchronous step, so the platform commits both together. A
-                    // marker the storage refuses latches, and the Run's next life stores it.
-                    if (settles) store.markSettled(at);
-
-                    return saved;
-                  },
+                      ...(settles ? { settledAt: at } : {}),
+                    }),
                   catch: (cause) => new WriteFailed({ cause }),
                 }),
               );
@@ -1134,6 +1144,38 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
       );
 
     /**
+     * What one attempt of a failed Run's result came to. A defect inside it, such as a retained
+     * target that does not read, fails it for now, as an attempt that got no answer does, so that
+     * the delivery is never left sending: it is due again at its retry until its cutoff, and then
+     * settles, which leaves the object to its purge.
+     */
+    const failedAttempt = (
+      kept: StoredEnvelope,
+      failure: StoredFailure,
+      maybeLive: boolean,
+      deadlineAt: number,
+    ) =>
+      Effect.suspend(() =>
+        deliverResult(
+          delivery,
+          {
+            runId: kept.runId,
+            target: targetOf(kept),
+            snapshot: null,
+            result: failedResult(kept, failure, maybeLive),
+          },
+          deadlineAt,
+        ),
+      ).pipe(
+        Effect.catchDefect((defect) =>
+          Effect.as(
+            Effect.logError("A failed Run's delivery attempt failed with a defect", defect),
+            { outcome: "temporary_failure", error: "delivery_defect" } satisfies AttemptOutcome,
+          ),
+        ),
+      );
+
+    /**
      * One attempt of a failed Run's result (`failedResult`), on the retry schedule without a
      * Lifecycle: bounded as the Run's attempts are, refused for good it is blocked, and failed for
      * now it is due again when the alarm wakes after the retry's wait, unless that is 30 s or more
@@ -1148,14 +1190,10 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
         if (at < cutoffAt) {
           failedAttempts += 1;
 
-          const outcome = yield* deliverResult(
-            delivery,
-            {
-              runId: kept.runId,
-              target: targetOf(kept),
-              snapshot: null,
-              result: failedResult(kept, failure, maybeLive),
-            },
+          const outcome = yield* failedAttempt(
+            kept,
+            failure,
+            maybeLive,
             Math.min(at + deliveryAttemptMs, cutoffAt),
           );
 
@@ -1234,7 +1272,9 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           });
         finishStream();
 
-        if (lateCall !== null) yield* execution.releaseLate(lateCall, named?.runId ?? null);
+        // A Run whose delivery settled had ended, its call with it: nothing is hung up again.
+        if (lateCall !== null && !loaded.settled)
+          yield* execution.releaseLate(lateCall, named?.runId ?? null);
         yield* sendFailed;
 
         if (failedDelivery !== "none") return;
@@ -1258,13 +1298,40 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
           case "undecodable":
             return yield* endUndecodable(loaded);
           case "run": {
-            start = loaded.start;
-            named = loaded.envelope;
             const handle = loaded.stored.lifecycle.executionHandle;
             const at = yield* now;
+            const settled = deliverySettled(loaded.stored.lifecycle);
 
             // The marker of a delivery that settled, which the storage refused then.
-            if (deliverySettled(loaded.stored.lifecycle) && !loaded.settled) yield* keepSettled(at);
+            if (settled && !loaded.settled) yield* keepSettled(at);
+
+            // The execution its Start runs on, which reads the settings its Start stored, before
+            // anything else of the Run is taken up: settings that no longer decode end it as any
+            // stored row that no longer decodes does (invariant 5), its call hung up and its result
+            // told as its envelope names them.
+            const performing = yield* Effect.result(
+              Effect.try({
+                try: () => execution.executionOf(loaded.start),
+                catch: (cause) => new SettingsUndecodable({ reason: String(cause) }),
+              }),
+            );
+
+            if (Result.isFailure(performing))
+              return yield* endUndecodable({
+                kind: "undecodable",
+                undecodable: {
+                  kind: "start",
+                  version: String(defaultStoredCodecs.start.current.version),
+                  reason: performing.failure.reason,
+                },
+                envelope: loaded.envelope,
+                start: loaded.start,
+                call: loaded.call,
+                callStored: loaded.callStored,
+                settled: loaded.settled || settled,
+              });
+            start = loaded.start;
+            named = loaded.envelope;
             record("run.restarted", at, {
               phase: loaded.stored.lifecycle.phase,
               workerVersion: credentials.workerVersion,
@@ -1275,7 +1342,7 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
             endingPublished = hasBegunEnding(loaded.stored.lifecycle);
             completedPublished = loaded.stored.record.result !== null;
             terminal = completedPublished;
-            run = resumeAfterRestart(loaded.stored, execution.executionOf(loaded.start));
+            run = resumeAfterRestart(loaded.stored, performing.success);
 
             // A call created before the execution connected has no handle to be released by.
             const lateCall =
