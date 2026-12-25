@@ -603,28 +603,30 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `7009a65` and with the hardening
-of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)), each stage
-alone, with the dependencies installed and nothing for `typecheck` to reuse, the two test stages
-twice. The times leave out the checkout and the install, which the budget counts. This session ran
-slower than the one before it: on nearly the same code, `7009a65` took about 183 s here, where
-`3d28c4b` with #221 took about 133 s there (below).
+Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `cbe8905` and with the hardening
+of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)) merged with it,
+each stage alone, with the dependencies installed and nothing for `typecheck` to reuse, the two
+test stages twice. The times leave out the checkout and the install, which the budget counts. This
+session ran slower than earlier ones: `3d28c4b` with #221 took about 133 s in another session
+(below), and #228's own session measured `cbe8905`'s code at about 153 s.
 
-| Stage                | `7009a65`       | With #229       |
+| Stage                | `cbe8905`       | With #229       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 8.7 s           | 8.1 s           |
-| `architecture:check` | 12.6 s          | 11.3 s          |
-| `effect:check`       | 1.4 s           | 1.5 s           |
-| `knip:check`         | 3.0 s           | 2.7 s           |
-| `worker:types:check` | 5.1 s           | 4.2 s           |
-| `typecheck`          | 7.1 s           | 6.7 s           |
-| `build`              | 1.6 s           | 1.3 s           |
-| `test:run`           | 74.4 and 80.3 s | 68.9 and 86.3 s |
-| `test:stack`         | 66.9 and 65.7 s | 66.3 and 65.3 s |
-| **Total**            | **~183 s**      | **~179 s**      |
+| `lint`               | 9.7 s           | 10.8 s          |
+| `architecture:check` | 12.7 s          | 13.1 s          |
+| `effect:check`       | 1.9 s           | 1.6 s           |
+| `knip:check`         | 3.6 s           | 3.4 s           |
+| `worker:types:check` | 5.0 s           | 5.0 s           |
+| `typecheck`          | 8.7 s           | 8.4 s           |
+| `build`              | 1.9 s           | 2.0 s           |
+| `test:run`           | 74.7 and 87.0 s | 96.1 and 92.9 s |
+| `test:stack`         | 74.5 and 73.5 s | 71.7 and 75.3 s |
+| **Total**            | **~198 s**      | **~212 s**      |
 
-On the same machine the Lab smoke test took 32.0 and 29.1 s on `7009a65`, and 33.6 and 32.6 s with
-#229, its page's build and its stage included.
+The difference is `test:run`'s shuffled order, not #229: run on the same seed, `1798186123063`,
+`test:run` took 82.9 and 86.0 s on `cbe8905` and 81.3 and 82.3 s with #229. On the same machine
+the Lab smoke test took 38.6 and 36.0 s on `cbe8905`, and 36.0 and 35.4 s with #229, its page's
+build and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -725,9 +727,12 @@ Notes on the largest stages:
   31.4 and 28.9 s before and 32.4 and 30.9 s with it.
 - The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
   adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
-  session, alone and in turn, the host's file on workerd took 18.9 and 17.1 s on `7009a65` and 18.8
-  and 20.3 s with it: its new case of a delivery that fails with a defect moves the alarm four
+  session, alone and in turn, the host's file on workerd took 21.6 and 21.5 s on `cbe8905` and 22.4
+  and 23.1 s with it: its new case of a delivery that fails with a defect moves the alarm four
   times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
+  Before #228 merged, in another 4-CPU session on 2026-12-25, `pnpm check`'s stages took about
+  183 s on `7009a65` and 179 s with it, the host's file on workerd 18.9 and 17.1 s before and 18.8
+  and 20.3 s with it, and the Lab smoke test 32.0 and 29.1 s before and 33.6 and 32.6 s with it.
 
 ### The rules
 
