@@ -27,8 +27,9 @@
  * failed waits to be tried again, the object is purging: it answers no state, refuses everything
  * else as `runtime_controller_purging`, so an expired Run never answers again, and neither restores
  * nor schedules anything from the storage it deletes; a Start it refuses then is recorded in the
- * Run's log alone. When the platform refused the alarm for the next attempt too, each call the object takes asks for it again, or tries the deletion itself
- * once it is due, so that an object in memory is never left purging with nothing to wake it.
+ * Run's log alone. When the platform refused the alarm for the next attempt too, each call the
+ * object takes asks for it again, or tries the deletion itself once it is due, so that an object in
+ * memory is never left purging with nothing to wake it.
  *
  * Piece: host
  * Implements: none

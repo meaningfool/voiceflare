@@ -10,14 +10,16 @@
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 //   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
 //   (`/probe/gemini`).
-// - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
+// - The Run's store is production's, observed: each write's bytes, and a write the test makes fail,
+//   whose error names a SQLite code beside words of the write's own.
 //   So is the object's state, whose deletion the test makes fail or holds until it lets it go, whose
 //   alarm the test makes refuse, and which says how many rows the storage counted for the store's
 //   statements and which statements each transaction ran. The test says when an object next wakes
 //   on the next release, whose tables have each moved one version on (`/probe/next-release`).
-// - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
-//   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
-//   the test reads (`/probe/telemetry`).
+// - The Run's log is the local Runtime's, observed: each record the Run recorded, and when the log
+//   was told the Run settled. A Run named for it (`production-log`) is hosted as a deployed Runtime
+//   hosts it, its log Workers Logs', whose lines the test reads (`/probe/telemetry`), with each record
+//   the Run handed it. `/probe/recorded-count` counts a kind's records alone.
 // - A Run named for it (`every-kind`) records each kind the host and the executions declare.
 // - The application's receivers are a stand-in at the delivery transport: it records each
 //   delivery and answers as the test sets, as a receiver that stores what it gets by default, or
