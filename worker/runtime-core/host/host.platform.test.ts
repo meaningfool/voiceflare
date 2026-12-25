@@ -4789,6 +4789,38 @@ describe("Realtime · the object's storage and its purge through the host", () =
     });
   });
 
+  it("Realtime · a call OpenAI names once its Start failed, its object was purged and another Run took it, is hung up and stored nowhere", async () => {
+    // Each Run's side connection is refused, so the Run OpenAI creates a call for ends at once.
+    const runId = "purge-late-identity-refused-side";
+    const start = () =>
+      answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
+    await setClock(runId, now);
+
+    // The first Start's creation stops waiting before OpenAI names its call.
+    expect(await start()).toMatchObject({
+      refused: { status: 502, error: "provider_call_failed", acceptance: "accepted" },
+    });
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    const [settled = 0] = await settledAt(runId);
+    await setClock(runId, settled + purgeTtlMs);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+
+    expect(await start()).toMatchObject({ value: { acceptance: "accepted" } });
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    const taken = { calls: await rows(runId, "run_call"), ...(await held(runId)) };
+    const { hangups } = await evidence(runId);
+
+    expect(await (await probe(runId, "late-identity")).json()).toEqual({ named: true });
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual([...hangups, "rtc_late"]);
+
+    expect({ calls: await rows(runId, "run_call"), ...(await held(runId)) }).toEqual(taken);
+    expect(taken.calls.join()).toContain("rtc_purge_late_identity_refused_side");
+    expect((await evidence(runId)).hangupRuns.at(-1)).toBe(runId);
+  });
+
   it("Realtime · a Run started on an object purged in memory reports its own saves, rows and alarm requests, as production counts them", async () => {
     // Each Run's side connection is refused: it ends at once, and its result is delivered.
     const runId = "purge-warm-refused-side-production-log";

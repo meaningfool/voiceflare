@@ -5,7 +5,7 @@
 //
 // - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
 //   process takes over. A Run's name chooses how OpenAI answers it (`refused-call`, `connecting`,
-//   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`).
+//   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`, `late-identity`).
 // - Google and Cascade's providers are their stand-ins at their edges, which read no key
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 //   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
@@ -160,6 +160,8 @@ type Evidence = {
   lines: (TelemetryLine & Counted)[];
   /** Has Gemini say a server message to a `scripted-gemini` Run. */
   gemini: ((message: ScriptedMessage) => void) | null;
+  /** Has OpenAI name the call whose creation a `late-identity` Run stopped waiting for. */
+  lateIdentity: (() => Promise<void>) | null;
   /** The cursors of the store's statements, which the storage counts the rows written on. */
   statements: Readonly<{ rowsWritten: number }>[];
 };
@@ -219,6 +221,7 @@ function evidenceOf(name: string): Evidence {
     recorded: [],
     lines: [],
     gemini: null,
+    lateIdentity: null,
     statements: [],
   };
   evidence.set(name, created);
@@ -313,6 +316,24 @@ function driverFor(name: string, runEvidence: Evidence) {
           requestId: "req_refused",
           retryable: false,
         });
+      // A Run named for it has its first call's creation stop waiting before OpenAI names the call,
+      // which OpenAI names only when the test says so (`/probe/late-identity`).
+      if (name.includes("late-identity") && runEvidence.calls.length === 1) {
+        const late = {
+          status: 201,
+          responseContentType: "application/sdp",
+          sessionLocation: "https://provider.test/rtc_late",
+          sessionId: "rtc_late",
+          upstreamRequestId: "req_late",
+        };
+        runEvidence.lateIdentity = async () => input.onCallIdentified?.(late);
+
+        return providerFailure({
+          stage: "call_creation",
+          code: "provider_call_request_failed",
+          retryable: true,
+        });
+      }
       const callId = `rtc_${name.replaceAll("-", "_")}`;
       const call = {
         status: 201,
@@ -716,6 +737,14 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
         for (const message of messages) runEvidence.gemini?.(message);
 
         return Response.json({ said: messages.length });
+      }
+      case "/probe/late-identity": {
+        // OpenAI names the call a `late-identity` Run's first creation stopped waiting for.
+        const named = runEvidence.lateIdentity;
+        runEvidence.lateIdentity = null;
+        await named?.();
+
+        return Response.json({ named: named !== null });
       }
       case "/probe/receiver":
         receivers.set(name, url.searchParams.get("answers"));

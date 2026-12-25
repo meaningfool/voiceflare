@@ -805,23 +805,30 @@ describe("A purge and the calls an object in memory takes meanwhile", () => {
       }),
   );
 
-  it.effect(
-    "Realtime · while the storage refuses its deletion and the alarm for the next attempt, each call asks for that alarm again, and one past the attempt's time deletes the storage itself",
-    () =>
+  it.effect.each([
+    { life: "in memory when its alarm fires", woken: false },
+    { life: "woken expired", woken: true },
+  ])(
+    "Realtime · while the storage of an object $life refuses its deletion and the alarm for the next attempt, each call asks for that alarm again, and one past the attempt's time deletes the storage itself",
+    ({ woken }) =>
       Effect.gen(function* () {
         const memory = memoryHostState();
         const refusals: Refusals = { deletion: true, alarm: false, hold: null };
         const state = refusingWhen(memory, refusals);
         yield* TestClock.setTime(startedAt);
-        const host = yield* hostOver(state);
-        yield* host.methods.startRun(startBody);
+        const first = yield* hostOver(state);
+        yield* first.methods.startRun(startBody);
         yield* settled(state);
         const kept = heldBy(state).tables;
 
         const purgeAt = startedAt + ttlMs;
         const hour = 60 * 60 * 1_000;
         refusals.alarm = true;
-        yield* alarmAt(state, host, purgeAt);
+        yield* TestClock.setTime(purgeAt);
+        // Its next life fails the deletion as it opens; the one in memory, as its alarm fires.
+        const host = woken ? yield* hostOver(state) : first;
+
+        if (!woken) yield* state.alarm.fire(host.wake);
         const wedged = heldBy(state).alarm;
 
         // A call while the platform still refuses any alarm is refused, and leaves none.
