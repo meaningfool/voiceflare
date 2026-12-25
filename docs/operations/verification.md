@@ -595,26 +595,28 @@ is a rule each pull request answers to, with these measurements as its reference
 
 ### What `pnpm check` spends
 
-Measured on 2026-12-24, in one 4-CPU cloud session, on `main` at `3d28c4b` and with production's
-telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) merged with it, each stage
+Measured on 2026-12-25, in one 4-CPU cloud session, on `main` at `7009a65` and with the hardening
+of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229)), each stage
 alone, with the dependencies installed and nothing for `typecheck` to reuse, the two test stages
-twice. The times leave out the checkout and the install, which the budget counts:
+twice. The times leave out the checkout and the install, which the budget counts. This session ran
+slower than the one before it: on nearly the same code, `7009a65` took about 183 s here, where
+`3d28c4b` with #221 took about 133 s there (below).
 
-| Stage                | `3d28c4b`       | With #221       |
+| Stage                | `7009a65`       | With #229       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 5.9 s           | 5.9 s           |
-| `architecture:check` | 7.9 s           | 7.9 s           |
-| `effect:check`       | 1.1 s           | 1.1 s           |
-| `knip:check`         | 2.2 s           | 2.1 s           |
-| `worker:types:check` | 3.5 s           | 3.3 s           |
-| `typecheck`          | 4.3 s           | 4.4 s           |
-| `build`              | 1.2 s           | 1.2 s           |
-| `test:run`           | 47.4 and 51.2 s | 53.4 and 54.8 s |
-| `test:stack`         | 54.1 and 52.4 s | 54.4 and 52.5 s |
-| **Total**            | **~129 s**      | **~133 s**      |
+| `lint`               | 8.7 s           | 8.1 s           |
+| `architecture:check` | 12.6 s          | 11.3 s          |
+| `effect:check`       | 1.4 s           | 1.5 s           |
+| `knip:check`         | 3.0 s           | 2.7 s           |
+| `worker:types:check` | 5.1 s           | 4.2 s           |
+| `typecheck`          | 7.1 s           | 6.7 s           |
+| `build`              | 1.6 s           | 1.3 s           |
+| `test:run`           | 74.4 and 80.3 s | 68.9 and 86.3 s |
+| `test:stack`         | 66.9 and 65.7 s | 66.3 and 65.3 s |
+| **Total**            | **~183 s**      | **~179 s**      |
 
-On the same machine the Lab smoke test took 33.0 and 24.0 s on `3d28c4b`, and 25.4 and 23.9 s with
-#221, its page's build and its stage included.
+On the same machine the Lab smoke test took 32.0 and 29.1 s on `7009a65`, and 33.6 and 32.6 s with
+#229, its page's build and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -698,9 +700,18 @@ Notes on the largest stages:
   15.0 s before and 16.4 and 17.8 s with them, and `test:run` 73.6 s before and 74.2 s with them,
   within its noise.
 - Production's telemetry ([#221](https://github.com/meaningfool/voiceflare/issues/221)) adds 24 tests
-  to `test:run`, whose times are in the table above. In that session, alone, the host's file on
-  workerd took 11.5 and 11.4 s on `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files
-  that hold its other tests 1.0 and 1.1 s before and 1.7 and 1.5 s with it.
+  to `test:run`. In one 4-CPU session on 2026-12-24, each stage alone, `pnpm check`'s stages took
+  about 129 s on `3d28c4b` and 133 s with it: `test:run` 47.4 and 51.2 s before and 53.4 and
+  54.8 s with it, `test:stack` 54.1 and 52.4 s before and 54.4 and 52.5 s with it, and every other
+  stage within 0.2 s of its time before; the Lab smoke test took 33.0 and 24.0 s before and 25.4
+  and 23.9 s with it. In that session, alone, the host's file on workerd took 11.5 and 11.4 s on
+  `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files that hold its other tests 1.0
+  and 1.1 s before and 1.7 and 1.5 s with it.
+- The hardening of a Run's restart ([#229](https://github.com/meaningfool/voiceflare/issues/229))
+  adds 17 tests to `test:run`, five of them on workerd, whose times are in the table above. In that
+  session, alone and in turn, the host's file on workerd took 18.9 and 17.1 s on `7009a65` and 18.8
+  and 20.3 s with it: its new case of a delivery that fails with a defect moves the alarm four
+  times. `test:stack` and the Lab smoke test, which it does not change, stayed within their noise.
 
 ### The rules
 
