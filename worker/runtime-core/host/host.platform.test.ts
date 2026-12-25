@@ -4604,10 +4604,10 @@ describe("Realtime · the object's storage and its purge through the host", () =
     expect((await evidence(runId)).alarmAt).toBe(purgeAt + purgeTtlMs);
   });
 
-  it("Realtime · a fence holds for 7 days, whatever asks again; once it is deleted, only the application's confirmation guards a late Start", async () => {
+  it("Realtime · a fence holds for 7 days from the last answer that it was not accepted, whatever else asks; once it is deleted, only the application's confirmation guards a late Start", async () => {
     const runId = "purge-fenced";
     await setClock(runId, now);
-    const purgeAt = now + purgeTtlMs;
+    const firstPurgeAt = now + purgeTtlMs;
 
     const start = async () =>
       answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
@@ -4615,14 +4615,29 @@ describe("Realtime · the object's storage and its purge through the host", () =
     expect(await answer(runtime.stopFailedStart(runId))).toMatchObject({
       value: { acceptance: "not_accepted" },
     });
-    expect(await held(runId)).toEqual({ tables: ["run_fence", "run_purge"], alarmAt: purgeAt });
+    expect(await held(runId)).toEqual({
+      tables: ["run_fence", "run_purge"],
+      alarmAt: firstPurgeAt,
+    });
 
+    // A Start refused by the fence moves nothing; the application asking again holds it 7 days on.
     await evict(runId);
-    await setClock(runId, purgeAt - 1);
-    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "not_accepted" });
+    const askedAt = firstPurgeAt - 1;
+    await setClock(runId, askedAt);
     expect(await start()).toMatchObject({ refused: { error: "runtime_start_not_accepted" } });
+    expect((await evidence(runId)).alarmAt).toBe(firstPurgeAt);
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "not_accepted" });
+    const purgeAt = askedAt + purgeTtlMs;
     expect((await evidence(runId)).alarmAt).toBe(purgeAt);
     const asked = (await evidence(runId)).targets.length;
+
+    // The refused Start's record is kept with the fence, and goes with it.
+    await setClock(runId, firstPurgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual({
+      tables: ["diagnostic_log", "run_fence", "run_purge"],
+      alarmAt: purgeAt,
+    });
 
     await setClock(runId, purgeAt);
     await probe(runId, "alarm");
@@ -4631,6 +4646,219 @@ describe("Realtime · the object's storage and its purge through the host", () =
     expect(await start()).toMatchObject({ value: { acceptance: "accepted" } });
     // The application was asked to confirm it, as it is for any Start.
     expect((await evidence(runId)).targets.length).toBeGreaterThan(asked);
+  });
+
+  it("Realtime · a fence stored on an object whose purge a refused Start scheduled puts it off to its own 7 days", async () => {
+    const runId = "purge-fence-after-authorization-refused";
+    await setClock(runId, now);
+    const refusedPurgeAt = now + purgeTtlMs;
+
+    expect(
+      await answer(
+        runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+      ),
+    ).toMatchObject({ refused: { status: 403 } });
+    expect(await held(runId)).toEqual({
+      tables: ["diagnostic_log", "run_purge"],
+      alarmAt: refusedPurgeAt,
+    });
+
+    // A second before the refusal's purge, the application's required stop stores a fence.
+    const fencedAt = refusedPurgeAt - 1_000;
+    await setClock(runId, fencedAt);
+    expect(await answer(runtime.stopFailedStart(runId))).toMatchObject({
+      value: { acceptance: "not_accepted" },
+    });
+    const fenced = {
+      tables: ["diagnostic_log", "run_fence", "run_purge"],
+      alarmAt: fencedAt + purgeTtlMs,
+    };
+    expect(await held(runId)).toEqual(fenced);
+
+    await evict(runId);
+    await setClock(runId, refusedPurgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(fenced);
+
+    await setClock(runId, fencedAt + purgeTtlMs);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+  });
+
+  it("Realtime · a Start refused while the expired storage is being deleted reads and schedules nothing of it; what the object stores once it is gone has a purge of its own", async () => {
+    const runId = "purge-raced";
+    await answeredAndStopped(runId);
+    const purgeAt = now + purgeTtlMs;
+    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
+    const before = await evidence(runId);
+
+    await probe(runId, "hold-deletion?on=1");
+    await setClockAsleep(purgeAt);
+    const purge = probe(runId, "alarm");
+    await probe(runId, "deletion-reached");
+
+    const later = startBody(runId, providerLedSelection, withoutFarewellInput());
+    const purging = { status: 503, error: "runtime_controller_purging" };
+    expect(await answer(runtime.startRun(later))).toMatchObject({ refused: purging });
+    expect(await answer(runtime.continueConnection(runId, later.connection))).toMatchObject({
+      refused: purging,
+    });
+    const whileDeleting = (await evidence(runId)).alarmAt;
+    await probe(runId, "hold-deletion?on=0");
+    await purge;
+    expect({ whileDeleting, ...(await held(runId)) }).toEqual({
+      whileDeleting: null,
+      ...nothingHeld,
+    });
+
+    // A Start whose input the design refuses leaves its record, all the object holds then.
+    await setClock(runId, purgeAt + 1_000);
+    const refused = startBody(runId, providerLedSelection, { contract: "unlisted-input/v1" });
+    expect(await answer(runtime.startRun(refused))).toMatchObject({
+      refused: { status: 400, error: "invalid_conversation_input" },
+    });
+    expect(await held(runId)).toEqual({
+      tables: ["diagnostic_log", "run_purge"],
+      alarmAt: purgeAt + 1_000 + purgeTtlMs,
+    });
+
+    // A fence stored after it holds for its own 7 days.
+    await setClock(runId, purgeAt + 2_000);
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "not_accepted" });
+    expect(await held(runId)).toEqual({
+      tables: ["diagnostic_log", "run_fence", "run_purge"],
+      alarmAt: purgeAt + 2_000 + purgeTtlMs,
+    });
+
+    const after = await evidence(runId);
+    expect({ hangups: after.hangups, deliveries: after.deliveries }).toEqual({
+      hangups: before.hangups,
+      deliveries: before.deliveries,
+    });
+  });
+
+  it("Realtime · while the storage refuses its deletion and the alarm for the next attempt, each call asks for that alarm again, and one past the attempt's time deletes the storage itself", async () => {
+    const runId = "purge-unarmed";
+    await answeredAndStopped(runId);
+    const purgeAt = now + purgeTtlMs;
+    await expect.poll(async () => (await evidence(runId)).alarmAt).toBe(purgeAt);
+    const kept = await tables(runId);
+    const before = await evidence(runId);
+    const hour = 3_600_000;
+    const start = startBody(runId, providerLedSelection, withoutFarewellInput());
+
+    await probe(runId, "refuse-deletion?on=1");
+    await probe(runId, "refuse-alarm?on=1");
+    await setClock(runId, purgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual({ tables: kept, alarmAt: null });
+
+    // While the platform refuses any alarm, a call is refused and leaves none.
+    await setClock(runId, purgeAt + 60_000);
+    expect(await answer(runtime.startRun(start))).toMatchObject({
+      refused: { status: 503, error: "runtime_controller_purging" },
+    });
+    expect((await evidence(runId)).alarmAt).toBeNull();
+
+    // Once it takes them again, the next call, a read of the state, asks for it.
+    await probe(runId, "refuse-alarm?on=0");
+    expect(await stateStatus(runId)).toBe(404);
+    expect(await held(runId)).toEqual({ tables: kept, alarmAt: purgeAt + hour });
+
+    // That attempt fails too, and its own next attempt's alarm is refused as well.
+    await probe(runId, "refuse-alarm?on=1");
+    await setClock(runId, purgeAt + hour);
+    await probe(runId, "alarm");
+    expect((await evidence(runId)).alarmAt).toBeNull();
+
+    // Past that attempt's time, with nothing to wake it, a call deletes the storage first.
+    await probe(runId, "refuse-deletion?on=0");
+    await probe(runId, "refuse-alarm?on=0");
+    const recoveredAt = purgeAt + 2 * hour;
+    await setClock(runId, recoveredAt);
+    expect(await answer(runtime.resolveStartAcceptance(runId))).toEqual({ value: "not_accepted" });
+    expect(await held(runId)).toEqual({
+      tables: ["run_fence", "run_purge"],
+      alarmAt: recoveredAt + purgeTtlMs,
+    });
+
+    const { hangups, deliveries } = await evidence(runId);
+    expect({ hangups, deliveries }).toEqual({
+      hangups: before.hangups,
+      deliveries: before.deliveries,
+    });
+  });
+
+  it("Realtime · a call OpenAI names once its Start failed, its object was purged and another Run took it, is hung up and stored nowhere", async () => {
+    // Each Run's side connection is refused, so the Run OpenAI creates a call for ends at once.
+    const runId = "purge-late-identity-refused-side";
+    const start = () =>
+      answer(runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())));
+    await setClock(runId, now);
+
+    // The first Start's creation stops waiting before OpenAI names its call.
+    expect(await start()).toMatchObject({
+      refused: { status: 502, error: "provider_call_failed", acceptance: "accepted" },
+    });
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    const [settled = 0] = await settledAt(runId);
+    await setClock(runId, settled + purgeTtlMs);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+
+    expect(await start()).toMatchObject({ value: { acceptance: "accepted" } });
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    const taken = { calls: await rows(runId, "run_call"), ...(await held(runId)) };
+    const { hangups } = await evidence(runId);
+
+    expect(await (await probe(runId, "late-identity")).json()).toEqual({ named: true });
+    await expect
+      .poll(async () => (await evidence(runId)).hangups)
+      .toEqual([...hangups, "rtc_late"]);
+
+    expect({ calls: await rows(runId, "run_call"), ...(await held(runId)) }).toEqual(taken);
+    expect(taken.calls.join()).toContain("rtc_purge_late_identity_refused_side");
+    expect((await evidence(runId)).hangupRuns.at(-1)).toBe(runId);
+  });
+
+  it("Realtime · a Run started on an object purged in memory reports its own saves, rows and alarm requests, as production counts them", async () => {
+    // Each Run's side connection is refused: it ends at once, and its result is delivered.
+    const runId = "purge-warm-refused-side-production-log";
+
+    const endsAtOnce = async () => {
+      expect(
+        await answer(
+          runtime.startRun(startBody(runId, providerLedSelection, withoutFarewellInput())),
+        ),
+      ).toMatchObject({ value: { acceptance: "accepted" } });
+      await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+    };
+
+    await setClock(runId, now);
+    await endsAtOnce();
+    // Its side connection was refused 4 ms on, when it ended.
+    const purgeAt = now + 4 + purgeTtlMs;
+    expect((await settledAt(runId)).map((at) => at + purgeTtlMs)).toEqual([purgeAt]);
+    expect((await evidence(runId)).alarmAt).toBe(purgeAt);
+    await setClock(runId, purgeAt);
+    await probe(runId, "alarm");
+    expect(await held(runId)).toEqual(nothingHeld);
+
+    await endsAtOnce();
+    const costs = (await telemetry(runId)).flatMap(({ entry }) => {
+      if (entry.kind !== "run.summary") return [];
+      const { saves, savedBytes, largestSave, sqlRowsWritten, alarmRequests } = strictly(
+        hostDiagnostics["run.summary"],
+      )(entry.payload);
+
+      return [{ saves, savedBytes, largestSave, sqlRowsWritten, alarmRequests }];
+    });
+
+    // Both Runs did the same: the second's counts are its own alone.
+    expect(costs).toHaveLength(2);
+    expect(costs[0]?.sqlRowsWritten).toBeGreaterThan(costs[0]?.saves ?? Infinity);
+    expect(costs[0]?.alarmRequests).toBeGreaterThan(0);
+    expect(costs[1]).toEqual(costs[0]);
   });
 
   it.each([

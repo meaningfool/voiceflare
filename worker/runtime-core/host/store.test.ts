@@ -341,7 +341,8 @@ describe("the store's tables, created with the first row each holds", () => {
       () => store.writePass({ lifecycle: created().lifecycle, recordChange: answered("item-2") }),
       () => store.keepFailure(failure),
       () => store.markSettled(3_000),
-      () => store.keepFence({ runId: "run-1" }),
+      () => store.keepFence({ runId: "run-1" }, null),
+      () => store.keepFence({ runId: "run-1" }, 4_000),
     ].map((write) => {
       const before = { counted: store.saved().rowsWritten, written };
       write();
@@ -372,7 +373,7 @@ describe("the store's tables, created with the first row each holds", () => {
     held.push(tablesOf(sql));
 
     const fenced = openStore();
-    fenced.store.keepFence({ runId: "run-1" });
+    fenced.store.keepFence({ runId: "run-1" }, null);
 
     expect({ held, fenced: tablesOf(fenced.sql), holds: fenced.store.hasUserTables() }).toEqual({
       held: [
@@ -434,7 +435,7 @@ const schedule = (store: ReturnType<typeof storeOver>, at: number) =>
 describe("the object's purge, as the store schedules it", () => {
   it("a purge scheduled is never moved, by this life of the object or a later one", () => {
     const { store, ctx } = openStore();
-    store.keepFence({ runId: "run-1" });
+    store.keepFence({ runId: "run-1" }, null);
 
     const first = { stored: schedule(store, 5_000), at: store.purgeAt() };
     const again = { stored: schedule(store, 9_000), at: store.purgeAt() };
@@ -482,5 +483,71 @@ describe("the object's purge, as the store schedules it", () => {
     sql.exec("UPDATE run_purge SET purge_at = 'never'");
 
     expect(storeOver(ctx).purgeAt()).toBeLessThan(5_000);
+  });
+
+  it("a fence stored with its purge schedules it, puts off an earlier one, never brings a later one forward, and replaces one that does not decode", () => {
+    const { store, sql, ctx } = openStore();
+    store.keepFence({ runId: "run-1" }, 5_000);
+    const first = store.purgeAt();
+
+    // The schedule an earlier refusal left, past or near, is put off to the fence's.
+    store.keepFence({ runId: "run-1" }, 9_000);
+    const putOff = { now: store.purgeAt(), woken: storeOver(ctx).purgeAt() };
+
+    store.keepFence({ runId: "run-1" }, 7_000);
+    const kept = store.purgeAt();
+
+    sql.exec("UPDATE run_purge SET purge_at = 'never'");
+    const woken = storeOver(ctx);
+    woken.keepFence({ runId: "run-1" }, 8_000);
+
+    expect({ first, putOff, kept, replaced: woken.purgeAt(), fenced: woken.fenced() }).toEqual({
+      first: 5_000,
+      putOff: { now: 9_000, woken: 9_000 },
+      kept: 9_000,
+      replaced: 8_000,
+      fenced: true,
+    });
+  });
+
+  it("a fence stored with no purge, as the local Runtime stores it, leaves the schedule as it is", () => {
+    const { store, sql } = openStore();
+    store.keepFence({ runId: "run-1" }, null);
+    const none = tablesOf(sql);
+    schedule(store, 5_000);
+    store.keepFence({ runId: "run-1" }, null);
+
+    expect({ none, at: store.purgeAt() }).toEqual({ none: ["run_fence"], at: 5_000 });
+  });
+
+  it("a fence whose purge cannot be stored is not stored either, and throws", () => {
+    const { store, sql } = openStore();
+    const allow = refuseTable(sql, "run_purge");
+
+    expect(() => store.keepFence({ runId: "run-1" }, 5_000)).toThrow("run_purge");
+    expect({ fenced: store.fenced(), tables: tablesOf(sql) }).toEqual({
+      fenced: false,
+      tables: ["other"],
+    });
+
+    allow();
+  });
+});
+
+describe("the store, once its object's storage was deleted behind it", () => {
+  it("forgets what it saved, as a store opened on the empty object would know none", async () => {
+    const { store, ctx } = openStore();
+    store.create(start, created(), answered("item-1"));
+    store.markSettled(3_000);
+    const before = store.saved();
+    await ctx.storage.deleteAll();
+    store.reset();
+
+    expect(before.saves).toBeGreaterThan(0);
+    expect({ saved: store.saved(), loaded: store.load(), purgeAt: store.purgeAt() }).toEqual({
+      saved: { saves: 0, bytes: 0, largest: 0, rowsWritten: 0 },
+      loaded: { kind: "empty" },
+      purgeAt: null,
+    });
   });
 });

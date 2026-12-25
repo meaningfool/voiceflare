@@ -5,14 +5,15 @@
 //
 // - OpenAI is the Realtime test driver and its fake side connection, whose provider end the test
 //   process takes over. A Run's name chooses how OpenAI answers it (`refused-call`, `connecting`,
-//   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`).
+//   `refused-side`, `late-side`, `unsendable-opening`, `unsendable-update`, `late-identity`).
 // - Google and Cascade's providers are their stand-ins at their edges, which read no key
 //   (worker/providers/geminiLive/testing/standIn.ts, worker/providers/cascade/testing/standIn.ts).
 //   A Run named for it (`scripted-gemini`) has a Gemini that says what the test has it say
 //   (`/probe/gemini`).
 // - The Run's store is production's, observed: each write's bytes, and a write the test makes fail.
-//   So is the object's state, whose deletion the test makes fail, and which says how many rows the
-//   storage counted for the store's statements. The test says when an object next wakes on the next
+//   So is the object's state, whose deletion the test makes fail or holds until it lets it go, whose
+//   alarm the test makes refuse, and which says how many rows the storage counted for the store's
+//   statements. The test says when an object next wakes on the next
 //   release, whose tables have each moved one version on (`/probe/next-release`).
 // - The Run's log is the local Runtime's, observed: each record the Run recorded. A Run named for it
 //   (`production-log`) is hosted as a deployed Runtime hosts it, its log Workers Logs', whose lines
@@ -159,6 +160,8 @@ type Evidence = {
   lines: (TelemetryLine & Counted)[];
   /** Has Gemini say a server message to a `scripted-gemini` Run. */
   gemini: ((message: ScriptedMessage) => void) | null;
+  /** Has OpenAI name the call whose creation a `late-identity` Run stopped waiting for. */
+  lateIdentity: (() => Promise<void>) | null;
   /** The cursors of the store's statements, which the storage counts the rows written on. */
   statements: Readonly<{ rowsWritten: number }>[];
 };
@@ -172,6 +175,28 @@ const evidence = new Map<string, Evidence>();
 const failNextWrite = new Set<string>();
 /** The Runs whose object's storage refuses to be deleted, until the test says otherwise. */
 const refuseDeletion = new Set<string>();
+/** The Runs whose object's storage refuses any alarm, until the test says otherwise. */
+const refuseAlarm = new Set<string>();
+
+/** A deletion the test holds: it settles `reached` once it waits, and goes on once let go. */
+type HeldDeletion = Readonly<{
+  reached: Promise<void>;
+  reach: () => void;
+  released: Promise<void>;
+  release: () => void;
+}>;
+
+/** The Runs whose object's next deletion waits until the test lets it go. */
+const heldDeletions = new Map<string, HeldDeletion>();
+
+function heldDeletion(): HeldDeletion {
+  let reach = () => {};
+  let release = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+
+  return { reached, reach, released, release };
+}
 /** The Runs whose object wakes on the next release, which reads this one's rows and writes its own. */
 const nextRelease = new Set<string>();
 /** How each Run's receiver answers, as the test set it; `stores` by default. */
@@ -196,6 +221,7 @@ function evidenceOf(name: string): Evidence {
     recorded: [],
     lines: [],
     gemini: null,
+    lateIdentity: null,
     statements: [],
   };
   evidence.set(name, created);
@@ -290,6 +316,24 @@ function driverFor(name: string, runEvidence: Evidence) {
           requestId: "req_refused",
           retryable: false,
         });
+      // A Run named for it has its first call's creation stop waiting before OpenAI names the call,
+      // which OpenAI names only when the test says so (`/probe/late-identity`).
+      if (name.includes("late-identity") && runEvidence.calls.length === 1) {
+        const late = {
+          status: 201,
+          responseContentType: "application/sdp",
+          sessionLocation: "https://provider.test/rtc_late",
+          sessionId: "rtc_late",
+          upstreamRequestId: "req_late",
+        };
+        runEvidence.lateIdentity = async () => input.onCallIdentified?.(late);
+
+        return providerFailure({
+          stage: "call_creation",
+          code: "provider_call_request_failed",
+          retryable: true,
+        });
+      }
       const callId = `rtc_${name.replaceAll("-", "_")}`;
       const call = {
         status: 201,
@@ -559,7 +603,10 @@ const recordingEveryKind = (
 });
 
 export class TestHost extends PlatformHost<HostTestEnvironment> {
-  /** The object's own state, whose storage refuses its deletion while the test says so. */
+  /**
+   * The object's own state, whose storage refuses its deletion or any alarm while the test says
+   * so, and holds its deletion until the test lets it go.
+   */
   protected override state(): HostState {
     const { ctx } = this;
     const { storage } = ctx;
@@ -580,9 +627,19 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
           },
         },
         transactionSync: (body) => storage.transactionSync(body),
-        setAlarm: (at) => storage.setAlarm(at),
+        setAlarm: async (at) => {
+          if (refuseAlarm.has(name)) throw new Error("storage refused the alarm");
+          await storage.setAlarm(at);
+        },
         deleteAlarm: () => storage.deleteAlarm(),
         deleteAll: async () => {
+          const held = heldDeletions.get(name);
+
+          if (held !== undefined) {
+            held.reach();
+            await held.released;
+          }
+
           if (refuseDeletion.has(name)) throw new Error("storage refused the deletion");
           await storage.deleteAll();
         },
@@ -681,6 +738,14 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
 
         return Response.json({ said: messages.length });
       }
+      case "/probe/late-identity": {
+        // OpenAI names the call a `late-identity` Run's first creation stopped waiting for.
+        const named = runEvidence.lateIdentity;
+        runEvidence.lateIdentity = null;
+        await named?.();
+
+        return Response.json({ named: named !== null });
+      }
       case "/probe/receiver":
         receivers.set(name, url.searchParams.get("answers"));
 
@@ -711,6 +776,26 @@ export class TestHost extends PlatformHost<HostTestEnvironment> {
       case "/probe/refuse-deletion":
         if (url.searchParams.get("on") === "1") refuseDeletion.add(name);
         else refuseDeletion.delete(name);
+
+        return Response.json({ ok: true });
+      case "/probe/refuse-alarm":
+        if (url.searchParams.get("on") === "1") refuseAlarm.add(name);
+        else refuseAlarm.delete(name);
+
+        return Response.json({ ok: true });
+      case "/probe/hold-deletion": {
+        // Holds the object's next deletion, or lets the one held go.
+        if (url.searchParams.get("on") === "1") heldDeletions.set(name, heldDeletion());
+        else {
+          heldDeletions.get(name)?.release();
+          heldDeletions.delete(name);
+        }
+
+        return Response.json({ ok: true });
+      }
+      case "/probe/deletion-reached":
+        // Answers once the deletion held waits for the test.
+        await heldDeletions.get(name)?.reached;
 
         return Response.json({ ok: true });
       case "/probe/row": {

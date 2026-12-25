@@ -13,8 +13,11 @@
  * A call created before the execution connected is stored as soon as OpenAI names it, so a
  * restart before the handle was stored hangs that call up too. A Run that began ending
  * while OpenAI created its call has that call hung up, and its Start fails: no answer is kept or
- * given for a call already gone. The browser joins the call through OpenAI's answer, so a separate
- * media attachment is refused.
+ * given for a call already gone. OpenAI may name a call only once its creation stopped waiting for
+ * it, as when the Start failed at its deadline: that call is stored nowhere, since its Run may have
+ * been purged, or another Run created in its place, by then, and it is hung up at once, best effort,
+ * with no record. The browser joins the call through OpenAI's answer, so a separate media
+ * attachment is refused.
  *
  * The object retains every task this part leaves running (`background.ts`): the side
  * connection's opening, with the release of a socket whose upgrade arrives too late, and each
@@ -441,6 +444,24 @@ function realtimeHost(
         ),
     };
 
+    /**
+     * A call OpenAI named once its creation stopped waiting, which no Run holds: hung up in the
+     * background, best effort, with nothing stored or recorded, since the object's storage may be
+     * another Run's by then, or none.
+     */
+    const orphaned = (target: string) => {
+      const apiKey = openAiKey();
+
+      if (apiKey === null) return;
+      runSync(
+        background.detach(
+          withDriver(
+            hangUpCall({ apiKey, callId: target, runId, timeoutMs: credentials.hangupTimeoutMs }),
+          ),
+        ),
+      );
+    };
+
     const hangUp = (target: string, of: string | null) =>
       Effect.gen(function* () {
         const at = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
@@ -549,6 +570,8 @@ function realtimeHost(
               session: gate.callSession(callSession(kept.runId, creation.session, settings)),
               deadlineAt: kept.startupExpiresAt,
               identified: (identified) => {
+                // Named once its creation stopped waiting: the call is the Run's no more.
+                if (!creating) return orphaned(identified);
                 callId ??= identified;
                 store.keepCall({ callId: identified });
               },

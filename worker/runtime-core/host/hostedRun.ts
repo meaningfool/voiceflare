@@ -122,7 +122,13 @@ import {
   type LiveEventName,
 } from "./outward.ts";
 import { emptyLedger, ledgerOf, nextLedger, terminalResult, transcriptTurns } from "./result.ts";
-import { HostCatalog, HostCredentials, HostDelivery, HostPlatform } from "./services.ts";
+import {
+  HostCatalog,
+  HostCredentials,
+  HostDelivery,
+  HostPlatform,
+  HostRetention,
+} from "./services.ts";
 import { namedBy, RunStore, type Loaded, type RunStoreService } from "./store.ts";
 import { conversationTransition } from "./conversationTransition.ts";
 import { speechIgnoredBy } from "./ignoredSpeech.ts";
@@ -238,6 +244,8 @@ type HostedServices = Readonly<{
   catalog: HostCatalog["Service"];
   delivery: HostDelivery["Service"];
   credentials: HostCredentials["Service"];
+  /** How long the object keeps a fence once it stored it (`HostRetention`). */
+  purgeTtlMs: HostRetention["Service"]["purgeTtlMs"];
 }>;
 
 export type HostedRun = Readonly<{
@@ -461,6 +469,7 @@ export class HostedRuns extends Context.Service<
       catalog: yield* HostCatalog,
       delivery: yield* HostDelivery,
       credentials: yield* HostCredentials,
+      purgeTtlMs: (yield* HostRetention).purgeTtlMs,
     };
 
     return HostedRuns.of({
@@ -481,8 +490,17 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
   own: Own,
 ): Effect.Effect<HostedRun> {
   return Effect.gen(function* () {
-    const { ctx, store, alarm, background, diagnosticLog, catalog, delivery, credentials } =
-      services;
+    const {
+      ctx,
+      store,
+      alarm,
+      background,
+      diagnosticLog,
+      catalog,
+      delivery,
+      credentials,
+      purgeTtlMs,
+    } = services;
 
     const runtime = yield* Effect.context<never>();
 
@@ -1293,14 +1311,16 @@ function runOn<Raw, Command, Own extends ExecutionDiagnostics>(
     /**
      * Whether this Run was accepted, as an application's acceptance query asks. With
      * no Run here, the answer is final: the fence is stored at once, in the same synchronous step,
-     * so no later Start for this run id is accepted (`applicationStartup.ts`). A failed Run, even
-     * one that nothing names any more, was accepted: its object stores no fence.
+     * so no later Start for this run id is accepted (`applicationStartup.ts`), and holds for the TTL
+     * from now, whatever purge the object had scheduled before. A failed Run, even one that nothing
+     * names any more, was accepted: its object stores no fence.
      */
     const resolveAcceptance = (runId: string) =>
       Effect.gen(function* () {
         if (named === null) {
           if (failed !== null) return "accepted" as const;
-          store.keepFence({ runId });
+          const at = yield* now;
+          store.keepFence({ runId }, purgeTtlMs === null ? null : at + purgeTtlMs);
 
           return "not_accepted" as const;
         }

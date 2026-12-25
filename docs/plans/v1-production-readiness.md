@@ -265,8 +265,10 @@ schema rollbacks from version `N` to `N - 1` while `N`-written rows are still li
   - When `purgeTtlMs !== null`, if `store.hasUserTables()` is true and `store.purgeAt() === null`,
     `trySchedulePurge(now + purgeTtlMs)` writes `run_purge` inside a `try/catch` that logs on
     failure and never throws into a pass, and `alarm.arm(null)` sets the alarm. Existing `run_purge`
-    rows are never overwritten or extended. `store.create(...)` deletes any prior `run_purge` row
-    inside its creation transaction.
+    rows are never overwritten or extended, but by a fence: the maintainer decided on
+    [#228](https://github.com/meaningfool/voiceflare/issues/228) that a fence holds for the full
+    `purgeTtlMs`, so storing one puts an earlier `run_purge` forward to its own TTL.
+    `store.create(...)` deletes any prior `run_purge` row inside its creation transaction.
 - **Remove `#76` `interview_*` renames in Slice 1:**
   - Lazy table creation breaks `store.test.ts:263` and `/probe/former-tables` in
     `host.worker.testing.ts:523-529`. Removing `formerNames`, `ALTER TABLE interview_* RENAME TO`,

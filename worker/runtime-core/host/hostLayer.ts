@@ -73,6 +73,21 @@ export const localHostLayers: HostLayers = {
 };
 
 /**
+ * The Layers a Runtime's entry hosts (`runtimeEntry` in `worker/runtimeHost.ts`): `layers`, with the
+ * retention `purgeTtlMs` names in place of theirs, `null` included, so that a TTL turns the purge on
+ * over a local build's Layers, which purge nothing, and `null` turns it off over a TTL of theirs;
+ * unset, theirs, or production's 7 days. Throws at once on a TTL `HostRetention.withTtl` refuses.
+ */
+export function entryLayers(
+  layers: HostLayers | undefined,
+  purgeTtlMs: number | null | undefined,
+): HostLayers | undefined {
+  return purgeTtlMs === undefined
+    ? layers
+    : { ...layers, retention: HostRetention.withTtl(purgeTtlMs) };
+}
+
+/**
  * The host's Layer, from the Durable Object's state and environment, serving the combinations the
  * Runtime's entry declares on the executions it plugs in (`declaration.ts`), with the provider
  * credentials those executions name, and each execution's own services, which its part builds.
@@ -154,7 +169,7 @@ export const openHost = (ctx: HostState, layer: Layer.Layer<HostRun>): Effect.Ef
       const onClock = <A, E>(effect: Effect.Effect<A, E>) =>
         Effect.provideService(effect, Clock.Clock, clock);
 
-      if (purge.status === "retry_scheduled") run.keepPurging(purge.retryAt);
+      if (purge.status === "retry_scheduled") run.keepPurging(purge.retryAt, purge.armed);
       else yield* Effect.sync(() => Effect.runSyncWith(services)(run.restore));
       const methods = hostOperations(run, Context.getOption(context, RunDiagnosticReader));
 
