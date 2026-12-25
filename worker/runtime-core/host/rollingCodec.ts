@@ -68,14 +68,25 @@ const Claimed = Schema.fromJsonString(
 
 const decodeClaimed = Schema.decodeUnknownOption(Claimed);
 
+/** A version's text as a row may claim it: a whole number's numeral, at most 16 digits. */
+const wholeNumeral = /^-?\d{1,16}$/u;
+
 /**
- * The version a row claims, read without trusting the rest of the row; `unknown` for a row that
- * names none, or that is not a JSON object.
+ * The version a row claims, read without trusting the rest of the row: its numeral when it is a
+ * whole number, as a JSON number or as a numeral's text; `unknown` for a row that names none, or
+ * that is not a JSON object; and `invalid` for any other value, whose text, which may be anything a
+ * corrupted row holds, a participant's words included, is never repeated (#230).
  */
 export const claimedVersion = (row: string): string =>
   Option.match(decodeClaimed(row), {
     onNone: () => "unknown",
-    onSome: ({ version }) => (version === undefined ? "unknown" : String(version)),
+    onSome: ({ version }) => {
+      if (version === undefined) return "unknown";
+      const text =
+        typeof version === "number" && Number.isSafeInteger(version) ? String(version) : version;
+
+      return typeof text === "string" && wholeNumeral.test(text) ? text : "invalid";
+    },
   });
 
 /** Refuses a version that is not a whole number from 1 on, the version each table starts at. */

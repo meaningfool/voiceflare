@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { realtimeRecommendedSettings } from "../../providers/openaiRealtime/settings.ts";
 import { realtimeTestDriver } from "../../providers/openaiRealtime/testing/testDriver.ts";
 import { providerFailure, providerSuccess } from "../../runtime/providerOutcomes.ts";
+import { ApplicationUnanswered } from "../../runtime/applicationCallbacks.ts";
 import { AuthorizationFailure, type RuntimeDelivery } from "../../runtime/runtimeDelivery.ts";
 import { createProviderLedInput } from "../../runtime/testing/providerLedSamples.ts";
 import { storingDelivery } from "../../runtime/testing/storingDelivery.ts";
@@ -94,23 +95,42 @@ const unavailable: RuntimeDelivery = {
   deliver: () => Effect.fail(new ApplicationRefused({ status: 503 })),
 };
 
+/** An OpenAI that refuses to create the call: the Run is created, and its Start fails with 502. */
+const refusesCall = realtimeTestDriver({
+  createCall: async () =>
+    providerFailure({
+      stage: "call_creation",
+      code: "provider_call_http_500",
+      providerStatus: 500,
+      retryable: false,
+    }),
+});
+
+/**
+ * Words that a failure Runtime hears may carry, an application's, a platform's or a storage's,
+ * which may echo what a participant said: no line production writes repeats them (#230).
+ */
+const sentinel = "SENTINEL what the participant said";
+
 type Log = NonNullable<HostLayers["diagnosticLog"]>;
+
+/** The provider keys a host holds: OpenAI's, or none. */
+type Keys = Readonly<{ OPENAI_API_KEY?: Redacted.Redacted<string> }>;
 
 /** A host over `state` with this log, on a Worker of a named version. */
 const hostOver = (
   state: HostState,
   diagnosticLog: Log,
   delivery: RuntimeDelivery = storingDelivery(),
+  driver = endsAtOnce,
+  keys: Keys = { OPENAI_API_KEY: Redacted.make("test-key") },
 ) =>
   openHost(
     state,
     hostLayer(
       state,
-      {
-        OPENAI_API_KEY: Redacted.make("test-key"),
-        VERSION_METADATA: { id: "worker-version-1" },
-      },
-      declareRuntime({ "provider-led": [hostedRealtimeOn({ driver: endsAtOnce })] }),
+      { ...keys, VERSION_METADATA: { id: "worker-version-1" } },
+      declareRuntime({ "provider-led": [hostedRealtimeOn({ driver })] }),
       { delivery: Layer.succeed(HostDelivery, delivery), diagnosticLog },
     ),
   );
@@ -334,29 +354,42 @@ const readSummary = loose({
 }).pipe(read);
 
 describe("production's log", () => {
-  it("is the one a Runtime hosts unless its entry gives another: each record one JSON line on the console, a failure's on the error stream", async () => {
+  it("is the one a Runtime hosts unless its entry gives another: each record one JSON line on the console, a failure's on the error stream, a refusal of the Runtime's own (5xx) among them", async () => {
     const { stdout, stderr } = await promisify(execFile)(process.execPath, [
       "--no-warnings",
       fileURLToPath(new URL("./workersLogs.process.testing.ts", import.meta.url).href),
     ]);
 
     expect({ log: consoleLines(stdout), error: consoleLines(stderr) }).toMatchObject({
+      // A client's refusal is an answer like another.
       log: [
         {
           service: "voiceflare-runtime",
-          runId: "run-refused",
+          runId: "run-refused-settings",
           kind: "runtime.start_failed",
-          version: 2,
-          payload: { error: "missing_credentials:OPENAI_API_KEY", failure: "refusal" },
+          version: 3,
+          payload: { error: "invalid_execution_settings", status: 400, failure: "refusal" },
         },
       ],
+      // A refusal of the Runtime's own, for a key it lacks, is for an operator to look at.
       error: [
+        {
+          service: "voiceflare-runtime",
+          runId: "run-refused-key",
+          kind: "runtime.start_failed",
+          version: 3,
+          payload: {
+            error: "missing_credentials:OPENAI_API_KEY",
+            status: 503,
+            failure: "refusal",
+          },
+        },
         {
           service: "voiceflare-runtime",
           runId: null,
           kind: "run.stored_state_undecodable",
-          version: 2,
-          payload: { kind: "envelope" },
+          version: 3,
+          payload: { kind: "envelope", settled: false },
         },
       ],
     });
@@ -411,6 +444,354 @@ describe("production's log", () => {
         expect(before).toBeGreaterThan(0);
         // Everything but the summary was refused, what followed it included.
         expect(refused).toBe(lines.length - 1);
+      }),
+  );
+});
+
+/** The lines production's log wrote for a Run, each with its stream and its entry. */
+type Lines = ReturnType<typeof capturedWorkersLogs>["lines"];
+
+/** Each line's stream, and its kind's code, status, failure and message as `runtime.start_failed`. */
+const startFailures = (lines: Lines) =>
+  lines.flatMap(({ stream, entry }) =>
+    entry.kind === "runtime.start_failed"
+      ? [{ stream, version: entry.version, payload: entry.payload }]
+      : [],
+  );
+
+describe("the stream production writes a failed Start's line to", () => {
+  it.effect.each([
+    {
+      refused: "a Start with settings its execution does not take",
+      start: { executionSettings: {} },
+      answers: { status: 400, error: "invalid_execution_settings", failure: "refusal" },
+      stream: "log",
+    },
+    {
+      refused: "a Start its application does not authorize",
+      start: {},
+      delivery: refusing,
+      answers: { status: 403, error: "runtime_delivery_unauthorized", failure: "refusal" },
+      stream: "log",
+    },
+    {
+      refused: "a Start naming a profile its execution does not accept",
+      start: { profile: "unlisted-v1" },
+      answers: { status: 409, error: "connection_profile_unavailable", failure: "refusal" },
+      stream: "log",
+    },
+    {
+      refused: "a Start whose call OpenAI refuses",
+      start: {},
+      driver: refusesCall,
+      answers: { status: 502, error: "provider_call_failed", failure: "refusal" },
+      stream: "error",
+    },
+    {
+      refused: "a Start whose provider key the Runtime lacks",
+      start: {},
+      keys: {},
+      answers: { status: 503, error: "missing_credentials:OPENAI_API_KEY", failure: "refusal" },
+      stream: "error",
+    },
+    {
+      refused: "a Start whose application is unavailable for its authorization",
+      start: {},
+      delivery: {
+        ...storingDelivery(),
+        authorize: () =>
+          Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unavailable" })),
+      },
+      answers: { status: 503, error: "runtime_delivery_unavailable", failure: "refusal" },
+      stream: "error",
+    },
+    {
+      refused: "a Start its host fails with a defect",
+      start: {},
+      delivery: {
+        ...storingDelivery(),
+        authorize: () => Effect.fail(new AuthorizationFailure({ message: "<no code>" })),
+      },
+      answers: { status: 500, error: "runtime_controller_failed", failure: "defect" },
+      stream: "error",
+    },
+  ] satisfies ReadonlyArray<
+    Readonly<{
+      refused: string;
+      start: Partial<HostedStartRequest>;
+      delivery?: RuntimeDelivery;
+      driver?: typeof endsAtOnce;
+      keys?: Keys;
+      answers: Readonly<{ status: number; error: string; failure: string }>;
+      stream: "log" | "error";
+    }>
+  >)(
+    "Realtime · $refused is written to the $stream stream: a client's refusal (4xx) is an answer like another, and a refusal of the Runtime's own (5xx) or a defect is for an operator",
+    ({ start, delivery, driver, keys, answers, stream }) =>
+      Effect.gen(function* () {
+        const { layer, lines } = capturedWorkersLogs();
+        const state = memoryHostState();
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, layer, delivery, driver, keys);
+        const refused = yield* Effect.flip(host.methods.startRun({ ...startBody, ...start }));
+        yield* settled(state);
+
+        expect({ refused: { status: refused.status, error: refused.error } }).toEqual({
+          refused: { status: answers.status, error: answers.error },
+        });
+        expect(startFailures(lines)).toMatchObject([{ stream, version: 3, payload: answers }]);
+      }),
+  );
+});
+
+describe("a stored row that no longer decodes, as production writes it", () => {
+  it.effect.each([
+    {
+      when: "whose delivery had settled, a wake with nothing left to tell",
+      delivery: storingDelivery(),
+      stream: "log",
+      settled: true,
+    },
+    {
+      when: "whose delivery was still being tried, which ends it as runtime_failed",
+      delivery: unavailable,
+      stream: "error",
+      settled: false,
+    },
+  ])("Realtime · a Run $when, goes to the $stream stream", ({ delivery, stream, settled: was }) =>
+    Effect.gen(function* () {
+      const state = memoryHostState();
+      yield* TestClock.setTime(startedAt);
+      const first = yield* hostOver(state, capturedWorkersLogs().layer, delivery);
+      yield* first.methods.startRun(startBody);
+      yield* settled(state);
+
+      state.storage.sql.exec("UPDATE run_lifecycle SET row = '{'");
+      const { layer, lines } = capturedWorkersLogs();
+      yield* hostOver(state, layer, delivery);
+      yield* settled(state);
+
+      expect(
+        lines.filter(({ entry }) => entry.kind === "run.stored_state_undecodable"),
+      ).toMatchObject([
+        {
+          stream,
+          entry: {
+            runId,
+            version: 3,
+            payload: { kind: "lifecycle", version: "unknown", settled: was },
+          },
+        },
+      ]);
+    }),
+  );
+});
+
+describe("the records of a failed Run that nothing names any more", () => {
+  it.effect(
+    "Realtime · a Start the Run refuses never takes over its records: each, the refusal's own included, names no Run, and the log is told at once",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        yield* TestClock.setTime(startedAt);
+        const first = yield* hostOver(state, shippingLog().layer);
+        yield* first.methods.startRun(startBody);
+        yield* settled(state);
+
+        for (const table of ["run_envelope", "run_start"])
+          state.storage.sql.exec(`UPDATE ${table} SET row = '{'`);
+
+        const log = shippingLog();
+        const failed = yield* hostOver(state, log.layer);
+        yield* settled(state);
+        const refusals = [
+          yield* Effect.flip(failed.methods.startRun(startBody)),
+          yield* Effect.flip(
+            failed.methods.startRun({
+              ...startBody,
+              runId: "run-other",
+              connection: { ...startBody.connection, exchangeId: "exchange-run-other" },
+            }),
+          ),
+        ];
+        yield* settled(state);
+
+        expect(refusals.map(({ status, error }) => ({ status, error }))).toEqual([
+          { status: 409, error: "runtime_controller_run_failed" },
+          { status: 409, error: "runtime_controller_run_failed" },
+        ]);
+        expect(
+          log.handed.map(({ runId: of, kind, context }) => ({
+            of,
+            kind,
+            executionId: context.executionId,
+          })),
+        ).toEqual([
+          { of: null, kind: "run.stored_state_undecodable", executionId: null },
+          { of: null, kind: "runtime.start_failed", executionId: null },
+          { of: null, kind: "runtime.start_failed", executionId: null },
+        ]);
+        expect(log.waiting()).toBe(0);
+      }),
+  );
+});
+
+describe("a record that follows the Run's last settlement", () => {
+  it.effect(
+    "Realtime · a failed Start's record that comes once the Run whose call OpenAI refused has settled, as for its exchange repeated, is told to the log at once",
+    () =>
+      Effect.gen(function* () {
+        const log = shippingLog();
+        const state = memoryHostState();
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, log.layer, storingDelivery(), refusesCall);
+        const failed = yield* Effect.flip(host.methods.startRun(startBody));
+        yield* settled(state);
+        const shipped = log.shipped.length;
+
+        const repeated = yield* Effect.flip(
+          host.methods.continueConnection(runId, { exchangeId: startBody.connection.exchangeId }),
+        );
+        yield* settled(state);
+
+        expect({ failed: failed.status, repeated: repeated.status }).toEqual({
+          failed: 502,
+          repeated: 409,
+        });
+        expect(log.handed.at(-1)).toMatchObject({ runId, kind: "runtime.start_failed" });
+        expect({ waiting: log.waiting(), shipped: log.shipped.slice(shipped) }).toEqual({
+          waiting: 0,
+          shipped: [["runtime.start_failed"]],
+        });
+      }),
+  );
+
+  it.effect(
+    "Realtime · a wake of a Run whose delivery had settled records its restart, and tells the log at once",
+    () =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        yield* TestClock.setTime(startedAt);
+        const first = yield* hostOver(state, shippingLog().layer);
+        yield* first.methods.startRun(startBody);
+        yield* settled(state);
+
+        const log = shippingLog();
+        yield* hostOver(state, log.layer);
+        yield* settled(state);
+
+        expect(log.handed.map(({ kind }) => kind)).toContain("run.restarted");
+        expect(log.waiting()).toBe(0);
+        expect(log.shipped.flat()).toContain("run.restarted");
+      }),
+  );
+});
+
+describe("the words of a failure Runtime hears, in production", () => {
+  it.effect(
+    "Realtime · no line production writes repeats an authorization's, a defect's, a receiver's or a corrupted row's words: each failure is named by Runtime's own codes",
+    () =>
+      Effect.gen(function* () {
+        const { layer, lines } = capturedWorkersLogs();
+
+        /** A Run started on a host with production's log, `delivery` its application. */
+        const startWith = (delivery: RuntimeDelivery, runOf: string) =>
+          Effect.gen(function* () {
+            const state = memoryHostState();
+            const host = yield* hostOver(state, layer, delivery);
+            yield* Effect.exit(
+              host.methods.startRun({
+                ...startBody,
+                runId: runOf,
+                connection: { ...startBody.connection, exchangeId: `exchange-${runOf}` },
+                deliveryTarget: applicationDeliveryTarget(runOf),
+              }),
+            );
+            yield* settled(state);
+
+            return { state, host };
+          });
+
+        yield* TestClock.setTime(startedAt);
+        // The application gives no answer, and the platform says why in its own words.
+        yield* startWith(
+          {
+            ...storingDelivery(),
+            authorize: () =>
+              Effect.fail(
+                new AuthorizationFailure({
+                  message: "runtime_delivery_unavailable",
+                  cause: new Error(sentinel),
+                }),
+              ),
+          },
+          "run-unavailable",
+        );
+        // The authorization fails with a defect whose message is anyone's words.
+        yield* startWith(
+          {
+            ...storingDelivery(),
+            authorize: () => Effect.fail(new AuthorizationFailure({ message: sentinel })),
+          },
+          "run-defect",
+        );
+        // The receiver refuses the result for good, echoing it in its exception.
+        yield* startWith(
+          {
+            ...storingDelivery(),
+            deliver: () =>
+              Effect.fail(
+                new ApplicationUnanswered({
+                  cause: Object.assign(new Error(sentinel), { retryable: false }),
+                }),
+              ),
+          },
+          "run-blocked",
+        );
+        // The receiver fails each attempt for now, echoing the result, until the limit.
+        const expiring = yield* startWith(
+          {
+            ...storingDelivery(),
+            deliver: () => Effect.fail(new ApplicationUnanswered({ cause: new Error(sentinel) })),
+          },
+          "run-expired",
+        );
+
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          yield* TestClock.setTime(expiring.state.alarm.at() ?? 0);
+          yield* expiring.state.alarm.fire(expiring.host.wake);
+          yield* settled(expiring.state);
+        }
+
+        // A stored row whose version is a corrupted row's text.
+        const corrupted = yield* startWith(storingDelivery(), "run-corrupted");
+        corrupted.state.storage.sql.exec(
+          "UPDATE run_lifecycle SET row = json_set(row, '$.version', ?)",
+          sentinel,
+        );
+        yield* hostOver(corrupted.state, layer);
+        yield* settled(corrupted.state);
+
+        const payloadOf = (of: string, kind: string) =>
+          lines.find(({ entry }) => entry.runId === of && entry.kind === kind)?.entry.payload;
+
+        expect({
+          unavailable: payloadOf("run-unavailable", "runtime.start_failed"),
+          defect: payloadOf("run-defect", "runtime.start_failed"),
+          blocked: payloadOf("run-blocked", "runtime.publication_blocked"),
+          expired: payloadOf("run-expired", "runtime.publication_expired"),
+          corrupted: payloadOf("run-corrupted", "run.stored_state_undecodable"),
+        }).toMatchObject({
+          unavailable: { status: 503, message: "application_unanswered" },
+          defect: { status: 500, failure: "defect" },
+          blocked: { error: "callback_permanent_refusal" },
+          expired: { lastError: "callback_failed" },
+          corrupted: { kind: "lifecycle", version: "invalid" },
+        });
+        expect(Object.keys(payloadOf("run-defect", "runtime.start_failed") ?? {})).not.toContain(
+          "message",
+        );
+        expect(JSON.stringify(lines).includes("SENTINEL")).toBe(false);
       }),
   );
 });

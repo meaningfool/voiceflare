@@ -157,13 +157,29 @@ stops at the first failure:
    even when it reports a stored row that no longer decodes, and under its run id, which its envelope
    still gives when its Start does not decode; it keeps no `diagnostic_log` table, answers 404 on
    `/diagnostics`, and its `run.summary` counts the rows the storage itself counted; a refused Start
-   leaves one line, no table and no alarm. Gemini Live's transcript fragments are counted by the
-   message that closes them, or by the summary. In Node, `diagnosticLog.test.ts` there checks what a
-   log an application hosts in production's place is handed and when it is told the Run settled, that
-   a sink that throws changes nothing of the Run, and, in a process of its own, the lines production
-   writes to its real console; `store.test.ts` checks that the rows the summary reports are those of
-   every statement the store writes; and `executions/geminiLive.test.ts` checks which message closes
-   which fragments.
+   leaves one line, no table and no alarm, on the error stream when the refusal is the Runtime's own
+   (5xx), such as an application unavailable for its authorization. No line carries text Runtime did
+   not write ([#230](https://github.com/meaningfool/voiceflare/issues/230)): a tool the design never
+   declared is named `undeclared`, whatever the model called it, and a write the storage refused
+   by its SQLite code alone, which tells the log before the object resets. A long, busy call keeps
+   its lines within a quarter of Cloudflare's 256 KB per request
+   ([#220](https://github.com/meaningfool/voiceflare/issues/220)): 120 turns on each execution, a
+   tool the design never declared called on each of Realtime's and Gemini Live's, and each of
+   ordered steps' on Cascade heard and judged by TypeSafe's Jev on both its questions, with each
+   answer's probability. A Start refused while the object's expired storage waits for its
+   deletion leaves its line too, and nothing in the storage. Gemini Live's transcript fragments are
+   counted by the message that closes them, or by the summary. In Node, `diagnosticLog.test.ts`
+   there checks what a log an application hosts in production's place is handed and when it is told
+   the Run settled, a record that follows the last settlement included, as a failed Start's after its
+   Run settled and a settled Run's restart, that a failed Run nothing names keeps its records, a
+   Start it refuses included, that a sink that throws changes nothing of the Run, the stream each
+   failed Start's line goes to, by its status, and each undecodable row's, by whether its Run had
+   settled, that no line repeats an authorization's, a defect's, a receiver's or a corrupted row's
+   words, and, in a process of its own, the lines production writes to its real console;
+   `delivery.test.ts` checks that a failed delivery is named by Runtime's codes alone; `purge.test.ts`
+   checks that a Start refused while the storage cannot be deleted writes nothing and asks for no
+   alarm; `store.test.ts` checks that the rows the summary reports are those of every statement the
+   store writes; and `executions/geminiLive.test.ts` checks which message closes which fragments.
 
 9. `pnpm test:stack`: the stack's harness tests (`stack/*.harness.test.ts`), which start Runtime
    and the Lab locally with Alchemy, with Runtime built on stand-ins for OpenAI Realtime, Gemini

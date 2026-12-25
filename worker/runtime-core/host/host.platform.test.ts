@@ -81,11 +81,12 @@ function createPlatform() {
         durableObjects: { RUN_CONTROLLER: "TestHost" },
         bindings: {
           OPENAI_API_KEY: "test-key",
-          // The keys Gemini Live's and Cascade's recommended providers need, which their stand-ins
-          // never read.
+          // The keys Gemini Live's and Cascade's recommended providers need, and TypeSafe's for
+          // ordered steps' decision model, which their stand-ins never read.
           GEMINI_API_KEY: "test-key",
           SONIOX_API_KEY: "test-key",
           CEREBRAS_API_KEY: "test-key",
+          TYPESAFE_API_KEY: "test-key",
           TEST_CLOCK_START: clockStart,
           // Cloudflare's version metadata, as the Runtime's `version_metadata` binding gives it.
           VERSION_METADATA: {
@@ -267,6 +268,8 @@ const evidenceSchema = Schema.Struct({
       storeRows: Schema.Int,
     }),
   ),
+  /** How many records the Run had recorded each time its log was told the Run settled. */
+  flushes: Schema.Array(Schema.Int),
   /** The store's statements each transaction ran, one list per transaction, in order. */
   transactions: Schema.Array(Schema.Array(Schema.String)),
   alarmAt: Schema.Number.pipe(Schema.NullOr),
@@ -752,7 +755,18 @@ const runtimeEvents = (events: readonly StreamEvent[]) =>
 function expectedVersion(kind: string): number {
   if (kind === "run.started") return 4;
 
-  return ["run.summary", "realtime.provider_event_observed"].includes(kind) ? 3 : 2;
+  return [
+    "run.summary",
+    "realtime.provider_event_observed",
+    "run.stored_state_undecodable",
+    "run.write_failed",
+    "runtime.start_failed",
+    "runtime.publication_blocked",
+    "runtime.publication_expired",
+    "runtime.tool_call_handled",
+  ].includes(kind)
+    ? 3
+    : 2;
 }
 
 describe("Realtime · the host on workerd", () => {
@@ -1532,7 +1546,7 @@ describe("Realtime · restarts and storage", () => {
     ]);
   });
 
-  it("Realtime · a pass whose write fails sends none of its commands, and the Run ends through the restart path", async () => {
+  it("Realtime · a pass whose write fails sends none of its commands, records the failure by its class and tells the log before its object resets, and the Run ends through the restart path", async () => {
     const runId = "host-write";
     await setClock(runId, now);
     const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
@@ -1551,6 +1565,41 @@ describe("Realtime · restarts and storage", () => {
     });
     expect((await evidence(runId)).commands.slice(before)).toEqual([]);
     await expect.poll(async () => (await evidence(runId)).hangups).toEqual(["rtc_host_write"]);
+
+    // The failure is named by the SQLite code the storage gave, never by its words; and the log was
+    // told before the object reset, so before the restart that ended the Run was recorded.
+    const { recorded, flushes } = await evidence(runId);
+    const failedAt = recorded.findIndex(({ kind }) => kind === "run.write_failed");
+    const restartedAt = recorded.findIndex(({ kind }) => kind === "run.restarted");
+
+    expect(JSON.parse(recorded[failedAt]?.payload ?? "null")).toEqual({ message: "sqlite_full" });
+    expect(restartedAt).toBeGreaterThan(failedAt);
+    expect(flushes.filter((count) => count > failedAt && count <= restartedAt)).toHaveLength(1);
+    expect(JSON.stringify(recorded)).not.toContain("<what the participant said");
+  });
+
+  it("Realtime · production's line of a pass whose write failed names the failure by its class, never by the storage's words", async () => {
+    const runId = "host-write-production-log";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, withoutFarewellInput());
+    openai.speak(openai.latest(), "<question being asked>");
+    await openai.settle();
+
+    await probe(runId, "fail-next-write");
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    expect(await state(runId)).toMatchObject({ completion: { endReason: "runtime_failed" } });
+
+    const lines = await telemetry(runId);
+    expect(
+      lines
+        .filter(({ entry }) => entry.kind === "run.write_failed")
+        .map(({ stream, entry }) => ({
+          stream,
+          version: entry.version,
+          payload: entry.payload,
+        })),
+    ).toEqual([{ stream: "error", version: 3, payload: { message: "sqlite_full" } }]);
+    expect(JSON.stringify(lines)).not.toContain("<what the participant said");
   });
 
   it("Realtime · a stored row of an unknown version ends the Run as runtime_failed, with a diagnostic naming it, hangs up its call and delivers its result to the Start's receiver", async () => {
@@ -2480,7 +2529,7 @@ describe("Realtime · a failed Start's record through the host", () => {
       .filter(({ type }) => type === "runtime.start_failed")
       .map(({ payloadJson }) => Schema.Unknown.pipe(read)(JSON.parse(payloadJson)));
 
-  it("Realtime · a Start whose authorization the application never answered is refused as unavailable, not accepted, and its record names why, though no Run was created", async () => {
+  it("Realtime · a Start whose authorization the application never answered is refused as unavailable, not accepted, and its record names why in Runtime's code, though no Run was created", async () => {
     const runId = "host-authorization-unanswered";
     await setClock(runId, now);
     const context = labContext(runId);
@@ -2514,12 +2563,13 @@ describe("Realtime · a failed Start's record through the host", () => {
         failure: "refusal",
         acceptance: "not_accepted",
         stage: "runtimeAccepted",
-        message: 'Worker "voiceflare-lab" not found. Make sure it is running locally.',
+        // Why, in Runtime's code: the platform's words are never kept.
+        message: "application_unanswered",
       },
     ]);
   });
 
-  it("Realtime · a Start whose authorization answer breaks its contract gets the defect answer, and its record names the error, though no Run was created", async () => {
+  it("Realtime · a Start whose authorization answer breaks its contract gets the defect answer, and its record names the defect and none of its words, though no Run was created", async () => {
     const runId = "host-authorization-broken";
     await setClock(runId, now);
 
@@ -2542,7 +2592,6 @@ describe("Realtime · a failed Start's record through the host", () => {
         failure: "defect",
         acceptance: "not_accepted",
         stage: "runtimeAccepted",
-        message: "the admission receipt names no runId",
       },
     ]);
   });
@@ -2961,8 +3010,9 @@ describe("Realtime · diagnostics under their declared names", () => {
         hostDiagnostics["runtime.tool_call_handled"].pipe(read)(payload),
       ),
     ).toEqual([
+      // A tool the Run's design never declared is named so, whatever the model called it.
       expect.objectContaining({
-        toolName: "next_question",
+        toolName: "undeclared",
         toolCallId: unknown,
         responseId: reply,
         argumentsBytes: 2,
@@ -4086,17 +4136,17 @@ describe("Realtime · each Run's diagnostic log through the host", () => {
 const declaredKinds = [
   ["run.started", 4, "operational", "log"],
   ["run.restarted", 2, "operational", "log"],
-  ["run.stored_state_undecodable", 2, "operational", "error"],
-  ["run.write_failed", 2, "operational", "error"],
+  ["run.stored_state_undecodable", 3, "operational", "error"],
+  ["run.write_failed", 3, "operational", "error"],
   ["run.participant_speech_ignored", 2, "operational", "log"],
   ["run.pass", 2, "trace", "log"],
   ["run.summary", 3, "operational", "log"],
   ["runtime.startup", 2, "operational", "log"],
-  ["runtime.start_failed", 2, "operational", "error"],
+  ["runtime.start_failed", 3, "operational", "error"],
   ["runtime.live_degraded", 2, "operational", "error"],
-  ["runtime.publication_blocked", 2, "operational", "error"],
-  ["runtime.publication_expired", 2, "operational", "error"],
-  ["runtime.tool_call_handled", 2, "operational", "log"],
+  ["runtime.publication_blocked", 3, "operational", "error"],
+  ["runtime.publication_expired", 3, "operational", "error"],
+  ["runtime.tool_call_handled", 3, "operational", "log"],
   ["gate.test_options", 2, "trace", "log"],
   ["conversation.transition", 2, "operational", "log"],
   ["conversation.decision", 2, "operational", "log"],
@@ -4177,7 +4227,7 @@ describe("The Run's telemetry, in production and locally, through the host", () 
     expect(kept.map(({ kind, version }) => ({ kind, version })).toSorted(byKind)).toEqual(
       [
         ...declaredKinds.map(([kind, version]) => ({ kind, version })),
-        { kind: "runtime.start_failed", version: 2 },
+        { kind: "runtime.start_failed", version: 3 },
       ].toSorted(byKind),
     );
     expect(declaredKinds.length).toBe(31);
@@ -4189,7 +4239,7 @@ describe("The Run's telemetry, in production and locally, through the host", () 
         .map(({ stream, entry: { kind, version } }) => ({ kind, version, stream }))
         .toSorted((left, right) => byKind(left, right) || left.stream.localeCompare(right.stream)),
     ).toEqual(
-      [...operationalKinds, { kind: "runtime.start_failed", version: 2, stream: "log" }].toSorted(
+      [...operationalKinds, { kind: "runtime.start_failed", version: 3, stream: "log" }].toSorted(
         (left, right) => byKind(left, right) || left.stream.localeCompare(right.stream),
       ),
     );
@@ -4201,7 +4251,10 @@ describe("The Run's telemetry, in production and locally, through the host", () 
     const twin = "telemetry-twin";
     const input = sampleFarewellInput();
 
-    /** The participant answers, OpenAI reports an error, and its own reply calls `finish`. */
+    /**
+     * The participant answers, OpenAI reports an error, and its own reply calls a tool of the model's
+     * own words, which the Run's design never declared, then `finish`.
+     */
     const converse = async (runId: string) => {
       await setClock(runId, now);
       const { openai } = await goLive(runId, providerLedSelection, input, labContext(runId));
@@ -4212,6 +4265,7 @@ describe("The Run's telemetry, in production and locally, through the host", () 
         { type: "response.created", response: { id: "resp-own", metadata: null } },
       );
       openai.speak("resp-own", "<words of its own>");
+      openai.call("resp-own", "<a tool the model named in its own words>");
       openai.call("resp-own", "finish");
       openai.finish("resp-own", "<words of its own>");
       openai.send({ type: "output_audio_buffer.stopped", response_id: "resp-own" });
@@ -4254,7 +4308,18 @@ describe("The Run's telemetry, in production and locally, through the host", () 
     ).toEqual([]);
     expect(
       lines.filter(({ stream }) => stream === "error").map(({ entry }) => entry),
-    ).toMatchObject([{ kind: "runtime.live_degraded", payload: { errorText: "<openai's code>" } }]);
+    ).toMatchObject([
+      // OpenAI's code had no code's shape: none of its text is kept.
+      {
+        kind: "runtime.live_degraded",
+        payload: { errorText: "unrecognized", code: "unrecognized" },
+      },
+    ]);
+    expect(
+      lines.flatMap(({ entry }) =>
+        entry.kind === "runtime.tool_call_handled" ? [entry.payload.toolName] : [],
+      ),
+    ).toEqual(["undeclared", "finish"]);
 
     // Nothing that was said, prompted or answered by OpenAI in free text is in any line, though the
     // Run held all of it: its receiver got the transcript.
@@ -4264,6 +4329,8 @@ describe("The Run's telemetry, in production and locally, through the host", () 
       "<words of its own>",
       sampleFarewell,
       "<what OpenAI said>",
+      "<openai's code>",
+      "<a tool the model named in its own words>",
       ...input.instructions.split("\n"),
       ...input.finishToolDescription.split("\n").filter((line) => line !== ""),
     ];
@@ -4323,6 +4390,14 @@ describe("The Run's telemetry, in production and locally, through the host", () 
       failure: "refusal",
     },
     {
+      refusal: "whose application never answers its authorization",
+      runId: "production-log-authorization-unanswered",
+      start: {},
+      answers: { status: 503, error: "runtime_delivery_unavailable" },
+      stream: "error",
+      failure: "refusal",
+    },
+    {
       refusal: "its host fails with a defect",
       runId: "production-log-authorization-broken",
       start: {},
@@ -4352,7 +4427,7 @@ describe("The Run's telemetry, in production and locally, through the host", () 
             runId,
             at: now,
             kind: "runtime.start_failed",
-            version: 2,
+            version: 3,
             payload: { ...answers, failure, runId },
           },
           // Not one row was written.
@@ -4590,6 +4665,198 @@ describe("Gemini Live · transcript fragments through the host", () => {
     ]);
     expect(await tables(runId)).not.toContain("diagnostic_log");
   });
+});
+
+/**
+ * Cloudflare keeps at most 256 KB of log data for one request, and records nothing more of it past
+ * that: a Durable Object's media socket is one request for the whole call (#220). Production's lines
+ * of a long, busy call keep well within it, so that its last lines, its summary among them, are kept.
+ */
+const logLimitBytes = 256 * 1024;
+
+/** The headroom a long call's lines keep: a quarter of the limit at most. */
+const longCallBudgetBytes = logLimitBytes / 4;
+
+/** The bytes production's lines take, each written as its JSON on a line of its own. */
+const lineBytes = (lines: Awaited<ReturnType<typeof telemetry>>) =>
+  lines.reduce(
+    (sum, { entry }) => sum + new TextEncoder().encode(`${JSON.stringify(entry)}\n`).byteLength,
+    0,
+  );
+
+/** How many participant turns a long, busy call takes here, each answered by a tool call. */
+const longCallTurns = 120;
+
+describe("Production's lines over a long, busy call", () => {
+  it("Realtime · a call of many turns, each reply calling a tool the design never declared, then its farewell, keeps its lines within a quarter of Cloudflare's per-request limit", async () => {
+    const runId = "long-call-production-log";
+    await setClock(runId, now);
+    const { openai } = await goLive(runId, providerLedSelection, sampleFarewellInput());
+    openai.reply(openai.latest(), "<opening question>");
+    await openai.settle();
+
+    for (let turn = 1; turn <= longCallTurns; turn += 1) {
+      const reply = `auto-${String(turn)}`;
+      openai.turn(`item-${String(turn)}`, "<an answer>");
+      openai.send({ type: "response.created", response: { id: reply, metadata: null } });
+      openai.call(reply, "look_up_the_venue");
+      openai.reply(reply, "<a follow-up question>");
+
+      if (turn % 20 === 0) await openai.settle();
+    }
+
+    openai.send({ type: "response.created", response: { id: "resp-last", metadata: null } });
+    openai.speak("resp-last", "<a last question>");
+    openai.call("resp-last", "finish");
+    openai.finish("resp-last", "<a last question>");
+    openai.send({ type: "output_audio_buffer.stopped", response_id: "resp-last" });
+    await openai.settle();
+    openai.reply(openai.latest(), sampleFarewell);
+    await openai.settle();
+    await advance(runId, 2_000);
+    await settleEnding(runId, openai);
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+
+    const lines = await telemetry(runId);
+    const kinds = lines.map(({ entry }) => entry.kind);
+
+    // Every turn's tool call has its line, and the summary and the closing's assessment come last.
+    expect(kinds.filter((kind) => kind === "runtime.tool_call_handled")).toHaveLength(
+      longCallTurns + 1,
+    );
+    expect(kinds).toContain("run.summary");
+    expect(kinds).toContain("conversation.closing_assessment");
+    expect(lineBytes(lines)).toBeLessThan(longCallBudgetBytes);
+  }, 30_000);
+
+  it("Gemini Live · a call of many turns, each model turn calling a tool the design never declared, keeps its lines within a quarter of Cloudflare's per-request limit", async () => {
+    const runId = "scripted-gemini-long-call-production-log";
+    await setClock(runId, now);
+    await goLiveOverWsMedia(runId, "gemini-live", () => geminiSays(runId, { setupComplete: {} }));
+    await geminiSays(runId, spoken("<the opening>"), turnComplete);
+
+    for (let turn = 1; turn <= longCallTurns; turn += 1)
+      await geminiSays(
+        runId,
+        activity("ACTIVITY_START"),
+        heard("<an answer>"),
+        activity("ACTIVITY_END"),
+        spoken("<a follow-up question>"),
+        { toolCall: { functionCalls: [{ id: `fc-${String(turn)}`, name: "look_up_the_venue" }] } },
+        turnComplete,
+      );
+
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+
+    const lines = await telemetry(runId);
+    const kinds = lines.map(({ entry }) => entry.kind);
+
+    expect(kinds.filter((kind) => kind === "runtime.tool_call_handled")).toHaveLength(
+      longCallTurns,
+    );
+    expect(kinds).toContain("run.summary");
+    expect(lineBytes(lines)).toBeLessThan(longCallBudgetBytes);
+  }, 30_000);
+
+  it("Cascade · an ordered-steps call of many turns, each decided by TypeSafe's Jev on both its questions, with each answer's probability, keeps its lines within a quarter of Cloudflare's per-request limit", async () => {
+    const runId = "long-call-ordered-steps-production-log";
+    // The stand-in hears these turns, one per 400 ms of the page's audio; only the last is done.
+    const heard = [
+      ...Array.from({ length: longCallTurns - 1 }, (_, turn) => `<answer ${String(turn + 1)}>`),
+      "<now I am done>",
+    ];
+    await setClock(runId, now);
+
+    const started = await answer(
+      runtime.startRun({
+        runId,
+        profile: "ws-media-v1",
+        selection: {
+          conversation: { id: "ordered-steps", version: 1 },
+          execution: { id: "cascade", version: 1 },
+        },
+        connection: { exchangeId: `exchange-${runId}` },
+        execution: {
+          agentInput: {
+            contract: "ordered-steps-input/v1",
+            instructions: `<shared instructions> [stand-in:turns=${heard.join("|")}]`,
+            // Long enough for every turn: each takes 3 s of the test's time.
+            durationMs: 900_000,
+            farewell: "<farewell>",
+            stepCompleteDescription: "<step complete>",
+            wantsToStopDescription: "<wants to stop>",
+            steps: [
+              { id: "talks", instructions: "<talks>", maxTurns: "unbounded" },
+              { id: "venue", instructions: "<venue>" },
+            ],
+          },
+        },
+        startupExpiresAt: now + 30_000,
+        interruption: "allowed",
+        executionSettings: {
+          ...cascadeRecommendedSettings,
+          decisionModel: { provider: "typesafe", model: "jev-latest", threshold: 0.5 },
+        },
+        language: "en",
+      }),
+    );
+    const attached = await attach(runId, attachmentProtocols(attachmentTokenOf(started)));
+    const media = attached.webSocket;
+
+    if (media === null) throw new Error(`no media attachment: ${String(attached.status)}`);
+    media.accept();
+    openSockets.push(media);
+    await answer(runtime.reportMediaReady(runId));
+    await expect.poll(async () => (await state(runId)).phase).toBe("live");
+
+    const decisions = async () =>
+      (await telemetry(runId)).filter(({ entry }) => entry.kind === "conversation.decision").length;
+
+    /** How many of the agent's outputs had all their audio, as the Run recorded it. */
+    const spoken = async () =>
+      Schema.Int.pipe(read)(
+        await (await probe(runId, "recorded-count?kind=cascade.output_audio")).json(),
+      );
+
+    /**
+     * Each question has all its audio and plays to its end, 3 s on, before the participant answers
+     * it, so that each answer is heard and judged by the decision model; the page stays present.
+     */
+    const questionHeard = async (questions: number) => {
+      await expect.poll(spoken, { interval: 2 }).toBe(questions);
+      await answer(runtime.reportPresence(runId, true));
+      await advance(runId, 3_000);
+    };
+
+    await questionHeard(1);
+
+    for (let turn = 1; turn <= longCallTurns; turn += 1) {
+      // 400 ms of the page's audio, in its 20 ms frames: the stand-in hears the next turn.
+      for (let frame = 0; frame < 20; frame += 1) media.send(new ArrayBuffer(640));
+      await expect.poll(decisions, { interval: 2 }).toBe(turn);
+
+      if (turn < longCallTurns) await questionHeard(turn + 1);
+    }
+
+    await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
+    await expect.poll(async () => (await storedLifecycle(runId)).phase).toBe("delivered");
+
+    const lines = await telemetry(runId);
+    const kinds = lines.map(({ entry }) => entry.kind);
+
+    // Every turn was heard and judged: each decision names the observation's answers.
+    expect(
+      new Set(
+        lines.flatMap(({ entry }) =>
+          entry.kind === "conversation.decision" ? [JSON.stringify(entry.payload.source)] : [],
+        ),
+      ),
+    ).toEqual(new Set(['"observation"']));
+    expect(kinds.filter((kind) => kind === "conversation.decision")).toHaveLength(longCallTurns);
+    expect(kinds).toContain("run.summary");
+    expect(lineBytes(lines)).toBeLessThan(longCallBudgetBytes);
+  }, 60_000);
 });
 
 describe("Realtime · the object's storage and its purge through the host", () => {
@@ -5004,7 +5271,7 @@ describe("Realtime · the object's storage and its purge through the host", () =
     ["in memory", "purge-refused-memory", async () => undefined],
     ["evicted", "purge-refused-evicted", evict],
   ] as const)(
-    "Realtime · while the storage of an expired object %s refuses its deletion, it answers no state and 503 to everything else, hangs up and delivers nothing, and is deleted at the hourly retry that succeeds",
+    "Realtime · while the storage of an expired object %s refuses its deletion, it answers no state and 503 to everything else, hangs up and delivers nothing, records each Start it refuses as an error and stores nothing of it, and is deleted at the hourly retry that succeeds",
     async (_life, runId, leave) => {
       await answeredAndStopped(runId);
       const purgeAt = now + purgeTtlMs;
@@ -5076,10 +5343,39 @@ describe("Realtime · the object's storage and its purge through the host", () =
       });
 
       const { hangups, deliveries, recorded, calls } = await evidence(runId);
-      expect({ hangups, deliveries, recorded, calls }).toEqual({
+
+      // Each Start refused while purging, once an hour, was recorded as the failure it answered, and
+      // the repeated exchange, which names no Start, not at all; the tables and the alarm held
+      // above say nothing was stored for either.
+      const refusal = {
+        kind: "runtime.start_failed",
+        payload: {
+          source: "runtime_controller",
+          runId,
+          operation: "connection",
+          exchangeId: start.connection.exchangeId,
+          error: "runtime_controller_purging",
+          status: 503,
+          failure: "refusal",
+          acceptance: "unresolved",
+          stage: "runtimeAccepted",
+        },
+      };
+
+      expect({
+        hangups,
+        deliveries,
+        recorded: recorded.slice(0, before.recorded.length),
+        refused: recorded.slice(before.recorded.length).map(({ kind, payload }) => ({
+          kind,
+          payload: Schema.Unknown.pipe(read)(JSON.parse(payload)),
+        })),
+        calls,
+      }).toEqual({
         hangups: before.hangups,
         deliveries: before.deliveries,
         recorded: before.recorded,
+        refused: [refusal, refusal],
         calls: before.calls,
       });
     },

@@ -115,8 +115,10 @@ export type DiagnosticLogService = Readonly<{
   /**
    * The Run settled, or a Start was refused with no Run: whatever waits goes out now, since nothing
    * may follow. A Run settles more than once, as its result freezes and once its delivery is over,
-   * so it may be told again with nothing new. It returns at once: a log that ships its records
-   * leaves that to the host's background work (`background.ts`).
+   * so it may be told again with nothing new; it is told again after a record that follows its last
+   * settlement, as a settled Run's restart or a failed Start's, and before its object resets on a
+   * write that latched. It returns at once: a log that ships its records leaves that to the host's
+   * background work (`background.ts`).
    */
   flush(): void;
   tally(): LogTally;

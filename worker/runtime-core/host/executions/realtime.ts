@@ -66,6 +66,7 @@ import {
   type ProviderEventFields,
 } from "../../../providers/openaiRealtime/diagnostics.ts";
 import { missingCredentialsRefusal } from "../../../shared/contracts/conversationSelection.ts";
+import { diagnosticCode } from "../../../shared/diagnosticPayload.ts";
 import { checkProviderLanguage } from "../../../shared/contracts/languages.ts";
 import {
   connectionPayloadSchema,
@@ -377,17 +378,21 @@ function realtimeHost(
                 });
             // An OpenAI error is recorded as the Run's degradation, named by OpenAI's code, or its
             // type without one, before the event's own record (#1156). Its message is free text,
-            // which Runtime does not carry.
+            // which Runtime does not carry, and so is anything in place of a code that has no
+            // code's shape (#230).
             const error = observation.error;
 
             if (error?.degradation === true) {
               const named: Degradation = {
                 kind: "provider_error",
                 source: "provider",
-                errorText: error.code ?? error.type ?? "openai_error",
+                errorText: diagnosticCode(error.code ?? error.type ?? "openai_error"),
               };
 
-              context.degrade(error.code === null ? named : { ...named, code: error.code }, at);
+              context.degrade(
+                error.code === null ? named : { ...named, code: diagnosticCode(error.code) },
+                at,
+              );
             }
 
             context.publish("session.provider_event", at, observation.summary);

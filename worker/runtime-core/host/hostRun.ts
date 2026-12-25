@@ -26,8 +26,8 @@
  * A Start in flight puts the purge off. From the deletion's first step, and while a purge that
  * failed waits to be tried again, the object is purging: it answers no state, refuses everything
  * else as `runtime_controller_purging`, so an expired Run never answers again, and neither restores
- * nor schedules anything from the storage it deletes. When the platform refused the alarm for the
- * next attempt too, each call the object takes asks for it again, or tries the deletion itself
+ * nor schedules anything from the storage it deletes; a Start it refuses then is recorded in the
+ * Run's log alone. When the platform refused the alarm for the next attempt too, each call the object takes asks for it again, or tries the deletion itself
  * once it is due, so that an object in memory is never left purging with nothing to wake it.
  *
  * Piece: host
@@ -479,10 +479,15 @@ export class HostRun extends Context.Service<HostRun, HostRunService>()(
       events: (runId, sessionId, durationMs) =>
         withRun((run) => run.events(runId, sessionId, durationMs)),
       // A refused Start's record may be all its object holds, where its log keeps it there; in
-      // production the object stays empty, with nothing to purge.
+      // production the object stays empty, with nothing to purge. While purging the object holds
+      // no Run and reads nothing of its storage: a Start it refused goes to the log alone, which is
+      // told to write nothing, and nothing is stored or scheduled for it.
       connectionFailed: (failed) =>
         Effect.gen(function* () {
-          yield* (hosted ?? refused)?.connectionFailed(failed) ?? Effect.void;
+          const run = hosted ?? refused;
+
+          if (run === null && purging) return yield* hostedRuns.refusedWhilePurging(failed);
+          yield* run?.connectionFailed(failed) ?? Effect.void;
           yield* retain;
         }),
     });
