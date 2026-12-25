@@ -965,45 +965,47 @@ describe("What an object purged in memory starts over with", () => {
 
 describe("A fence stored on an object whose purge is already scheduled", () => {
   it.effect.each([
-    { earlier: "a refused Start's record", fenceAfter: ttlMs - 1_000 },
-    { earlier: "a refused Start's record, its purge already past due", fenceAfter: ttlMs + 1_000 },
-  ])("Realtime · puts the purge $earlier scheduled off to its own whole TTL", ({ fenceAfter }) =>
-    Effect.gen(function* () {
-      const state = memoryHostState();
-      yield* TestClock.setTime(startedAt);
-      const host = yield* hostOver(state, {
-        layers: keepingLog,
-        delivery: {
-          ...storingDelivery(),
-          authorize: () =>
-            Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unauthorized" })),
-        },
-      });
-      yield* Effect.flip(host.methods.startRun(startBody));
-      const scheduled = purgeRows(state);
+    { when: "due in a second", fenceAfter: ttlMs - 1_000 },
+    { when: "already past due", fenceAfter: ttlMs + 1_000 },
+  ])(
+    "Realtime · puts the purge a refused Start's record scheduled, $when, off to its own whole TTL",
+    ({ fenceAfter }) =>
+      Effect.gen(function* () {
+        const state = memoryHostState();
+        yield* TestClock.setTime(startedAt);
+        const host = yield* hostOver(state, {
+          layers: keepingLog,
+          delivery: {
+            ...storingDelivery(),
+            authorize: () =>
+              Effect.fail(new AuthorizationFailure({ message: "runtime_delivery_unauthorized" })),
+          },
+        });
+        yield* Effect.flip(host.methods.startRun(startBody));
+        const scheduled = purgeRows(state);
 
-      const fencedAt = startedAt + fenceAfter;
-      yield* TestClock.setTime(fencedAt);
-      const acceptance = yield* host.methods.stopFailedStart(runId);
-      const fenced = { ...heldBy(state), purgeAt: purgeRows(state) };
+        const fencedAt = startedAt + fenceAfter;
+        yield* TestClock.setTime(fencedAt);
+        const acceptance = yield* host.methods.stopFailedStart(runId);
+        const fenced = { ...heldBy(state), purgeAt: purgeRows(state) };
 
-      // Its TTL less a second on, the fence still holds.
-      yield* alarmAt(state, host, fencedAt + ttlMs - 1_000);
-      const before = heldBy(state).tables;
-      yield* alarmAt(state, host, fencedAt + ttlMs);
+        // Its TTL less a second on, the fence still holds.
+        yield* alarmAt(state, host, fencedAt + ttlMs - 1_000);
+        const before = heldBy(state).tables;
+        yield* alarmAt(state, host, fencedAt + ttlMs);
 
-      expect({ scheduled, acceptance: acceptance.acceptance, fenced }).toEqual({
-        scheduled: [startedAt + ttlMs],
-        acceptance: "not_accepted",
-        fenced: {
-          tables: ["diagnostic_log", "run_fence", "run_purge"],
-          alarm: fencedAt + ttlMs,
-          purgeAt: [fencedAt + ttlMs],
-        },
-      });
-      expect(before).toEqual(fenced.tables);
-      expect(heldBy(state)).toEqual(nothing);
-    }),
+        expect({ scheduled, acceptance: acceptance.acceptance, fenced }).toEqual({
+          scheduled: [startedAt + ttlMs],
+          acceptance: "not_accepted",
+          fenced: {
+            tables: ["diagnostic_log", "run_fence", "run_purge"],
+            alarm: fencedAt + ttlMs,
+            purgeAt: [fencedAt + ttlMs],
+          },
+        });
+        expect(before).toEqual(fenced.tables);
+        expect(heldBy(state)).toEqual(nothing);
+      }),
   );
 });
 
