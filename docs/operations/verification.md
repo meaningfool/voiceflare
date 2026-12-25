@@ -164,10 +164,11 @@ stops at the first failure:
    declared is named `undeclared`, whatever the model called it, and a write the storage refused
    by its SQLite code alone, which tells the log before the object resets. A long, busy call keeps
    its lines within a quarter of Cloudflare's 256 KB per request
-   ([#220](https://github.com/meaningfool/voiceflare/issues/220)): 120 turns on each execution, a
-   tool the design never declared called on each of Realtime's and Gemini Live's, and each of
-   ordered steps' on Cascade heard and judged by TypeSafe's Jev on both its questions, with each
-   answer's probability. A Start refused while the object's expired storage waits for its
+   ([#220](https://github.com/meaningfool/voiceflare/issues/220)): 120 turns on Realtime and on
+   Gemini Live, each answered by a call of a tool the design never declared, and ordered steps'
+   turns on Cascade, each heard and judged by TypeSafe's Jev on both its questions, with each
+   answer's probability, 30 of them played and the other 90 of a 120-turn call counted at the
+   largest decision's line. A Start refused while the object's expired storage waits for its
    deletion leaves its line too, and nothing in the storage. Gemini Live's transcript fragments are
    counted by the message that closes them, or by the summary. In Node, `diagnosticLog.test.ts`
    there checks what a log an application hosts in production's place is handed and when it is told
@@ -628,20 +629,21 @@ leave out the checkout and the install, which the budget counts.
 
 | Stage                | `bef98e9`       | With #230       |
 | -------------------- | --------------- | --------------- |
-| `lint`               | 10.0 s          | 9.6 s           |
-| `architecture:check` | 12.2 s          | 12.0 s          |
-| `effect:check`       | 1.6 s           | 1.5 s           |
-| `knip:check`         | 3.2 s           | 3.1 s           |
-| `worker:types:check` | 4.8 s           | 4.4 s           |
-| `typecheck`          | 8.4 s           | 7.9 s           |
-| `build`              | 1.6 s           | 1.6 s           |
-| `test:run`           | 91.4 and 96.7 s | 83.7 and 92.7 s |
-| `test:stack`         | 71.8 and 68.6 s | 63.7 and 63.9 s |
-| **Total**            | **~206 s**      | **~192 s**      |
+| `lint`               | 10.0 s          | 7.3 s           |
+| `architecture:check` | 12.2 s          | 9.2 s           |
+| `effect:check`       | 1.6 s           | 1.2 s           |
+| `knip:check`         | 3.2 s           | 2.6 s           |
+| `worker:types:check` | 4.8 s           | 3.7 s           |
+| `typecheck`          | 8.4 s           | 6.9 s           |
+| `build`              | 1.6 s           | 1.3 s           |
+| `test:run`           | 91.4 and 96.7 s | 81.2 and 65.2 s |
+| `test:stack`         | 71.8 and 68.6 s | 62.9 and 59.9 s |
+| **Total**            | **~206 s**      | **~167 s**      |
 
-The difference is the stages' noise, not #230, which changes no stack test: see #230's note below.
-On the same machine the Lab smoke test took 35.8 and 32.2 s on `bef98e9`, and 33.7 and 32.0 s with
-#230, its page's build and its stage included.
+The session ran faster when #230 was measured, about a fifth faster at every stage #230 does not
+change: see #230's note below for `test:run`, base and head taken in turn. On the same machine the
+Lab smoke test took 35.8 and 32.2 s on `bef98e9`, and 28.8 and 31.1 s with #230, its page's build
+and its stage included.
 Its second Gemini Live call, through Lab's direct runner
 ([#204](https://github.com/meaningfool/voiceflare/issues/204)), costs about 3 s: in a 4-CPU cloud
 session on 2026-12-22, the smoke test took 24.5 s on `248c9d8`, before it, and 28 to 29.4 s with
@@ -754,12 +756,15 @@ Notes on the largest stages:
 - Production's lines kept free of text Runtime did not write, their severity and flushes, and a
   long call's lines within a quarter of the 256 KB a request may log
   ([#230](https://github.com/meaningfool/voiceflare/issues/230)) add 41 tests to `test:run`, six of
-  them on workerd, among them three calls of 120 turns, whose times are in the table above. In that
-  session, alone and in turn, the host's file on workerd took 18.1 and 17.6 s on `bef98e9` and 36.6
-  and 37.2 s with it: ordered steps' call on Cascade waits about 17 s on its stand-in's simulated
-  providers, each of its 120 turns answered once its question played, while Realtime's and Gemini
-  Live's take about 1 s each. That file runs beside the oracle's, which takes longer, so
-  `test:run` took no longer.
+  them on workerd, among them three long calls, whose times are in the table above. In that
+  session, base and head taken in turn, `test:run` took 80.2 and 79.1 s on `bef98e9` and 78.6 and
+  71.7 s with it, and the host's file on workerd alone 18.1 and 17.6 s before and 22.7 and 22.5 s
+  with it: Realtime's and Gemini Live's 120 turns take about 1 s each, and ordered steps' 30 judged
+  turns on Cascade about 4 s, each waiting on its stand-in's simulated providers once its question
+  played. On GitHub's runner, 120 judged turns there had taken that file from about 19 s to 55 s,
+  past the oracle's file, and `test:run` from 69 s to 90 s; with 30, the file took 28 s, beside the
+  oracle's 42 s, and the `pnpm check` job 239 s, within its budget though `test:run`, at 100 s,
+  was slower than its usual 57 to 84 s.
 
 ### The rules
 
