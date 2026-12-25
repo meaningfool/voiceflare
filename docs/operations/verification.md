@@ -124,15 +124,23 @@ stops at the first failure:
 
    It also holds a Run to its end when its stored rows no longer decode, as after a deploy that moved
    their version: a live Run whose Start does not decode has its call hung up and its `lost` result
-   delivered, on the execution and to the application its envelope names, on each execution; one
-   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not is
-   reported by it, and named by its Start; and one whose result was already delivered sends no other.
+   delivered, on the execution and to the application its envelope names, on each execution, and so
+   does a live Realtime Run whose Start decodes but whose settings Realtime no longer reads; one
+   whose call row does not decode is told as `lost` with no hang-up; one whose envelope does not, or
+   names a delivery target with no integration, is reported by it, and named by its Start; and one
+   whose result was already delivered sends no other and hangs up no call. A failed Run's result
+   whose delivery fails with a defect goes again at each retry's wait, then expires and settles,
+   leaving its object to its purge; and the pass that settles a Run's delivery stores its settled
+   marker in the transaction that stores its Lifecycle.
    A live Run whose object wakes on the next release, each of its tables one version on, ends by its
    restart and delivers every word this one stored, its rows left as they were; back on this release
    from the next, it ends as undecodable and is still told of. The next release's codecs are made in
    `host.worker.testing.ts`. `worker/runtime-core/host/storedState.test.ts` pins in Node the JSON each
-   table holds at its version, so that a stored shape that changes without moving it fails, there or
-   in `pnpm typecheck`, and checks which versions a codec reads.
+   table holds at its version, the settings each execution stores in its Start on each conversation
+   it runs included, which that execution's own decoder reads, so that a stored shape that changes
+   without moving it fails, there or in `pnpm typecheck`, and checks which versions a codec reads
+   and that one past version 1 is never made without the version before it. `store.test.ts` there
+   checks that a settling pass's marker commits with the rest of its write, or none of it does.
 
    `host.platform.test.ts` also holds what a Run records to where each kind's declaration sends it.
    The local log keeps each of the 31 kinds the host and the executions declare, and `/diagnostics`

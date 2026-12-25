@@ -61,9 +61,24 @@ right before it, nothing older and nothing newer. So:
   table's version.
 
 A Run whose rows the new Runtime does not read ends as `runtime_failed`
-([invariant 5](../invariants.md)). Its application is still told so, once, by a result with no
-transcript, `lost` or `failed_to_start`: whom to tell is in a row whose version never moves. A Run
-whose result had already been delivered is told of no more.
+([invariant 5](../invariants.md)), the settings its Start stored for its execution included. Its
+application is still told so, by one result with no transcript, `lost` or `failed_to_start`, sent
+again until its delivery settles: whom to tell is in a row whose version never moves. A Run whose
+result had already been delivered is told of no more, and its provider call is not hung up again.
+
+A Run counts as ended for these rules once its result's delivery settled, not once the Run ended:
+its result is retried, from the rows it stored, for up to 30 s after it froze (`deliveryLimitMs` in
+`worker/runtime-core/lifecycle/lifecycle.ts`). So, before a deploy that the Runs of the release two
+before would not survive, or before going back a release:
+
+- let the delivery retries drain: wait until 30 s have passed since the last of those Runs ended.
+  A Run still retrying when its object wakes on a release that does not read its rows sends that
+  `lost` result in place of the one it was retrying;
+- have the application keep the first result it stored for a run id: it answers a later result
+  for the same run id that holds anything else as a conflict, as Lab's receiver does with
+  `terminal_result_conflict` (`worker/lab/labDeliveries.ts`), and Runtime records it as blocked and
+  sends it no more. A result the application stored, but whose answer never reached Runtime, is
+  retried, and after such a deploy that retry can be the `lost` one: the first result wins.
 
 ## `voiceflare.lock.json`
 
