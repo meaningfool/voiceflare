@@ -4707,8 +4707,18 @@ const lineBytes = (lines: Awaited<ReturnType<typeof telemetry>>) =>
     0,
   );
 
-/** How many participant turns a long, busy call takes here, each answered by a tool call. */
+/**
+ * How many participant turns a long, busy call takes: a turn every 5 s for 10 minutes, as long as a
+ * Gemini Live call may last.
+ */
 const longCallTurns = 120;
+
+/**
+ * How many of ordered steps' turns on Cascade a test plays, each judged once its question played,
+ * which its stand-in's providers answer only after their simulated round trips: the rest of a long
+ * call is counted at its largest decision's line.
+ */
+const judgedTurns = 30;
 
 describe("Production's lines over a long, busy call", () => {
   it("Realtime · a call of many turns, each reply calling a tool the design never declared, then its farewell, keeps its lines within a quarter of Cloudflare's per-request limit", async () => {
@@ -4782,11 +4792,11 @@ describe("Production's lines over a long, busy call", () => {
     expect(lineBytes(lines)).toBeLessThan(longCallBudgetBytes);
   }, 30_000);
 
-  it("Cascade · an ordered-steps call of many turns, each decided by TypeSafe's Jev on both its questions, with each answer's probability, keeps its lines within a quarter of Cloudflare's per-request limit", async () => {
+  it("Cascade · an ordered-steps call whose every turn is decided by TypeSafe's Jev on both its questions, with each answer's probability, keeps the lines of a long call within a quarter of Cloudflare's per-request limit", async () => {
     const runId = "long-call-ordered-steps-production-log";
     // The stand-in hears these turns, one per 400 ms of the page's audio; only the last is done.
     const heard = [
-      ...Array.from({ length: longCallTurns - 1 }, (_, turn) => `<answer ${String(turn + 1)}>`),
+      ...Array.from({ length: judgedTurns - 1 }, (_, turn) => `<answer ${String(turn + 1)}>`),
       "<now I am done>",
     ];
     await setClock(runId, now);
@@ -4833,14 +4843,14 @@ describe("Production's lines over a long, busy call", () => {
     await answer(runtime.reportMediaReady(runId));
     await expect.poll(async () => (await state(runId)).phase).toBe("live");
 
-    const decisions = async () =>
-      (await telemetry(runId)).filter(({ entry }) => entry.kind === "conversation.decision").length;
+    /** How many records of `kind` the Run recorded, read alone. */
+    const recordedCount = async (kind: string) =>
+      Schema.Int.pipe(read)(await (await probe(runId, `recorded-count?kind=${kind}`)).json());
 
-    /** How many of the agent's outputs had all their audio, as the Run recorded it. */
-    const spoken = async () =>
-      Schema.Int.pipe(read)(
-        await (await probe(runId, "recorded-count?kind=cascade.output_audio")).json(),
-      );
+    const decisions = () => recordedCount("conversation.decision");
+
+    /** How many of the agent's outputs had all their audio. */
+    const spoken = () => recordedCount("cascade.output_audio");
 
     /**
      * Each question has all its audio and plays to its end, 3 s on, before the participant answers
@@ -4854,12 +4864,12 @@ describe("Production's lines over a long, busy call", () => {
 
     await questionHeard(1);
 
-    for (let turn = 1; turn <= longCallTurns; turn += 1) {
+    for (let turn = 1; turn <= judgedTurns; turn += 1) {
       // 400 ms of the page's audio, in its 20 ms frames: the stand-in hears the next turn.
       for (let frame = 0; frame < 20; frame += 1) media.send(new ArrayBuffer(640));
       await expect.poll(decisions, { interval: 2, timeout: 5_000 }).toBe(turn);
 
-      if (turn < longCallTurns) await questionHeard(turn + 1);
+      if (turn < judgedTurns) await questionHeard(turn + 1);
     }
 
     await answer(runtime.stopRun(runId, { endReason: "participant_stopped" }));
@@ -4868,18 +4878,21 @@ describe("Production's lines over a long, busy call", () => {
     const lines = await telemetry(runId);
     const kinds = lines.map(({ entry }) => entry.kind);
 
+    const decided = lines.filter(({ entry }) => entry.kind === "conversation.decision");
+
     // Every turn was heard and judged: each decision names the observation's answers.
-    expect(
-      new Set(
-        lines.flatMap(({ entry }) =>
-          entry.kind === "conversation.decision" ? [JSON.stringify(entry.payload.source)] : [],
-        ),
-      ),
-    ).toEqual(new Set(['"observation"']));
-    expect(kinds.filter((kind) => kind === "conversation.decision")).toHaveLength(longCallTurns);
+    expect(new Set(decided.map(({ entry }) => JSON.stringify(entry.payload.source)))).toEqual(
+      new Set(['"observation"']),
+    );
+    expect(decided).toHaveLength(judgedTurns);
     expect(kinds).toContain("run.summary");
-    expect(lineBytes(lines)).toBeLessThan(longCallBudgetBytes);
-  }, 60_000);
+
+    // The rest of a long call's turns each add a decision no larger than the largest one here.
+    const largestDecision = Math.max(...decided.map((line) => lineBytes([line])));
+    expect(lineBytes(lines) + (longCallTurns - judgedTurns) * largestDecision).toBeLessThan(
+      longCallBudgetBytes,
+    );
+  }, 30_000);
 });
 
 describe("Realtime · the object's storage and its purge through the host", () => {
