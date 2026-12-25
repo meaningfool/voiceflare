@@ -701,6 +701,14 @@ Notes on the largest stages:
   to `test:run`, whose times are in the table above. In that session, alone, the host's file on
   workerd took 11.5 and 11.4 s on `3d28c4b` and 11.5 and 11.7 s with it, and the host's Node files
   that hold its other tests 1.0 and 1.1 s before and 1.7 and 1.5 s with it.
+- The purge's races, its retry alarm, a warm object's counts and a fence's TTL
+  ([#228](https://github.com/meaningfool/voiceflare/issues/228)) add 23 tests to `test:run`, 5 of
+  them on workerd. In one 4-CPU session on 2026-12-25, base `7009a65` against it, the host's file on
+  workerd took 16.2 and 15.2 s before and 16.8 and 15.5 s with it, and the host's Node files that
+  hold its other tests 3.0 and 2.7 s before and 3.1 and 3.0 s with it; `test:run` took 79.8, 80.0
+  and 66.8 s before and 60.3, 63.1 and 78.2 s with it, within its noise, `pnpm check`'s stages one
+  by one about 180 s before and 153 s with it, and the Lab smoke test, which it does not change,
+  31.4 and 28.9 s before and 32.4 and 30.9 s with it.
 
 ### The rules
 
