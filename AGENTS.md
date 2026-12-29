@@ -3,6 +3,24 @@
 voiceflare is the voice Runtime and its Lab, run locally with Alchemy. [README.md](README.md)
 describes the project; this file holds what a coding agent needs on top.
 
+## What v1 ships
+
+This is voiceflare 1.0.0. [What v1 ships](README.md#what-v1-ships), in the README, lists what the
+release does and its limits: provider-led conversations on OpenAI Realtime, Gemini 4 Live and
+Cascade, ordered steps on Cascade alone, `finish` as the only tool, the standalone Runtime Worker an
+application deploys with optional EU residency, `operational` diagnostics on Workers Logs, the
+purge of a settled Run's Durable Object after `purgeTtlMs`, and `[N - 1, N]` rolling upgrades. Keep
+the README and this file to what `main` does: a pull request that changes one of these updates
+them, and neither claims what has not shipped.
+
+- A change to a stored row's shape moves its table's version in
+  `worker/runtime-core/host/storedState.ts` and reads the version before it through `rollingCodec`,
+  so that a release reads `[N - 1, N]`. `storedState.test.ts` pins every stored shape.
+- Each diagnostic kind declares its visibility and severity where it is declared. An `operational`
+  record goes to Workers Logs in production, so its payload carries Runtime's own codes and
+  identifiers, never a participant's words, prompt text, or the free text of a provider's or an
+  application's error.
+
 ## Checks
 
 Use Node 24 or later and pnpm. `pnpm check` and `pnpm test:lab-smoke` need no provider key and no
@@ -67,11 +85,12 @@ The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every
 ## Where things live
 
 - `docs/plans/`: the active [v1 and post-v1 roadmap](docs/plans/v1-and-next-roadmap.md), the
-  completed [M0 to M2 provider-led core plan](docs/plans/m1-m2-provider-led-core.md), the approved
+  completed [M0 to M2 provider-led core plan](docs/plans/m1-m2-provider-led-core.md),
+  [v1 runtime-led Cascade plan](docs/plans/v1-runtime-led-cascade.md) and
+  [v1 production readiness plan](docs/plans/v1-production-readiness.md), the approved
   [`ws-media-v1` design note](docs/plans/ws-media-v1.md), the
-  [operating model and evals direction](docs/plans/operating-model-and-evals-direction.md), the
-  [runtime-led direction](docs/plans/runtime-led-direction.md), and the
-  [v1 production readiness plan](docs/plans/v1-production-readiness.md).
+  [operating model and evals direction](docs/plans/operating-model-and-evals-direction.md), and the
+  [runtime-led direction](docs/plans/runtime-led-direction.md).
 - `docs/research/`: dated, read-only research history, never a specification
   ([index](docs/research/README.md)).
 - `docs/operations/`: the procedural guides.

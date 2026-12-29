@@ -13,7 +13,52 @@ Runtime alone, as a standalone Worker, and an application's own stack builds its
 way, next to its own Worker, optionally keeping its Runs' state in the EU
 ([How it is built](#how-it-is-built)).
 
-This is a first version. The engine's core will be replaced in a later version.
+This is version 1.0.0, its first release. [What v1 ships](#what-v1-ships) says what it does and
+where it stops; the [roadmap](docs/plans/v1-and-next-roadmap.md) says what comes after.
+
+## What v1 ships
+
+voiceflare 1.0.0 ships:
+
+- provider-led conversations on OpenAI Realtime, Gemini 4 Live and Cascade, whose parts run on
+  Soniox or Gradium for speech and Cerebras or OpenAI for the model, and one minimal runtime-led
+  mode, ordered steps, on Cascade alone, decided by Cerebras, OpenAI or TypeSafe's Jev
+  ([A first interview](#a-first-interview));
+- Runtime as a standalone Worker, which an application deploys next to its own Worker from its own
+  stack, with its Runs' Durable Objects optionally kept in the EU; voiceflare itself deploys
+  nothing ([How it is built](#how-it-is-built));
+- `finish` as the only tool: a provider-led interviewer calls it to end the interview, and ordered
+  steps offers the model no tool;
+- production diagnostics as `operational` JSON lines on Cloudflare's Workers Logs, keyed by the
+  Run's `runId`, with none of the participant's words and no prompt text, while the local Runtime
+  keeps every diagnostic in the Run's SQLite;
+- the purge of a Run's Durable Object: everything it stored is deleted once `purgeTtlMs` has passed
+  since its Run settled, its Start was refused or its fence was stored, 7 days by default in a
+  deployed Runtime and never in the local one;
+- forward rolling upgrades across one release, `[N - 1, N]`: each stored table has a version of its
+  own, and a release reads the version it writes and the one before
+  ([Upgrading a deployed Runtime](docs/operations/vendoring.md#upgrading-a-deployed-runtime)).
+  Nothing migrates state stored before v1.
+
+Its limits:
+
+- A Gemini Live conversation and its closing last under 10 minutes together: Runtime refuses a
+  longer one before it starts, and never moves a call on to a new Gemini session. A single answer
+  that Gradium hears lasts at most 300 seconds.
+- Upgrades go forward one release at a time. Going back from a release that moved a table's
+  version ends that release's live Runs as `runtime_failed`, each told by one result with no
+  transcript. When the table it moved is the call's, Runtime cannot read the Realtime call's id,
+  and does not hang that call up.
+- Once a Run's object is purged, Runtime answers for its run id as for one no Start named: only the
+  application's `confirmRun` refuses a late Start for it.
+- A Workers Logs line becomes queryable 7 to 26 seconds after it is written, inside an open
+  Durable Object WebSocket as after it closes
+  ([#140](https://github.com/meaningfool/voiceflare/issues/140)). Cloudflare keeps 256 KB of log
+  lines per request; a long, busy test call writes under 45 KB of them.
+- Effect's own error logs, a defect's message and stack included, still reach the Worker's console,
+  and so Workers Logs, outside the `operational` lines.
+- A Start refused while an object waits to retry a failed deletion is recorded but never flushed:
+  an application's own log that ships only on `flush()` may never send it.
 
 ## What you need
 
@@ -202,9 +247,12 @@ suite runs.
 ## Documentation
 
 - [Runtime invariants](docs/invariants.md): the nine rules every Run keeps.
-- [Plans](docs/plans/): the active [provider-led core plan](docs/plans/m1-m2-provider-led-core.md)
-  (M1 and M2), the approved [`ws-media-v1` design note](docs/plans/ws-media-v1.md) for WebSocket
-  voice, and the unshaped [runtime-led direction](docs/plans/runtime-led-direction.md).
+- [Plans](docs/plans/): the active [v1 and post-v1 roadmap](docs/plans/v1-and-next-roadmap.md);
+  the completed plans behind v1, the [provider-led core](docs/plans/m1-m2-provider-led-core.md)
+  (M0 to M2), [ordered steps on Cascade](docs/plans/v1-runtime-led-cascade.md) and
+  [production readiness](docs/plans/v1-production-readiness.md); the approved
+  [`ws-media-v1` design note](docs/plans/ws-media-v1.md) for WebSocket voice; and the
+  [runtime-led direction](docs/plans/runtime-led-direction.md).
 - [Operations](docs/operations/): [local development](docs/operations/local-dev.md),
   [verification](docs/operations/verification.md), the
   [testing policy](docs/operations/testing-policy.md) and
