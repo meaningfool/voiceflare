@@ -2,11 +2,13 @@
 
 > **Status: reconciled on 2026-12-16 across [runtime-led-direction.md](runtime-led-direction.md) and
 > [operating-model-and-evals-direction.md](operating-model-and-evals-direction.md); refreshed on
-> 2026-12-21 after `#30`, `#131`, `#136`, and `#143` landed on `main`.** Provider-led M0, M1, and
-> M2 are complete on `main` across OpenAI Realtime, Gemini 4 Live, and Cascade voice through PRs
-> `#122`, `#123`, `#127`, `#128`, `#129`, and `#130`, with Runtime-side turn timing parked in
-> `#124`. VoiceFlare v1 is ticketed under
-> [#134](https://github.com/meaningfool/voiceflare/issues/134), independent technical spikes are
+> 2026-12-21 after `#30`, `#131`, `#136`, and `#143` landed on `main`, and on 2026-12-29 after
+> `#132` and `#133` landed.** Provider-led M0, M1, and M2 are complete on `main` across OpenAI
+> Realtime, Gemini 4 Live, and Cascade voice through PRs `#122`, `#123`, `#127`, `#128`, `#129`,
+> and `#130`, with Runtime-side turn timing parked in `#124`. VoiceFlare v1 is ticketed under
+> [#134](https://github.com/meaningfool/voiceflare/issues/134): its required core is complete on
+> `main`, and its release close-out is
+> [#227](https://github.com/meaningfool/voiceflare/issues/227). Independent technical spikes are
 > ticketed under [#135](https://github.com/meaningfool/voiceflare/issues/135), and the post-v1
 > Next and Later sections below hold the reconciled direction for shaping once v1 ships. Nothing
 > here weakens the [runtime invariants](../invariants.md).
@@ -35,32 +37,40 @@ read-only vendoring for EventPulse.
    [#143](https://github.com/meaningfool/voiceflare/issues/143) plus follow-ups landed through PRs
    `#199` to `#202`.
 2. **[#132](https://github.com/meaningfool/voiceflare/issues/132) Minimal runtime-led conversation
-   mode on Cascade.** Unblocked now that `#131` landed.
-   Builds directly on the neutral host: one mode chosen once at Start, turn-gated speaking on
-   Cascade voice with zero words leaked from a previous stage, barge-in cancel-and-redecide, one
-   declarative ordered interview in `catalog.ts` with questions passed as Start Config JSON,
-   closing with optional farewell, a minimal Lab preset, keyless oracle and stack tests, and a paid
-   live Cascade proof. Six open shaping decisions are tracked inside `#132`, including whether
-   capped advance-or-stay follow-ups enter v1.
+   mode on Cascade. Complete on `main` in PR `#215`.**
+   Built directly on the neutral host as Ordered steps · Cascade (`ordered-steps-input/v1`): one
+   mode chosen once at Start, Runtime gating every reply so no word written for an earlier step
+   reaches the participant, a silent decision model (Cerebras, OpenAI, or TypeSafe's Jev) judging
+   within the Run's one 3 s observation wait whether a step is complete and whether the participant
+   wants to stop, steps passed in the Start with their own turn limits, closing with an optional
+   farewell, Lab's ordered-step editor and direct runner, keyless oracle and stack tests, and paid
+   live Cascade proofs. Its units `#204` to `#208` landed in PRs `#210` to `#214`, with the
+   follow-ups `#216` and `#217`; its decisions are in
+   [v1-runtime-led-cascade.md](v1-runtime-led-cascade.md).
    Zero-cost compatibility guards while building `#132`: keep the new Start contract in
    `worker/shared/contracts/` with no `Lab*` names in host wiring, register the declarative
    interview inside `catalog.ts`, place the turn gate inside Cascade's shared model loop untangled
    from STT and TTS scheduling, and model any async decision call as command-out plus correlated
    inbox result with stale-ID discard.
 3. **[#133](https://github.com/meaningfool/voiceflare/issues/133) Production diagnostics on Workers
-   Logs, post-settlement Durable Object cleanup, and rolling schema upgrade safety.** Blocked by
-   `#132`.
-   Lands right after `#132` so `run_envelope` and per-table `[N-1, N]` rolling decoders split the
-   settled v1 storage tables once before release and EventPulse sync. Moves production diagnostics
+   Logs, post-settlement Durable Object cleanup, and rolling schema upgrade safety. Complete on
+   `main` in PRs `#224`, `#225`, and `#226`, hardened in `#231`, `#232`, and `#233`.**
+   Landed right after `#132`, so `run_envelope` and per-table `[N-1, N]` rolling decoders split the
+   settled v1 storage tables once before release and EventPulse sync. Moved production diagnostics
    to structured JSON lines on Cloudflare Workers Logs while keeping SQLite `diagnostic_log` local
-   only, drops `AUTOINCREMENT` on `run_record`, folds Gemini Live transcript fragments, makes
-   `openTables()` lazy, and adds an unversioned 7-day `run_purge` pre-restore alarm calling
-   `ctx.storage.deleteAll()` to fix permanent transcript retention and the 30-day zombie-expiry
-   loop. Keeps the existing 5 s presence heartbeat and 15 s `PresenceGrace` alarm unchanged.
+   only, dropped `AUTOINCREMENT` on `run_record`, folded Gemini Live transcript fragments, made
+   each table's creation wait for its first write, and added an unversioned `run_purge` schedule,
+   7 days by default, that calls `ctx.storage.deleteAll()` before any restore, fixing permanent
+   transcript retention and the 30-day zombie-expiry loop. Kept the existing 5 s presence heartbeat
+   and 15 s `PresenceGrace` alarm unchanged. The live check `#220` measured Workers Logs delivery
+   inside an open WebSocket on a deployed probe Durable Object. Each slice and its pull request are
+   listed in [v1-production-readiness.md](v1-production-readiness.md#delivery).
 
-Release close-out after `#132` and `#133`: run an honest `README.md` and `AGENTS.md` pass
-reflecting exact shipped v1 capabilities and limits, publish v1, and mirror the locked vendored
-tree into EventPulse.
+**Release close-out, [#227](https://github.com/meaningfool/voiceflare/issues/227).** An honest
+`README.md` and `AGENTS.md` pass reflecting exact shipped v1 capabilities and limits, with
+`package.json` at `1.0.0`; a deployed rehearsal of one Runtime on Cloudflare; the `v1.0.0` tag and
+GitHub Release; and the locked vendored tree mirrored into EventPulse. Before it began, the paid
+live voice suite passed on all three executions on `main` at `6f17403`.
 
 ### Optional v1 polish and ecosystem follow-ups
 
@@ -71,12 +81,13 @@ each can be deferred without blocking the v1 release:
   forwarding example.** Unblocked now that `#131` landed. Shows app-side forwarding from
   `completeRun` with zero vendor SDKs inside Runtime.
 - **[#139](https://github.com/meaningfool/voiceflare/issues/139) Mid-call exact wording on
-  Cascade.** Blocked by `#132`. Speaks required disclosures or standardized questions verbatim via
-  Cascade's existing direct-TTS path, trimmed on cut via native TTS timestamps and injected back
-  into LLM history.
+  Cascade.** Unblocked now that `#132` landed. Speaks required disclosures or standardized
+  questions verbatim via Cascade's existing direct-TTS path, trimmed on cut via native TTS
+  timestamps and injected back into LLM history.
 - **[#140](https://github.com/meaningfool/voiceflare/issues/140) Native Cloudflare OTLP log export
-  recipe for Pydantic Logfire EU and Grafana.** Blocked by `#133`. Operations guide and sample
-  Wrangler config over `#133`'s structured Workers Logs output.
+  recipe for Pydantic Logfire EU and Grafana.** Unblocked now that `#133` landed, with `#220`'s
+  measurement of Workers Logs inside an open Durable Object WebSocket already on it. Operations
+  guide and sample Wrangler config over `#133`'s structured Workers Logs output.
 
 ---
 
@@ -120,7 +131,7 @@ VoiceFlare v1 (#134: #131 -> #132 -> #133)
         └── 5. Caller-owned tools on shared task runner [M-L]  -> 6. Background enrichment       [S]
 ```
 
-Two sequencing adjustments stay open until `#132` is shaped:
+Two sequencing adjustments stay open for post-v1 shaping, now that `#132` has landed:
 
 - **Merging increments 2 and 3.** If `#132` stays bare-bones, keeping increments 2 and 3 separate
   keeps each step medium-sized and unlocks caller-owned tools right after increment 2. If `#132`

@@ -5,9 +5,12 @@ Parent issue is [#133](https://github.com/meaningfool/voiceflare/issues/133) und
 [operating-model-and-evals-direction.md](operating-model-and-evals-direction.md), backed by
 [operating-model-benchmarks-2026-12-16.md](../research/operating-model-benchmarks-2026-12-16.md).
 
-Status is boundary shape, slicing, refinement, and independent review on Claude Fable 5.2 finalized
-on 2026-12-24. Every slice keeps all nine [runtime invariants](../invariants.md), the 5 s presence
-heartbeat, and the 15 s `PresenceGrace` alarm intact.
+Status: landed on `main`. Boundary shape, slicing, refinement, and independent review on Claude
+Fable 5.2 were finalized on 2026-12-24. The three code slices and the live check landed that day,
+and the three hardening issues the post-merge audit opened landed on 2026-12-25, each with its pull
+request in [Delivery](#delivery). Every slice keeps all nine [runtime invariants](../invariants.md),
+the 5 s presence heartbeat, and the 15 s `PresenceGrace` alarm intact. The release close-out is
+[#227](https://github.com/meaningfool/voiceflare/issues/227).
 
 ## Shaping decisions
 
@@ -125,23 +128,49 @@ duplicate retention authority and keeps all three code issues `AFK`.
 
 1. **Slice 1. Lazy SQLite tables, pre-restore `run_purge`, `run_record` write fix, and `#76` rename
    removal.** [#219](https://github.com/meaningfool/voiceflare/issues/219), `AFK`, unblocked,
-   blocks `#221` and `#222`.
+   blocks `#221` and `#222`. Landed in PR
+   [#224](https://github.com/meaningfool/voiceflare/pull/224).
 2. **Slice 2. Production Workers Logs telemetry sink, `run.summary` v3, and Gemini Live fragment
    folding.** [#221](https://github.com/meaningfool/voiceflare/issues/221), `AFK`, blocked by
-   `#219`, parallel with `#222`.
+   `#219`, parallel with `#222`. Landed in PR
+   [#226](https://github.com/meaningfool/voiceflare/pull/226), after `#222`.
 3. **Slice 3. Pinned `run_envelope`, `run_settled`, and per-table `[N-1, N]` rolling decoders.**
    [#222](https://github.com/meaningfool/voiceflare/issues/222), `AFK`, blocked by `#219`, parallel
    with `#221`. Note: landing `#222` before `#221` lets `#221` read `envelope.runId` directly on
    undecodable-Start Runs with zero follow-up rebase, but either order works cleanly with minor
-   shared-file merges in `store.ts`, `hostedRun.ts`, and `host.platform.test.ts`.
+   shared-file merges in `store.ts`, `hostedRun.ts`, and `host.platform.test.ts`. Landed in PR
+   [#225](https://github.com/meaningfool/voiceflare/pull/225), first of the two.
 4. **Live check. Verify Cloudflare Workers Logs WebSocket flush timing on a deployed Durable Object
-   for `#140`.** [#220](https://github.com/meaningfool/voiceflare/issues/220), `HITL INPUT`,
-   unblocked, feeds `#140`.
+   for `#140`.** [#220](https://github.com/meaningfool/voiceflare/issues/220), `AFK` inside the
+   deployment envelope its body pre-approved, unblocked, feeds `#140`. Ran on 2026-12-24, with its
+   measurement on `#140` ([Live check](#live-check-verify-cloudflare-workers-logs-websocket-flush-timing-on-a-deployed-durable-object)).
 
 Out of scope across all slices: optional R2 verbose crash-dump plug-in, host-side OTLP/HTTP
 call-waterfall trace exporter, blue/green versioned Runtime Workers, changing the 5 s heartbeat or
 15 s `PresenceGrace` cadence, migrating pre-v1 `storedVersion = 12` Durable Objects, and backward
 schema rollbacks from version `N` to `N - 1` while `N`-written rows are still live.
+
+## Delivery
+
+| Issue                                                        | What landed                                                                                                            | Pull request                                                                                                                                                                                                | Merged            |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| [#219](https://github.com/meaningfool/voiceflare/issues/219) | Slice 1: lazy tables, `run_purge`, no `AUTOINCREMENT`, `#76` renames removed                                           | [#224](https://github.com/meaningfool/voiceflare/pull/224)                                                                                                                                                  | 2026-12-24        |
+| [#222](https://github.com/meaningfool/voiceflare/issues/222) | Slice 3: `run_envelope`, `run_settled`, per-table `[N-1, N]` codecs                                                    | [#225](https://github.com/meaningfool/voiceflare/pull/225)                                                                                                                                                  | 2026-12-24        |
+| [#221](https://github.com/meaningfool/voiceflare/issues/221) | Slice 2: Workers Logs sink, `run.summary` v3, Gemini Live fragment folding                                             | [#226](https://github.com/meaningfool/voiceflare/pull/226)                                                                                                                                                  | 2026-12-24        |
+| [#220](https://github.com/meaningfool/voiceflare/issues/220) | Live check, `AFK`: one probe Worker deployed, measured and deleted inside its pre-approved envelope                    | none: [measurement on #140](https://github.com/meaningfool/voiceflare/issues/140#issuecomment-8046902639), [evidence on #220](https://github.com/meaningfool/voiceflare/issues/220#issuecomment-8046906754) | closed 2026-12-24 |
+| [#228](https://github.com/meaningfool/voiceflare/issues/228) | Hardening: purge concurrency, retry alarm recovery, counter resets, a fence held for its whole TTL                     | [#231](https://github.com/meaningfool/voiceflare/pull/231)                                                                                                                                                  | 2026-12-25        |
+| [#229](https://github.com/meaningfool/voiceflare/issues/229) | Hardening: settings that no longer decode, delivery targets, delivery defects, the settled marker in the settling pass | [#232](https://github.com/meaningfool/voiceflare/pull/232)                                                                                                                                                  | 2026-12-25        |
+| [#230](https://github.com/meaningfool/voiceflare/issues/230) | Hardening: text-free production lines, 5xx severity, flushes, the 256 KB log budget                                    | [#233](https://github.com/meaningfool/voiceflare/pull/233)                                                                                                                                                  | 2026-12-25        |
+
+`#228`, `#229`, and `#230` came from the post-merge audit of `#224`, `#225`, and `#226`. Each code
+pull request passed `pnpm check`, the Lab smoke test, and the deep oracle on a fresh seed. The paid
+live voice suite then ran on `main` at `6f17403`, with all six merged: `realtime` 6 of 6 through the
+Voice workflow ([run 51769436774](https://github.com/meaningfool/voiceflare/actions/runs/51769436774)),
+and `gemini-live` 6 of 6 and `cascade` 8 of 8 in a session
+([reports on #133](https://github.com/meaningfool/voiceflare/issues/133#issuecomment-8186293897)).
+
+What stays a known limit after that review is listed in the README's
+[What v1 ships](../../README.md#what-v1-ships).
 
 ## Refinement
 
@@ -524,8 +553,17 @@ design never declared is `undeclared`, a stored version that is no whole number 
 
 ### Live check. Verify Cloudflare Workers Logs WebSocket flush timing on a deployed Durable Object
 
-- **Scope:** Standalone `HITL INPUT` verification issue under `#133`, unblocked, feeding `#140`.
-  Requires Cloudflare account access and maintainer approval before deploying or deleting any
-  temporary Cloudflare Worker or stage. Measures whether `console.log` and `console.error` calls
-  emitted inside an open Durable Object WebSocket handler appear in Cloudflare Workers Logs before
-  socket close or only when the socket closes, and records the measured behavior on `#140`.
+- **Scope:** Standalone `AFK` verification issue under `#133`, unblocked, feeding `#140`. Its body
+  pre-approved one deployment envelope, so it needed no approval beyond it: exactly one probe
+  Worker named `voiceflare-logs-probe-220-<UTC yyyymmddhhmm>`, on `workers.dev` only, with
+  Runtime's compatibility date, flags, and Workers Logs settings and one SQLite-backed Durable
+  Object class as its only binding; the account's Worker script list recorded before deploying;
+  the probe deleted within 60 minutes, and the list checked equal afterwards. Anything outside the
+  envelope was out of scope. Measures whether `console.log` and `console.error` calls emitted
+  inside an open Durable Object WebSocket handler appear in Cloudflare Workers Logs before socket
+  close or only when the socket closes, and records the measured behavior on `#140`.
+- **Outcome, 2026-12-24:** the probe was deployed and deleted 9.5 minutes apart, and the script
+  list after deleting equaled the one before. Lines logged inside an open Durable Object WebSocket
+  became queryable while the socket was still open, 7 to 26 s after they were written, on Runtime's
+  non-hibernating pattern as on the hibernating API
+  ([measurement on #140](https://github.com/meaningfool/voiceflare/issues/140#issuecomment-8046902639)).
