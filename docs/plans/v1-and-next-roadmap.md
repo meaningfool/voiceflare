@@ -2,16 +2,19 @@
 
 > **Status: reconciled on 2026-12-16 across [runtime-led-direction.md](runtime-led-direction.md) and
 > [operating-model-and-evals-direction.md](operating-model-and-evals-direction.md); refreshed on
-> 2026-12-21 after `#30`, `#131`, `#136`, and `#143` landed on `main`, and on 2026-12-29 after
-> `#132` and `#133` landed.** Provider-led M0, M1, and M2 are complete on `main` across OpenAI
-> Realtime, Gemini 4 Live, and Cascade voice through PRs `#122`, `#123`, `#127`, `#128`, `#129`,
-> and `#130`, with Runtime-side turn timing parked in `#124`. VoiceFlare v1 is ticketed under
+> 2026-12-21 after `#30`, `#131`, `#136`, and `#143` landed on `main`, on 2026-12-29 after `#132`
+> and `#133` landed, and on 2027-01-01 once the release checks beyond local tests were
+> ticketed.** Provider-led M0, M1, and M2 are complete on `main` across OpenAI Realtime, Gemini 4
+> Live, and Cascade voice through PRs `#122`, `#123`, `#127`, `#128`, `#129`, and `#130`, with
+> Runtime-side turn timing parked in `#124`. VoiceFlare v1 is ticketed under
 > [#134](https://github.com/meaningfool/voiceflare/issues/134): its required core is complete on
 > `main`, and its release close-out is
 > [#227](https://github.com/meaningfool/voiceflare/issues/227). Independent technical spikes are
-> ticketed under [#135](https://github.com/meaningfool/voiceflare/issues/135), and the post-v1
-> Next and Later sections below hold the reconciled direction for shaping once v1 ships. Nothing
-> here weakens the [runtime invariants](../invariants.md).
+> ticketed under [#135](https://github.com/meaningfool/voiceflare/issues/135), and the checks
+> each later release needs beyond local tests under
+> [#235](https://github.com/meaningfool/voiceflare/issues/235). The post-v1 Next and Later sections
+> below hold the reconciled direction for shaping once v1 ships. Nothing here weakens the
+> [runtime invariants](../invariants.md).
 
 ## Now: VoiceFlare v1
 
@@ -107,6 +110,43 @@ on `#134`, and neither changes production runtime code:
   probe for runtime-led Cascade, deferred.** Held until `#132` shaping or post-v1. Evaluates the
   `Silero VAD v5 -> Smart Turn` chain across Workers AI v2 and in-isolate quantized v3 ONNX against
   Soniox and Gradium baselines on naturally spoken English and French clips.
+
+---
+
+## Release checks beyond local tests
+
+Tracked under [#235](https://github.com/meaningfool/voiceflare/issues/235). VoiceFlare's tests show
+that a release works from empty storage, on the developer's machine, on a good network. These checks
+cover the rest:
+
+- an upgrade from the previous release;
+- an application written for the previous release;
+- a live call on a deployed Runtime;
+- a degraded or lost connection.
+
+They take no help from any application that vendors VoiceFlare, and keep no permanent deployed
+instance. The Lab stays local-only.
+
+- **[#236](https://github.com/meaningfool/voiceflare/issues/236) Upgrade test in Node.** The latest
+  release's host writes objects in each state a deploy can catch, committed as JSON, and current
+  code opens them in `pnpm check`.
+- **[#237](https://github.com/meaningfool/voiceflare/issues/237) Test application.** A minimal
+  Worker and page that import only vendored paths, frozen at the latest release's contract, and run
+  in CI on the stand-in providers.
+- **[#238](https://github.com/meaningfool/voiceflare/issues/238) Throwaway test stage.** A
+  committed command deploys the standalone Runtime and the test application to a new stage and
+  destroys it afterwards. It is the first VoiceFlare command that deploys, and nothing it deploys
+  lasts.
+- **[#239](https://github.com/meaningfool/voiceflare/issues/239) Paid deployed voice check.** One
+  call per execution through the test application's page, before tagging a release that changes
+  Runtime, a provider client or the browser client.
+- **[#240](https://github.com/meaningfool/voiceflare/issues/240) Deployed upgrade rehearsal.** The
+  latest release's Runtime on a throwaway stage, then the candidate deployed over it.
+- **[#241](https://github.com/meaningfool/voiceflare/issues/241) Degraded and lost connections.**
+  Local browser scenarios on `ws-media-v1`, with no provider key.
+
+Long calls on a deployed stage, refusal handling for every provider client, and simultaneous calls
+come later.
 
 ---
 
