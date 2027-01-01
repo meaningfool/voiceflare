@@ -3,18 +3,18 @@
 > **Status: reconciled on 2026-12-16 across [runtime-led-direction.md](runtime-led-direction.md) and
 > [operating-model-and-evals-direction.md](operating-model-and-evals-direction.md); refreshed on
 > 2026-12-21 after `#30`, `#131`, `#136`, and `#143` landed on `main`, on 2026-12-29 after `#132`
-> and `#133` landed, and on 2027-01-01 once the release checks beyond local tests were
-> ticketed.** Provider-led M0, M1, and M2 are complete on `main` across OpenAI Realtime, Gemini 4
-> Live, and Cascade voice through PRs `#122`, `#123`, `#127`, `#128`, `#129`, and `#130`, with
-> Runtime-side turn timing parked in `#124`. VoiceFlare v1 is ticketed under
-> [#134](https://github.com/meaningfool/voiceflare/issues/134): its required core is complete on
-> `main`, and its release close-out is
+> and `#133` landed, and on 2027-01-01 once release checks beyond local tests (`#235`) and call
+> observability and recording (`#243`) were ticketed.** Provider-led M0, M1, and M2 are complete on
+> `main` across OpenAI Realtime, Gemini 4 Live, and Cascade voice through PRs `#122`, `#123`,
+> `#127`, `#128`, `#129`, and `#130`, with Runtime-side turn timing parked in `#124`. VoiceFlare v1
+> is ticketed under [#134](https://github.com/meaningfool/voiceflare/issues/134): its required core
+> is complete on `main`, and its release close-out is
 > [#227](https://github.com/meaningfool/voiceflare/issues/227). Independent technical spikes are
-> ticketed under [#135](https://github.com/meaningfool/voiceflare/issues/135), and the checks
-> each later release needs beyond local tests under
-> [#235](https://github.com/meaningfool/voiceflare/issues/235). The post-v1 Next and Later sections
-> below hold the reconciled direction for shaping once v1 ships. Nothing here weakens the
-> [runtime invariants](../invariants.md).
+> ticketed under [#135](https://github.com/meaningfool/voiceflare/issues/135), release checks beyond
+> local tests under [#235](https://github.com/meaningfool/voiceflare/issues/235), and call
+> observability and recording under [#243](https://github.com/meaningfool/voiceflare/issues/243).
+> The post-v1 Next and Later sections below hold the reconciled direction for shaping after v1.
+> Nothing here weakens the [runtime invariants](../invariants.md).
 
 ## Now: VoiceFlare v1
 
@@ -77,20 +77,21 @@ live voice suite passed on all three executions on `main` at `6f17403`.
 
 ### Optional v1 polish and ecosystem follow-ups
 
-Each item below sits under `#134` because it builds directly on one of the three core tracks, and
-each can be deferred without blocking the v1 release:
+Items that build directly on v1's core tracks and stay deferrable:
 
-- **[#138](https://github.com/meaningfool/voiceflare/issues/138) Cekura and Coval post-call QA
-  forwarding example.** Unblocked now that `#131` landed. Shows app-side forwarding from
-  `completeRun` with zero vendor SDKs inside Runtime.
 - **[#139](https://github.com/meaningfool/voiceflare/issues/139) Mid-call exact wording on
   Cascade.** Unblocked now that `#132` landed. Speaks required disclosures or standardized
   questions verbatim via Cascade's existing direct-TTS path, trimmed on cut via native TTS
   timestamps and injected back into LLM history.
 - **[#140](https://github.com/meaningfool/voiceflare/issues/140) Native Cloudflare OTLP log export
-  recipe for Pydantic Logfire EU and Grafana.** Unblocked now that `#133` landed, with `#220`'s
-  measurement of Workers Logs inside an open Durable Object WebSocket already on it. Operations
-  guide and sample Wrangler config over `#133`'s structured Workers Logs output.
+  recipe for Pydantic Logfire EU and Grafana.** Moved under
+  [#243](https://github.com/meaningfool/voiceflare/issues/243) (see
+  [Call observability and recording](#call-observability-and-recording)).
+- **[#138](https://github.com/meaningfool/voiceflare/issues/138) Cekura and Coval post-call QA
+  forwarding example.** Closed as deferred (`not-planned`). App-side forwarding from
+  `recordTranscript` and `completeRun` adds no Runtime capability and is worth revisiting as a
+  guide once `#243`'s artifacts (audio, per-turn timestamps, or OTLP call-waterfall traces) exist
+  and a QA vendor account is active.
 
 ---
 
@@ -147,6 +148,33 @@ instance. The Lab stays local-only.
 
 Long calls on a deployed stage, refusal handling for every provider client, and simultaneous calls
 come later.
+
+---
+
+## Call observability and recording
+
+Tracked under [#243](https://github.com/meaningfool/voiceflare/issues/243) and detailed in
+[observability-and-call-artifacts.md](observability-and-call-artifacts.md). Builds on `#133`'s
+Workers Logs output and `HostLayers.diagnosticLog` seam plus `ws-media-v1`'s `MediaSession`, keeping
+a strict boundary between best-effort text-free **operational telemetry** and opt-in or
+record-bearing **call artifacts**, with zero third-party vendor SDKs in Runtime:
+
+- **[#140](https://github.com/meaningfool/voiceflare/issues/140) Native Cloudflare OTLP log export
+  recipe for Pydantic Logfire EU and Grafana.** Operations guide and sample Wrangler config over
+  `#133`'s `operational` Workers Logs output, documenting `#220`'s measured Durable Object WebSocket
+  caveats.
+- **[#244](https://github.com/meaningfool/voiceflare/issues/244) Cascade stage timings and host-side
+  OTLP/HTTP call-waterfall trace exporter.** Correlated `STT -> Decision -> LLM -> TTS -> tool`
+  spans on Cascade (and lifecycle/turn spans on S2S executions) buffered in memory and shipped once
+  per settled Run via `HostBackground`. Unshaped until pulled in.
+- **[#245](https://github.com/meaningfool/voiceflare/issues/245) Per-turn timestamps on `Record` and
+  `RuntimeTranscriptTurn`.** Optional `startedAt` and `endedAt` driven by `MediaSession`'s playhead
+  and Cascade STT boundaries, with `[N - 1, N]` rolling decoder safety and honest omission where
+  audio does not cross Runtime. Unshaped until pulled in.
+- **[#246](https://github.com/meaningfool/voiceflare/issues/246) Opt-in stereo call audio recording
+  on `ws-media-v1` streamed to R2.** Time-aligned stereo capture inside `MediaSession` covering
+  Cascade and Gemini Live together, streamed in multipart chunks to an optional EU R2 bucket with
+  the application owning signed URLs and retention. Unshaped until pulled in.
 
 ---
 
@@ -302,9 +330,11 @@ Explicitly deferred until real traffic, concrete product pain, or spike verdicts
   [operating-model-benchmarks-2026-12-16.md](../research/operating-model-benchmarks-2026-12-16.md).
 - **Long calls, size M.** Prompt-cache-friendly Cascade context compaction and state-rebuilt
   prompts, plus transparent Gemini Live session rollover past 10 minutes.
-- **Advanced production telemetry plug-ins, size S each.** Optional R2 verbose crash-dump bucket
-  and host-side OTLP/HTTP call-waterfall trace exporter plugging into `#133`'s replaceable host
-  telemetry seam.
+- **Optional R2 crash-dump telemetry plug-in, size S.** Buffers verbose `trace` records in memory
+  and flushes gzipped to an optional R2 bucket only on failed, degraded, or debug-flagged calls via
+  `#133`'s replaceable `HostLayers.diagnosticLog` seam. (The host-side OTLP/HTTP call-waterfall trace
+  exporter is now tracked under [#243](https://github.com/meaningfool/voiceflare/issues/243) as
+  [#244](https://github.com/meaningfool/voiceflare/issues/244).)
 - **Telephony reach, size M.** Lightweight Twilio or Telnyx WebSocket media adapter bridging into
   `worker/media/` `MediaSession`.
 - **Scale and packaging expansions, size M each.** Blue/green versioned Runtime Workers, published

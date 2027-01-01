@@ -89,8 +89,9 @@ The Checks workflow (`checks.yml`) runs `pnpm check` and the smoke test on every
   [v1 runtime-led Cascade plan](docs/plans/v1-runtime-led-cascade.md) and
   [v1 production readiness plan](docs/plans/v1-production-readiness.md), the approved
   [`ws-media-v1` design note](docs/plans/ws-media-v1.md), the
-  [operating model and evals direction](docs/plans/operating-model-and-evals-direction.md), and the
-  [runtime-led direction](docs/plans/runtime-led-direction.md).
+  [operating model and evals direction](docs/plans/operating-model-and-evals-direction.md), the
+  [runtime-led direction](docs/plans/runtime-led-direction.md), and the
+  [observability and call artifacts direction](docs/plans/observability-and-call-artifacts.md).
 - `docs/research/`: dated, read-only research history, never a specification
   ([index](docs/research/README.md)).
 - `docs/operations/`: the procedural guides.
